@@ -45,6 +45,12 @@ func TestAgentCLP050204RebaseAfterArchivedHistoryRetainsGoalAndReceipt(t *testin
 		t.Fatal("stale provider refs survived rebase")
 	}
 
+	// The current tool was requested in the canonical journal before its
+	// receipt is supplied through Next. Stateless rebase must retain the pair.
+	currentCall := agentchat.HistoryItem{Type: "function_call", CallID: "current-read",
+		Name: "taskdeck_collect_workspace", Arguments: `{"actions":[{"type":"file","path":"current.go"}]}`}
+	x.History = append(x.History, currentCall)
+
 	// Exact current receipt is supplied once through cfg.Next; the canonical
 	// builder owns history/Next dedup and byte-exact receipt preservation.
 	receipt := agentchat.HistoryItem{Type: "function_call_output", CallID: "current-read",
@@ -68,6 +74,13 @@ func TestAgentCLP050204RebaseAfterArchivedHistoryRetainsGoalAndReceipt(t *testin
 	}
 	if strings.Count(raw, "byte-exact-current") != 1 || !strings.Contains(raw, "current-read") {
 		t.Fatalf("current receipt duplicated or lost after rebase: occurrences=%d", strings.Count(raw, "byte-exact-current"))
+	}
+	// An orphan receipt must still be refused; no fabricated call is allowed.
+	orphan := x
+	orphan.History = append([]agentchat.HistoryItem(nil), x.History[:len(x.History)-1]...)
+	if _, err := agentBuildContextRequest(orphan, agentchat.ModelConfig{MaxInputTokens: 32000},
+		agentchat.ProviderConfig{APIType: "responses"}, cfg); err == nil {
+		t.Fatal("stateless rebase accepted a receipt without its exact call")
 	}
 	// Note: compact.go intentionally retains the most recent completed
 	// Collection exchanges as real tool pairs; bounded-catalog reuse and
