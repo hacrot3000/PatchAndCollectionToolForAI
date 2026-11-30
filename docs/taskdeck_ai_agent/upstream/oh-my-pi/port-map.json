@@ -113,8 +113,8 @@
       "source_blob": "9b694deb7817003afa54fc2caeec1fff7639eb65",
       "symbol": "normalize_overlaps, resolve_minus_rows",
       "target_hint": "parser.go / contract.go",
-      "local_path": null,
-      "local_symbol": null,
+      "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/parser_normalization.go",
+      "local_symbol": "Parse; FramingWarnings; RawProgramDigest; RepairDiagnostic",
       "local_commit": null,
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
@@ -122,10 +122,10 @@
         "V06",
         "parity_hashline_loop_guard.json"
       ],
-      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
-      "state": "reconciled_candidate",
+      "semantic_difference": "Only explicit transport BOM and existing CRLF framing accepted; raw e retained; no inferred body, cut, overlap repair or foreign syntax. Source-free diagnostic and typed no-op.",
+      "state": "source_partial",
       "pending_changes": [],
-      "next_action": "See UCE_RECONCILIATION.md and HANDOFF 23; actual source port/verification pending"
+      "next_action": "Complete unified denial path and no-op progress guard; milestone verification."
     },
     {
       "mapping_id": "MAP-07",

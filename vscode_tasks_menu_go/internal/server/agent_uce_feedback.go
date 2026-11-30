@@ -44,22 +44,14 @@ func agentUCECompactFeedbackFromNative(proposalID, nativeResult string) string {
 }
 
 func agentUCERejectionFeedback(err error) string {
-	if err == nil {
-		return agentUCECompactFeedback("", "FAIL", "NONE", 0, "", "")
-	}
+	// The journal requires canonical JSON for rejected, non-executed calls.
+	// Keep the existing allowlisted reason_code; typed UCE details are
+	// bounded inside message, never copied from arbitrary model tokens.
 	var ue *uce.UCError
-	if ok := asUCError(err, &ue); ok {
-		op := ue.Op
-		if len(op) > 16 {
-			op = op[:16]
-		}
-		feedback := agentUCECompactFeedback("", "FAIL", "NONE", 0, op, "") + " code=" + string(ue.Code)
-		if ue.Code == uce.CodeRefExpired || ue.Code == uce.CodeScope {
-			feedback += " next=targeted_native_COLLECT (required path/lines); use newly delivered F/H/Q, not stale or unseen ranges"
-		}
-		return feedback
+	if asUCError(err, &ue) {
+		return agentRejectedPatchFeedback("UCE_INVALID", uce.RepairDiagnostic(ue), true)
 	}
-	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; no file was changed. "+scrubAIContext(err.Error(), 180)+" Use a verified short reference or a fresh targeted COLLECT.", true)
+	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; no file was changed. Use a verified short reference or a fresh targeted COLLECT.", true)
 }
 
 func asUCError(err error, target **uce.UCError) bool {

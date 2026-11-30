@@ -46,6 +46,7 @@ const (
 	CodeRefExpired       ErrorCode = "UCE_REF_EXPIRED"
 	CodeCommandDenied    ErrorCode = "UCE_COMMAND_DENIED"
 	CodeSyntaxRegression ErrorCode = "UCE_SYNTAX_REGRESSION"
+	CodeNoChange ErrorCode = "UCE_NO_CHANGE"
 	CodeBoundaryEcho ErrorCode = "UCE_BOUNDARY_ECHO"
 )
 

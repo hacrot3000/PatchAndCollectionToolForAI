@@ -18,7 +18,8 @@ func Parse(raw string) (*Proposal, error) {
 	if raw == "" || len(raw) > MaxPayloadBytes || !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
 		return nil, newError(CodeLimit, 0, "", "payload must be valid UTF-8 within the configured limit")
 	}
-	lines := strings.Split(raw, "\n")
+	// A single transport BOM at the beginning is framing, not a source row.
+	lines := strings.Split(strings.TrimPrefix(raw, "\ufeff"), "\n")
 	p := &Proposal{Version: ContractVersion, Original: raw}
 	var current *Operation
 	var selectRef Ref
@@ -36,7 +37,7 @@ func Parse(raw string) (*Proposal, error) {
 		if len(current.Strings) == 0 {
 			switch current.Kind {
 			case OpReplace, OpInsert, OpAfter, OpWrite, OpBody:
-				return newError(CodeSyntax, current.Line, string(current.Kind), "missing + content body; use d for deletion")
+				return newError(CodeSyntax, current.Line, current.ID, "missing + content body; use d for deletion")
 			}
 		}
 		current.Content = strings.Join(current.Strings, "\n")
@@ -79,6 +80,9 @@ func Parse(raw string) (*Proposal, error) {
 		}
 		if len(tokens) == 0 {
 			continue
+		}
+		if quoted[0] {
+			return nil, newError(CodeSyntax, lineNo, "", "opcode must be unquoted")
 		}
 		if tokens[0] == "@" || strings.HasPrefix(tokens[0], "@F") || strings.HasPrefix(tokens[0], "@H") {
 			if len(tokens[0]) > 1 && !quoted[0] {
@@ -131,6 +135,9 @@ func Parse(raw string) (*Proposal, error) {
 			op.ID = nested.ID + "." + strconv.Itoa(len(nested.Ops)+1)
 		}
 		if err := parseCommand(&op, tokens, quoted, &selectRef, &selectSpan, lineNo); err != nil {
+			if ue, ok := err.(*UCError); ok {
+				return nil, newError(ue.Code, ue.Line, op.ID, ue.Msg)
+			}
 			return nil, err
 		}
 		if composeOpen && kind != OpUse {

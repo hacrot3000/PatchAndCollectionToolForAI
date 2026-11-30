@@ -1,0 +1,34 @@
+package uce
+
+import (
+ "fmt"
+ "regexp"
+)
+
+var repairOperationID=regexp.MustCompile(`^OP(?:R)?[0-9]{1,8}(?:\.[0-9]{1,8})?$`)
+
+// RepairDiagnostic is a bounded, source-free denial advisory, not a
+// native receipt or an execution instruction. Unknown opcodes, refs and
+// arbitrary error text are deliberately not echoed into provider feedback.
+func RepairDiagnostic(e *UCError) string {
+ if e==nil{return "UCE_INVALID; submit a complete compact edit"}
+ code,hint:=e.Code,"submit a complete compact edit using the advertised grammar"
+ switch code {
+ case CodeRefExpired,CodeScope:hint="targeted native COLLECT; use newly delivered F/H/Q"
+ case CodeDrift:hint="refresh targeted native COLLECT; verify literal and range"
+ case CodeBoundaryEcho:hint="remove duplicated boundary rows or use explicit cp for intentional reuse"
+ case CodeSyntaxRegression:hint="verify range, indentation and closers; revise explicit edit"
+ case CodeNoChange:hint="desired bytes already match snapshot; verify objective, do not repeat identical edit"
+ case CodeConflict:hint="resolve overlap or ambiguous original coordinates"
+ case CodeUnsupported:hint="use supported explicit numeric F range or registered capability"
+ case CodeBadReference:hint="use exact verified reference from current native catalog"
+ case CodeCommandDenied:hint="use an eligible registered X profile"
+ case CodeLimit:hint="split into smaller independently valid proposals"
+ case CodeSyntax,CodeUnknownOp:
+ default:code=CodeSyntax
+ }
+ out:="code="+string(code)
+ if repairOperationID.MatchString(e.Op){out+=" op="+e.Op}
+ if e.Line>0&&e.Line<=MaxPayloadBytes{out+=fmt.Sprintf(" line=%d",e.Line)}
+ return out+" next="+hint+"; no package queued by this rejection"
+}

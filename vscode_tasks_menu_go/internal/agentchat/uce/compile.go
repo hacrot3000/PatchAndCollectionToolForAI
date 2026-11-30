@@ -54,7 +54,7 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	}
 	sort.Strings(targets)
 	if len(targets) == 0 {
-		return nil, errors.New("UCE proposal has no mutation targets")
+		return nil, newError(CodeNoChange, 0, "", "virtual result equals original; no mutation package created")
 	}
 
 	for _, change := range opts.Resolved.Changes {
@@ -84,7 +84,7 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 		}
 	}
 	if len(ops) == 0 {
-		return nil, errors.New("UCE proposal has no effective change")
+		return nil, newError(CodeNoChange, 0, "", "virtual result equals original; no mutation package created")
 	}
 	preflight := []map[string]any{}
 	for _, change := range opts.Resolved.Changes {
@@ -255,6 +255,9 @@ func Preview(res *Resolution) string {
 	for _, change := range res.Changes {
 		f := res.Files[change.Path]
 		fmt.Fprintf(&b, "%s %s %s->%s\n", change.Action, path.Clean(change.Path), shortDigest(f.SHA256), shortDigest(f.NewSHA))
+	}
+	for _, warning := range res.FramingWarnings {
+		fmt.Fprintf(&b, "warning=%s\n", warning)
 	}
 	return strings.TrimSpace(b.String())
 }

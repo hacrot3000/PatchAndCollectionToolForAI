@@ -94,3 +94,7 @@ Use explicit immutable F opener: `r F1:42:block` with `+` content replaces the b
 ### Boundary and byte guards (OMP-06)
 
 If `UCE_BOUNDARY_ECHO` reports unchanged neighboring rows repeated in an authored body, revise the selected range or body. Use explicit `cp` for intentional duplication. `UCE_SYNTAX_REGRESSION` may include a syntax-only candidate gap; verify intent and submit a new explicit edit, never assume relocation. Compose requires a newline-terminated preceding fragment before another nonempty fragment; the final fragment may have no final newline. No automatic formatting or relocation.
+
+### Framing and repair (OMP-07)
+
+A single initial transport BOM and CRLF envelope separators are accepted with informational framing warnings. All source rows still require one literal + prefix; no inferred body, Markdown/diff conversion or implicit deletion. On `UCE_NO_CHANGE`, verify the goal instead of resubmitting the same edit. A rejection is not a native receipt. Diagnostic code, operation ID and request line (when known) identify the repair; no source snippet is required.

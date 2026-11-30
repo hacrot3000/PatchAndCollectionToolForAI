@@ -68,6 +68,8 @@ type VirtualFile struct {
 
 // Resolution is the complete plan derived from a proposal.
 type Resolution struct {
+	// Framing warnings are informational only, never source authority.
+	FramingWarnings []string
 	Files   map[string]*VirtualFile
 	// ReadSources binds exact immutable reuse inputs, including unmodified files.
 	ReadSources map[string]string
@@ -214,7 +216,10 @@ func covered(c Coverage,s Span) bool {
 func (r *Resolver) Resolve(p *Proposal) (*Resolution, error) {
 	if err:=Validate(p);err!=nil{return nil,err}
 	if r==nil||r.Files==nil{return nil,newError(CodeRefExpired,0,"","reference registry unavailable")}
-	return r.resolveOriginal(p)
+	res, err := r.resolveOriginal(p)
+	if err != nil { return nil, err }
+	res.FramingWarnings = p.FramingWarnings()
+	return res, nil
 }
 
 func spansOverlapClaim(path string, span Span, claimed map[string]bool) bool {
