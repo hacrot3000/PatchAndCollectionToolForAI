@@ -270,6 +270,7 @@ func TestAgentRunCollectionRepeatedShapeReadsChangedSource(t *testing.T){
  // Seed an isolated stale WaitingTool journal with the exact existing run
  // and snapshot; read-only recovery must not start a manager or send work.
  staleDir:=t.TempDir()
+ if e:=os.Chmod(staleDir,0700);e!=nil{t.Fatal(e)}
  staleRecord:=rec;staleRecord.Status=agentrun.WaitingTool;staleRecord.FinishedAt=nil
  encoded,e:=json.Marshal(staleRecord);if e!=nil{t.Fatal(e)}
  if e=os.WriteFile(filepath.Join(staleDir,rec.Spec.RunID+".json"),encoded,0600);e!=nil{t.Fatal(e)}
