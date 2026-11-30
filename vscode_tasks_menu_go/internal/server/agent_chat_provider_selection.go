@@ -127,6 +127,8 @@ func(s *Server) agentRefreshBoundProvider(ctx context.Context,store *agentchat.S
  if e:=ctx.Err();e!=nil{return nil,false,e}
  x:=b.session
  if x.Owner!="local"||s.Config.SharedServerEnabled{return payload,false,nil}
+ for {
+ if e:=ctx.Err();e!=nil{return nil,false,e}
  latest,e:=store.Get(x.ID,x.Owner);if e!=nil{return nil,false,e}
  if latest.Revision!=x.Revision||latest.ProviderRun==nil||x.ProviderRun==nil||
   latest.ProviderRun.ID!=x.ProviderRun.ID||latest.ProviderRun.Phase!="sending"{return nil,false,agentchat.ErrStaleRevision}
@@ -152,7 +154,16 @@ func(s *Server) agentRefreshBoundProvider(ctx context.Context,store *agentchat.S
  if x.TurnBinding!=nil{requestID=x.TurnBinding.RequestID}
  if e=agentPinActiveTurnBinding(&candidate,agentchat.Stateless,p,m,agentProviderReasoningEffort(p,v.ReasoningEffort,m),key,next,requestID);e!=nil{return nil,false,e}
  if e=store.StageProviderPayload(candidate,next);e!=nil{return nil,false,e}
- saved,e:=store.AdmitSelectedProviderRequest(candidate,x.Revision,v.Revision);if e!=nil{return nil,false,e}
+ saved,e:=store.AdmitSelectedProviderRequest(candidate,x.Revision,v.Revision)
+ if errors.Is(e,agentchat.ErrStaleRevision){
+  newest,readErr:=store.Get(x.ID,x.Owner)
+  if readErr==nil&&newest.Revision==x.Revision&&newest.NextSelection!=nil&&newest.NextSelection.Revision>v.Revision{
+   // A newer explicit selection won while this request was being built.
+   // No new PREPARED/SENDING run committed; rebuild for the latest choice.
+   continue
+  }
+ }
+ if e!=nil{return nil,false,e}
  *x=saved
  if e=ctx.Err();e!=nil{return nil,false,e}
  if e=markAgentProviderSending(store,x);e!=nil{return nil,false,e}
@@ -160,6 +171,7 @@ func(s *Server) agentRefreshBoundProvider(ctx context.Context,store *agentchat.S
  *b.toolAvailable=tools
  b.switched=true
  return next,true,nil
+ }
 }
 
 func(s *Server) agentChatBoundCall(ctx context.Context,x *agentchat.Session,p *agentchat.ProviderConfig,m *agentchat.ModelConfig,key *string,tools *bool,payload []byte)(agentchat.ResponsesResult,error,string,bool){
