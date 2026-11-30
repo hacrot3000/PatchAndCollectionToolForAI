@@ -147,7 +147,8 @@
                 "path",
                 "exists",
                 "sha256",
-                "anchors"
+                "anchors",
+                "read_only"
               ],
               "fields": {
                 "path": {
@@ -160,6 +161,10 @@
                 "sha256": {
                   "type": "string",
                   "format": "sha256"
+                },
+                "read_only": {
+                  "type": "boolean",
+                  "description": "UCE pure OPS source-only SHA-256 precondition; never a mutation or rollback target"
                 },
                 "anchors": {
                   "type": "array",

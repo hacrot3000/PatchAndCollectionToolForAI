@@ -892,9 +892,33 @@ def run_preflight(
         checks.append({"kind": "clean_worktree", "status": "PASS"})
 
     source_issues: list[dict[str, Any]] = []
-    for file_index, spec in enumerate(pre.get("files", []) if isinstance(pre, dict) else []):
+    specs = pre.get("files", []) if isinstance(pre, dict) else []
+    read_only_paths: set[str] = set()
+    for spec in specs:
+        if spec.get("read_only") is not True:
+            continue
+        rel = _safe_rel(spec["path"], label="UCE read-only source")
+        # The exception to legacy preflight target promotion is restricted
+        # to pure data-only UCE OPS. A read-only path may never hide a
+        # declared/actual operation target, or alias another baseline.
+        if (kind != "ops" or not isinstance(ops_data, dict)
+                or ops_data.get("protocol") != "uce-1"
+                or (manifest.get("patch") or {}).get("version") != "uce-1"
+                or not operations or any(not isinstance(op, dict) or op.get("kind") not in ("uce_write", "uce_remove") for op in operations)
+                or rel in targets or rel in read_only_paths
+                or spec.get("exists") is not True or not isinstance(spec.get("sha256"), str)
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", spec["sha256"]) or spec.get("anchors")
+                or any(other is not spec and _safe_rel(other["path"], label="preflight file") == rel for other in specs)):
+            raise PatchSchemaError("invalid UCE read-only source precondition", kind="uce_read_source_invalid", path=rel)
+        # Existing native ancestor/leaf validation, under mutation fence.
+        _validate_rollback_baseline_path(root, rel, {"exists": True})
+        read_only_paths.add(rel)
+    if read_only_paths:
+        report["read_only_source_paths"] = sorted(read_only_paths)
+    for file_index, spec in enumerate(specs):
         rel = _safe_rel(spec["path"], label="preflight file")
-        targets.add(rel)
+        if rel not in read_only_paths:
+            targets.add(rel)
         expected_exists = bool(spec.get("exists", True))
         path = resolve_project_path(root, rel, allow_missing=True)
         exists = path.exists()

@@ -59,7 +59,7 @@ type originalPlan struct {
 }
 
 func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
-	out:=&Resolution{Files:map[string]*VirtualFile{}}
+	out:=&Resolution{Files:map[string]*VirtualFile{},ReadSources:map[string]string{}}
 	plans:=map[string]*originalPlan{}
 	var active *originalPlan
 	registers:=newBatchRegisters()
@@ -70,6 +70,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 		total+=n;return nil
 	}
 	existing:=func(s *Snapshot)(*originalPlan,error){
+		if prior:=out.ReadSources[s.Path];prior!=""&&prior!=s.SHA256{return nil,newError(CodeConflict,0,"","reuse source version conflicts with mutation baseline")}
 		if v:=plans[s.Path];v!=nil{
 			if v.create || v.file.SHA256!=s.SHA256{return nil,newError(CodeConflict,0,"","different snapshot versions or create target for same path")}
 			return v,nil
@@ -80,7 +81,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 	}
 	create:=func(op Operation,path string,data []byte)(*originalPlan,error){
 		if _,err:=validateRelativePath(path,op.Line);err!=nil{return nil,err}
-		if plans[path]!=nil{return nil,fail(op,CodeConflict,"duplicate create or existing target")}
+		if plans[path]!=nil||out.ReadSources[path]!=""{return nil,fail(op,CodeConflict,"duplicate create or existing target")}
 		for _,s:=range r.Files{if s!=nil&&s.Path==path{return nil,fail(op,CodeConflict,"create destination already exists in snapshot")}}
 		if err:=addBytes(len(data));err!=nil{return nil,err}
 		f:=&VirtualFile{Path:path,Bytes:append([]byte(nil),data...),SHA256:digestBytes(nil),Local:true}
@@ -101,6 +102,10 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 	selectSource:=func(t *Target,op Operation)(*Snapshot,Span,bool,[]byte,error){
 		_,span,whole,s,err:=r.resolveTarget(t,op.Line,op.Kind)
 		if err!=nil{return nil,Span{},false,nil,err}
+		if _,err=validateRelativePath(s.Path,op.Line);err!=nil{return nil,Span{},false,nil,err}
+		if prior:=out.ReadSources[s.Path];prior!=""&&prior!=s.SHA256{return nil,Span{},false,nil,fail(op,CodeConflict,"different reuse source versions")}
+		if v:=plans[s.Path];v!=nil&&(v.create||v.file.SHA256!=s.SHA256){return nil,Span{},false,nil,fail(op,CodeConflict,"reuse source conflicts with original plan")}
+		out.ReadSources[s.Path]=s.SHA256
 		if whole{return s,span,true,s.Bytes,nil}
 		lines:=rawLines(s.Bytes)
 		return s,span,false,s.Bytes[lines[span.Start-1].start:lines[span.End-1].end],nil

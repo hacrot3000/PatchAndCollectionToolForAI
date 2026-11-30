@@ -68,6 +68,8 @@ type VirtualFile struct {
 // Resolution is the complete plan derived from a proposal.
 type Resolution struct {
 	Files   map[string]*VirtualFile
+	// ReadSources binds exact immutable reuse inputs, including unmodified files.
+	ReadSources map[string]string
 	Changes []FileChange
 	Ops     []ResolvedOp
 }

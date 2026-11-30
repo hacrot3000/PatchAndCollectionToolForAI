@@ -98,6 +98,21 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 		}
 		preflight = append(preflight, spec)
 	}
+	// A reuse source that is not mutated is an explicit preflight-only file.
+	// Never include it in native mutation targets or rollback snapshots.
+	readPaths:=make([]string,0,len(opts.Resolved.ReadSources))
+	for source,digest:=range opts.Resolved.ReadSources{
+		if _,err:=validateRelativePath(source,0);err!=nil{return nil,err}
+		if !validDigest(digest){return nil,errors.New("invalid UCE reuse source digest")}
+		if seenTargets[source]{
+			f:=opts.Resolved.Files[source]
+			if f==nil||f.Local||f.SHA256!=digest{return nil,errors.New("UCE reuse baseline conflicts with mutation target")}
+			continue
+		}
+		readPaths=append(readPaths,source)
+	}
+	sort.Strings(readPaths)
+	for _,source:=range readPaths{preflight=append(preflight,map[string]any{"path":source,"exists":true,"sha256":opts.Resolved.ReadSources[source],"read_only":true})}
 	summary := "TaskDeck UCE data-only edit"
 	if opts.ProposalID != "" {
 		summary += " proposal=" + shortUCEForGo(opts.ProposalID)
@@ -193,6 +208,8 @@ func (res *Resolution) Digest() string {
 	for _, p := range paths {
 		fmt.Fprintf(&b, "%s:%s:%s\n", p, res.Files[p].SHA256, res.Files[p].NewSHA)
 	}
+	sources:=make([]string,0,len(res.ReadSources));for p:=range res.ReadSources{sources=append(sources,p)};sort.Strings(sources)
+	for _,p:=range sources{fmt.Fprintf(&b,"read:%s:%s\n",p,res.ReadSources[p])}
 	return digestBytes(b.Bytes())
 }
 
