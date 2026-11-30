@@ -141,7 +141,8 @@ func (o serverAgentRunPromptOptions) ToolSupport(spec agentchat.RunSpec, provide
 	support.CollectionTool = o.server.agentRunCollectionAllowed(o.owner, spec, inputs)
 	if scopeIncludes(inputs.Binding.PermissionScope, "patch.propose") &&
 		scopeIncludes(inputs.Binding.PermissionScope, "patch.execute.approval_required") {
-		support.PatchTool = true
+		support.PatchTool = agentLegacyPatchToolEnabled()
+		support.EditTool = agentUCEToolEnabled()
 	}
 	return support, nil
 }
@@ -186,14 +187,16 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	if err != nil {
 		return agentchat.RequestConfig{}, err
 	}
-	if support.PatchTool {
+	if support.EditTool {
+		instructions += " CURRENT RUN CAPABILITY: taskdeck_edit is the approval-controlled native UCE mutation tool. Use verified execution-workspace F/H/Q/P references. Native approval and receipt are required; never claim submission is execution."
+	} else if support.PatchTool {
 		instructions += " CURRENT RUN CAPABILITY (overrides older snapshot tool guidance): taskdeck_submit_patch is advertised for Python and command-only manifests. TaskDeck executes only after approval in the isolated execution workspace; never claim a proposal was applied. Use the execution workspace's script paths, not owner-host absolute paths."
         instructions += agentExistingScriptInstructions(identity.ID,identity.Key,true)
     } else {
         instructions += " CURRENT RUN CAPABILITY (overrides older snapshot tool guidance): this Run Manager worker has no authorized Patch tool. Legacy text-only Patch proposals are not an execution route for this worker. Do not fabricate execution or request manual execution merely because direct shell is unavailable; report the actual missing run capability if it prevents progress."
 	}
 	reasoning := agentProviderReasoningEffort(provider, policy.ReasoningEffort, model)
-	limit := agentInitialOutputBudget(model, reasoning, support.PatchTool || support.CollectionTool)
+	limit := agentInitialOutputBudget(model, reasoning, support.PatchTool || support.EditTool || support.CollectionTool)
 	return agentchat.RequestConfig{
 		Instructions: instructions, Mode: agentchat.Stateless, MaxOutputTokens: limit,
 		ReasoningEffort: reasoning,

@@ -207,6 +207,7 @@ func (s *Server) continueAgentRunFromNativeResults(ctx context.Context, owner, r
 			}
 			if call.Status=="done"&&!call.TextFallback{
 				call.Result=child.agentPrepareUCEPostState(owner,session.ID,call)
+				if feedback:=child.agentUCEProviderFeedback(owner,session.ID,call,run.History);feedback!=""&&len(feedback)<=agentPatchFeedbackLimit{call.Result=feedback}
 				for i:=range session.ToolCalls{if session.ToolCalls[i].CallID==callID&&session.ToolCalls[i].AgentRunID==run.Spec.RunID{session.ToolCalls[i].Result=call.Result}}
 			}
 			results = append(results, agentchat.HistoryItem{Type: "function_call_output", CallID: callID, Content: call.Result, OriginRunID: run.Spec.RunID, ProviderID: run.Spec.ProviderID, ModelID: run.Spec.ModelID, ParentTurnID: run.Spec.ParentTurnID})

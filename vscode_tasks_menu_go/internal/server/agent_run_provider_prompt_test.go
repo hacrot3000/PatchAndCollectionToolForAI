@@ -13,6 +13,7 @@ import (
 )
 
 func TestRunPromptUsesPinnedSnapshotAndExecutionWorkspacePack(t *testing.T) {
+	t.Setenv("TASKDECK_EDIT_MODE","legacy")
 	s, sessionID := newAgentConversationFixture(t, "stateless")
 	store, err := s.agentChatStore()
 	if err != nil {
@@ -143,6 +144,7 @@ func TestRunPromptUsesPinnedSnapshotAndExecutionWorkspacePack(t *testing.T) {
 }
 
 func TestRunPromptAdvertisesPatchToolOnlyWithCapabilityAndScope(t *testing.T) {
+	t.Setenv("TASKDECK_EDIT_MODE","legacy")
 	s, sessionID := newAgentConversationFixture(t, "stateless")
 	store, err := s.agentChatStore()
 	if err != nil {

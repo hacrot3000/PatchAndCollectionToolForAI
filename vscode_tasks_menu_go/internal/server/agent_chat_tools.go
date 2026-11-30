@@ -294,19 +294,22 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		return true
 	}
 	arguments, err := parseAgentPatchArguments(call.Arguments)
-	if err != nil && x.ToolCalls[idx].Name != uce.ToolName {
+	// Unified ledger uses normalized digest/name, but original history is raw UCE.
+	wireUCE:=call.Name==uce.ToolName
+	if wireUCE{arguments,err=parseAgentUCEToolArguments(call.Arguments)}
+	if err != nil && !wireUCE && x.ToolCalls[idx].Name != uce.ToolName {
 		if denyInvalidAutomatic() {
 			return
 		}
 		http.Error(w, "invalid original tool arguments", 400)
 		return
 	}
-	isUCECall := x.ToolCalls[idx].Name == uce.ToolName || arguments.UCE
+	isUCECall := wireUCE || x.ToolCalls[idx].Name == uce.ToolName || arguments.UCE
 	// The exact model arguments are bound at proposal time. An approval must
 	// never apply to a different payload (e.g. a caller edited the transcript).
 	rawArgumentsSHA := agentPatchPayloadSHA256(call.Arguments)
 	if x.ToolCalls[idx].ArgumentsSHA256 != "" && x.ToolCalls[idx].ArgumentsSHA256 != rawArgumentsSHA {
-		if x.ToolCalls[idx].Name != uce.ToolName {
+		if !wireUCE && x.ToolCalls[idx].Name != uce.ToolName {
 			http.Error(w, "tool arguments changed since the model proposed the patch", 409)
 			return
 		}

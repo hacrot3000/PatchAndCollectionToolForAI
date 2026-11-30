@@ -35,6 +35,8 @@ type ToolSupport struct {
 	// PatchTool is true only when the model has verified tool-calling evidence
 	// and the run's workspace binding grants approval-controlled Patch.
 	PatchTool bool
+	// EditTool selects the UCE schema instead of the legacy Python schema.
+	EditTool bool
 	// CollectionTool is true only when the run's workspace binding grants
 	// read-only workspace inspection.
 	CollectionTool bool
@@ -82,9 +84,10 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	if err != nil {
 		return nil, err
 	}
-	options.EnablePatchTool = tools.PatchTool
+	options.EnablePatchTool = tools.PatchTool && !tools.EditTool
+	options.EnableEditTool = tools.EditTool
 	options.EnableCollectionTool = tools.CollectionTool
-	if !model.ToolCalling && (options.EnablePatchTool || options.EnableCollectionTool || historyRequiresTools(history) || historyRequiresTools(options.Next)) {
+	if !model.ToolCalling && (options.EnablePatchTool || options.EnableEditTool || options.EnableCollectionTool || historyRequiresTools(history) || historyRequiresTools(options.Next)) {
 		return nil, ErrProviderCapabilityMismatch
 	}
 	options.Model = model.ID

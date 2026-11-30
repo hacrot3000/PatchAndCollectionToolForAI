@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"time"
 
@@ -45,19 +44,9 @@ func (s *Server) syncAgentRunConversation(owner string, run agentrun.Record, exe
 			resolved[item.CallID] = true
 		}
 	}
-	canonicalHistory := make([]agentchat.HistoryItem, 0, len(run.History))
-	for _, item := range run.History {
-		if item.Type == "function_call" && item.Name == uce.ToolName {
-			normalized, _, isUCE, err := normalizeAgentCall(agentchat.FunctionCall{CallID: item.CallID, Name: item.Name, Arguments: item.Arguments}, true)
-			if err != nil || !isUCE {
-				return agentchat.Session{}, fmt.Errorf("invalid UCE run call: %w", err)
-			}
-			item = agentchat.HistoryItem{Type: item.Type, CallID: normalized.CallID, Name: normalized.Name,
-				Arguments: normalized.Arguments, OriginRunID: item.OriginRunID, ProviderID: item.ProviderID,
-				ModelID: item.ModelID, ParentTurnID: item.ParentTurnID}
-		}
-		canonicalHistory = append(canonicalHistory, item)
-	}
+	// Keep the run's exact original wire transcript. Normalization is
+	// exclusively a ledger projection, never a history rewrite.
+	canonicalHistory := append([]agentchat.HistoryItem(nil),run.History...)
 	changed := !reflect.DeepEqual(session.History, canonicalHistory) || session.Status != string(run.Status)
 	session.History = canonicalHistory
 	session.Status = string(run.Status)
@@ -65,14 +54,21 @@ func (s *Server) syncAgentRunConversation(owner string, run agentrun.Record, exe
 		if item.Type != "function_call" || resolved[item.CallID] {
 			continue
 		}
-		if item.Name != "taskdeck_submit_patch" {
+		if item.OriginRunID!=run.Spec.RunID||item.ProviderID!=run.Spec.ProviderID||item.ModelID!=run.Spec.ModelID||item.ParentTurnID!=run.Spec.ParentTurnID{return agentchat.Session{},errors.New("pending tool call provenance mismatch")}
+		ledgerItem:=item
+		if item.Name==uce.ToolName{
+			normalized,_,isUCE,e:=normalizeAgentCall(agentchat.FunctionCall{CallID:item.CallID,Name:item.Name,Arguments:item.Arguments},true)
+			if e!=nil||!isUCE{return agentchat.Session{},errors.New("invalid UCE run call")}
+			ledgerItem.Name=normalized.Name;ledgerItem.Arguments=normalized.Arguments
+		}
+		if ledgerItem.Name != "taskdeck_submit_patch" {
 			return agentchat.Session{}, errors.New("run proposed a tool without an execution bridge")
 		}
 		exists := false
 		for _, current := range session.ToolCalls {
 			if current.CallID == item.CallID {
-				if current.AgentRunID != run.Spec.RunID || current.Name != item.Name ||
-					current.ArgumentsSHA256 != agentPatchPayloadSHA256(item.Arguments) {
+				if current.AgentRunID != run.Spec.RunID || current.Name != ledgerItem.Name ||
+					current.ArgumentsSHA256 != agentPatchPayloadSHA256(ledgerItem.Arguments) {
 					return agentchat.Session{}, errors.New("native tool call ID belongs to a different or unverified run")
 				}
 				exists = true
@@ -82,7 +78,7 @@ func (s *Server) syncAgentRunConversation(owner string, run agentrun.Record, exe
 		if exists {
 			continue
 		}
-		if _, err := parseAgentPatchArguments(item.Arguments); err != nil {
+		if _, err := parseAgentPatchArguments(ledgerItem.Arguments); err != nil {
 			return agentchat.Session{}, err
 		}
 		snapshot, err := agentWorkspaceSnapshotOf(context.Background(), executionWorkspace)
@@ -92,7 +88,7 @@ func (s *Server) syncAgentRunConversation(owner string, run agentrun.Record, exe
 		expires := time.Now().UTC().Add(agentApprovalTTL)
 		session.ToolCalls = append(session.ToolCalls, agentchat.ToolCallRecord{
 			CallID: item.CallID, AgentRunID: run.Spec.RunID, Name: "taskdeck_submit_patch", Status: "pending",
-			ArgumentsSHA256: agentPatchPayloadSHA256(item.Arguments), ExpectedHead: snapshot.Head,
+			ArgumentsSHA256: agentPatchPayloadSHA256(ledgerItem.Arguments), ExpectedHead: snapshot.Head,
 			ExpectedBranch: snapshot.Branch, WorkspaceStatusSHA256: snapshot.StatusSHA256,
 			GitIsRepo: snapshot.IsRepo, ApprovalExpiresAt: &expires, ManualRetryOnly: true,
 		})
