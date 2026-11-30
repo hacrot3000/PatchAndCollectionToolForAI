@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 50/72 subtask = 69,44%** (Lane A 21 + Lane B 29; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `3dcab46d87d6ca6006829951d619ec7ef6ce6a2f` (B41 verified compact raw-row delta). B32 core lifecycle/plan failure unresolved; B33–B41 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `5d46c2787c384b6bbf0bbc7230d44b6531918460` (B42 local exact receipt recall and projection byte diagnostics). B32 core lifecycle/plan failure unresolved; B33–B42 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -774,3 +774,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B42 — local exact receipt recall and projection byte diagnostics (2026-11-30)
 
 - Parent `4b54adcbb59a4e98f2cc9e91a4d21e9dd144146c`. Owner-only GET uce-receipt with exact P/call and optional declared target path; private registry scope, normalized argument/package/native run binding, bounded complete active/archive ledger scan, reuse exact History and approved archive reader. Source/test/feedback ACK separate; no execution/ref registration/provider egress. Other execution workspace, expired P or missing/ambiguous proof unavailable; no arbitrary artifact path or new permission. Record actual native and projected serialized feedback byte lengths locally at final projection boundary; no token estimate, no extra prompt metadata, no duplicate summary when delta already present. 09.1.2 source credited; 09.1.3 measurement diagnostics coded but actual payload/token benchmark remains open. Focused projection tests authored, not run. 50/72 (69.44%), source 50/66 (75.76%). No manual CI; no verification claim.
+
+- B42 source `5d46c2787c384b6bbf0bbc7230d44b6531918460` verified on main; scoped diff 8 paths. No manual CI or full suite. No verification claim.
