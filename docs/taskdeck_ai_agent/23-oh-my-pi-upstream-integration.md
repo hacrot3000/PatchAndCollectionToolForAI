@@ -4,18 +4,18 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_SOURCE_READY / WAIT_UCE · **Next:** OMP-03.1.1 after UCE source handoff
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-03.2.1 (COLLECT delivery coverage), OMP-03.2.2 (retention/carry-forward)
 
-**Tiến độ tổng thể: 21/72 subtask = 29,17%** (3 research + 18 preparation; no UCE runtime port). **UCE runtime implementation: 0% · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 24/72 subtask = 33,33%** (Lane A 21 + Lane B reconciliation 3; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
 | Phase hoàn tất | 3 | 12 | 25% |
-| Task hoàn tất | 7 | 24 | 29,17% |
-| Subtask đã hoàn tất theo scope | 21 | 72 | 29,17% |
-| Preparation + construction (OMP-00..10) | 21 | 66 | 31,82% |
+| Task hoàn tất | 8 | 24 | 33,33% |
+| Subtask đã hoàn tất theo scope | 24 | 72 | 33,33% |
+| Preparation + construction (OMP-00..10) | 24 | 66 | 36,36% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -25,19 +25,19 @@
 | OMP-00 | Nghiên cứu baseline, quyết định kiến trúc, upstream lock và license | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
-| OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — sau source UCE ổn định | 0/2 | 0/6 | 0% | WAIT_UCE |
-| OMP-04 | Named register, copy/cut/paste/reuse | B | 0/2 | 0/6 | 0% | WAIT_UCE |
-| OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 0/6 | 0% | WAIT_UCE |
-| OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 0/6 | 0% | WAIT_UCE |
-| OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | WAIT_UCE |
-| OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | WAIT_UCE |
-| OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | WAIT_UCE |
-| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | WAIT_UCE |
+| OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 3/6 | 50% | IN_PROGRESS |
+| OMP-04 | Named register, copy/cut/paste/reuse | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 3/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -318,11 +318,11 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 02.2.2 Implement minimal stage-only adapter source if feasible; otherwise record specific blocker and pinned fixture fallback.
   - [x] 02.2.3 Document protocol/version, build/offline use, no writer/live workspace access; implement verification script interface; defer mass execution.
 
-### OMP-03 — UCE reconciliation and snapshot coverage [WAIT_UCE]
-- [ ] OMP-03.1 — Reconcile actual UCE.
-  - [ ] 03.1.1 Read latest HANDOFF 22/source checkpoint, confirm scope ownership and exact HEAD.
-  - [ ] 03.1.2 Map existing parser/IR/registry/preview/revision to PORT_MAP; mark reuse vs missing; no duplicate implementation.
-  - [ ] 03.1.3 Freeze adapter APIs, capability flags, shared Legacy/Unified path and version/migration compatibility.
+### OMP-03 — UCE reconciliation and snapshot coverage [IN_PROGRESS]
+- [x] OMP-03.1 — Reconcile actual UCE.
+  - [x] 03.1.1 Read latest HANDOFF 22/source checkpoint, confirm scope ownership and exact HEAD.
+  - [x] 03.1.2 Map existing parser/IR/registry/preview/revision to PORT_MAP; mark reuse vs missing; no duplicate implementation.
+  - [x] 03.1.3 Freeze adapter APIs, capability flags, shared Legacy/Unified path and version/migration compatibility.
 - [ ] OMP-03.2 — Snapshot enhancements.
   - [ ] 03.2.1 Implement/augment exact seen coverage, historical vs active context, raw hashes and truncation semantics.
   - [ ] 03.2.2 Adapt proven carry-forward, dedupe/pins/eviction, bounded storage and targeted REF_EXPIRED/UNSEEN response.
@@ -499,3 +499,10 @@ Construction test budget log: none yet (research only). Record approximate code 
 
 
 **A5 delivery verification:** remote main read back at `cec01ead180bec3cce1e91e757694dfdb51c6cec`; counted 21 checked leaf subtasks. HANDOFF 22 on that HEAD still PLANNED; no source checkpoint or ownership transfer. A5 compare contains only developer reference, metadata and scripts. No further independent Lane A construction is required; consolidated verification remains deferred. This documentation-only update records the source commit without attempting a self-referential commit SHA.
+
+### Batch B1 — source checkpoint reconciliation / original-coordinate foundation (2026-11-30)
+
+- Latest HANDOFF 22 on 2d57353662bf395975779696a9edabbcf4f58e6e: TECHNICALLY_COMPLETE / USER_ACCEPTANCE_PENDING; no coder task remains; source delivery 891ab53f1, subsequent P/X/revision 6f9349dd9. Pin pre-OMP benchmark baseline 2d57353662bf395975779696a9edabbcf4f58e6e. User continuation authorizes Lane B after checkpoint; no HANDOFF 22 edits. Existing full server aggregate timeout, four legacy native self-test limitations and provider credentials absence inherited, not new PASS claims.
+- 03.1.1–.3 completed: actual shared package internal/agentchat/uce/{contract,parser,resolve,compile,registry,revision,symbol_go,capabilities}. Existing Legacy/Unified adapters agent_uce.go, agent_uce_collect.go, agent_chat_uce_admission.go and native queue remain authority. Compatibility: retain uce-1, F/H/Q/P/X syntax and stored quoted-destination shape; old ambiguous insertion placement fails closed with explicit repair; newly allocated IDs use n+base36 counter, old numeric refs remain readable, no reuse. No new runtime/reader. See upstream/oh-my-pi/UCE_RECONCILIATION.md.
+- Early source implementation (not crediting remaining subtasks): parser ownership/body/revision framing fixes; original byte-coordinate replacement grouping, H subrange bounds, cp/mv destination flags, byte-preserving range copy/move, exact native changed targets incl delete, create flag, no-op gating. Existing registry high-water mark, fail-closed unreadable metadata, shared process registry instance, H backing F lookup. No full suite run. Still need delivery/active coverage, durable multi-process behavior, CAS retention/pins/receipt, register persistence, block support, guard/recovery/preview, Q provenance and technical verification. Construction only; do not claim verified equivalence.
+- Next exact: OMP-03.2.1 and 03.2.2; then 03.2.3. Local Git DNS fails (exit 128); direct connector commit authorized. Need CI compile/targeted verification at current batch; no fabricated PASS.

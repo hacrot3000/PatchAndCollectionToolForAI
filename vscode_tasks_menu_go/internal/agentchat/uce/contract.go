@@ -172,6 +172,7 @@ type Operation struct {
 	Kind    OpKind      `json:"kind"`
 	Line    int         `json:"line"`
 	Target  *Target     `json:"target,omitempty"`
+	Source  *Target     `json:"source,omitempty"`
 	Path    string      `json:"path,omitempty"`
 	Strings []string    `json:"strings,omitempty"`
 	Refs    []Ref       `json:"refs,omitempty"`

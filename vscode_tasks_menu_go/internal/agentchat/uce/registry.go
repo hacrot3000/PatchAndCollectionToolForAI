@@ -56,6 +56,7 @@ type RegisteredRef struct {
 type registryFile struct {
 	Version int             `json:"version"`
 	Refs    []RegisteredRef `json:"refs"`
+	NextID  uint64          `json:"next_id,omitempty"`
 }
 
 // Registry persists compact reference metadata and immutable CAS artifacts.
@@ -67,6 +68,7 @@ type Registry struct {
 	ttl     time.Duration
 	maxRefs int
 	refs    map[Ref]RegisteredRef
+	nextID uint64
 }
 
 func NewRegistry(root string, ttl time.Duration, maxRefs int) (*Registry, error) {
@@ -84,10 +86,13 @@ func NewRegistry(root string, ttl time.Duration, maxRefs int) (*Registry, error)
 	b, err := os.ReadFile(path)
 	if err == nil {
 		var stored registryFile
-		if json.Unmarshal(b, &stored) == nil && stored.Version == 1 {
-			for _, ref := range stored.Refs {
-				r.refs[ref.Ref] = ref
-			}
+		if json.Unmarshal(b, &stored) != nil || stored.Version != 1 {
+			return nil, errors.New("UCE registry unreadable; refusing to reuse reference namespace")
+		}
+		r.nextID = stored.NextID
+		for _, ref := range stored.Refs {
+			if _, exists := r.refs[ref.Ref]; exists { return nil, errors.New("duplicate durable UCE reference") }
+			r.refs[ref.Ref] = ref
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -117,6 +122,7 @@ func (r *Registry) Register(scope RegistryScope, kind RefKind, path string, data
 	defer r.mu.Unlock()
 	r.evictLocked(time.Now())
 	id := r.allocateLocked(kind)
+	if id == "" { return Ref{}, errors.New("UCE reference namespace exhausted") }
 	ref := Ref{Kind: kind, ID: id}
 	now := time.Now().UTC()
 	entry := RegisteredRef{
@@ -168,6 +174,7 @@ func (r *Registry) RegisterRecord(scope RegistryScope, ref Ref, entry Registered
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now().UTC()
+	if _,exists:=r.refs[ref];exists { return errors.New("UCE record identity already allocated") }
 	entry.Ref = ref
 	entry.Scope = scope
 	entry.CreatedAt = now
@@ -177,11 +184,13 @@ func (r *Registry) RegisterRecord(scope RegistryScope, ref Ref, entry Registered
 }
 
 func (r *Registry) allocateLocked(kind RefKind) string {
-	for n := 1; n < 1000000; n++ {
-		id := strconv.Itoa(n)
-		if _, exists := r.refs[Ref{Kind: kind, ID: id}]; !exists {
-			return id
-		}
+	// All historical allocator IDs were decimal and could be reused after
+	// eviction. The new namespace starts with n; persist the high-water mark
+	// alongside metadata so expired handles can never name a newer snapshot.
+	for r.nextID < ^uint64(0) {
+		r.nextID++
+		id := "n" + strconv.FormatUint(r.nextID,36)
+		if _,exists:=r.refs[Ref{Kind:kind,ID:id}];!exists{return id}
 	}
 	return ""
 }
@@ -213,6 +222,8 @@ func (r *Registry) AllocateRecord(scope RegistryScope, kind RefKind, entry Regis
 	return ref, nil
 }
 
+func validDigest(s string) bool { _,err:=hex.DecodeString(s);return err==nil&&len(s)==64 }
+
 func utf8Valid(b []byte) bool {
 	return utf8.Valid(b) && !bytes.ContainsRune(b, 0)
 }
@@ -224,7 +235,7 @@ func (r *Registry) Lookup(scope RegistryScope, ref Ref) (RegisteredRef, []byte, 
 	defer r.mu.Unlock()
 	entry, ok := r.refs[ref]
 	if !ok {
-		return RegisteredRef{}, nil, newError(CodeBadReference, 0, ref.String(), "unknown reference")
+		return RegisteredRef{}, nil, newError(CodeRefExpired, 0, ref.String(), "unknown or expired reference; targeted native COLLECT required")
 	}
 	if !sameScope(entry.Scope, scope) {
 		return RegisteredRef{}, nil, newError(CodeScope, 0, ref.String(), "reference belongs to another owner/session/workspace")
@@ -243,6 +254,7 @@ func (r *Registry) Lookup(scope RegistryScope, ref Ref) (RegisteredRef, []byte, 
 		_ = r.saveLocked()
 		return entry, nil, nil
 	}
+	if len(entry.FullSHA256)!=64 || !validDigest(entry.FullSHA256) { return RegisteredRef{}, nil, newError(CodeDrift,0,ref.String(),"invalid artifact digest") }
 	data, err := os.ReadFile(r.artifactPath(entry.FullSHA256))
 	if err != nil {
 		return RegisteredRef{}, nil, newError(CodeRefExpired, 0, ref.String(), "snapshot artifact unavailable")
@@ -297,7 +309,7 @@ func (r *Registry) saveLocked() error {
 		refs = append(refs, entry)
 	}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].Ref.String() < refs[j].Ref.String() })
-	b, err := json.MarshalIndent(registryFile{Version: 1, Refs: refs}, "", "  ")
+	b, err := json.MarshalIndent(registryFile{Version: 1, Refs: refs, NextID: r.nextID}, "", "  ")
 	if err != nil {
 		return err
 	}

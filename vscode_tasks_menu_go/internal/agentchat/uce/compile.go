@@ -47,24 +47,9 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	ops := []map[string]any{}
 	targets := []string{}
 	seenTargets := map[string]bool{}
-	for _, op := range opts.Resolved.Ops {
-		if op.State == "created" || op.State == "resolved" {
-			if op.Path != "" && !seenTargets[op.Path] {
-				seenTargets[op.Path] = true
-				targets = append(targets, op.Path)
-			}
-			continue
-		}
-	}
-	sort.Strings(targets)
 	for _, change := range opts.Resolved.Changes {
-		if change.Action == "delete" {
-			continue
-		}
-		if !seenTargets[change.Path] {
-			seenTargets[change.Path] = true
-			targets = append(targets, change.Path)
-		}
+		if change.Action == "unchanged" { continue }
+		if !seenTargets[change.Path] { seenTargets[change.Path]=true; targets=append(targets,change.Path) }
 	}
 	sort.Strings(targets)
 	if len(targets) == 0 {
@@ -89,7 +74,7 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 				"sha256":     f.SHA256,
 				"new_sha256": f.NewSHA,
 				"content":    string(f.Bytes),
-				"create":     true,
+				"create":     change.Action == "create",
 			})
 		default:
 			return nil, errors.New("unknown virtual change action")
@@ -100,9 +85,10 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	}
 	preflight := []map[string]any{}
 	for _, change := range opts.Resolved.Changes {
+		if change.Action == "unchanged" { continue }
 		f := opts.Resolved.Files[change.Path]
 		if f == nil {
-			continue
+			return nil, errors.New("missing preflight source")
 		}
 		spec := map[string]any{"path": change.Path, "exists": change.Action != "create"}
 		if change.Action != "create" && f.SHA256 != "" {

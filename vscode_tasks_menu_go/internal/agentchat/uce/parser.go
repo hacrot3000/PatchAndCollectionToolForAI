@@ -24,6 +24,7 @@ func Parse(raw string) (*Proposal, error) {
 	var selectRef Ref
 	var selectSpan Span
 	var nested *Operation
+	var composeOpen bool
 	opCount := 0
 	contentLines := 0
 	contentBytes := 0
@@ -31,6 +32,12 @@ func Parse(raw string) (*Proposal, error) {
 	finishContent := func() error {
 		if current == nil {
 			return nil
+		}
+		if len(current.Strings) == 0 {
+			switch current.Kind {
+			case OpReplace, OpInsert, OpAfter, OpWrite:
+				return newError(CodeSyntax, current.Line, string(current.Kind), "missing + content body; use d for deletion")
+			}
 		}
 		current.Content = strings.Join(current.Strings, "\n")
 		current.Strings = nil
@@ -81,13 +88,13 @@ func Parse(raw string) (*Proposal, error) {
 		}
 		kind := OpKind(tokens[0])
 		if isTerminator(kind) {
-			if nested == nil {
-				return nil, newError(CodeSyntax, lineNo, tokens[0], "end without set/add block")
+			if nested == nil && !composeOpen {
+				return nil, newError(CodeSyntax, lineNo, tokens[0], "end without set/add/compose block")
 			}
 			if len(tokens) != 1 {
 				return nil, newError(CodeSyntax, lineNo, tokens[0], "end takes no arguments")
 			}
-			nested = nil
+			if composeOpen { composeOpen = false } else { nested = nil }
 			continue
 		}
 		opCount++
@@ -101,33 +108,52 @@ func Parse(raw string) (*Proposal, error) {
 		if err := parseCommand(&op, tokens, quoted, &selectRef, &selectSpan, lineNo); err != nil {
 			return nil, err
 		}
-		if contentCapable(kind) {
-			current = &op
+		if composeOpen && kind != OpUse {
+			return nil, newError(CodeSyntax, lineNo, tokens[0], "compose accepts use or end")
+		}
+		if kind == OpCompose {
+			if nested != nil { return nil, newError(CodeSyntax, lineNo, tokens[0], "compose inside revision block is unsupported") }
+			composeOpen = true
 		}
 		if nested != nil {
-			nested.Ops = append(nested.Ops, op)
+			if kind == OpSet || kind == OpAdd || kind == OpRev || kind == OpRun {
+				return nil, newError(CodeSyntax, lineNo, tokens[0], "nested revision/control operation")
+			}
+			if kind != OpSelect {
+				nested.Ops = append(nested.Ops, op)
+				if contentCapable(kind) { current = &nested.Ops[len(nested.Ops)-1] }
+			}
 		} else if kind == OpRev {
+			if p.Revision != nil || len(p.Ops) != 0 || p.Command != nil {
+				return nil, newError(CodeSyntax, lineNo, tokens[0], "rev must be first and unique")
+			}
 			ref, ok := parseRef(op.Strings[0])
 			if !ok || ref.Kind != RefProposal {
 				return nil, newError(CodeBadReference, lineNo, tokens[0], "rev requires a P reference")
 			}
 			p.Revision = &ref
 		} else if kind == OpRun {
+			if p.Command != nil || len(p.Ops) != 0 || p.Revision != nil {
+				return nil, newError(CodeSyntax, lineNo, tokens[0], "run must be a separate proposal")
+			}
 			p.Command = &op
 		} else if kind != OpSelect {
-			p.Ops = append(p.Ops, op)
-		}
-		if kind == OpSet || kind == OpAdd {
-			if nested != nil {
-				return nil, newError(CodeSyntax, lineNo, tokens[0], "nested set/add is not allowed")
+			if p.Command != nil { return nil, newError(CodeSyntax, lineNo, tokens[0], "run must be a separate proposal") }
+			if kind == OpSet || kind == OpAdd || kind == OpDrop {
+				if p.Revision == nil { return nil, newError(CodeSyntax, lineNo, tokens[0], "revision operation requires rev") }
+			} else if p.Revision != nil {
+				return nil, newError(CodeSyntax, lineNo, tokens[0], "revision edits require set/add block")
 			}
-			nested = &op
 			p.Ops = append(p.Ops, op)
+			slot := &p.Ops[len(p.Ops)-1]
+			if contentCapable(kind) { current = slot }
+			if kind == OpSet || kind == OpAdd { nested = slot }
 		}
 	}
 	if err := finishContent(); err != nil {
 		return nil, err
 	}
+	if composeOpen { return nil, newError(CodeSyntax, 0, "compose", "unterminated compose block") }
 	if nested != nil {
 		return nil, newError(CodeSyntax, nested.Line, string(nested.Kind), "unterminated set/add block")
 	}
@@ -142,7 +168,7 @@ func isTerminator(k OpKind) bool { return k == OpEnd }
 func contentCapable(k OpKind) bool {
 	switch k {
 	case OpReplace, OpInsert, OpAfter, OpCreate, OpWrite, OpCompose,
-		OpSet, OpAdd, OpWrap, OpIndent, OpComment, OpUncomment, OpBody:
+		OpWrap, OpIndent, OpComment, OpUncomment, OpBody:
 		return true
 	}
 	return false
@@ -265,32 +291,16 @@ func parseCommand(op *Operation, tokens []string, quoted []bool, selected *Ref, 
 		op.Refs = []Ref{ref}
 		op.Target = &Target{Ref: ref, Span: span, Whole: whole}
 	case OpReplace, OpInsert, OpAfter, OpDelete:
-		if err := needArgs(tokens, 1, 2, lineNo, string(op.Kind)); err != nil {
-			return err
+		if err := needArgs(tokens, 1, 1, lineNo, string(op.Kind)); err != nil { return err }
+		ref, span, whole, err := parseTargetToken(args[0], lineNo)
+		if err != nil {
+			ref = *selected
+			if ref.ID == "" { return newError(CodeBadReference, lineNo, string(op.Kind), "no active @F/@H selection") }
+			span, whole, err = parseSpanTokenWithWhole(args[0], lineNo)
+			if err != nil { return err }
 		}
-		ref := *selected
-		if ref.ID == "" {
-			return newError(CodeBadReference, lineNo, string(op.Kind), "no active @F/@H selection")
-		}
-		span, whole := *selectedSpan, selectedSpan.Start == 0
-		if len(args) == 1 && args[0] != "d" {
-			refArg, s, w, err := parseTargetToken(args[0], lineNo)
-			if err == nil && (refArg.Kind == RefFile || refArg.Kind == RefHandle) {
-				ref, span, whole = refArg, s, w
-			} else {
-				var err2 error
-				span, whole, err2 = parseSpanTokenWithWhole(args[0], lineNo)
-				if err2 != nil {
-					return newError(CodeSyntax, lineNo, string(op.Kind), "invalid line range")
-				}
-			}
-		}
-		if op.Kind == OpDelete && len(args) == 1 {
-			if r, s, w, err := parseTargetToken(args[0], lineNo); err == nil {
-				ref, span, whole = r, s, w
-			}
-		}
-		if whole && op.Kind != OpDelete {
+		if ref.Kind != RefFile && ref.Kind != RefHandle { return newError(CodeBadReference, lineNo, string(op.Kind), "requires F/H reference") }
+		if whole && op.Kind != OpDelete && ref.Kind != RefHandle {
 			return newError(CodeScope, lineNo, string(op.Kind), "whole-file target requires w or delete")
 		}
 		op.Target = &Target{Ref: ref, Span: span, Whole: whole}
@@ -332,34 +342,29 @@ func parseCommand(op *Operation, tokens []string, quoted []bool, selected *Ref, 
 			return err
 		}
 		ref, span, whole, err := parseTargetToken(args[0], lineNo)
-		if err != nil || (ref.Kind != RefFile && ref.Kind != RefHandle) || !whole {
-			return newError(CodeBadReference, lineNo, string(op.Kind), "requires a whole F/H reference")
+		if err != nil || ref.Kind != RefFile || !whole {
+			return newError(CodeBadReference, lineNo, string(op.Kind), "requires a whole F reference")
 		}
 		op.Target = &Target{Ref: ref, Span: span, Whole: true}
 		op.Refs = []Ref{ref}
 	case OpCopy, OpMove:
-		if err := needArgs(tokens, 2, 2, lineNo, string(op.Kind)); err != nil {
-			return err
-		}
+		if err := needArgs(tokens, 2, 2, lineNo, string(op.Kind)); err != nil { return err }
 		srcRef, srcSpan, srcWhole, err := parseTargetToken(args[0], lineNo)
-		if err != nil {
+		if err != nil || (srcRef.Kind != RefFile && srcRef.Kind != RefHandle) {
 			return newError(CodeBadReference, lineNo, string(op.Kind), "invalid source reference")
 		}
 		op.Refs = []Ref{srcRef}
+		op.Source = &Target{Ref: srcRef, Span: srcSpan, Whole: srcWhole}
 		if q[1] {
-			if op.Path, err = validateRelativePath(args[1], lineNo); err != nil {
-				return err
-			}
-			op.Target = &Target{Ref: srcRef, Span: srcSpan, Whole: srcWhole}
+			if op.Path, err = validateRelativePath(args[1], lineNo); err != nil { return err }
+			op.Target = op.Source // preserve persisted v1 quoted destination shape
 		} else {
 			dstRef, dstSpan, dstWhole, err := parseDestination(args[1], lineNo)
-			if err != nil {
-				return err
-			}
+			if err != nil || dstWhole || dstRef.Kind != RefFile { return newError(CodeBadReference, lineNo, string(op.Kind), "destination needs F:before:N, F:after:N or F:end") }
 			op.Refs = append(op.Refs, dstRef)
-			op.Target = &Target{Ref: dstRef, Span: dstSpan, Whole: dstWhole}
-			op.Strings = []string{fmt.Sprintf("F%d:%d:%d", 0, srcSpan.Start, srcSpan.End)}
-			op.Strings[0] = srcRef.String() + rangeSuffix(srcSpan, srcWhole)
+			op.Target = &Target{Ref: dstRef, Span: dstSpan, After: strings.Contains(args[1], ":after:"), Before: strings.Contains(args[1], ":before:"), End: strings.HasSuffix(args[1], ":end")}
+			if !op.Target.After && !op.Target.Before && !op.Target.End { return newError(CodeSyntax, lineNo, string(op.Kind), "explicit destination placement required") }
+			op.Strings = []string{srcRef.String() + rangeSuffix(srcSpan, srcWhole)}
 		}
 	case OpCompose:
 		if err := needArgs(tokens, 1, 1, lineNo, "compose"); err != nil {
@@ -550,7 +555,7 @@ func parseSpanTokenWithWhole(raw string, lineNo int) (Span, bool, error) {
 		return Span{}, true, nil
 	}
 	if strings.HasPrefix(raw, ":after:") || strings.HasPrefix(raw, ":before:") || raw == ":end" {
-		return Span{}, false, nil
+		return Span{}, false, newError(CodeSyntax, lineNo, "", "placement is valid only for a destination")
 	}
 	parts := strings.Split(strings.TrimPrefix(raw, ":"), ":")
 	if len(parts) < 1 || len(parts) > 2 {
@@ -630,23 +635,9 @@ func Validate(p *Proposal) error {
 	if err := walk(p.Ops); err != nil {
 		return err
 	}
-	type spanKey struct {
-		ref  string
-		line int
-	}
-	claimed := map[spanKey]string{}
-	for _, op := range p.Ops {
-		if op.Target == nil || op.Target.Whole || op.Target.Span.Start == 0 {
-			continue
-		}
-		for n := op.Target.Span.Start; n <= op.Target.Span.End && n <= op.Target.Span.Start+MaxOperations; n++ {
-			key := spanKey{op.Target.Ref.String(), n}
-			if prior, ok := claimed[key]; ok {
-				return newError(CodeConflict, op.Line, string(op.Kind), "overlapping original-coordinate range: "+prior)
-			}
-			claimed[key] = op.ID
-		}
-	}
+	// Snapshot aliases, original coordinates and insertion gaps are checked
+	// in Resolve, after H references have been mapped to their actual F source.
+
 	return nil
 }
 

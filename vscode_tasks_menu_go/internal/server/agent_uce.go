@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
@@ -30,9 +31,19 @@ type agentUCEResult struct {
 	SessionID  string
 }
 
+var sharedUCERegistries sync.Map // canonical workspace root -> *uce.Registry
+var sharedUCERegistryInit sync.Mutex
+
 func (s *Server) agentUCERegistry(owner, sessionID string) (*uce.Registry, uce.RegistryScope, error) {
-	reg, err := uce.NewRegistry(s.agentOwnerWorkspace(), 24*time.Hour, 1024)
-	return reg, s.agentUCERegistryLookupScope(owner, sessionID), err
+	root := s.agentOwnerWorkspace()
+	scope := s.agentUCERegistryLookupScope(owner, sessionID)
+	if cached,ok:=sharedUCERegistries.Load(root);ok{return cached.(*uce.Registry),scope,nil}
+	sharedUCERegistryInit.Lock()
+	defer sharedUCERegistryInit.Unlock()
+	if cached,ok:=sharedUCERegistries.Load(root);ok{return cached.(*uce.Registry),scope,nil}
+	reg,err:=uce.NewRegistry(root,24*time.Hour,1024)
+	if err==nil{sharedUCERegistries.Store(root,reg)}
+	return reg,scope,err
 }
 
 // Shared context, provider hot-switch and Legacy/Unified runs must reuse the
@@ -73,7 +84,14 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 			if !ok || targetRef.Kind != uce.RefFile {
 				return nil, fmt.Errorf("invalid H target for %s", ref.String())
 			}
-			resolver.Handles[ref] = uce.Target{Ref: targetRef, Span: spanFromFirst(entry.Matches)}
+			targetEntry, targetData, lookupErr := reg.Lookup(lookupScope,targetRef)
+			if lookupErr!=nil{return nil,lookupErr}
+			span:=spanFromFirst(entry.Matches)
+			if targetEntry.Path!=entry.Path || targetEntry.FullSHA256!=entry.FullSHA256 || span.Start<1 || span.End<span.Start {
+				return nil,fmt.Errorf("H reference provenance mismatch for %s",ref.String())
+			}
+			resolver.Files[targetRef]=&uce.Snapshot{Ref:targetRef,Path:targetEntry.Path,Bytes:targetData,SHA256:targetEntry.FullSHA256,Coverage:targetEntry.Coverage,EOL:"\n",Trailing:strings.HasSuffix(string(targetData),"\n")}
+			resolver.Handles[ref] = uce.Target{Ref: targetRef, Span: span}
 		}
 	}
 	return resolver.Resolve(proposal)
@@ -114,6 +132,8 @@ func proposalRefs(p *uce.Proposal) []uce.Ref {
 			for _, ref := range op.Refs {
 				add(ref)
 			}
+			if op.Target!=nil{add(op.Target.Ref)}
+			if op.Source!=nil{add(op.Source.Ref)}
 			walk(op.Ops)
 		}
 	}
