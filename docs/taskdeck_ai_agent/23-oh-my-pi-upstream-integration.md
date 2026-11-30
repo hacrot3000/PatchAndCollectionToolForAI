@@ -8,6 +8,8 @@
 
 **Tiến độ tổng thể: 24/72 subtask = 33,33%** (Lane A 21 + Lane B reconciliation 3; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
+**Latest Lane B source parent:** `92b3a75124b4e667c0f8254515b55a6ce288798e` (B2; B3 fixes in this commit). Mandatory CI failures recorded below. No additional leaf subtasks credited. 
+
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
 | Chỉ số | Hoàn tất | Tổng | % |
@@ -514,3 +516,9 @@ Construction test budget log: none yet (research only). Record approximate code 
 - This is partial 03.2 implementation, not checked yet: active context after compaction/delivery ACK, proof carry, CAS retirement/multi-process behavior and post-receipt mint still need completion. H projection from old symbol reports is not emitted by this new path until exact symbol/block coverage is wired; no invented H authority. Q exact matched-line content/revision comparison needs follow-up. Native companion reserved-prefix exclusion deliberately differs from generic all-member export; document and verify in OMP-11. Existing native manual ZIP still contains complete raw evidence.
 - CI B1 run 46364953636: bounded Collection coverage job step PASS; live provider Go step PASS (server package compiled), existing Agent bootstrap JS step FAIL; aggregate core still running at observation. No full regression claim; inspect actual failure and impacted checks next. No new construction unit suite run.
 - Next: complete OMP-03.2.1 active proof and 03.2.2 retention, then post-receipt binding. Do not claim checkpoint SOURCE_COMPLETE.
+
+### Batch B3 — CI repair and evidence schema migration (2026-11-30)
+
+- B2 source commit: `92b3a75124b4e667c0f8254515b55a6ce288798e`. CI B2 native COLLECT run [46365616236](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46365616236) failed with `name 'json' is not defined`; Go run [46365616289](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46365616289) failed to compile the corrupted regex source. Both defects corrected in this commit. B1 [46364953636](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46364953636) had native observation JSON parsing errors; B2 switched the catalog to a JSON field. Agent bootstrap JS failure also observed; cause not established. New CI result not yet observed.
+- Delivered proof version 1 marks new F snapshots only. Older F/H/Q-backed snapshots cannot authorize a new edit on unverified coverage; targeted native COLLECT required, existing history/queued native packages untouched. Conflicting revisions in one collection cannot regain coverage through later reports. Bound coverage range count and compute line count once. No weakening of native approval/mutation boundary. Active provider delivery/compaction proof, Q matching and H projection remain pending; 03.2 not checked.
+- Next exact OMP-03.2.1 / .2; inspect CI compile and impacted native receipt checks before further source credit. Overall remains 24/72. No consolidated verification or benchmark.

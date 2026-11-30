@@ -12,21 +12,7 @@ import (
 
 var uceCollectMatchHeading = regexp.MustCompile(`(?m)^## ([^\s:]+):(\d+)\s*$`)
 var uceCollectQuery = regexp.MustCompile("(?m)^Query: `([^`]*)`\\s*$")
-var uceCollectRegex = regexp.MustCompile(`(?im)^Regex:\s*(true|false)\s*package server
-
-import (
-	"encoding/json"
-	"path"
-	"regexp"
-	"strconv"
-	"strings"
-
-	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
-)
-
-var uceCollectMatchHeading = regexp.MustCompile(`(?m)^## ([^\s:]+):(\d+)\s*$`)
-var uceCollectQuery = regexp.MustCompile("(?m)^Query: `([^`]*)`\\s*$")
-var uceCollectRegex = regexp.MustCompile()
+var uceCollectRegex = regexp.MustCompile(`(?im)^Regex:\s*(true|false)\s*$`)
 var uceCollectStatus = regexp.MustCompile(`(?m)^(?:Search execution status|Coverage status):\s*([A-Z]+)\s*$`)
 
 func parseUCECollectSearchReport(raw string) (query, pattern string, regexMode, exact, complete bool) {
@@ -36,8 +22,8 @@ func parseUCECollectSearchReport(raw string) (query, pattern string, regexMode, 
 	}
 	query = q[1]
 	rm := uceCollectRegex.FindStringSubmatch(raw)
-	if len(rm)!=2{return "", "", false, false, false}
-	regexMode = strings.EqualFold(rm[1],"true")
+	if len(rm) != 2 { return "", "", false, false, false }
+	regexMode = strings.EqualFold(rm[1], "true")
 	pattern = query
 	if regexMode {
 		if err := uce.ValidateRegex(query); err != nil {

@@ -127,13 +127,16 @@ func (s *Server) agentProjectUCECollectRefs(owner,sessionID string,identity patc
 	if json.Unmarshal(raw,&m)!=nil||m.Format!="python-patch-tool-code-collection"||m.Version!=3||m.ProjectIdentity!=identity||m.Status!="PASS"{return "",fmt.Errorf("invalid native manifest")}
 	type evidence struct{raw []byte; coverage uce.Coverage}
 	sources:=map[string]evidence{}
+	conflicted:=map[string]bool{}
 	// Pack entries are source snapshots only if their exact bytes were shown.
 	for _,item:=range m.Files{
 		if item.Generated||item.Truncated||item.ArchivePath!="files/"+item.Path||!validNativeSHA256(item.SHA256)||item.Size<0||item.Size>8<<20{continue}
 		data,ok:=read(item.ArchivePath,8<<20)
 		if !ok||int64(len(data))!=item.Size||uce.DigestString(string(data))!=item.SHA256||!utf8.Valid(data)||strings.ContainsRune(string(data),0){continue}
 		if uceCompanionContains(receipt.Excerpt,item.ArchivePath,item.SHA256,data){
-			sources[item.Path]=evidence{data,uce.Coverage{Full:true,Digest:item.SHA256}}
+			if conflicted[item.Path]{continue}
+			if prior,ok:=sources[item.Path];ok&&prior.coverage.Digest!=item.SHA256{delete(sources,item.Path);conflicted[item.Path]=true;continue}
+			sources[item.Path]=evidence{data,uce.Coverage{ProofVersion:1,Full:true,Digest:item.SHA256}}
 		}
 	}
 	// Numbered line reports may authorize only the exact shown line range.
@@ -148,12 +151,13 @@ func (s *Server) agentProjectUCECollectRefs(owner,sessionID string,identity patc
 		if !ok||!uceCompanionContains(receipt.Excerpt,report.ArchivePath,proof.ReportSHA256,body){continue}
 		data,ok:=read(meta.ArchivePath,1<<20)
 		if !ok||int64(len(data))!=meta.Size||uce.DigestString(string(data))!=meta.SHA256||!utf8.Valid(data)||strings.ContainsRune(string(data),0)||!uceReportMatchesSource(body,data,proof){continue}
+		if conflicted[proof.Path]{continue}
 		previous,exists:=sources[proof.Path]
 		if exists&&previous.coverage.Digest!=meta.SHA256{
 			// Conflicting revisions must not union coverage. Keep no authority.
-			delete(sources,proof.Path);continue
+			delete(sources,proof.Path);conflicted[proof.Path]=true;continue
 		}
-		cov:=uce.Coverage{Digest:meta.SHA256,Full:proof.StartLine==1&&proof.EndLine==proof.TotalLines,Ranges:[]uce.Span{{Start:proof.StartLine,End:proof.EndLine}}}
+		cov:=uce.Coverage{ProofVersion:1,Digest:meta.SHA256,Full:proof.StartLine==1&&proof.EndLine==proof.TotalLines,Ranges:[]uce.Span{{Start:proof.StartLine,End:proof.EndLine}}}
 		if exists{
 			cov.Full=cov.Full||previous.coverage.Full
 			cov.Ranges=append(previous.coverage.Ranges,cov.Ranges...)

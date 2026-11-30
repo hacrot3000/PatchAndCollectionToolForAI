@@ -121,14 +121,16 @@ func (r *Registry) Register(scope RegistryScope, kind RefKind, path string, data
 	digest := digestBytes(data)
 	if coverage.Digest != "" && coverage.Digest != digest {return Ref{},errors.New("UCE coverage digest mismatch")}
 	coverage.Digest=digest
+	if len(coverage.Ranges)>8192{return Ref{},errors.New("UCE coverage range limit exceeded")}
+	lineCount:=len(rawLines(data))
 	for _,span:=range coverage.Ranges {
-		if span.Start<1||span.End<span.Start||span.End>len(rawLines(data)){return Ref{},errors.New("invalid UCE coverage range")}
+		if span.Start<1||span.End<span.Start||span.End>lineCount{return Ref{},errors.New("invalid UCE coverage range")}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.evictLocked(time.Now())
 	for ref,prior:=range r.refs{
-		if ref.Kind==kind&&sameScope(prior.Scope,scope)&&prior.Path==filepath.ToSlash(path)&&prior.FullSHA256==digest&&prior.Origin==origin&&prior.Receipt==receipt&&prior.Coverage.Full==coverage.Full&&equalSpans(prior.Coverage.Ranges,coverage.Ranges)&&time.Now().Before(prior.ExpiresAt){return ref,nil}
+		if ref.Kind==kind&&sameScope(prior.Scope,scope)&&prior.Path==filepath.ToSlash(path)&&prior.FullSHA256==digest&&prior.Origin==origin&&prior.Receipt==receipt&&prior.Coverage.ProofVersion==coverage.ProofVersion&&prior.Coverage.Full==coverage.Full&&equalSpans(prior.Coverage.Ranges,coverage.Ranges)&&time.Now().Before(prior.ExpiresAt){return ref,nil}
 	}
 	if !r.makeRoomLocked(){return Ref{},errors.New("UCE registry capacity exhausted by pinned references")}
 	id := r.allocateLocked(kind)

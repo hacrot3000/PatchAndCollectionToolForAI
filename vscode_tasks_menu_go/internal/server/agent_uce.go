@@ -70,6 +70,7 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 		}
 		switch ref.Kind {
 		case uce.RefFile:
+			if entry.Coverage.ProofVersion!=1{return nil,fmt.Errorf("F reference %s predates verified delivered coverage; targeted native COLLECT required",ref.String())}
 			resolver.Files[ref] = &uce.Snapshot{
 				Ref: ref, Path: entry.Path, Bytes: data, SHA256: entry.FullSHA256,
 				Coverage: entry.Coverage, EOL: "\n", Trailing: strings.HasSuffix(string(data), "\n"),
@@ -83,7 +84,7 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 			for path,sourceRef:=range entry.SourceRefs{
 				backing,raw,lookupErr:=reg.Lookup(lookupScope,sourceRef)
 				if lookupErr!=nil{return nil,lookupErr}
-				if sourceRef.Kind!=uce.RefFile||backing.Path!=path||backing.Receipt!=entry.Receipt{return nil,fmt.Errorf("Q snapshot provenance mismatch")}
+				if sourceRef.Kind!=uce.RefFile||backing.Coverage.ProofVersion!=1||backing.Path!=path||backing.Receipt!=entry.Receipt{return nil,fmt.Errorf("Q snapshot provenance mismatch")}
 				resolver.Files[sourceRef]=&uce.Snapshot{Ref:sourceRef,Path:path,Bytes:raw,SHA256:backing.FullSHA256,Coverage:backing.Coverage}
 			}
 		case uce.RefHandle:
@@ -94,7 +95,7 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 			targetEntry, targetData, lookupErr := reg.Lookup(lookupScope,targetRef)
 			if lookupErr!=nil{return nil,lookupErr}
 			span:=spanFromFirst(entry.Matches)
-			if targetEntry.Path!=entry.Path || targetEntry.FullSHA256!=entry.FullSHA256 || span.Start<1 || span.End<span.Start {
+			if targetEntry.Coverage.ProofVersion!=1 || targetEntry.Path!=entry.Path || targetEntry.FullSHA256!=entry.FullSHA256 || span.Start<1 || span.End<span.Start {
 				return nil,fmt.Errorf("H reference provenance mismatch for %s",ref.String())
 			}
 			resolver.Files[targetRef]=&uce.Snapshot{Ref:targetRef,Path:targetEntry.Path,Bytes:targetData,SHA256:targetEntry.FullSHA256,Coverage:targetEntry.Coverage,EOL:"\n",Trailing:strings.HasSuffix(string(targetData),"\n")}

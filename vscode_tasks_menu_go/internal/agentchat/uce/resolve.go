@@ -26,6 +26,7 @@ type Snapshot struct {
 // Coverage records exactly what the model was allowed to see. A truncated or
 // unknown range must never authorize a whole-file operation.
 type Coverage struct {
+	ProofVersion int `json:"proof_version,omitempty"` // native delivered-content proof schema
 	Full   bool
 	Ranges []Span
 	Digest string
