@@ -1,6 +1,7 @@
 package main
 
 import (
+ "context"
  "net/http"
  "net/http/httptest"
  "testing"
@@ -60,4 +61,36 @@ func TestTrustedGUIPoisonInterruptsInFlightAction(t *testing.T){
   t.Fatal("poisoned action was not interrupted")
  }
  if actions.closeCount.Load()!=1{t.Fatal("AEAD channel was not closed exactly once")}
+}
+
+func TestTrustedGUIActionContextAlreadyClosed(t *testing.T){
+ lifecycle,closeSession:=context.WithCancel(context.Background())
+ closeSession()
+ ctx,cancel:=trustedGUIActionContext(context.Background(),lifecycle,time.Now().Add(time.Minute))
+ defer cancel()
+ if ctx.Err()!=context.Canceled{t.Fatal("closed GUI must cancel action before it starts")}
+}
+
+func TestTrustedGUIActionContextRequestAndSessionCancellation(t *testing.T){
+ for _,which:=range []string{"request","session","action"}{
+  t.Run(which,func(t *testing.T){
+   parent,cancelParent:=context.WithCancel(context.Background())
+   defer cancelParent()
+   lifecycle,closeSession:=context.WithCancel(context.Background())
+   defer closeSession()
+   ctx,cancel:=trustedGUIActionContext(parent,lifecycle,time.Now().Add(time.Minute))
+   defer cancel()
+   if ctx.Err()!=nil{t.Fatal("live action is already canceled")}
+   switch which{
+   case "request":cancelParent()
+   case "session":closeSession()
+   case "action":cancel()
+   }
+   select{
+   case <-ctx.Done():
+    if ctx.Err()!=context.Canceled{t.Fatalf("unexpected error: %v",ctx.Err())}
+   case <-time.After(time.Second):t.Fatal("action was not canceled")
+   }
+  })
+ }
 }

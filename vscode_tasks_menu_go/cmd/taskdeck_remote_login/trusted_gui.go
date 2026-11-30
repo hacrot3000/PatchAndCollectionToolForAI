@@ -513,10 +513,9 @@ func (ui *trustedGUI) action(w http.ResponseWriter,r *http.Request){
  deadline:=time.Now().Add(16*time.Second)
  sessionDeadline:=ui.startedAt.Add(trustedGUIMaxLifetime)
  if sessionDeadline.Before(deadline){deadline=sessionDeadline}
- ctx,cancel:=context.WithDeadline(r.Context(),deadline)
+ ctx,cancel:=trustedGUIActionContext(r.Context(),ui.lifecycleCtx,deadline)
  started:=time.Now()
- stopOnClose:=context.AfterFunc(ui.lifecycleCtx,cancel)
- defer func(){stopOnClose();cancel()}()
+ defer cancel()
  if r.URL.Path=="/api/ping"{
   err=ui.actions.Ping(ctx)
   if err==nil && ctx.Err()==nil {
@@ -1281,4 +1280,23 @@ func openTrustedGUIBrowser(target string){
  // Optional convenience only; no shell evaluation or remote download.
  _=command.Start()
  if command.Process!=nil{_=command.Process.Release()}
+}
+
+// trustedGUIActionContext combines request cancellation, the authenticated
+// GUI lifetime and the operation deadline using Go 1.20 APIs. The watcher
+// exits when the action finishes; an already closed session cancels inline.
+func trustedGUIActionContext(parent, lifecycle context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+ ctx,cancel:=context.WithDeadline(parent,deadline)
+ if lifecycle.Err()!=nil {
+  cancel()
+  return ctx,cancel
+ }
+ go func(){
+  select{
+  case <-lifecycle.Done():
+   cancel()
+  case <-ctx.Done():
+  }
+ }()
+ return ctx,cancel
 }
