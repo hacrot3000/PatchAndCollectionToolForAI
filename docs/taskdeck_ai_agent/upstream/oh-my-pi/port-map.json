@@ -155,8 +155,8 @@
       "source_blob": "1cb6cdc58fc9266f55badd63d3ce05b667564a0e",
       "symbol": "preview_patch",
       "target_hint": "compile.go / server/agent_uce_feedback.go",
-      "local_path": null,
-      "local_symbol": null,
+      "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/stream_preview.go",
+      "local_symbol": "ProvisionalStreamPreview; previewProgramPrefix",
       "local_commit": null,
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
@@ -164,10 +164,10 @@
         "V08",
         "parity_diff_preview.json"
       ],
-      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
-      "state": "reconciled_candidate",
+      "semantic_difference": "Bounded pure provisional prefix parsing and immutable virtual counts, no streaming execution or clipboard; transport/UI pending.",
+      "state": "source_partial",
       "pending_changes": [],
-      "next_action": "See UCE_RECONCILIATION.md and HANDOFF 23; actual source port/verification pending"
+      "next_action": "Wire existing preview memory and both negotiated streaming transports; verify complete admission fences."
     },
     {
       "mapping_id": "MAP-09",
