@@ -6,7 +6,7 @@ import (
  "bletonfc/vscode_tasks_menu/internal/agentchat"
 )
 
-func TestRunFailureBindingAndOneShotRecheck(t *testing.T){
+func TestAgentRunFailureBindingAndOneShotRecheck(t *testing.T){
  spec:=agentchat.RunSpec{RunID:"run-owned",ConversationID:"conv",ProviderID:"provider",ModelID:"model",ParentTurnID:"parent"}
  source:=agentchat.HistoryItem{Type:"function_call",CallID:"failed",Name:"taskdeck_submit_patch",Arguments:`{"name":"test"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
  out:=agentchat.HistoryItem{Type:"function_call_output",CallID:source.CallID,Content:`{"status":"FAIL","run_id":"native-123456","rc":1}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
@@ -40,7 +40,7 @@ func TestRunFailureBindingAndOneShotRecheck(t *testing.T){
 }
 
 
-func TestRunRetiredFailureAfterCollectionChain(t *testing.T) {
+func TestAgentRunRetiredFailureAfterCollectionChain(t *testing.T) {
  spec:=agentchat.RunSpec{RunID:"run-owned",ConversationID:"conv",ProviderID:"provider",ModelID:"model",ParentTurnID:"parent"}
  item:=func(typ,id,name,args,content string)agentchat.HistoryItem{
   return agentchat.HistoryItem{Type:typ,CallID:id,Name:name,Arguments:args,Content:content,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
@@ -82,7 +82,7 @@ func TestRunRetiredFailureAfterCollectionChain(t *testing.T) {
 }
 
 
-func TestRunArchivedFailureAdvisoryBinding(t *testing.T){
+func TestAgentRunArchivedFailureAdvisoryBinding(t *testing.T){
  spec:=agentchat.RunSpec{RunID:"run-owned",ConversationID:"conv",ProviderID:"provider",ModelID:"model",ParentTurnID:"parent"}
  patch:=agentchat.HistoryItem{Type:"function_call",CallID:"failed",Name:"taskdeck_submit_patch",Arguments:`{"name":"test"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
  out:=agentchat.HistoryItem{Type:"function_call_output",CallID:patch.CallID,Content:`{"status":"FAIL","run_id":"native-123456","rc":1}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
