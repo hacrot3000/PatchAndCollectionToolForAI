@@ -1849,7 +1849,7 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
    {id:'composer',name:'Composer',has_api_key:true,api_type:'responses',base_url:'https://composer.example/v1',models:[{id:'composer-2.5',name:'Composer 2.5'}]},
    {id:'gpt',name:'GPT',has_api_key:true,api_type:'responses',base_url:'https://gpt.example/v1',models:[{id:'gpt-6.1-sol',name:'GPT 6.1',reasoning_efforts:['high','xhigh'],default_reasoning_effort:'high'}]},
   ];
-  const runRequests=[],apiCalls=[];let acceptedRun=null,continuedRun=null;
+  const runRequests=[],apiCalls=[],selectionWrites=[];let acceptedRun=null,continuedRun=null;
   let nativeTool={call_id:'provider-call-ui',agent_run_id:'run-native-ui',name:'taskdeck_submit_patch',status:'pending',arguments_sha256:'abc',result:''};
   let nativeRunRecord=null;
   const composerRun={spec:{run_id:'run-101',conversation_id:hotSession.id,provider_id:'composer',model_id:'composer-2.5',
@@ -1862,6 +1862,13 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
    apiCalls.push(url);
    if(url==='/api/agent/runs'&&!opts.method)return {runs:allRuns.slice(),max_concurrent:5};
    if(url==='/api/agent/sessions/'+hotSession.id&&!opts.method)return {session:{tool_calls:[nativeTool]}};
+   if(url==='/api/agent/sessions/'+hotSession.id+'/selection'&&opts.method==='POST'){
+    const selected=JSON.parse(opts.body);selectionWrites.push(selected);
+    assert.equal(selected.confirm_external,true);
+    assert.equal(selected.expected_revision,hotSession.revision);
+    const next_selection={provider_id:selected.provider_id,model_id:selected.model_id,reasoning_effort:selected.reasoning_effort,revision:selectionWrites.length};
+    return {next_selection,automation_revision:selectionWrites.length};
+   }
    if(url.endsWith('/tools/provider-call-ui/decision')){apiCalls.push('patch-decision');nativeTool={...nativeTool,status:'queued'};return {status:'queued'};}
    if(url.endsWith('/tools/provider-call-ui/continue')){apiCalls.push('patch-continue');nativeTool={...nativeTool,status:'done',queue_path:'queue/item.json',result:'Native Patch PASS'};if(nativeRunRecord)nativeRunRecord.status='completed';return {status:'completed'};}
    if(url==='/api/agent/context-snapshots'){
@@ -1898,6 +1905,11 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
   const nextProviderSelect=runSelector.children[0];
   nextProviderSelect.value='gpt';nextProviderSelect.listeners.change[0]({type:'change'});
   setupChoice('Effort','xhigh').onclick();
+  await vm.runInNewContext('agentSelectionWrites.get(hotSession.id)',context);
+  assert.equal(selectionWrites.length,2,'provider and effort changes are persisted immediately while busy');
+  assert.equal(selectionWrites[1].provider_id,'gpt');
+  assert.equal(selectionWrites[1].reasoning_effort,'xhigh');
+  assert.equal(hotSession.provider_id,'composer','active provider remains pinned');
   const otherSession={id:'other-session',provider_id:'composer',model_id:'composer-2.5'};
   await vm.runInNewContext('agentRunUI.selectConversation(otherHotSession)',Object.assign(context,{otherHotSession:otherSession}));
   assert.equal(vm.runInNewContext('agentRunUI.value().providerId',context),'composer','another conversation keeps its own default');
