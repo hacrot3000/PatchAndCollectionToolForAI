@@ -420,7 +420,7 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 }
 
 func runProviderRetryAllowed(mode RetryMode, attempt int, err error) bool {
- if !ProviderTransportRetryable(err){return false}
+ if !ProviderRetryAllowed(mode,err){return false}
  return mode==RetryUnlimited || (mode==RetryLimited && attempt<=5)
 }
 
