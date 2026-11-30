@@ -339,6 +339,16 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Agent Run history unavailable; cannot build conversation context", http.StatusServiceUnavailable)
 		return
 	}
+	// Internal plan ticks must recheck current consent and the milestone
+	// under the message API's admission lock. A stale scheduler read is
+	// not permission to send a provider request after Stop/OFF.
+	if stepID,ok:=r.Context().Value(planContinuationContextKey{}).(string);ok{
+		step:=agentchat.TaskPlanNext(session.TaskPlan)
+		if s.Config.SharedServerEnabled||owner!="local"||len(runRecords)!=0||
+			!agentchat.TaskPlanAutoContinueCandidate(session)||step==nil||step.ID!=stepID{
+			http.Error(w,"automatic plan continuation no longer authorized or eligible",409);return
+		}
+	}
 	manualReceiptResend:=req.ResendReceipt!=nil
 	resendWireText:=""
 	if manualReceiptResend{
