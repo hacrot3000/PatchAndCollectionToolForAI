@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 46/72 subtask = 63,89%** (Lane A 21 + Lane B 25; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `ad469532b410b09e3d7bc458084565e16af1326a` (B37 semantic no-change and normalized rejection recovery). B32 core lifecycle/plan failure unresolved; B33–B37 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `ef7233a3c161d4f42ee02f00f817b18f5ad085ae` (B38 bounded exact stale snapshot advisory). B32 core lifecycle/plan failure unresolved; B33–B38 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -750,3 +750,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B38 — bounded stale snapshot advisory mapping (2026-11-30)
 
 - Parent `0215f4e4e3b8b82c835aa675629d133494bb788c`. Adapted pinned recovery.rs line-map/context concept as conservative exact raw row KMP unique-window matching rather than upstream fuzzy/recovered application. Full delivered proof both snapshots, same path/BOM, distinct F/raw hash. Require unique target and unchanged adjacent context in both; reject duplicate, changed, missing, unsupported or overlapping operations. Single-file numeric r/d/s only, max 32 ops, 1 MiB/100k rows per snapshot; Go baseline parse and ordinary virtual resolver both versions, no source write or proposal/package creation. Returns coordinates, short advisory header and old/new raw hashes; not executable or approval. Registry scope, current ref delivery, predecessor disposition and persistence still pending 08.2. Fixed B37 substitution regression fixture to use actual @F / s grammar (no parser expansion). Added focused mapping tests; not executed. 08.1.1/.2/.3 source credited, 46/72 (63.89%), source 46/66 (69.70%). No manual CI; no verified claim.
+
+- B38 source `ef7233a3c161d4f42ee02f00f817b18f5ad085ae` verified on main; scoped diff 7 paths. No manual CI or full suite. No verification claim.
