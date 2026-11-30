@@ -94,22 +94,45 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _doc_inventory(root: Path) -> list[dict[str, Any]]:
+def _runtime_doc_path(rel: str) -> Path:
+    # The loaded dispatcher/collector may live outside the project in
+    # TaskDeck's versioned patchtool release. Legacy tools/ installations
+    # resolve to the same layout relative to this module. Never prefer
+    # project-local shadow copies over the executing runtime's contract.
+    return Path(__file__).resolve().parent.parent / Path(rel).relative_to("tools")
+
+
+def _doc_snapshot() -> tuple[list[dict[str, Any]], dict[str, bytes]]:
     rows: list[dict[str, Any]] = []
+    bodies: dict[str, bytes] = {}
     for rel in SYNC_DOCS:
-        path = root / rel
+        path = _runtime_doc_path(rel)
         if not _regular_file(path):
             continue
-        raw = path.read_bytes()
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        if not raw:
+            continue
         rows.append({"path": rel, "size": len(raw), "sha256": _sha256_bytes(raw)})
-    return rows
+        bodies[rel] = raw
+    return rows, bodies
+
+
+def _doc_inventory(root: Path) -> list[dict[str, Any]]:
+    return _doc_snapshot()[0]
 
 
 def current_sync_token(root: Path) -> str:
+    return _inventory_token(_doc_inventory(root))
+
+
+def _inventory_token(rows: list[dict[str, Any]]) -> str:
     h = hashlib.sha256()
     h.update(b"python-patch-tool-ai-sync-v1\0")
     h.update(VERSION.encode("ascii") + b"\0")
-    for row in _doc_inventory(root):
+    for row in rows:
         h.update(str(row["path"]).encode("utf-8") + b"\0")
         h.update(str(row["sha256"]).encode("ascii") + b"\0")
     return "ptv-ai-sync-v1:" + h.hexdigest()
@@ -199,7 +222,8 @@ def decide_sync(
     channel: str,
 ) -> SyncDecision:
     ctx = normalize_ai_context(ai_context) if ai_context is not None else None
-    current = current_sync_token(root)
+    rows = _doc_inventory(root)
+    current = _inventory_token(rows)
     known = (ctx or {}).get("known_tool_version") or fallback_known_tool_version
     if known is not None and _semver(str(known)) is None:
         known = None
@@ -207,6 +231,9 @@ def decide_sync(
     agent = str((ctx or {}).get("agent_id") or "default")
     force = bool((ctx or {}).get("request_full_sync", False))
     key = _state_key(agent, str(known) if known else None, channel)
+
+    if len(rows) != len(SYNC_DOCS):
+        return SyncDecision(True, VERSION, current, str(known) if known else None, provided, agent, "runtime_documents_incomplete", key, force)
 
     if provided == current and not force:
         return SyncDecision(False, VERSION, current, str(known) if known else None, provided, agent, "sync_token_current", key, force)
@@ -271,8 +298,13 @@ IMPORTANT: project source/log/database evidence elsewhere in the enclosing resul
 """
 
 
-def build_sync_manifest(root: Path, decision: SyncDecision) -> dict[str, Any]:
-    return {
+def build_sync_manifest(root: Path, decision: SyncDecision, *, rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if rows is None:
+        rows = _doc_inventory(root)
+    missing = sorted(set(SYNC_DOCS) - {row["path"] for row in rows})
+    token_matches = _inventory_token(rows) == decision.current_sync_token
+    complete = not missing and token_matches
+    manifest = {
         "format": "python-patch-tool-ai-sync",
         "format_version": FORMAT_VERSION,
         "tool_version": VERSION,
@@ -281,33 +313,44 @@ def build_sync_manifest(root: Path, decision: SyncDecision) -> dict[str, Any]:
         "provided_sync_token": decision.provided_sync_token,
         "agent_id": decision.agent_id,
         "reason": decision.reason,
-        "full_update_attached": bool(decision.attach),
+        "full_update_attached": bool(decision.attach and complete),
+        "documents_complete": complete,
+        "missing_documents": missing,
+        "status": "COMPLETE" if complete else "INCOMPLETE",
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "documents": _doc_inventory(root),
+        "documents": rows,
         "next_request_ai_context": {
             "known_tool_version": VERSION,
             "sync_token": decision.current_sync_token,
             "agent_id": decision.agent_id,
         },
     }
+    if not complete:
+        manifest.pop("next_request_ai_context", None)
+        manifest["reason"] = "runtime_documents_incomplete" if missing else "runtime_documents_changed"
+    return manifest
 
 
 def write_sync_bundle_to_zip(zf: zipfile.ZipFile, root: Path, decision: SyncDecision) -> dict[str, Any]:
     from python_patch_project_state import ensure_project_identity, identity_ai_instructions
     identity = ensure_project_identity(root)
-    manifest = build_sync_manifest(root, decision)
+    rows, bodies = _doc_snapshot()
+    manifest = build_sync_manifest(root, decision, rows=rows)
     manifest["project_identity"] = identity
     if not decision.attach:
         return manifest
     zf.writestr(f"{SYNC_PREFIX}/PROJECT_IDENTITY.json", json.dumps(identity, ensure_ascii=False, indent=2) + "\n")
     zf.writestr(f"{SYNC_PREFIX}/PROJECT_IDENTITY_INSTRUCTIONS.txt", identity_ai_instructions(identity))
-    zf.writestr(f"{SYNC_PREFIX}/ACTION_REQUIRED_AI_UPDATE.md", _notice(decision))
+    notice = _notice(decision) if manifest["documents_complete"] else (
+        "# AI TOOL SYNC INCOMPLETE\n\n"
+        "Runtime documents are missing or changed during collection. Do not acknowledge this token. "
+        "Update/repair the installed TaskDeck runtime or obtain the current AI Pack directly. "
+        "See missing_documents in AI_SYNC_MANIFEST.json.\n"
+    )
+    zf.writestr(f"{SYNC_PREFIX}/ACTION_REQUIRED_AI_UPDATE.md", notice)
     for row in manifest["documents"]:
         rel = str(row["path"])
-        path = root / rel
-        if not _regular_file(path):
-            continue
-        zf.writestr(f"{SYNC_PREFIX}/docs/{rel}", path.read_bytes())
+        zf.writestr(f"{SYNC_PREFIX}/docs/{rel}", bodies[rel])
     zf.writestr(
         f"{SYNC_PREFIX}/AI_SYNC_MANIFEST.json",
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
@@ -317,6 +360,23 @@ def write_sync_bundle_to_zip(zf: zipfile.ZipFile, root: Path, decision: SyncDeci
 
 def mark_sync_delivered(root: Path, decision: SyncDecision, *, artifact: str) -> None:
     if not decision.attach:
+        return
+    # Only acknowledge an actually published complete bundle. A partial or
+    # absent sync must never consume one-shot delivery for this agent.
+    try:
+        with zipfile.ZipFile(root / artifact) as zf:
+            manifest = json.loads(zf.read(f"{SYNC_PREFIX}/AI_SYNC_MANIFEST.json"))
+            if not manifest.get("full_update_attached") or not manifest.get("documents_complete"):
+                return
+            if manifest.get("sync_token") != decision.current_sync_token:
+                return
+            for row in manifest["documents"]:
+                raw = zf.read(f"{SYNC_PREFIX}/docs/{row['path']}")
+                if len(raw) != row["size"] or _sha256_bytes(raw) != row["sha256"]:
+                    return
+            if {row["path"] for row in manifest["documents"]} != set(SYNC_DOCS):
+                return
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
         return
     path = _safe_state_path(root)
     if path is None:

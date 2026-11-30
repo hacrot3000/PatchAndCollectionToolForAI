@@ -129,3 +129,7 @@ Any intentional replacement requires explicit user approval, capability-ledger d
 ## v6.20.0 contract additions
 
 The synchronized authoritative document set includes `GIT_SAFE_OPERATIONS.md` and `MANUAL_EXECUTION_WORKFLOW.md` so an older AI learns the strict Git allowlist, requirement-driven retirement of PATCH Git mutation, and the human-only manual execution/evidence contract together with the schema update. Both files participate in the sync fingerprint.
+
+## TaskDeck-managed runtime and completeness
+
+The loaded `_patch_lib/python_patch_ai_sync.py` resolves authoritative documents relative to its installed runtime, not the workspace's `tools/` directory. Legacy installations retain the historical `AI_TOOL_SYNC/docs/tools/...` archive paths. The initial AI Pack contains the same document basenames at ZIP root. A missing or changed runtime document yields `status=INCOMPLETE`, `documents_complete=false`, `missing_documents`, and no `next_request_ai_context`; it must not consume delivery state. Repair the runtime or request the exact document via the AI Pack / `taskdeck_ai_manifest` rather than repeatedly forcing COLLECT.
