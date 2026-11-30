@@ -6,7 +6,9 @@
 
 **Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_SOURCE_READY / WAIT_UCE · **Next:** OMP-03.1.1 after UCE source handoff
 
-**Tiến độ tổng thể: 21/72 subtask = 29,17%** (3 research + 18 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 21/72 subtask = 29,17%** (3 research + 18 preparation; no UCE runtime port). **UCE runtime implementation: 0% · Consolidated technical verification: 0% · User acceptance: pending.**
+
+**Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
@@ -457,7 +459,7 @@ Read the latest main version of docs/taskdeck_ai_agent/23-oh-my-pi-upstream-inte
 
 Decision register: D01 external checkout not submodule/full fork; D02 Go selective port and optional dev oracle; D03 strict UCE authority/raw SHA-256/coverage; D04 stale recovery candidate only; D05 retain native queue/approval/rollback and receipt; D06 code-first 2–3% construction test budget; D07 CLI first, optional UI later; D08 progress equal subtask weighting, research credit separated from code; D09 benchmark against UCE not legacy-only; D10 separate plan without edits to HANDOFF 22.
 
-Construction test budget log: none yet (research only). Record approximate code vs test effort by batch; final campaign excluded. Current blockers/dependencies: lane B waits for source UCE stabilization/ownership transfer; lane A can begin now. Rust reference build feasibility unknown, not a blocker to Go port; fixture fallback is explicit. Actual savings unmeasured. Next exact task: OMP-01.1.3 (actual checkout evidence blocked by DNS in this environment); continue OMP-01.2.1 and subsequent independent source work without waiting.
+Construction test budget log: none yet (research only). Record approximate code vs test effort by batch; final campaign excluded. Current blockers/dependencies (updated by A5): Lane A source complete via fixture fallback, actual checkout confirmed in CI; local DNS and missing Rust toolchain prevent local oracle build. Lane B waits for current UCE source stabilization/ownership transfer. Actual savings unmeasured. Next exact task: OMP-03.1.1 after HANDOFF 22 source checkpoint.
 
 
 ### Batch A1 — metadata and initial developer tooling (2026-11-30)
@@ -494,3 +496,6 @@ Construction test budget log: none yet (research only). Record approximate code 
 - 02.2.1–.3 completed preparation via explicit fallback: inspected actual source APIs and Cargo.lock (953 package entries, conservative dependency-name traversal 224 identifiers including dev/target alternatives; not target-specific cargo metadata); local DNS failure and no rustc/cargo, so build not verified. Added optional stage-only Rust source and sandbox runner, versioned protocol and explicit build procedure. No compiled/working Rust claim; use verified pinned fixture integrity and authored semantic vectors as reference fallback. No oracle execution or algorithm parity claimed. Full source/verification deferred to actual UCE + OMP-11. Source-only fallback is permitted by HANDOFF 23.
 - Construction checks limited to actual fetch/status/report and fixture integrity (one CI run), no full regression or benchmark. No measured test-effort percentage. Existing mandatory CI remains unchanged. CI warning: pinned actions run Node 20 targets under Node 24; review updated pinned actions in later maintenance. No production UCE source touched.
 - Lane A 21/21 incl OMP-10.1; overall 21/72; only Lane A source ready, not overall SOURCE_COMPLETE. Next exact OMP-03.1.1 once current HANDOFF 22 source checkpoint/ownership transfer is evidenced. Current HANDOFF 22 still PLANNED when inspected; do not overlap coder. No automatic review/integration advance.
+
+
+**A5 delivery verification:** remote main read back at `cec01ead180bec3cce1e91e757694dfdb51c6cec`; counted 21 checked leaf subtasks. HANDOFF 22 on that HEAD still PLANNED; no source checkpoint or ownership transfer. A5 compare contains only developer reference, metadata and scripts. No further independent Lane A construction is required; consolidated verification remains deferred. This documentation-only update records the source commit without attempting a self-referential commit SHA.
