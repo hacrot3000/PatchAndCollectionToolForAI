@@ -58,6 +58,7 @@ type RegisteredRef struct {
 	TerminalRunID string `json:"terminal_run_id,omitempty"`
 	ObservationBindings []ObservationBinding `json:"observation_bindings,omitempty"`
 	Delivery *DeliveryEvidence `json:"delivery,omitempty"`
+	ParentSHA256 string `json:"parent_sha256,omitempty"`
 	TouchedAt time.Time `json:"touched_at,omitempty"`
 	Complete      bool              `json:"complete,omitempty"`
 	ProfileID     string            `json:"profile_id,omitempty"`
@@ -329,7 +330,11 @@ func(r *Registry) pruneLocked(){
 	}
 }
 
-func(r *Registry) Register(scope RegistryScope,kind RefKind,path string,data []byte,coverage Coverage,origin,receipt string,pin bool)(Ref,error){
+func(r *Registry) Register(scope RegistryScope,kind RefKind,path string,data []byte,coverage Coverage,origin,receipt string,pin bool,parent ...string)(Ref,error){
+	parentDigest:=""
+	if len(parent)>1{return Ref{},errors.New("invalid UCE parent lineage")}
+	if len(parent)==1{parentDigest=parent[0]}
+	if origin=="native_post_state"{if !validDigest(parentDigest)||receipt==""{return Ref{},errors.New("missing UCE post-state lineage")}}else if parentDigest!=""{return Ref{},errors.New("unexpected UCE parent lineage")}
 	if scope.Contract!=ContractVersion||origin==""||kind!=RefFile{return Ref{},errors.New("invalid UCE reference origin")}
 	if _,err:=validateRelativePath(path,0);err!=nil{return Ref{},err}
 	if !utf8Valid(data)||len(data)>maxRegistryArtifact{return Ref{},errors.New("UCE snapshot is not bounded UTF-8 text")}
@@ -340,7 +345,7 @@ func(r *Registry) Register(scope RegistryScope,kind RefKind,path string,data []b
 	done,err:=r.begin();if err!=nil{return Ref{},err};defer done()
 	now:=time.Now().UTC()
 	for k,prior:=range r.refs{
-		if k.Ref.Kind==kind&&sameScope(prior.Scope,scope)&&prior.Path==filepath.ToSlash(path)&&prior.FullSHA256==digest&&prior.Origin==origin&&prior.Receipt==receipt&&prior.Coverage.ProofVersion==coverage.ProofVersion&&prior.Coverage.Full==coverage.Full&&equalSpans(prior.Coverage.Ranges,coverage.Ranges)&&(prior.Pinned||now.Before(prior.ExpiresAt)){
+		if k.Ref.Kind==kind&&sameScope(prior.Scope,scope)&&prior.Path==filepath.ToSlash(path)&&prior.FullSHA256==digest&&prior.Origin==origin&&prior.Receipt==receipt&&prior.ParentSHA256==parentDigest&&prior.Coverage.ProofVersion==coverage.ProofVersion&&prior.Coverage.Full==coverage.Full&&equalSpans(prior.Coverage.Ranges,coverage.Ranges)&&(prior.Pinned||now.Before(prior.ExpiresAt)){
 			if _,err=r.readArtifactLocked(digest);err!=nil{return Ref{},err}
 			if pin&&!prior.Pinned{prior.Pinned=true;r.refs[k]=prior;if err=r.saveLocked();err!=nil{return Ref{},err}}
 			return prior.Ref,nil
@@ -350,7 +355,7 @@ func(r *Registry) Register(scope RegistryScope,kind RefKind,path string,data []b
 	id:=r.allocateLocked(kind);if id==""{return Ref{},errors.New("UCE reference namespace exhausted")}
 	ref:=Ref{Kind:kind,ID:id}
 	if err=r.storeArtifactLocked(data,digest);err!=nil{return Ref{},err}
-	r.refs[keyFor(scope,ref)]=RegisteredRef{Ref:ref,Scope:scope,Kind:"snapshot",Path:filepath.ToSlash(path),FullSHA256:digest,Bytes:len(data),Coverage:coverage,Origin:origin,Receipt:receipt,CreatedAt:now,ExpiresAt:now.Add(r.ttl),Pinned:pin,TouchedAt:now}
+	r.refs[keyFor(scope,ref)]=RegisteredRef{Ref:ref,Scope:scope,Kind:"snapshot",Path:filepath.ToSlash(path),FullSHA256:digest,Bytes:len(data),Coverage:coverage,Origin:origin,Receipt:receipt,ParentSHA256:parentDigest,CreatedAt:now,ExpiresAt:now.Add(r.ttl),Pinned:pin,TouchedAt:now}
 	if err=r.saveLocked();err!=nil{return Ref{},err}
 	r.pruneLocked();return ref,nil
 }

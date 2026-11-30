@@ -46,7 +46,7 @@ func validUCEWireProjection(p *UCEWireProjection,runID string,a ProviderAttempt)
 	return true
 }
 
-func uceNativeObservation(raw,projectID string)(UCEWireReceipt,bool){
+func uceNativeObservation(raw,projectID,toolName string)(UCEWireReceipt,bool){
 	var proof UCEWireReceipt
 	if raw==""||len(raw)>512<<10||projectID==""{return proof,false}
 	var v struct{
@@ -58,11 +58,18 @@ func uceNativeObservation(raw,projectID string)(UCEWireReceipt,bool){
 		ResultZip string `json:"result_zip"`
 		Catalog string `json:"uce_catalog"`
 		Project struct{ID string `json:"id"`} `json:"project"`
+		PostProjectID string `json:"uce_project_id"`
+		PostVerified bool `json:"uce_post_state_verified"`
+		RunID string `json:"run_id"`
 	}
-	if json.Unmarshal([]byte(raw),&v)!=nil||v.Source!="native_patch_tool_collect"||v.Status!="PASS"||
-		!v.Verified||v.Truncated==nil||*v.Truncated||v.Excerpt==""||v.ResultZip==""||v.Project.ID!=projectID||
-		!strings.HasPrefix(v.Catalog,"UCE refs (immutable; delivered coverage only):\n")||
-		len(v.Catalog)>64<<10{return proof,false}
+	if json.Unmarshal([]byte(raw),&v)!=nil||v.Status!="PASS"||len(v.Catalog)>64<<10{return proof,false}
+	switch toolName{
+	case "taskdeck_collect_workspace":
+		if v.Source!="native_patch_tool_collect"||!v.Verified||v.Truncated==nil||*v.Truncated||v.Excerpt==""||v.ResultZip==""||v.Project.ID!=projectID||!strings.HasPrefix(v.Catalog,"UCE refs (immutable; delivered coverage only):\n"){return proof,false}
+	case "taskdeck_submit_patch","taskdeck_edit":
+		if (v.Source!="native_patch_history"&&v.Source!="native_patch_history_manual"&&v.Source!="native_patch_history_unconfirmed_selection")||!v.PostVerified||v.PostProjectID!=projectID||v.RunID==""||!strings.HasPrefix(v.Catalog,"UCE post-state refs (historical carry only):\n"){return proof,false}
+	default:return proof,false
+	}
 	proof.ObservationSHA256=ProviderPayloadDigest([]byte(raw))
 	proof.CatalogSHA256=ProviderPayloadDigest([]byte(v.Catalog))
 	return proof,true
@@ -72,7 +79,7 @@ func uceNativeObservation(raw,projectID string)(UCEWireReceipt,bool){
 // qualifies. User/assistant narration, synthetic text fallback, or reused
 // ambiguous provider call IDs cannot masquerade as native read evidence.
 func uceCanonicalObservations(x Session)map[string]UCEWireReceipt{
-	type pair struct{called,done,bad bool;proof UCEWireReceipt}
+	type pair struct{called,done,bad bool;name string;proof UCEWireReceipt}
 	pairs:=map[string]pair{}
 	for _,item:=range x.History{
 		if item.CallID==""||len(item.CallID)>256{continue}
@@ -80,12 +87,12 @@ func uceCanonicalObservations(x Session)map[string]UCEWireReceipt{
 		p:=pairs[item.CallID]
 		switch item.Type{
 		case "function_call":
-			if p.called||p.done||item.Name!="taskdeck_collect_workspace"{p.bad=true}
-			p.called=true
+			if p.called||p.done||(item.Name!="taskdeck_collect_workspace"&&item.Name!="taskdeck_submit_patch"&&item.Name!="taskdeck_edit"){p.bad=true}
+			p.called=true;p.name=item.Name
 		case "function_call_output":
 			if !p.called||p.done{p.bad=true}
 			p.done=true
-			proof,ok:=uceNativeObservation(item.Content,x.ProjectID)
+			proof,ok:=uceNativeObservation(item.Content,x.ProjectID,p.name)
 			if !ok{p.bad=true}else{proof.CallID=item.CallID;p.proof=proof}
 		}
 		pairs[item.CallID]=p

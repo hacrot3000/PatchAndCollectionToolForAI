@@ -324,6 +324,10 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		if sibling.Name != "taskdeck_submit_patch" && !agentCanDeliverRejectedToolCall(x, sibling) && !(sibling.Name == agentchat.AskUserToolName && sibling.Status == "done" && agentchat.ValidAskUserRecord(sibling, x.History)) {
 			return agentDeliverResult{}, agentContinueError{409, "unsupported tool has no source call"}
 		}
+		if !sibling.TextFallback && sibling.Status=="done" {
+			sibling.Result=s.agentPrepareUCEPostState(owner,x.ID,sibling)
+			x.ToolCalls[i].Result=sibling.Result
+		}
 		output := strings.TrimSpace(sibling.Result)
 		if output == "" || len(output) > agentPatchFeedbackLimit {
 			return agentDeliverResult{}, agentContinueError{409, "tool feedback is missing or too large"}
