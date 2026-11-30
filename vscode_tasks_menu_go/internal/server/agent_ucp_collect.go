@@ -1,0 +1,58 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
+)
+
+func agentUCPCompactCollectEnabled() bool { return agentUCEToolEnabled() }
+
+// agentExpandCollectionToolArguments lowers compact {"c":"..."} tool calls to
+// native COLLECT JSON before the existing Python validator runs.
+func agentExpandCollectionToolArguments(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return raw, nil
+	}
+	var envelope map[string]json.RawMessage
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if err := dec.Decode(&envelope); err != nil {
+		return raw, nil
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return "", errors.New("collection tool arguments must be one JSON object")
+	}
+	if _, ok := envelope["actions"]; ok {
+		return raw, nil
+	}
+	cField, ok := envelope["c"]
+	if !ok {
+		return raw, nil
+	}
+	if !agentUCPCompactCollectEnabled() {
+		return "", errors.New("compact collection field c requires UCP mode")
+	}
+	var compact string
+	if err := json.Unmarshal(cField, &compact); err != nil || strings.TrimSpace(compact) == "" {
+		return "", errors.New("invalid compact collection field c")
+	}
+	compiled, err := ucc.CompileRequest(compact)
+	if err != nil {
+		return "", err
+	}
+	var limits map[string]any
+	if lim, present := envelope["limits"]; present && len(lim) > 0 {
+		if err := json.Unmarshal(lim, &limits); err != nil {
+			return "", errors.New("invalid collection limits")
+		}
+		compiled, err = ucc.MergeLimits(compiled, limits)
+		if err != nil {
+			return "", err
+		}
+	}
+	return string(compiled), nil
+}

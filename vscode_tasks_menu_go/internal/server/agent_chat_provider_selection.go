@@ -166,7 +166,7 @@ func (s *Server) agentBuildSelectionPayload(x agentchat.Session, p agentchat.Pro
 		instructions += " Function tools are unavailable for this model; use the existing project-bound text-only Collection/Patch proposal format."
 	}
 	c := agentchat.RequestConfig{Model: m.ID, Instructions: instructions, Mode: agentchat.Stateless, Next: next,
-		ReasoningEffort: effort, MaxOutputTokens: agentInitialOutputBudget(m, effort, tools), EnablePatchTool: agentLegacyPatchToolEnabled() && tools, EnableEditTool: agentUCEToolEnabled() && tools, EnableCollectionTool: tools,
+		ReasoningEffort: effort, MaxOutputTokens: agentInitialOutputBudget(m, effort, tools), EnablePatchTool: agentLegacyPatchToolEnabled() && tools, EnableEditTool: agentUCEToolEnabled() && tools, EnableCollectionTool: tools, EnableCompactCollectionTool: agentUCPCompactCollectEnabled() && tools,
 		EnableAskUserTool:        tools && x.Owner == "local" && !s.Config.SharedServerEnabled,
 		NativeCollectionContract: agentInstalledCollectionContract(s.Workspace)}
 	body, e := agentBuildContextRequest(projection, m, p, c)

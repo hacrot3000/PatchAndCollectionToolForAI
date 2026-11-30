@@ -71,3 +71,22 @@ func collectionToolContract(raw string) (map[string]any, string) {
   "ai_context":map[string]any{"type":"object","additionalProperties":true},
  },"required":[]string{"actions"},"additionalProperties":false},guidance
 }
+
+// AI_TOOL_SYNC docs are a separate bounded channel: the catalog stays in every
+// request, while a long document body is fetched only when the model asks for
+// it by exact name. This keeps token cost flat and never silently truncates a
+// contract document.
+const AIManifestToolName = "taskdeck_ai_manifest"
+
+func AIManifestToolSchema() map[string]any {
+ return map[string]any{
+  "type":"function", "name":AIManifestToolName, "strict":true,
+  "description":"Read the current Patch Tool AI document catalog or one authoritative document by exact name. Use this when you need an AI_TOOL_SYNC contract document (for example DATABASE_SELECT_ACTIVE_BUILDER.md) instead of claiming it was unavailable. 'full_sync' returns the manifest plus every document in bounded sequential parts; request 'part' for a specific part. Never invent document names.",
+  "parameters":map[string]any{
+   "type":"object", "properties":map[string]any{
+    "name":map[string]string{"type":"string","description":"Exact document name from the catalog, or 'full_sync'"},
+    "part":map[string]any{"type":"integer","minimum":1,"description":"1-based part index for an oversized document; omitted means part 1"},
+   }, "required":[]string{"name"}, "additionalProperties":false,
+  },
+ }
+}

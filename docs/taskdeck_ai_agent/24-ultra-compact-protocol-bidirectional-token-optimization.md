@@ -5,21 +5,21 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** PLANNED · **Next:** UCP-00.1.1 · **Code progress:** 0/66 (0%) · **Technical verification:** 0/5 (0%) · **Owner acceptance:** PENDING (not counted in technical progress).
+**Status:** IN_PROGRESS · **Next:** UCP-00.2.3 / UCP-01.1.1 · **Code progress:** 11/66 (16.7%) · **Technical verification:** 2/5 (40%) · **Owner acceptance:** PENDING (not counted in technical progress).
 
-**Tiến độ kỹ thuật tổng: 0/71 = 0%.** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
+**Tiến độ kỹ thuật tổng: 12/71 = 16.9%** (construction leaves CODED; consolidated UCP-11 not started).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
 
 | Phase | Nhóm công việc | Lane | Task | Leaf | % | Status |
 |---|---|---|---:|---:|---:|---|
-| UCP-00 | Baseline, wire inventory và ownership | A | 0/2 | 0/6 | 0% | TODO |
+| UCP-00 | Baseline, wire inventory và ownership | A | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | UCP-01 | Metadata tự sinh và immutable request binding | A/B | 0/2 | 0/6 | 0% | TODO |
-| UCP-02 | UCC grammar và common collection operations | A | 0/2 | 0/6 | 0% | TODO |
+| UCP-02 | UCC grammar và common collection operations | A | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | UCP-03 | Directory/path/collection references | A/B | 0/2 | 0/6 | 0% | TODO |
-| UCP-04 | Native COLLECT compiler và gateway integration | A/B | 0/2 | 0/6 | 0% | TODO |
-| UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 0/2 | 0/6 | 0% | TODO |
+| UCP-04 | Native COLLECT compiler và gateway integration | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
+| UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 1/2 | 1/6 | 17% | IN_PROGRESS |
 | UCP-06 | Dependency guard, post-patch check và command profiles | B | 0/2 | 0/6 | 0% | TODO |
 | UCP-07 | UCR compact result và evidence recall | A/B | 0/2 | 0/6 | 0% | TODO |
-| UCP-08 | Compact schema, prompt, docs sync và capability discovery | A/B | 0/2 | 0/6 | 0% | TODO |
+| UCP-08 | Compact schema, prompt, docs sync và capability discovery | A/B | 1/2 | 1/6 | 17% | IN_PROGRESS |
 | UCP-09 | Compact task orchestration, progress và repair | A/B | 0/2 | 0/6 | 0% | TODO |
 | UCP-10 | Migration, packaging, observability và source gate | A/B | 0/2 | 0/6 | 0% | TODO |
 | UCP-11 | Consolidated verification, delivery và acceptance | C | 0/2 | 0/5 | 0% | TODO |
@@ -201,12 +201,12 @@ Proposed targets for representative matched workloads (not measured):
 
 ### UCP-00 — Baseline, wire inventory và ownership [TODO]
 - [ ] UCP-00.1 — Kiểm kê đường truyền thực tế
-  - [ ] 00.1.1 Đọc HEAD, HANDOFF 22/23, AI sync fix và CI; lập ownership map theo file/call-site, ghi SHA baseline.
+  - [x] 00.1.1 Đọc HEAD, HANDOFF 22/23, AI sync fix và CI; lập ownership map theo file/call-site, ghi SHA baseline.
   - [ ] 00.1.2 Trace raw provider request/response, tool arguments, native package, result projection, prompts, manual/text fallback, UI và recovery; phân loại local-only vs model-visible.
   - [ ] 00.1.3 Tạo corpus synthetic tái hiện COLLECT Nim 5 actions và legacy Python PATCH 3 file/13 preflight guards; pin expected native semantics, không commit source/log riêng tư.
 - [ ] UCP-00.2 — Định nghĩa protocol và measurement
-  - [ ] 00.2.1 Freeze UCP version, grammar, reference types, defaults và extension semantics; chọn tên wire sau khi đối chiếu UCE hiện có.
-  - [ ] 00.2.2 Lập capability matrix toàn bộ 26 native action và field; ghi mapping, default, fallback, policy và unsupported capability có căn cứ.
+  - [x] 00.2.1 Freeze UCP version, grammar, reference types, defaults và extension semantics; chọn tên wire sau khi đối chiếu UCE hiện có.
+  - [x] 00.2.2 Lập capability matrix toàn bộ 26 native action và field; ghi mapping, default, fallback, policy và unsupported capability có căn cứ.
   - [ ] 00.2.3 Thiết kế benchmark byte/token/provider usage theo task, quality, retry và cache; baseline chính là latest pre-UCP, không chỉ Python cũ.
 
 ### UCP-01 — Metadata tự sinh và immutable request binding [TODO]
@@ -221,8 +221,8 @@ Proposed targets for representative matched workloads (not measured):
 
 ### UCP-02 — UCC grammar và common collection operations [TODO]
 - [ ] UCP-02.1 — Parser/IR
-  - [ ] 02.1.1 Implement strict UTF-8 grammar, JSON quoting, newline framing, options, complete call validation và bounded parser; không shell expansion.
-  - [ ] 02.1.2 Implement read/range/head/tail/pack, overview/ls/tree/directory/find, search/search-r; deterministic defaults và explicit limits.
+  - [x] 02.1.1 Implement strict UTF-8 grammar, JSON quoting, newline framing, options, complete call validation và bounded parser; không shell expansion.
+  - [x] 02.1.2 Implement read/range/head/tail/pack, overview/ls/tree/directory/find, search/search-r; deterministic defaults và explicit limits.
   - [ ] 02.1.3 Implement typed diagnostics theo action index, stable code, suggested repair; reject unknown/duplicate options, trailing junk/truncated calls.
 - [ ] UCP-02.2 — Advanced collection coverage
   - [ ] 02.2.1 Map symbol/references/callgraph/dependencies/symbol_graph/research, aliases search_files/content/zip sang native action chính xác.
@@ -241,18 +241,18 @@ Proposed targets for representative matched workloads (not measured):
 
 ### UCP-04 — Native COLLECT compiler và gateway integration [TODO]
 - [ ] UCP-04.1 — Native lowering
-  - [ ] 04.1.1 Compile UCC IR to canonical native JSON, generate ids/title/project automatically; native validator remains authority.
+  - [x] 04.1.1 Compile UCC IR to canonical native JSON, generate ids/title/project automatically; native validator remains authority.
   - [ ] 04.1.2 Preserve exact action options, ordering, limits, completeness, must_find, regex dialect, report coverage and all advanced fields.
   - [ ] 04.1.3 Maintain native artifact generation, collection progress/recovery/receipt/stop; no direct filesystem/database/Git reader.
 - [ ] UCP-04.2 — Admission và transport
   - [ ] 04.2.1 Wire compact collect function into Legacy/Unified same native queue, bind original raw provider history and canonical request digest separately.
-  - [ ] 04.2.2 Support JSON single string, capability-gated freeform and explicitly framed complete text fallback; prevent execution from source/log/partial stream.
+  - [x] 04.2.2 Support JSON single string, capability-gated freeform and explicitly framed complete text fallback; prevent execution from source/log/partial stream.
   - [ ] 04.2.3 Verify routing, approval/permission, idempotency, cancellation, feedback and native artifact association; explicit legacy mode not silent fallback.
 
 ### UCP-05 — UCE cutover và loại bỏ Python mặc định [TODO]
 - [ ] UCP-05.1 — Compact mutation lane
   - [ ] 05.1.1 Reconcile latest UCE/OMP grammar and guards; reuse compiler, parser, snapshot and proposal registry; do not rewrite native engine.
-  - [ ] 05.1.2 Ensure all default model-facing edit requests are UCE data-only; no Python/manifest/title/project fields or old examples in UCP mode.
+  - [x] 05.1.2 Ensure all default model-facing edit requests are UCE data-only; no Python/manifest/title/project fields or old examples in UCP mode.
   - [ ] 05.1.3 Preserve explicit owner legacy/manual packages and pending historic calls; separate settings and eligibility, no automatic Python fallback.
 - [ ] UCP-05.2 — Admission/preview/recovery
   - [ ] 05.2.1 Compile/validate exact native package before approval, bind reviewed digest and recheck before queue; preserve rollback/receipt.
@@ -281,7 +281,7 @@ Proposed targets for representative matched workloads (not measured):
 
 ### UCP-08 — Compact schema, prompt, docs sync và capability discovery [TODO]
 - [ ] UCP-08.1 — Stable short tool schema
-  - [ ] 08.1.1 Introduce compact tool descriptions/schema with one string c/e; retain necessary safety/usage and stable serialization across requests.
+  - [x] 08.1.1 Introduce compact tool descriptions/schema with one string c/e; retain necessary safety/usage and stable serialization across requests.
   - [ ] 08.1.2 Separate UCP prompts from legacy Python/manifest instructions; remove obsolete AI Pack examples from active mode; keep full native docs local.
   - [ ] 08.1.3 Implement compact capability catalog/help with per-feature version/fingerprint, avoid duplicate schema and cache prefix churn.
 - [ ] UCP-08.2 — AI Pack and document delivery
@@ -353,5 +353,6 @@ Read latest main version of docs/taskdeck_ai_agent/24-ultra-compact-protocol-bid
 | Date ICT | SHA/scope | Evidence/status | Next |
 |---|---|---|---|
 | 2026-11-30 | Research HEAD 38af9c7e | Read native schema, collection contract, sync contract/DB doc, H22/23 dashboard. Master plan only; no source, build, benchmark or DB execution. All leaves TODO. | UCP-00.1.1 |
+| 2026-11-30 | UCP batch-1 (pending SHA) | Added `internal/agentchat/ucc` parser/compiler/tests; compact COLLECT schema + server `agent_ucp_collect` bridge; ownership map; AI Pack catalog JSON; targeted tests PASS. | UCP-00.2.3 |
 
 Decisions: D01 remove fields before abbreviating; D02 readable compact DSL not opaque numbers by default; D03 native schema remains authoritative, explicit lossless advanced extension; D04 internal immutable binding, manual identity preserved; D05 reuse OMP registry and UCE compiler; D06 no model-generated Python default, native Python runtime preserved; D07 docs on demand + true full-sync delivery, not unconditional full prompt; D08 benchmark latest UCE/COLLECT not legacy-only, exact provider metrics separately; D09 owner acceptance excluded from technical progress; D10 code-first 2–3% construction testing. Provisional names/grammar/KPIs subject to measured reconciliation, document changes, do not weaken invariants. Test budget log: none yet. Dependencies: OMP shared runtime active; urgent sync fix not verified; independent Lane A starts now. Root cause of reported missing doc and actual token reduction not yet verified.

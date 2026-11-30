@@ -1,0 +1,370 @@
+package ucc
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+type Program struct {
+	Version string           `json:"version"`
+	Actions []map[string]any `json:"actions"`
+	Limits  map[string]any   `json:"limits,omitempty"`
+	Digest  string           `json:"digest"`
+}
+
+func Parse(raw string) (*Program, error) {
+	if raw == "" || len(raw) > MaxPayloadBytes || !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
+		return nil, newError(CodeLimit, 0, 0, "payload must be valid UTF-8 within limit")
+	}
+	aliases := map[string]string{}
+	paths := []string{}
+	actions := []map[string]any{}
+	packOpen := false
+	pendingSearch := -1
+	lines := strings.Split(raw, "\n")
+	actionCount := 0
+
+	resolvePath := func(p string, lineNo int) (string, error) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return "", newError(CodeSyntax, lineNo, 0, "empty path")
+		}
+		if len(p) > MaxPathBytes {
+			return "", newError(CodeLimit, lineNo, 0, "path too long")
+		}
+		if strings.HasPrefix(p, "/") || strings.Contains(p, "..") || strings.Contains(p, "\\") {
+			return "", newError(CodeSyntax, lineNo, 0, "path must be project-relative")
+		}
+		if len(p) >= 2 && p[1] == '/' {
+			k := strings.ToUpper(string(p[0]))
+			base, ok := aliases[k]
+			if !ok {
+				return "", newError(CodeBadRef, lineNo, 0, "unknown directory alias "+k)
+			}
+			p = strings.TrimRight(base, "/") + "/" + strings.TrimPrefix(p[2:], "/")
+		} else if len(p) == 1 {
+			if base, ok := aliases[strings.ToUpper(p)]; ok {
+				return base, nil
+			}
+		}
+		return p, nil
+	}
+
+	flushPack := func(lineNo int) error {
+		if !packOpen {
+			return nil
+		}
+		if len(paths) == 0 {
+			return newError(CodeSyntax, lineNo, actionCount, "pack block has no paths")
+		}
+		actions = append(actions, map[string]any{"type": "pack", "paths": append([]string(nil), paths...)})
+		actionCount++
+		paths = nil
+		packOpen = false
+		return nil
+	}
+
+	for i, rawLine := range lines {
+		lineNo := i + 1
+		line := strings.TrimSuffix(rawLine, "\r")
+		trim := strings.TrimSpace(line)
+		if trim == "" {
+			continue
+		}
+		if pendingSearch >= 0 {
+			query := strings.TrimSpace(line)
+			if query == "" || len(query) > MaxQueryBytes {
+				return nil, newError(CodeSyntax, lineNo, pendingSearch, "search query missing or too large")
+			}
+			act := actions[pendingSearch]
+			act["query"] = query
+			actions[pendingSearch] = act
+			pendingSearch = -1
+			continue
+		}
+		if packOpen {
+			if trim == "end" {
+				if err := flushPack(lineNo); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			p, err := resolvePath(trim, lineNo)
+			if err != nil {
+				return nil, err
+			}
+			paths = append(paths, p)
+			if len(paths) > MaxPackPaths {
+				return nil, newError(CodeLimit, lineNo, 0, "pack path limit exceeded")
+			}
+			continue
+		}
+		tokens, quoted, err := splitCommand(trim, lineNo)
+		if err != nil {
+			return nil, err
+		}
+		verb := strings.ToLower(tokens[0])
+		switch verb {
+		case "dir":
+			if len(tokens) != 3 {
+				return nil, newError(CodeSyntax, lineNo, 0, "dir requires alias and path")
+			}
+			alias := strings.ToUpper(tokens[1])
+			if len(alias) != 1 || alias[0] < 'A' || alias[0] > 'Z' {
+				return nil, newError(CodeSyntax, lineNo, 0, "directory alias must be one letter A-Z")
+			}
+			if _, exists := aliases[alias]; exists {
+				return nil, newError(CodeSyntax, lineNo, 0, "duplicate directory alias")
+			}
+			base, err := resolvePath(tokens[2], lineNo)
+			if err != nil {
+				return nil, err
+			}
+			aliases[alias] = base
+		case "pack", "zip":
+			if err := flushPack(lineNo); err != nil {
+				return nil, err
+			}
+			packOpen = true
+		case "end":
+			return nil, newError(CodeSyntax, lineNo, 0, "end without open pack block")
+		case "read", "file":
+			if actionCount >= MaxActions {
+				return nil, newError(CodeLimit, lineNo, 0, "action limit exceeded")
+			}
+			p, err := resolvePath(tokens[1], lineNo)
+			if err != nil {
+				return nil, err
+			}
+			act := map[string]any{"type": "file", "path": p}
+			if len(tokens) >= 3 {
+				if start, end, ok := atoiLineRange(tokens[2]); ok {
+					act = map[string]any{"type": "range", "path": p, "start_line": start, "end_line": end}
+				} else if len(tokens) >= 4 {
+					start, e1 := strconv.Atoi(tokens[2])
+					end, e2 := strconv.Atoi(tokens[3])
+					if e1 != nil || e2 != nil || start < 1 || end < start {
+						return nil, newError(CodeSyntax, lineNo, 0, "invalid range")
+					}
+					act = map[string]any{"type": "range", "path": p, "start_line": start, "end_line": end}
+				} else if len(tokens) != 2 {
+					return nil, newError(CodeSyntax, lineNo, 0, "read requires path")
+				}
+			}
+			actions = append(actions, act)
+			actionCount++
+		case "ls", "tree", "overview", "head", "tail", "directory":
+			if len(tokens) < 2 {
+				return nil, newError(CodeSyntax, lineNo, 0, verb+" requires path")
+			}
+			p, err := resolvePath(tokens[1], lineNo)
+			if err != nil {
+				return nil, err
+			}
+			opts, flags, next, err := parseOptions(tokens, quoted, 2)
+			if err != nil {
+				return nil, err
+			}
+			_ = next
+			act := map[string]any{"type": verb, "path": p}
+			for k, v := range opts {
+				act[k] = v
+			}
+			for k, v := range flags {
+				if v {
+					act[k] = true
+				}
+			}
+			actions = append(actions, act)
+			actionCount++
+		case "find":
+			if len(tokens) < 2 {
+				return nil, newError(CodeSyntax, lineNo, 0, "find requires path")
+			}
+			p, err := resolvePath(tokens[1], lineNo)
+			if err != nil {
+				return nil, err
+			}
+			opts, flags, next, err := parseOptions(tokens, quoted, 2)
+			if err != nil {
+				return nil, err
+			}
+			var patterns []string
+			for j := next; j < len(tokens); j++ {
+				patterns = append(patterns, tokens[j])
+			}
+			act := map[string]any{"type": "find", "path": p}
+			if len(patterns) > 0 {
+				act["patterns"] = patterns
+			}
+			for k, v := range opts {
+				act[k] = v
+			}
+			if flags["collect"] {
+				act["collect_matches"] = true
+			}
+			actions = append(actions, act)
+			actionCount++
+		case "search", "search-r", "search_files", "content":
+			pathEnd := 1
+			for pathEnd < len(tokens) {
+				tok := tokens[pathEnd]
+				if quoted[pathEnd] || strings.Contains(tok, "=") || isOptionFlag(tok) {
+					break
+				}
+				pathEnd++
+			}
+			var searchPaths []string
+			for j := 1; j < pathEnd; j++ {
+				p, perr := resolvePath(tokens[j], lineNo)
+				if perr != nil {
+					return nil, perr
+				}
+				searchPaths = append(searchPaths, p)
+			}
+			opts, flags, _, err := parseOptions(tokens, quoted, pathEnd)
+			if err != nil {
+				return nil, err
+			}
+			if len(searchPaths) == 0 {
+				return nil, newError(CodeSyntax, lineNo, 0, "search requires at least one path")
+			}
+			act := map[string]any{"type": "search", "paths": searchPaths}
+			for k, v := range opts {
+				switch k {
+				case "ctx":
+					act["context_lines"] = v
+				case "max":
+					act["max_matches"] = v
+				default:
+					act[k] = v
+				}
+			}
+			if flags["coverage"] || flags["report_coverage"] {
+				act["report_coverage"] = true
+			}
+			if flags["must"] || flags["must_find"] {
+				act["must_find"] = true
+			}
+			actions = append(actions, act)
+			pendingSearch = len(actions) - 1
+			actionCount++
+		case "cmd", "command":
+			opts, _, next, err := parseOptions(tokens, quoted, 1)
+			if err != nil {
+				return nil, err
+			}
+			if len(tokens) <= next {
+				return nil, newError(CodeSyntax, lineNo, 0, "cmd requires argv tokens")
+			}
+			argv := make([]string, 0, len(tokens)-next)
+			for j := next; j < len(tokens); j++ {
+				arg := tokens[j]
+				if r, perr := resolvePath(arg, lineNo); perr == nil && strings.Contains(arg, "/") {
+					arg = r
+				}
+				argv = append(argv, arg)
+			}
+			act := map[string]any{"type": "command", "argv": argv}
+			for k, v := range opts {
+				switch k {
+				case "timeout":
+					act["timeout_seconds"] = v
+				case "bytes":
+					act["max_output_bytes"] = v
+				default:
+					act[k] = v
+				}
+			}
+			actions = append(actions, act)
+			actionCount++
+		case "git":
+			if len(tokens) < 2 {
+				return nil, newError(CodeSyntax, lineNo, 0, "git requires operation")
+			}
+			ops := []map[string]any{{"op": tokens[1]}}
+			actions = append(actions, map[string]any{"type": "git", "operations": ops})
+			actionCount++
+		case "db", "database_select":
+			if len(tokens) < 2 {
+				return nil, newError(CodeSyntax, lineNo, 0, "db requires JSON AST on next line")
+			}
+			// Structured extension: remainder of line is compact JSON object.
+			rest := strings.TrimSpace(strings.TrimPrefix(trim, tokens[0]))
+			if rest == "" {
+				return nil, newError(CodeSyntax, lineNo, 0, "db requires inline JSON AST")
+			}
+			var ast map[string]any
+			if err := parseInlineJSON(rest, &ast); err != nil {
+				return nil, newError(CodeSyntax, lineNo, 0, "invalid database_select AST")
+			}
+			actions = append(actions, map[string]any{"type": "database_select", "query": ast})
+			actionCount++
+		case "sym", "symbol":
+			if len(tokens) < 3 {
+				return nil, newError(CodeSyntax, lineNo, 0, "sym requires path and name")
+			}
+			p, err := resolvePath(tokens[1], lineNo)
+			if err != nil {
+				return nil, err
+			}
+			actions = append(actions, map[string]any{"type": "symbol", "path": p, "name": tokens[2]})
+			actionCount++
+		case "refs", "references":
+			if len(tokens) < 2 {
+				return nil, newError(CodeSyntax, lineNo, 0, "refs requires symbol name")
+			}
+			actions = append(actions, map[string]any{"type": "references", "name": tokens[1]})
+			actionCount++
+		case "deps", "dependencies":
+			var depPaths []string
+			for _, tok := range tokens[1:] {
+				p, perr := resolvePath(tok, lineNo)
+				if perr != nil {
+					return nil, perr
+				}
+				depPaths = append(depPaths, p)
+			}
+			actions = append(actions, map[string]any{"type": "dependencies", "paths": depPaths})
+			actionCount++
+		case "ext":
+			if len(tokens) < 2 {
+				return nil, newError(CodeSyntax, lineNo, 0, "ext requires native action JSON")
+			}
+			rest := strings.TrimSpace(strings.TrimPrefix(trim, "ext"))
+			var act map[string]any
+			if err := parseInlineJSON(rest, &act); err != nil || act["type"] == nil {
+				return nil, newError(CodeSyntax, lineNo, 0, "invalid ext native action")
+			}
+			actions = append(actions, act)
+			actionCount++
+		default:
+			return nil, newError(CodeUnknown, lineNo, 0, "unknown UCC verb "+tokens[0])
+		}
+		_ = quoted
+	}
+	if pendingSearch >= 0 {
+		return nil, newError(CodeSyntax, len(lines), pendingSearch+1, "search missing query line")
+	}
+	if packOpen {
+		return nil, newError(CodeSyntax, len(lines), 0, "unclosed pack block")
+	}
+	if len(actions) == 0 {
+		return nil, newError(CodeSyntax, 0, 0, "UCC program has no actions")
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return &Program{Version: ContractVersion, Actions: actions, Digest: hex.EncodeToString(sum[:])}, nil
+}
+
+func parseInlineJSON(raw string, out any) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fmt.Errorf("empty")
+	}
+	return json.Unmarshal([]byte(raw), out)
+}

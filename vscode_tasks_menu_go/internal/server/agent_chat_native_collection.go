@@ -35,6 +35,9 @@ const agentNativeCollectionTextBudget = 96 << 10
 // authoritative identity. Any supplied identity must already match. Plain
 // text requests must explicitly include BOTH values.
 func agentNativeCollectionRequest(raw string, identity patchtool.ProjectIdentity, requireIdentity bool) ([]byte,error) {
+ var err error
+ raw, err = agentExpandCollectionToolArguments(raw)
+ if err != nil {return nil, err}
  if len(raw)==0||len(raw)>256<<10 {return nil,errors.New("native COLLECT request is empty or exceeds 256 KiB")}
  dec:=json.NewDecoder(strings.NewReader(raw))
  var request map[string]json.RawMessage

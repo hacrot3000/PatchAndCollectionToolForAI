@@ -592,7 +592,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		PreviousResponseID: session.PreviousResponseID, ConversationID: conversationID,
 		Next: requestNext, MaxOutputTokens: limit,
 		ReasoningEffort: reasoning,
-		EnablePatchTool: agentLegacyPatchToolEnabled() && patchToolAvailable, EnableEditTool: agentUCEToolEnabled() && patchToolAvailable, EnableCollectionTool: patchToolAvailable,
+		EnablePatchTool: agentLegacyPatchToolEnabled() && patchToolAvailable, EnableEditTool: agentUCEToolEnabled() && patchToolAvailable, EnableCollectionTool: patchToolAvailable, EnableCompactCollectionTool: agentUCPCompactCollectEnabled() && patchToolAvailable,
 		NativeCollectionContract: currentContract,
 	})
 	if err != nil {

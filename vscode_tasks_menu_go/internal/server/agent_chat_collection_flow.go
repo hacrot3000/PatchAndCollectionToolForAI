@@ -423,7 +423,7 @@ func (s *Server) agentChatRunCollection(
 			Next:            []agentchat.HistoryItem{next},
 			MaxOutputTokens: limit,
 			ReasoningEffort: reasoning,
-			EnablePatchTool: agentLegacyPatchToolEnabled() && toolAvailable, EnableEditTool: agentUCEToolEnabled() && toolAvailable, EnableCollectionTool: toolAvailable,
+			EnablePatchTool: agentLegacyPatchToolEnabled() && toolAvailable, EnableEditTool: agentUCEToolEnabled() && toolAvailable, EnableCollectionTool: toolAvailable, EnableCompactCollectionTool: agentUCPCompactCollectEnabled() && toolAvailable,
 			NativeCollectionContract: currentContract,
 		})
 		if err != nil {

@@ -39,7 +39,8 @@ type ToolSupport struct {
 	EditTool bool
 	// CollectionTool is true only when the run's workspace binding grants
 	// read-only workspace inspection.
-	CollectionTool bool
+	CollectionTool    bool
+	CompactCollection   bool
 }
 
 type ProviderToolSupportProvider interface {
@@ -87,6 +88,7 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	options.EnablePatchTool = tools.PatchTool && !tools.EditTool
 	options.EnableEditTool = tools.EditTool
 	options.EnableCollectionTool = tools.CollectionTool
+	options.EnableCompactCollectionTool = tools.CompactCollection
 	if !model.ToolCalling && (options.EnablePatchTool || options.EnableEditTool || options.EnableCollectionTool || historyRequiresTools(history) || historyRequiresTools(options.Next)) {
 		return nil, ErrProviderCapabilityMismatch
 	}

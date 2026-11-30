@@ -379,7 +379,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		Mode: mode, PreviousResponseID: x.PreviousResponseID, ConversationID: conversationID,
 		Next:            next,
 		MaxOutputTokens: limit, ReasoningEffort: reasoning,
-		EnablePatchTool: agentLegacyPatchToolEnabled() && toolAvailable, EnableEditTool: agentUCEToolEnabled() && toolAvailable, EnableCollectionTool: toolAvailable,
+		EnablePatchTool: agentLegacyPatchToolEnabled() && toolAvailable, EnableEditTool: agentUCEToolEnabled() && toolAvailable, EnableCollectionTool: toolAvailable, EnableCompactCollectionTool: agentUCPCompactCollectEnabled() && toolAvailable,
 		NativeCollectionContract: currentContract,
 	})
 	if err != nil {
