@@ -1,0 +1,460 @@
+# HANDOFF 23 — Oh My Pi Upstream Integration for TaskDeck UCE
+
+> **Living master plan / progress dashboard / implementation handoff.** Owner-approved direction: selectively reuse Oh My Pi algorithms in UCE, maintain a pinned upstream checkout and a repeatable update/port workflow. Do not fork or replace TaskDeck's agent/native PATCH runtime. HANDOFF 22 is being implemented independently; do not edit its source modules concurrently. Code first, limited unit tests during construction (2–3% of time), consolidated testing at the end; owner performs real-world acceptance after technical delivery.
+
+## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
+
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** RESEARCH_COMPLETE / PREPARATION_PENDING · **Next:** OMP-00.2.1
+
+**Tiến độ tổng thể: 3/72 subtask = 4,17%** (3 subtask nghiên cứu đã hoàn thành; chưa có code tích hợp). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
+
+| Chỉ số | Hoàn tất | Tổng | % |
+|---|---:|---:|---:|
+| Phase hoàn tất | 0 | 12 | 0% |
+| Task hoàn tất | 1 | 24 | 4,17% |
+| Subtask đã hoàn tất theo scope | 3 | 72 | 4,17% |
+| Preparation + construction (OMP-00..10) | 3 | 66 | 4,55% |
+| Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
+
+### Tiến độ các nhóm công việc chính
+
+| ID | Nhóm công việc | Dependency / lane | Task | Subtask | % | Status |
+|---|---|---|---:|---:|---:|---|
+| OMP-00 | Nghiên cứu baseline, quyết định kiến trúc, upstream lock và license | A — làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
+| OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 0/2 | 0/6 | 0% | TODO |
+| OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 0/2 | 0/6 | 0% | TODO |
+| OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — sau source UCE ổn định | 0/2 | 0/6 | 0% | WAIT_UCE |
+| OMP-04 | Named register, copy/cut/paste/reuse | B | 0/2 | 0/6 | 0% | WAIT_UCE |
+| OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 0/6 | 0% | WAIT_UCE |
+| OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 0/6 | 0% | WAIT_UCE |
+| OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | WAIT_UCE |
+| OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | WAIT_UCE |
+| OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | WAIT_UCE |
+| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 0/2 | 0/6 | 0% | TODO |
+| OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
+
+**Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
+
+**Lane A:** 3/18 subtask (16,67%), cùng OMP-10.1 (0/3) có thể tiến hành độc lập. **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+
+## 1. Identity, phạm vi và baseline
+
+| Thuộc tính | Giá trị |
+|---|---|
+| TaskDeck repo | hacrot3000/PatchAndCollectionToolForAI |
+| Branch | main (commit/push theo quyền thực tế, không reset) |
+| TaskDeck baseline đọc lúc lập plan | ab9b32b1f888fbb6c2477f8dc8718471f27ed480 |
+| UCE canonical | [HANDOFF 22](22-ultra-compact-edit-protocol-master-plan.md) |
+| Upstream | https://github.com/can1357/oh-my-pi.git |
+| Upstream branch | main |
+| Pinned research SHA | fbac17db52765f7e09916c08f9020000ef37a824 |
+| Upstream workspace version | 19.3.0 trong Cargo.toml (không khẳng định là release tag) |
+| Crate | omp-edit, crates/edit/ |
+| License | MIT tại root; audit dependency riêng nếu phân phối |
+| Canonical handoff | docs/taskdeck_ai_agent/23-oh-my-pi-upstream-integration.md |
+| Integration strategy | external Git checkout/mirror + selective Go port + optional dev-only Rust reference oracle |
+
+Upstream pin [fbac17db](https://github.com/can1357/oh-my-pi/commit/fbac17db52765f7e09916c08f9020000ef37a824) đã được đọc qua GitHub. Chưa clone/build tại local, chưa chạy oracle/benchmark, chưa xác nhận crate build độc lập. Tên path Go bên dưới chỉ là đề xuất; khi UCE hoàn thành phải map vào source thật. Không giả định tồn tại đường dẫn cũ crates/pi-edit hoặc packages/hashline: docs/code comment upstream có thể nhắc lịch sử TypeScript, nhưng baseline hiện dùng crates/edit.
+
+**Non-goals:** không fork full Oh My Pi, không thay provider transport/agent loop/permission/queue/TaskPlan của TaskDeck; không đưa Bun/Node/Rust toolchain bắt buộc vào runtime user; không chuyển UCE sang một DSL dài hơn chỉ để giống upstream; không dùng Magic Edit/AI phụ mặc định; không xây duplicate registry hoặc editor; không tự động merge/execute upstream HEAD.
+
+## 2. Chỉ thị cho Coder AI
+
+1. Đọc file này, HEAD thực tế và HANDOFF 22; thực hiện lane A ngay, không sửa source đang thuộc coder UCE. Khi lane A hoàn tất và UCE chưa sẵn sàng, báo WAIT_UCE chỉ cho lane B, không tạo công việc giả; khi có checkpoint UCE SOURCE_COMPLETE hoặc owner xác nhận chuyển giao các module ổn định, reconcile rồi tiếp tục. Không coi checkpoint cũ là bằng chứng current HEAD. Nếu UCE đã có tính năng tương đương, ưu tiên nâng cấp hoặc xác nhận reuse, không rewrite.
+2. Ưu tiên hoàn thành code/tooling/source OMP-00..10 trước, chỉ khoảng 2–3% thời gian construction dành cho viết/chạy vài unit test thiết yếu. Không chạy full regression/benchmark sau mỗi task. gofmt/static review/minimal compile khi cần; giữ CI bắt buộc và sửa lỗi correctness rõ ràng. Không dùng quota để che lỗi. Import fixture/viết adapter source thuộc construction, việc chạy suite tập trung tại OMP-11.
+3. Sau khi toàn bộ source đạt SOURCE_COMPLETE, chạy một đợt verification/benchmark tập trung, sửa lỗi và rerun impacted checks trong cùng campaign. Không làm yếu test, không bịa PASS. Owner test thực tế sau khi bàn giao; không yêu cầu owner kiểm thử liên tục.
+4. Commit batch có ý nghĩa lên main, chỉ sửa file thuộc scope được phân công; không ghi đè thay đổi đồng thời. Nếu Git không có quyền thì báo đúng blocker, tiếp tục phần độc lập. Dùng native COLLECT/PATCH/command profiles theo contract; checkout upstream là developer maintenance, không cấp thêm quyền Git/shell cho AI runtime.
+5. Mỗi lượt cập nhật chính file này, đặc biệt dashboard ở đầu, next exact task, SHA, evidence, decisions, test budget và blocker. Không tạo handoff trùng lặp. Dừng khi technical delivery hoàn tất hoặc mọi công việc độc lập còn lại thực sự bị chặn.
+6. Các thuật toán upstream là nguồn tham khảo, TaskDeck/UCE là authority. UCE release invariants được ưu tiên hơn upstream parity. Mọi khác biệt có chủ ý được ghi PORT_MAP/COMPATIBILITY; không làm TaskDeck yếu đi để pass parity.
+
+Status: TODO, IN_PROGRESS, RESEARCHED, CODED, VERIFIED, WAIT_UCE, BLOCKED, SOURCE_COMPLETE, TECHNICALLY_COMPLETE, USER_ACCEPTANCE_PENDING, DONE. Research checkbox chỉ xác nhận nghiên cứu, không phải code. SOURCE_COMPLETE = 66 construction/preparation subtasks có deliverable; TECHNICALLY_COMPLETE = final verification & delivery (OMP-11.1 và 11.2.1/.2); DONE = owner acceptance OMP-11.2.3. Không ghi production PASS khi chưa có evidence.
+
+## 3. Source inventory đã xác minh (pinned commit)
+
+Các link trong bảng đều trỏ tới SHA nghiên cứu, không trỏ main động. Tổng 12 file Rust đã đọc inventory là 8.794 dòng (bao gồm test/comment); không phải toàn bộ crate, không phải LOC bắt buộc port.
+
+| File dưới crates/edit/src/ | Lines | Symbol/behavior cần nghiên cứu | Hướng |
+|---|---:|---|---|
+| [engine.rs](https://github.com/can1357/oh-my-pi/blob/fbac17db52765f7e09916c08f9020000ef37a824/crates/edit/src/engine.rs) | 282 | ModeEngine::stage/preview/inspect, StagedFile | interface/reference oracle |
+| files.rs | 436 | FileSource, FileRead::persist | immutable snapshot adapter, không dùng live reader |
+| store.rs | 1251 | Snapshot, Clipboard, record_seen_lines, carried_seen_lines, eviction, no-op guard | port chọn lọc vào registry UCE |
+| session.rs | 714 | Session, streaming preview, EditWriter | chỉ tham khảo preview/lifecycle |
+| text.rs | 518 | BOM, LF/CRLF, indentation | port có điều chỉnh exact bytes |
+| modes/hashline/apply.rs | 1418 | bounds, boundary/echo/landing guards, materialize | P0 guards/virtual result |
+| modes/hashline/patcher.rs | 1825 | staging, assert_seen_lines, stale/unseen diagnostics | P0 coverage; không auto rebase |
+| modes/hashline/parser.rs | 912 | token parser, ParseFailure, normalization warnings | P0 diagnostic, safe subset |
+| modes/hashline/block.rs | 344 | resolve_block_edits, native_block_resolver | P0 syntax block |
+| modes/hashline/clipboard.rs | 268 | resolve_clipboard_edits, validate_clipboard_sequence | P0 reuse/register |
+| modes/hashline/recovery.rs | 564 | build_line_map, remap_edits, validate_context, try_recover | P1 candidate rebase |
+| modes/hashline/preview.rs | 262 | preview_patch, streaming_diff | P1 read-only preview |
+
+Các file liên quan cần map tiếp: modes/hashline/{mod,input,format,messages,mismatch,prefixes,syntax,tokenizer,types}.rs; diff_string.rs, stream_json.rs, scan.rs, path_policy.rs; crates/edit/prompts/, grammars/hashline.lark; crates/ast/, crates/diff/, crates/xfs/, crates/natives/src/edit.rs; packages/coding-agent/src/edit/{index.ts,schemas.ts,hashline-compact.md,settings.ts}, utils/edit-mode.ts; docs/tools/{edit,read}.md. Theo dõi Cargo.toml/Cargo.lock/LICENSE, vendor grammar và các dependency thực sự được chọn. Tài liệu: [edit](https://github.com/can1357/oh-my-pi/blob/fbac17db52765f7e09916c08f9020000ef37a824/docs/tools/edit.md), [read](https://github.com/can1357/oh-my-pi/blob/fbac17db52765f7e09916c08f9020000ef37a824/docs/tools/read.md), [crate](https://github.com/can1357/oh-my-pi/blob/fbac17db52765f7e09916c08f9020000ef37a824/crates/edit/Cargo.toml), [license](https://github.com/can1357/oh-my-pi/blob/fbac17db52765f7e09916c08f9020000ef37a824/LICENSE).
+
+Verified findings:
+- ModeEngine stage accepts ArgSnapshot, &mut dyn FileSource and &EditStore, returns Vec<StagedFile>; stage computes in memory; Session::apply invokes host-owned EditWriter. Use stage only if oracle feasible, never writer/apply path.
+- StagedFile includes location, op, move_to, existed, before_raw, before, after, persisted, diff, warnings and clipboard_after. Files may stage before writes but host writes sequentially; OS failure can leave partial batch. Do not call upstream behavior a true multi-file atomic transaction.
+- Snapshot store uses a four-hex tag (low 16 bits of xxHash32 of normalized text with trailing spaces/tabs/CR removed), not cryptographic integrity. Defaults 256 paths, 4 versions/path, 64 MiB approximate retained allocation, 4 MiB per stored file, 64 MiB max tagged file, no-op guard limit 3. These are upstream defaults, not prescribed TaskDeck settings.
+- Upstream read provenance can be absent/evicted; some fallback policies permit anchors when not recorded. TaskDeck must fail closed for unseen/unknown coverage.
+- Rust workspace declares edition 2024, rust-version 1.101; omp-edit depends on async-trait, parking_lot, omp-ast, omp-diff, omp-xfs, serde_json, thiserror, xutf, xxhash-rust. Need validate build/toolchain/dependency closure, not assume standalone crate is published or stable.
+- Hashline supports PUT range/block/gap, CUT capture, register paste, REM, MV. Some modes normalize bad syntax, coalesce replacements, recover stale tags/paths or allow overwrite. UCE keeps its stricter semantics.
+
+## 4. Integration decision and architecture
+
+External full Git history/cache (partial clone acceptable) for development, commit pin and per-module provenance in TaskDeck. Selectively adapt algorithms in Go to existing UCE parser/registry/IR/native compiler. Optionally build dev-only Rust reference engine against pinned checkout for differential verification. Runtime user does not need clone or Rust/Bun/Node. Alternatives: submodule pins but burdens installation/checkouts; subtree bloats and complicates selective ports; full fork duplicates agent runtime; Rust FFI/sidecar production adds packaging and failure modes. Re-evaluate production sidecar only if measured benefit and owner approval; default Go runtime. No two production engines modifying the same workspace.
+
+```text
+Oh My Pi upstream Git
+   -> external mirror + immutable worktree at pinned SHA
+   -> scoped diff / rename detection / license + dependency scan
+   -> per-symbol PORT_MAP + triage report + compatible fixtures
+   -> selective Go adaptation [optional dev-only Rust oracle]
+   -> UCE typed IR / exact snapshot / virtual result / native OPS compiler
+   -> native approval + queue + execution + backup/rollback + receipt
+   -> compact result and revision -> AI
+```
+
+Same owner/project/worktree/conversation binding as UCE. Native COLLECT is the only authoritative source evidence. Port functions must consume snapshot bytes/coverage from UCE, not read project files directly. Compiler/oracle never mutate live source. Native preflight under existing mutation fence checks actual byte SHA-256, scope and target set; approval binds exact package hash. Preserve provider journal, Stop, retry, auto-continue, old conversations, native receipts and predecessor handling.
+
+## 5. Upstream checkout and maintainable update design
+
+### 5.1 Proposed tracked layout (no full upstream repo committed)
+
+```text
+docs/taskdeck_ai_agent/upstream/oh-my-pi/
+  UPSTREAM.md
+  upstream.lock.json
+  PORT_MAP.md
+  COMPATIBILITY.md
+  LICENSE
+  CHANGELOG.md
+scripts/upstream/
+  omp-fetch.sh
+  omp-status.sh
+  omp-diff.sh
+  omp-report.sh
+  omp-import-fixtures.sh
+  omp-verify.sh
+vscode_tasks_menu_go/internal/agentchat/uce/
+  [existing parser, snapshot, compiler, diagnostics — reuse actual paths]
+  upstreamcompat/
+  testdata/omp/
+dev/upstream/omp-reference/  # optional, only if feasible
+```
+
+Do not create placeholder directories that duplicate actual UCE packages. Choose actual code layout after reconcile. Third-party notices can be in existing repo convention. Full checkout outside project at `$HOME/.cache/taskdeck/upstream/oh-my-pi` (or XDG_CACHE_HOME, configurable). No installer download, no runtime dependency. Use bare mirror/worktrees if multiple pins needed; scripts support explicit cache location and offline mode. Do not reset dirty checkout or fetch arbitrary URL from AI input. Use canonical fixed upstream URL; validate paths, concurrency lock, timeout, safe quoting. Never execute hooks, upstream install scripts, build scripts or binaries on fetch/report. Build oracle only as deliberate developer action in isolated environment.
+
+Initial checkout example (not executed in this turn):
+```bash
+BASE="${XDG_CACHE_HOME:-$HOME/.cache}/taskdeck/upstream"
+mkdir -p "$BASE"
+git clone --filter=blob:none \
+  https://github.com/can1357/oh-my-pi.git "$BASE/oh-my-pi"
+git -C "$BASE/oh-my-pi" checkout --detach \
+  fbac17db52765f7e09916c08f9020000ef37a824
+```
+
+Update inspection example:
+```bash
+git -C "$BASE/oh-my-pi" fetch origin
+git -C "$BASE/oh-my-pi" log --oneline \
+  fbac17db52765f7e09916c08f9020000ef37a824..origin/main \
+  -- crates/edit crates/ast crates/diff crates/xfs
+git -C "$BASE/oh-my-pi" diff --find-renames \
+  fbac17db52765f7e09916c08f9020000ef37a824 origin/main \
+  -- crates/edit crates/ast crates/diff crates/xfs
+```
+Production scripts must use lock/review SHA, not hardcoded baseline forever. Detect non-ancestor/force-push/deleted pin, rename/move across tracked paths (global changed-file inventory then scope filtering), dependency/grammar/license changes; no silent new baseline. Fetch never advances integrated SHA. Report full SHAs, origin URL, ancestry, timestamps, affected paths/symbols, commit links and proposed mapping IDs. Output machine-readable JSON + concise Markdown for human/AI, deterministic, no workspace secrets.
+
+### 5.2 Lock schema and per-module tracking
+
+Proposed initial data (null means not performed; do not populate fictitious fetch/integration):
+```json
+{
+  "schema_version": 1,
+  "repository": "https://github.com/can1357/oh-my-pi.git",
+  "branch": "main",
+  "research_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+  "workspace_version": "19.3.0",
+  "license": "MIT",
+  "integration_mode": "selective-go-port",
+  "last_fetched_commit": null,
+  "last_reviewed_commit": null,
+  "last_integrated_commit": null,
+  "tracked_paths": [
+    "crates/edit", "crates/ast", "crates/diff", "crates/xfs",
+    "crates/natives/src/edit.rs", "packages/coding-agent/src/edit",
+    "docs/tools/edit.md", "docs/tools/read.md",
+    "Cargo.toml", "Cargo.lock", "LICENSE"
+  ]
+}
+```
+research_commit documents inspected subset; reviewed_commit is full tracked-scope triage checkpoint; integrated_commit is review frontier for which every relevant change has explicit disposition (ported/reused/not applicable/deferred with tracking), not assertion every upstream change copied. Per-module pin is authoritative for actual code provenance. Pending deferred items remain visible across frontier advances. Update lock only with evidence, after relevant verification for integration. Pin exact commits, source blob hashes where useful, fixture checksum, license and dependency version. Preserve historical decisions.
+
+### 5.3 PORT_MAP initial candidate mapping
+
+| Mapping | Upstream source/symbol | TaskDeck target (provisional) | Disposition |
+|---|---|---|---|
+| MAP-01 | store.rs / record_seen_lines, carried_seen_lines, retention | UCE registry/coverage | compare/adapt |
+| MAP-02 | clipboard.rs / resolve_clipboard_edits, validate_clipboard_sequence | UCE reuse/register | adapt |
+| MAP-03 | block.rs / resolve_block_edits, native_block_resolver | UCE symbol/block resolver | adapt |
+| MAP-04 | recovery.rs / build_line_map, validate_context, try_recover | UCE revision/rebase candidate | adapt stricter |
+| MAP-05 | apply.rs / validate_bounds, replacement_group, boundary checks | UCE virtual compiler/guards | adapt |
+| MAP-06 | parser.rs, tokenizer.rs, input.rs, messages.rs | UCE parser/diagnostics | selective normalization |
+| MAP-07 | patcher.rs / assert_seen_lines, stage_patch | UCE coverage/staging | compare/adapt |
+| MAP-08 | preview.rs, diff_string.rs, stream_json.rs | UCE preview/result projection | adapt |
+| MAP-09 | text.rs, files.rs | UCE byte/EOL adapter | adapt stricter |
+| MAP-10 | engine.rs, session.rs, crates/natives/src/edit.rs | dev-only oracle bridge | reference only |
+| MAP-11 | prompts, grammar, edit settings | UCE short prompt/capability | reference only |
+
+PORT_MAP record fields: mapping_id, source URL/path/symbol, source commit/blob SHA, local file/symbol/commit, dependency/license, strategy (direct port/adapt/reuse/reference/not applicable), semantic difference, fixture IDs, review/verification state, pending upstream changes, next action. If local functionality already exists, document exact source and equivalence rather than duplicate. Keep MIT copyright/permission text in substantial copies/ports and fixture distributions; preserve upstream attribution. Check licenses of third-party transitive source/grammar independently; do not infer from workspace root alone.
+
+## 6. Detailed algorithm work
+
+### 6.1 Snapshot and seen-line coverage (P0)
+
+UCE F handle is immutable, short, never reused, tied to full raw-byte SHA-256 + owner/project/worktree/lineage/version, not upstream four-hex tag. Record historical coverage (delivered to model), active-context coverage (still present after compaction/provider switch), exact bytes vs truncation (line/column ranges), file identity, receipt and immutable artifact. No authority from a short tag or mtime. Whole-file/move/delete require UCE's full-coverage/authorization gate. Store supports bounded LRU/CAS, durable pin pending refs, no silent reuse. Port carry-forward only for provably unchanged lines using exact raw-byte/diff mapping and confirmed native receipt; ambiguity/duplicate lines, formatter rewrites, truncation or unknown mutation invalidate conservatively. Historical coverage never implies active. New snapshot handle only after verified native evidence. Large files bounded without silent source loss; expired refs get targeted native COLLECT suggestion.
+
+### 6.2 Clipboard/register (P0)
+
+Keep UCE cp/mv/compose; introduce cut/paste named register only if reduces output or enables reuse not already supported. Proposed syntax:
+```text
+cut F1:100:299 @h
+paste @h F2:after:50
+paste @h F3:end
+```
+Alias register can be batch-local by default; session persistence explicit and scoped. Resolve from immutable source/coverage, no source re-output. Register stores byte-range or content digest with provenance; repeat paste does not consume it. Check unknown/empty/ambiguous register, order, overlaps and bounds. Stage register changes with virtual package; commit persistent registers only after exact successful native receipt or explicit per-op landed proof if policy permits; never publish on rejected/failed/UNKNOWN write. Avoid accidental data loss on cut without paste; explicit deletion allowed by UCE d; define cut contract and diagnostics. Bound register count/size, pin refs, retention, restart/compaction/hot-switch behavior. No cross-scope clipboard leaks. Move no overwrite, exact targets and rollback.
+
+### 6.3 Block anchor and syntax (P0)
+
+Support a compact opener shorthand if compatible with UCE grammar:
+```text
+d F7:120*
+cp F7:120* F8:end
+```
+Resolve AST node range from snapshot opener, not from live file; language capability advertised. Handle decorators, attributes, doc-comments, nested constructs, shared closers, single-line nodes, Markdown heading/subheading blocks. Reject unsupported grammar/ambiguous opener/closing delimiter/interior line/partial coverage; explicit numeric range fallback. Use native Go AST where present, Tree-sitter adapter if justified; Nim, C/C++, Kotlin, Swift etc only advertise verified language capability. Do not equate AST syntax matching with semantic rename or type resolution. No automatic indentation or formatter unless explicit registered transform; avoid changing unaffected bytes.
+
+### 6.4 Boundary guard and exact bytes (P0)
+
+Port bounds/overlap/replacement grouping and boundary echo/landing checks from apply.rs, not their mutation path. Detect repeated old-context rows, misplaced insert relative to structural closer, accidental duplicated decorators or statements, ambiguous indentation/block landing, syntax regression. Guards produce deterministic reject/warn + suggested range/op, never rewrite intended destination automatically. Syntax diagnostics are advisory or reject per UCE policy, not claim semantics validated. If source was already invalid, avoid treating every parse error as new. Preserve BOM, UTF-8 byte boundaries, CRLF/mixed endings and trailing newline; no normalize untouched source. Explicit formatter capability only through native rules. No silent fuzzy or heuristic target selection.
+
+### 6.5 Parser recovery and no-op (P0)
+
+Three levels SAFE_NORMALIZE / REPAIR_REQUIRED / REJECT. Allow only explicitly documented formatting fixes with identical semantics (e.g. optional complete wrapper in negotiated dialect). Never recover truncated streaming calls as complete, infer destructive op from missing body, strip real code prefix, coalesce conflicting replacements, accept extra target or invent identity. Preserve raw args digest, normalized IR digest and warning. Errors include P/OP ID, stable code, exact scope, minimal fix hint; integrate UCE rev/drop/set/add. No-op guard is advisory/repair with proven same pre/post bytes; does not claim progress or conflate independent tasks. Respect unlimited transport retry and avoid malformed-call loops; close tool output truthfully.
+
+### 6.6 Stale snapshot recovery (P1, safe candidate first)
+
+Port line mapping + unique context validation as pure advisory algorithm. If F7 lines shift because external edit, native COLLECT retrieves current F8; compare exact byte spans, neighboring anchors, unique mapping and relevant structure. Reject if changed target, duplicated ambiguous context, partial coverage, unknown mutation, overlap or syntax ambiguity. Return candidate mapping (F7:120 -> F8:130) and suggested revised op, not automatic execution. New proposal binds F8 full hash, predecessor and exact target scope; native preflight and approval again per policy. UCE HANDOFF 22 forbids silent auto-rebase: default remains reject + candidate. Automatic rebase is explicitly out of default scope; requires separate owner-approved policy and tests. Never convert provider UNKNOWN to ACK or replay partial writes. All rebase computation is bounded; no repeated full-source scan if unnecessary.
+
+### 6.7 Compact result and streaming preview (P0/P1)
+
+After native successful receipt, return P-ID/status, mutation state, changed targets/line count, verified new F refs, compact diff/context and actionable diagnostics. Full logs, manifest, before/after artifacts remain local. Distinguish source PASS vs tests and provider ACK. Do not claim new F handle until authoritative post-state. Emit only useful changed lines, and delta only when base active context known; otherwise targeted new excerpt. Streaming preview uses immutable snapshots and partial parse in read-only virtual state, marked provisional; no queue admission or registry commit before complete call; cancel discards preview. Reuse TaskDeck diff UI and existing UCE lifecycle, not upstream terminal renderer. Both Legacy/Unified and providers share normalized result and original tool identity.
+
+## 7. Optional Rust reference engine (development only)
+
+Feasibility task: minimal CLI with versioned JSON stdin/stdout or length-framed IPC, uses pinned omp-edit dependency and a custom FileSource backed solely by supplied snapshots. Call HashlineEngine/ModeEngine::stage, not Session::apply/EditWriter. Stage returns a candidate virtual result (old/new bytes, file ops, diagnostics). No live workspace mounts, no network, no arbitrary paths, no shell/URLs, resource/time bounds, isolated temporary synthetic fixtures; sandbox process as appropriate. Rust cargo build can execute build scripts: run only explicit dev command with pinned dependency lock and reviewed source; no execution by fetch bot. Do not make current Rust version a normal TaskDeck installer requirement.
+
+Input: oracle contract version, upstream SHA, raw canonical upstream syntax translated from comparable UCE IR, snapshot ids/bytes/seen lines and permitted virtual paths. Output: virtual staged files/op, before/after digest, warnings/error kind, no side effects. Go validates output independent of oracle; oracle is reference not authority. For comparable features map canonical UCE to upstream syntax in harness; known intentional divergences expected and documented. Never let oracle produce native packages/approval/receipts. If build not feasible due workspace dependencies/toolchain or cost, record concrete build evidence, use pinned upstream fixture expectations and selected pure algorithm vectors as reference instead; no runtime blocker solely because oracle unavailable. No false claim Rust parity if only fixtures used.
+
+## 8. Compatibility and deliberate divergences
+
+| Upstream behavior | TaskDeck required behavior |
+|---|---|
+| 4-hex tag, normalized hash | immutable F handle + raw SHA-256, scope, exact source |
+| missing/evicted coverage fallback | fail closed and re-collect targeted coverage |
+| stale-tag recovery, suffix/path recovery | candidate only, explicit exact path/revision |
+| MV may overwrite destination | no implicit overwrite |
+| mode normalization/coalescing/partial staging | strict UCE semantics; benign normalization only |
+| session in-memory snapshot/clipboard | durable scoped registry, pin across retry/restart |
+| writer may format and write files sequentially | native package/preflight/approval/rollback and truthful partial state |
+| syntax warning may allow write | UCE policy; no auto repair model |
+| magic auxiliary model | excluded by default (total token objective) |
+| full tool prompt/multiple edit modes | compact UCE canonical protocol, not duplicate schema |
+| URL/notebook paths supported | only explicitly authorized native capabilities, no new path authority |
+
+Upstream parity tests compare intended shared semantics, not error message byte equality or unsafe behavior. Document intentional mismatch, input, actual behavior and reason in COMPATIBILITY. Preserve UCE benchmark, migration and existing Python legacy compatibility, no new default Python tool.
+
+## 9. Maintenance workflow (repeated after initial delivery)
+
+1. Developer/optional scheduled CI fetches canonical upstream metadata and compare to reviewed frontier; no auto code checkout execution or merge.
+2. Detect relevant commits + renamed/moved files + dependency/license changes; map to PORT_MAP, show precise old/new SHA and diff links.
+3. Triage security/correctness (P0), token/feature (P1), refactor/docs (P2), unrelated. Record port/reuse/skip/defer with rationale and pending IDs. Review high-impact changes promptly; don't port all history.
+4. Port/adapt independent batch against latest TaskDeck source; update per-module pin and attribution. Preserve original UCE behavior/compatibility.
+5. Run targeted parity + required regression for update, record exact evidence; advance integrated frontier only after disposition and required checks. Keep previous pin reproducible; revert local port by normal Git revert if needed, not auto checkout.
+6. Report dashboard, upstream versions, pending candidates and user-facing changes. No silent runtime update. Optional weekly GitHub Actions read-only report (manual trigger too) can open/update one deduped maintenance issue only with repo authorization; no automatic PR, merge, dependency execution, secret exposure. Prefer scoped path reports and low-noise dedupe. UI optional P2, CLI first; no need for new production UI in initial acceptance.
+
+Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/current/dirtiness/ancestry), omp-diff (scoped rename-aware changes), omp-report (JSON/Markdown triage candidates), omp-import-fixtures (pinned allowlist, license/checksum, synthetic content only), omp-verify (dev oracle or pinned fixtures, no production writes). Offline status/report works from existing cache. Missing ref/rewrite/fetch failures return clear nonzero status, don't corrupt lock. Installer/self-update remains independent of checkout.
+
+## 10. Three-level checklist — 12 phases / 24 tasks / 72 subtasks
+
+### OMP-00 — Baseline, decisions, lock/license [IN_PROGRESS]
+- [x] OMP-00.1 — Research upstream and architecture [RESEARCHED]
+  - [x] 00.1.1 Pin upstream SHA, inspect Cargo.toml, crate and MIT LICENSE; record TaskDeck baseline. Evidence: section 1, pinned GitHub sources.
+  - [x] 00.1.2 Inspect edit engine interfaces, 12 source modules, grammar and read/edit docs; inventory behaviors. Evidence: section 3.
+  - [x] 00.1.3 Choose selective Go port, external checkout, optional dev oracle; identify deliberate divergences and UCE dependency. Evidence: sections 4, 7, 8.
+- [ ] OMP-00.2 — Create tracked upstream metadata.
+  - [ ] 00.2.1 Implement upstream.lock.json, UPSTREAM.md and source pin schema in agreed path; validate initial null statuses.
+  - [ ] 00.2.2 Preserve MIT notice, record dependency/license audit plan and attribution policy.
+  - [ ] 00.2.3 Establish compatibility/provenance records, cache location/config and local-only development boundary.
+
+### OMP-01 — Upstream mirror and diff tooling [TODO]
+- [ ] OMP-01.1 — Fetch and status.
+  - [ ] 01.1.1 Implement safe canonical clone/fetch, configurable cache, lock and immutable checkout; no runtime install changes.
+  - [ ] 01.1.2 Implement status/ancestry/pin/dirtiness/offline diagnostics and no silent reset.
+  - [ ] 01.1.3 Record actual fetched SHA and developer usage; verify minimal script behavior without large suite.
+- [ ] OMP-01.2 — Diff and reports.
+  - [ ] 01.2.1 Implement rename-aware global change inventory + scope filtering, commit/path/symbol links and dependency/license detection.
+  - [ ] 01.2.2 Produce deterministic JSON/Markdown candidate report linked to mapping IDs, triage and pending items.
+  - [ ] 01.2.3 Handle missing pin, force-push, upstream layout rename, offline, no-change cases; separate fetched/reviewed/integrated frontiers.
+
+### OMP-02 — PORT_MAP, fixtures, reference feasibility [TODO]
+- [ ] OMP-02.1 — Source mapping and fixture import.
+  - [ ] 02.1.1 Create PORT_MAP initial per-symbol records and exact upstream links, license/decision/fixture fields.
+  - [ ] 02.1.2 Implement fixture importer with pinned allowlist, hashes and notices; select relevant upstream tests/edge cases, no wholesale test rewrite.
+  - [ ] 02.1.3 Define common semantic parity vectors and deliberate divergence manifest; retain source provenance.
+- [ ] OMP-02.2 — Development oracle feasibility.
+  - [ ] 02.2.1 Inspect dependency closure, toolchain, FileSource/ModeEngine API; choose bounded isolated build approach.
+  - [ ] 02.2.2 Implement minimal stage-only adapter source if feasible; otherwise record specific blocker and pinned fixture fallback.
+  - [ ] 02.2.3 Document protocol/version, build/offline use, no writer/live workspace access; implement verification script interface; defer mass execution.
+
+### OMP-03 — UCE reconciliation and snapshot coverage [WAIT_UCE]
+- [ ] OMP-03.1 — Reconcile actual UCE.
+  - [ ] 03.1.1 Read latest HANDOFF 22/source checkpoint, confirm scope ownership and exact HEAD.
+  - [ ] 03.1.2 Map existing parser/IR/registry/preview/revision to PORT_MAP; mark reuse vs missing; no duplicate implementation.
+  - [ ] 03.1.3 Freeze adapter APIs, capability flags, shared Legacy/Unified path and version/migration compatibility.
+- [ ] OMP-03.2 — Snapshot enhancements.
+  - [ ] 03.2.1 Implement/augment exact seen coverage, historical vs active context, raw hashes and truncation semantics.
+  - [ ] 03.2.2 Adapt proven carry-forward, dedupe/pins/eviction, bounded storage and targeted REF_EXPIRED/UNSEEN response.
+  - [ ] 03.2.3 Bind post-state refs to native receipt, restart/hot-switch/compaction; preserve full scope and no independent reader.
+
+### OMP-04 — Register and code reuse [WAIT_UCE]
+- [ ] OMP-04.1 — Register IR and virtual resolution.
+  - [ ] 04.1.1 Reuse UCE cp/mv/compose; specify minimal named cut/paste syntax only for missing useful capability.
+  - [ ] 04.1.2 Implement immutable register content, explicit scope, range validation, order/overlap/empty checks and repeated paste.
+  - [ ] 04.1.3 Compile reuse to native OPS targets/preflight; reject implicit overwrite and ambiguous cut; no extra AI old-code output.
+- [ ] OMP-04.2 — Register lifecycle.
+  - [ ] 04.2.1 Stage batch-local changes; publish persistent register state only on authoritative landed evidence.
+  - [ ] 04.2.2 Persist scoped state/pins and retention through restart/provider change; handle partial/UNKNOWN safely.
+  - [ ] 04.2.3 Add minimal prompt/diagnostic examples and revision compatibility; avoid duplicate registry.
+
+### OMP-05 — Block anchor and AST [WAIT_UCE]
+- [ ] OMP-05.1 — Block resolution.
+  - [ ] 05.1.1 Reconcile existing UCE symbol handles and parser; adapt opener-based block resolver on immutable snapshots.
+  - [ ] 05.1.2 Handle decorator/attribute/doc comment, nested blocks, Markdown headings and shared/single-line boundaries.
+  - [ ] 05.1.3 Reject ambiguous/unsupported/unseen targets, provide explicit range suggestion; no semantic rename inference.
+- [ ] OMP-05.2 — Capability integration.
+  - [ ] 05.2.1 Wire block shorthand into current compact DSL/IR, docs and provider capability schema.
+  - [ ] 05.2.2 Reuse Go AST/appropriate Tree-sitter adapters; advertise only verified language capabilities, Nim fallback numeric range.
+  - [ ] 05.2.3 Integrate copy/move/delete/body operations and exact byte ranges without auto format.
+
+### OMP-06 — Boundary guard and byte integrity [WAIT_UCE]
+- [ ] OMP-06.1 — Structural checks.
+  - [ ] 06.1.1 Adapt bounds/overlap/ordering, replacement group and duplicate boundary echo guards.
+  - [ ] 06.1.2 Adapt indentation/structural closer/landing checks; report suggestions, never rewrite target.
+  - [ ] 06.1.3 Compare syntax regression before/after where parser supported; policy-controlled warning/reject.
+- [ ] OMP-06.2 — Exact byte semantics.
+  - [ ] 06.2.1 Preserve BOM/UTF-8/mixed EOL/final newline and untouched regions; explicit normalization only.
+  - [ ] 06.2.2 Ensure native preflight raw hashes, exact target set, no-op correctness and no writes from compiler.
+  - [ ] 06.2.3 Document divergent upstream normalization/overwrite behavior, native rollback/partial semantics.
+
+### OMP-07 — Parser and diagnostics [WAIT_UCE]
+- [ ] OMP-07.1 — Safe normalization.
+  - [ ] 07.1.1 Inventory actual model slips and upstream recovery rules; categorize safe vs ambiguous.
+  - [ ] 07.1.2 Implement allowlisted semantics-preserving normalization with original/raw digest and warning.
+  - [ ] 07.1.3 Reject truncated, missing destructive body, conflicting ranges or foreign syntax; no execution on incomplete stream.
+- [ ] OMP-07.2 — Compact repair/no-op.
+  - [ ] 07.2.1 Map stable error code and op ID to compact actionable feedback, UCE revision support.
+  - [ ] 07.2.2 Implement proven no-op dedupe/loop signal using existing progress guard, not transport retry cap.
+  - [ ] 07.2.3 Update prompt/repair hooks in both pipelines, preserve original objective and tool-output closure.
+
+### OMP-08 — Stale snapshot candidate recovery [WAIT_UCE]
+- [ ] OMP-08.1 — Pure remapping.
+  - [ ] 08.1.1 Adapt bounded old/new diff mapping and unique unchanged-context proof.
+  - [ ] 08.1.2 Reject duplicate/ambiguous/changed target or insufficient coverage, syntax and overlap concerns.
+  - [ ] 08.1.3 Return candidate mapping + reason and concise corrective op, no source write or auto-rebase.
+- [ ] OMP-08.2 — Revision bridge.
+  - [ ] 08.2.1 Obtain verified new ref via native COLLECT; bind new raw hash and scope.
+  - [ ] 08.2.2 Integrate P predecessor disposition, partial/UNKNOWN reconciliation and reapproval per UCE.
+  - [ ] 08.2.3 Persist candidate/lineage and handle concurrent workspace changes; no hidden policy expansion.
+
+### OMP-09 — Compact result and streaming preview [WAIT_UCE]
+- [ ] OMP-09.1 — Result projection.
+  - [ ] 09.1.1 Adapt compact diff/result shaping with changed-line count and verified post-state ref.
+  - [ ] 09.1.2 Retain full artifact/receipt locally, distinguish source/test/ACK, allow targeted recall.
+  - [ ] 09.1.3 Delta only when base available, preserve context compaction and active coverage; measure input/output.
+- [ ] OMP-09.2 — Preview and UI/provider.
+  - [ ] 09.2.1 Read-only partial parsing/virtual preview with bounds, provisional status and cancellation.
+  - [ ] 09.2.2 Connect existing TaskDeck preview/UI, both pipelines and negotiated transports; no new execution lane.
+  - [ ] 09.2.3 Keep complete-call admission, exact package approval and restart recovery; no interim register/receipt mutation.
+
+### OMP-10 — Maintenance workflow and source integration [TODO]
+- [ ] OMP-10.1 — Repeatable upstream update workflow (independent lane A).
+  - [ ] 10.1.1 Implement candidate triage/report lifecycle, per-module pin/disposition and lock frontier advance rules.
+  - [ ] 10.1.2 Add optional manual/weekly read-only CI report (no auto merge/execute; issue write only authorized); dedupe and document.
+  - [ ] 10.1.3 Document update, offline, rollback, dependency/license and maintainer workflow; CLI first, UI optional.
+- [ ] OMP-10.2 — Final source integration (lane B).
+  - [ ] 10.2.1 Reconcile all port mappings, remove duplicate/stub paths, verify native boundary and UCE migration.
+  - [ ] 10.2.2 Implement benchmark/verification harness hooks and fixture inventory; defer mass testing.
+  - [ ] 10.2.3 Review 66 source/preparation subtasks and evidence, update dashboard, commit SOURCE_COMPLETE checkpoint.
+
+### OMP-11 — Consolidated technical verification and delivery [TODO]
+- [ ] OMP-11.1 — One verification campaign after SOURCE_COMPLETE.
+  - [ ] 11.1.1 Author remaining focused matrix tests; execute existing mandatory Go/Python/JS regression/build plus upstream tooling checks in coordinated batch; record exact SHA/commands/exit codes.
+  - [ ] 11.1.2 Execute oracle/fixture parity and paired UCE-before vs UCE-after token/correctness benchmark; record divergences, provider usage and limits.
+  - [ ] 11.1.3 Fix failures and rerun affected checks within campaign; required final gate PASS without weakening tests.
+- [ ] OMP-11.2 — Delivery and owner acceptance.
+  - [ ] 11.2.1 Confirm invariants, license, pinned update workflow, verified compatibility and performance criteria; update lock only to justified frontiers.
+  - [ ] 11.2.2 Commit/push final source/docs/evidence main, verify remote SHA, mark TECHNICALLY_COMPLETE, provide self-update and owner checklist.
+  - [ ] 11.2.3 Owner performs real-world acceptance and confirms, record actual feedback then mark DONE. Until then USER_ACCEPTANCE_PENDING.
+
+## 11. Consolidated verification matrix (run OMP-11 only)
+
+| Group | Cases | Expected |
+|---|---|---|
+| Upstream checkout | first clone, existing dirty tree, offline, missing ref, changed URL, concurrent fetch | no reset/execute, truthful status, lock intact |
+| Change detector | irrelevant commits, rename across scope, dependency/license, force-push, deferred item | accurate affected mapping, no silent frontier advance |
+| Provenance | fixture checksum, upstream source license, port pin, copied notices | reproducible origin and compliance |
+| Oracle | stage-only virtual bytes, invalid path, timeout/oversize, unavailable build | no writes/network, bounded error or documented fixture fallback |
+| Coverage | partially shown/truncated lines, old vs active context, duplicate line map, eviction, restart | no unseen edit, exact proven carry or re-collect |
+| Register | unknown/empty, cut/paste repeat, move across files, ordering/overlap, fail/partial/UNKNOWN, restart | native-only exact edits, state published only with evidence |
+| Block | opener/closer, decorators, nested/shared delimiters, Markdown, unsupported Nim grammar | precise span or typed fallback |
+| Boundary | echo duplication, wrong insert landing, before/after parse regression, overlapping spans | deterministic reject/warn, no guessed relocation |
+| Bytes | LF/CRLF/mixed, BOM, UTF-8 multibyte, no final newline, identical text | exact untouched bytes, truthful no-op |
+| Parser | allowed benign normalization, missing body, bad range, extra target, truncated stream | semantic equivalence only, complete call gate |
+| Recovery | unique line shift, duplicated context, target changed, external write after preview, partial predecessor | advisory mapping only, exact new proposal, no replay |
+| Preview/result | streaming cancellation, receipt mismatch, stale base, compact delta | no interim writes, verified refs/receipt and full archive |
+| Native lifecycle | scope, approval, Stop, rollback, 5 concurrent conversations, provider hot-switch, retry unlimited | same UCE fences, no duplicate mutation |
+| Migration | old conversations, UCE default, legacy packages, self-update, no Rust installed | no lost capabilities, no mandatory external runtime |
+| Performance | same final tree and tasks, small/large source, failure repair, input/output budget | measured improvement, bounded overhead, no correctness loss |
+
+Use synthetic workspaces and upstream fixtures with license. Never production credentials/source. Existing repo CI remains intact. No claim oracle executed until actual receipts.
+
+## 12. KPI and definition of done
+
+Benchmark comparison must be **UCE baseline before OMP integration vs UCE after OMP integration**, not only Python baseline. HANDOFF 22 already defines UCE vs Python targets; do not claim them again as OMP savings. Pin both TaskDeck SHAs, upstream SHA, same fixture/source/desired diff/provider model/tokenizer and permissions. If UCE baseline isn't technically verified, use equivalent source checkpoint and disclose limits. Separate tool payload tokens, model total output/reasoning (when reported), input/cached input, provider calls, repair count, native outcome, latency, CPU/memory. Report exact provider usage vs local tokenizer estimate, sample size, median/p90 and failure count. Include paired deterministic fixtures and representative end-to-end trials if provider access available; no fabricated numbers.
+
+Proposed controlled-fixture targets (owner may revise explicitly before acceptance):
+- Reuse/block/register workloads where new operations eliminate repeated old code or redundant lookup: at least 20% median additional tool payload reduction vs comparable UCE baseline, or demonstrate equal compactness when existing UCE already optimal (document reuse/equivalence, no forced feature duplication).
+- Stale/boundary/malformed-call fixtures: at least 30% median reduction in repair payload or unnecessary COLLECT round trips for recoverable cases, compared with baseline flow; no relaxation of rejection/approval policy.
+- Compact result: at least 20% median reduction in model-visible result tokens on large successful edit fixtures where baseline sends redundant data; no worse factual completeness.
+- Common unchanged UCE path: no material token/latency regression (investigate >10% median on matched fixtures), no increase in wrong-target or duplicate writes. Zero unauthorized writes/unknown replay. Preserve HANDOFF 22 targets.
+- If baseline already performs a feature equivalently, record measured parity or owner-approved threshold exception, not artificially inflate denominator. Real provider trials observational if environment unavailable, clearly label.
+
+**SOURCE_COMPLETE:** all 66 source/prep subtasks delivered or justified equivalent reuse, actual UCE mapped, no required stub/duplicate runtime, tools and provenance present, code checkpoint committed. Then consolidated testing begins.
+
+**TECHNICALLY_COMPLETE:** mandatory regression/benchmark and invariants verified; upstream workflow usable at pinned commit; reviewed/integrated frontiers truthful; per-module mapping/compatibility/license complete; no open critical/high correctness/security bugs; source committed/pushed and remote main verified; no mandatory Rust/Bun/Node for normal user; Rust oracle optional with documented fixture fallback; owner self-update instructions provided. User acceptance not a reason to withhold technical delivery. Mark USER_ACCEPTANCE_PENDING.
+
+**DONE:** owner confirms real-world TaskDeck use: large copy/move/block edit, malformed repair, stale candidate/revision, compact result, no loss of existing conversation or native PATCH controls, acceptable token savings, update tooling can identify upstream change without auto-merge. Record evidence, acceptance and any accepted limitations. Only then tick 11.2.3 and 100%. If a problem arises, reopen affected item, don't restart entire plan.
+
+## 13. Continuation prompt
+
+Read the latest main version of docs/taskdeck_ai_agent/23-oh-my-pi-upstream-integration.md. Follow the dashboard and exact next subtask. Complete independent lane A now; do not modify UCE parser/registry/compiler while the HANDOFF 22 coder owns those modules. After UCE source checkpoint and reconciliation, selectively port the missing Oh My Pi capabilities, keep the native execution boundary, pin upstream source and maintain PORT_MAP. Code directly and commit/push main as authorized. During construction spend only about 2–3% time on essential unit-test authoring/runs, no repeated full suites. After all source OMP-00..10 complete, execute one consolidated OMP-11 verification/benchmark campaign, fix failures and deliver TECHNICALLY_COMPLETE. Owner performs real-world acceptance afterwards. At each turn update this same file, especially progress dashboard, exact next task, commit SHA and evidence. Do not stop at analysis if actionable code remains; never fabricate build/test/commit results.
+
+## 14. Living log, decisions and blockers
+
+| Date ICT | SHA/scope | Work/evidence | Next |
+|---|---|---|---|
+| 2026-11-30 | TaskDeck ab9b32b1; OMP fbac17db | Pinned source research, MIT license, interface and module inventory complete; plan authored. No checkout/build/port/test performed. OMP-00.1 complete (3 subtasks). | OMP-00.2.1 |
+
+Decision register: D01 external checkout not submodule/full fork; D02 Go selective port and optional dev oracle; D03 strict UCE authority/raw SHA-256/coverage; D04 stale recovery candidate only; D05 retain native queue/approval/rollback and receipt; D06 code-first 2–3% construction test budget; D07 CLI first, optional UI later; D08 progress equal subtask weighting, research credit separated from code; D09 benchmark against UCE not legacy-only; D10 separate plan without edits to HANDOFF 22.
+
+Construction test budget log: none yet (research only). Record approximate code vs test effort by batch; final campaign excluded. Current blockers/dependencies: lane B waits for source UCE stabilization/ownership transfer; lane A can begin now. Rust reference build feasibility unknown, not a blocker to Go port; fixture fallback is explicit. Actual savings unmeasured. Next exact task: OMP-00.2.1.
