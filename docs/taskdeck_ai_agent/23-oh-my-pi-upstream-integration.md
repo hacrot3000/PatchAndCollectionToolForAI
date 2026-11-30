@@ -4,24 +4,24 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** RESEARCH_COMPLETE / PREPARATION_PENDING · **Next:** OMP-00.2.1
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_CONSTRUCTION · **Next:** OMP-01.1.3 (checkout evidence) / OMP-01.2.1 (extend inventory)
 
-**Tiến độ tổng thể: 3/72 subtask = 4,17%** (3 subtask nghiên cứu đã hoàn thành; chưa có code tích hợp). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 8/72 subtask = 11,11%** (3 research + 5 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
-| Phase hoàn tất | 0 | 12 | 0% |
-| Task hoàn tất | 1 | 24 | 4,17% |
-| Subtask đã hoàn tất theo scope | 3 | 72 | 4,17% |
-| Preparation + construction (OMP-00..10) | 3 | 66 | 4,55% |
+| Phase hoàn tất | 1 | 12 | 8,33% |
+| Task hoàn tất | 2 | 24 | 8,33% |
+| Subtask đã hoàn tất theo scope | 8 | 72 | 11,11% |
+| Preparation + construction (OMP-00..10) | 8 | 66 | 12,12% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
 
 | ID | Nhóm công việc | Dependency / lane | Task | Subtask | % | Status |
 |---|---|---|---:|---:|---:|---|
-| OMP-00 | Nghiên cứu baseline, quyết định kiến trúc, upstream lock và license | A — làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
-| OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 0/2 | 0/6 | 0% | TODO |
+| OMP-00 | Nghiên cứu baseline, quyết định kiến trúc, upstream lock và license | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
+| OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 0/2 | 2/6 | 33,33% | IN_PROGRESS |
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 0/2 | 0/6 | 0% | TODO |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — sau source UCE ổn định | 0/2 | 0/6 | 0% | WAIT_UCE |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 0/2 | 0/6 | 0% | WAIT_UCE |
@@ -35,7 +35,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 3/18 subtask (16,67%), cùng OMP-10.1 (0/3) có thể tiến hành độc lập. **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 8/18 subtask (44,44%), cùng OMP-10.1 (0/3) có thể tiến hành độc lập. **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -286,20 +286,20 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
 
 ## 10. Three-level checklist — 12 phases / 24 tasks / 72 subtasks
 
-### OMP-00 — Baseline, decisions, lock/license [IN_PROGRESS]
+### OMP-00 — Baseline, decisions, lock/license [CODED]
 - [x] OMP-00.1 — Research upstream and architecture [RESEARCHED]
   - [x] 00.1.1 Pin upstream SHA, inspect Cargo.toml, crate and MIT LICENSE; record TaskDeck baseline. Evidence: section 1, pinned GitHub sources.
   - [x] 00.1.2 Inspect edit engine interfaces, 12 source modules, grammar and read/edit docs; inventory behaviors. Evidence: section 3.
   - [x] 00.1.3 Choose selective Go port, external checkout, optional dev oracle; identify deliberate divergences and UCE dependency. Evidence: sections 4, 7, 8.
-- [ ] OMP-00.2 — Create tracked upstream metadata.
-  - [ ] 00.2.1 Implement upstream.lock.json, UPSTREAM.md and source pin schema in agreed path; validate initial null statuses.
-  - [ ] 00.2.2 Preserve MIT notice, record dependency/license audit plan and attribution policy.
-  - [ ] 00.2.3 Establish compatibility/provenance records, cache location/config and local-only development boundary.
+- [x] OMP-00.2 — Create tracked upstream metadata.
+  - [x] 00.2.1 Implement upstream.lock.json, UPSTREAM.md and source pin schema in agreed path; validate initial null statuses.
+  - [x] 00.2.2 Preserve MIT notice, record dependency/license audit plan and attribution policy.
+  - [x] 00.2.3 Establish compatibility/provenance records, cache location/config and local-only development boundary.
 
-### OMP-01 — Upstream mirror and diff tooling [TODO]
+### OMP-01 — Upstream mirror and diff tooling [IN_PROGRESS]
 - [ ] OMP-01.1 — Fetch and status.
-  - [ ] 01.1.1 Implement safe canonical clone/fetch, configurable cache, lock and immutable checkout; no runtime install changes.
-  - [ ] 01.1.2 Implement status/ancestry/pin/dirtiness/offline diagnostics and no silent reset.
+  - [x] 01.1.1 Implement safe canonical clone/fetch, configurable cache, lock and immutable checkout; no runtime install changes.
+  - [x] 01.1.2 Implement status/ancestry/pin/dirtiness/offline diagnostics and no silent reset.
   - [ ] 01.1.3 Record actual fetched SHA and developer usage; verify minimal script behavior without large suite.
 - [ ] OMP-01.2 — Diff and reports.
   - [ ] 01.2.1 Implement rename-aware global change inventory + scope filtering, commit/path/symbol links and dependency/license detection.
@@ -457,4 +457,12 @@ Read the latest main version of docs/taskdeck_ai_agent/23-oh-my-pi-upstream-inte
 
 Decision register: D01 external checkout not submodule/full fork; D02 Go selective port and optional dev oracle; D03 strict UCE authority/raw SHA-256/coverage; D04 stale recovery candidate only; D05 retain native queue/approval/rollback and receipt; D06 code-first 2–3% construction test budget; D07 CLI first, optional UI later; D08 progress equal subtask weighting, research credit separated from code; D09 benchmark against UCE not legacy-only; D10 separate plan without edits to HANDOFF 22.
 
-Construction test budget log: none yet (research only). Record approximate code vs test effort by batch; final campaign excluded. Current blockers/dependencies: lane B waits for source UCE stabilization/ownership transfer; lane A can begin now. Rust reference build feasibility unknown, not a blocker to Go port; fixture fallback is explicit. Actual savings unmeasured. Next exact task: OMP-00.2.1.
+Construction test budget log: none yet (research only). Record approximate code vs test effort by batch; final campaign excluded. Current blockers/dependencies: lane B waits for source UCE stabilization/ownership transfer; lane A can begin now. Rust reference build feasibility unknown, not a blocker to Go port; fixture fallback is explicit. Actual savings unmeasured. Next exact task: OMP-01.1.3 (actual checkout evidence blocked by DNS in this environment); continue OMP-01.2.1 and subsequent independent source work without waiting.
+
+
+### Batch A1 — metadata and initial developer tooling (2026-11-30)
+
+- Parent main: `6cc4675a7c9e3e18cf0790b5126ae143fad095b4`; upstream API verified pin and current main `fbac17db52765f7e09916c08f9020000ef37a824`. HANDOFF 22 still PLANNED; no UCE source modified.
+- Evidence: upstream/oh-my-pi/{upstream.lock.json,UPSTREAM.md,LICENSE,COMPATIBILITY.md,CHANGELOG.md,PORT_MAP.md,port-map.json}; scripts/upstream/{omp_tool.py,omp-fetch.sh,omp-status.sh,omp-diff.sh,omp-report.sh}. Null frontiers intentional. Mapping is partial and not credited yet. Initial global rename-aware diff/report code needs commit/path/symbol enrichment and further review; not credited.
+- Construction status: 00.2.1–.3, 01.1.1–.2 coded/self-reviewed, not technically verified. Local `git ls-remote` failed DNS (exit 128); no checkout or fetch receipt; 01.1.3 pending. No unit tests/full suite run this batch. No source integration or benchmark claims.
+- Batch commit identity: this commit (Git cannot embed its own SHA); parent above; subsequent log should record actual returned commit SHA. Next independent code: complete report/mapping, fixture importer and maintenance lifecycle. No force push.

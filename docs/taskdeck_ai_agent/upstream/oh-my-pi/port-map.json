@@ -1,0 +1,263 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "mapping_id": "MAP-01",
+      "source_path": "crates/edit/src/store.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "93f13162762ea38337b37bde22aeac28231c9bf7",
+      "symbol": "record_seen_lines, carried_seen_lines",
+      "target_hint": "registry/coverage",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "adapt",
+      "fixture_ids": [
+        "V01"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-02",
+      "source_path": "crates/edit/src/modes/hashline/clipboard.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "7b82f249cfc3aef96d1e63bdf65a870cb6e27139",
+      "symbol": "resolve_clipboard_edits, validate_clipboard_sequence",
+      "target_hint": "register",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "adapt",
+      "fixture_ids": [
+        "V02"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-03",
+      "source_path": "crates/edit/src/modes/hashline/block.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "a8722503f048bedef9be867e3ddc2e3555a2b99a",
+      "symbol": "resolve_block_edits, native_block_resolver",
+      "target_hint": "block resolver",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "adapt",
+      "fixture_ids": [
+        "V03"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-04",
+      "source_path": "crates/edit/src/modes/hashline/recovery.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "917515a1059bbc305d25ae7b5c980e68db37f21b",
+      "symbol": "build_line_map, remap_edits, try_recover",
+      "target_hint": "revision candidate",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "adapt",
+      "fixture_ids": [
+        "V04"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-05",
+      "source_path": "crates/edit/src/modes/hashline/apply.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "2304a8c3300aca77c4cf45584bf2a7a8645c9420",
+      "symbol": "boundary_fix_rejection, landing_rejection",
+      "target_hint": "virtual compiler/guards",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "adapt",
+      "fixture_ids": [
+        "V05"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-06",
+      "source_path": "crates/edit/src/modes/hashline/parser.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "9b694deb7817003afa54fc2caeec1fff7639eb65",
+      "symbol": "normalize_overlaps, resolve_minus_rows",
+      "target_hint": "parser diagnostics",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "adapt",
+      "fixture_ids": [
+        "V06"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-07",
+      "source_path": "crates/edit/src/modes/hashline/patcher.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "06d3763bcd03165a319072192ddacc8bf05b8a11",
+      "symbol": "assert_seen_lines, stage_patch",
+      "target_hint": "coverage/staging",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "compare",
+      "fixture_ids": [
+        "V07"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-08",
+      "source_path": "crates/edit/src/modes/hashline/preview.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "1cb6cdc58fc9266f55badd63d3ce05b667564a0e",
+      "symbol": "preview_patch",
+      "target_hint": "preview/result",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "adapt",
+      "fixture_ids": [
+        "V08"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-09",
+      "source_path": "crates/edit/src/text.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "c6490bb8dd6a2687f6d6d128dd817cf495640892",
+      "symbol": "strip_bom, detect_line_ending, restore_line_endings",
+      "target_hint": "byte adapter",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "adapt",
+      "fixture_ids": [
+        "V09"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-10",
+      "source_path": "crates/edit/src/engine.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "4ec43d4bd7606ae07bfe2592264ecfd218b256db",
+      "symbol": "ModeEngine::stage",
+      "target_hint": "dev oracle",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "V10"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-11",
+      "source_path": "crates/edit/prompts",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": null,
+      "symbol": "prompts/grammar/settings",
+      "target_hint": "prompt/capability",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-09",
+      "source_path": "crates/edit/src/files.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "4e5e714748caf4b5f9eeb4a0066839b6632690c6",
+      "symbol": "FileSource, FileRead",
+      "target_hint": "byte adapter",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "V09"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-10",
+      "source_path": "crates/edit/src/session.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "cdf45b614515b26c38e866d3865b0caf019c619a",
+      "symbol": "Session::preview",
+      "target_hint": "dev oracle",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "V10"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    }
+  ]
+}

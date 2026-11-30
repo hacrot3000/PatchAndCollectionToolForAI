@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "repository": "https://github.com/can1357/oh-my-pi.git",
+  "branch": "main",
+  "research_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+  "workspace_version": "19.3.0",
+  "license": "MIT",
+  "integration_mode": "selective-go-port",
+  "last_fetched_commit": null,
+  "last_reviewed_commit": null,
+  "last_integrated_commit": null,
+  "tracked_paths": [
+    "crates/edit",
+    "crates/ast",
+    "crates/diff",
+    "crates/xfs",
+    "crates/natives/src/edit.rs",
+    "packages/coding-agent/src/edit",
+    "packages/coding-agent/src/utils/edit-mode.ts",
+    "docs/tools/edit.md",
+    "docs/tools/read.md",
+    "Cargo.toml",
+    "Cargo.lock",
+    "LICENSE"
+  ]
+}
