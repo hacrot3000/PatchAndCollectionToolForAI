@@ -350,12 +350,31 @@ func (s *Server) agentResolveFailedPatchObservation(store *agentchat.Store,x age
 // Owner and project verification is performed by the Store on every segment.
 // Only the active session and bounded recent immutable segments are inspected.
 func agentFailureCandidates(store *agentchat.Store,x agentchat.Session) ([]agentchat.ToolCallRecord,bool) {
+ return agentFailureCandidatesForSelection(store,x,false)
+}
+
+func agentFailureCommandPass(call agentchat.ToolCallRecord,history []agentchat.HistoryItem)bool{
+ if call.Status!="done"||call.AgentRunID!=""||call.Name!="taskdeck_submit_patch"{return false}
+ item,ok:=findAgentToolCall(history,call.CallID)
+ if !ok{return false}
+ args,err:=parseAgentPatchArguments(item.Arguments)
+ if err!=nil||strings.TrimSpace(args.PatchManifest)==""{return false}
+ _,err=parseCommandOnlyManifest(args.PatchManifest)
+ return err==nil
+}
+
+// Keep the active prefix intact for exact-ledger callers. Only implicit
+// chronological selection may skip archived command-only successes.
+func agentFailureCandidatesForSelection(store *agentchat.Store,x agentchat.Session,skipCommandPass bool) ([]agentchat.ToolCallRecord,bool) {
  calls:=append([]agentchat.ToolCallRecord(nil),x.ToolCalls...)
  truncated:=x.PatchArchiveParts>agentFailureArchivePartsLimit
  for part,n:=x.PatchArchiveParts,0;part>0&&n<agentFailureArchivePartsLimit;part,n=part-1,n+1 {
   entries,err:=store.ArchivedPatchHistory(x.ID,x.Owner,part)
   if err!=nil {truncated=true;break}
-  for i:=len(entries)-1;i>=0;i--{calls=append(calls,entries[i].Call)}
+  for i:=len(entries)-1;i>=0;i--{
+   if skipCommandPass&&agentFailureCommandPass(entries[i].Call,entries[i].History){continue}
+   calls=append(calls,entries[i].Call)
+  }
  }
  return calls,truncated
 }
@@ -491,40 +510,51 @@ func (s *Server) agentFailureContextProjection(store *agentchat.Store,x agentcha
  // its predecessor merely because the most recent Patch ran a script.
  passedCommand:=map[string]bool{}
  for _,c:=range x.ToolCalls{
-  if c.Status!="done"||c.AgentRunID!=""||c.Name!="taskdeck_submit_patch"{continue}
-  item,ok:=findAgentToolCall(x.History,c.CallID)
-  if !ok{continue}
-  args,err:=parseAgentPatchArguments(item.Arguments)
-  if err==nil&&strings.TrimSpace(args.PatchManifest)!=""{passedCommand[c.CallID]=true}
+  if agentFailureCommandPass(c,x.History){passedCommand[c.CallID]=true}
  }
  if passedCommand[currentCall]{currentCall=""}
+ explicit:=agentFailureRunIDInText(text)||len(agentFailureExplicitMatches(x.ToolCalls,text))>0
  active:=make([]agentchat.ToolCallRecord,0,len(x.ToolCalls))
  for i:=len(x.ToolCalls)-1;i>=0;i--{
-  if !passedCommand[x.ToolCalls[i].CallID]{active=append(active,x.ToolCalls[i])}
+  // An explicit reference may name an older failed attempt attached to
+  // a call whose current attempt passed. Keep those calls available.
+  if explicit||!passedCommand[x.ToolCalls[i].CallID]{active=append(active,x.ToolCalls[i])}
  }
  call,ok:=agentSelectFailureCall(active,currentCall,text)
- // Search archived history only for an older explicit run reference, or
- // when no active Patch is available. Never look in another conversation.
- explicit:=agentFailureRunIDInText(text)
  hasTerminal:=false
  for _,c:=range active {if c.Name=="taskdeck_submit_patch"&&(c.Status=="done"||c.Status=="error"||c.Status=="rejected"){hasTerminal=true;break}}
+ all:=active
  if currentCall==""&&x.PatchArchiveParts>0&&(explicit||!ok&&!hasTerminal){
-  archived,truncated:=agentFailureCandidates(store,x)
-  // Explicit run selection includes immutable archived attempts even when
-  // an active match exists. An unreadable/incomplete scan cannot establish
-  // uniqueness. This never edits an archived segment.
-  all:=append(append([]agentchat.ToolCallRecord(nil),active...),archived[len(x.ToolCalls):]...)
-  if explicit&&truncated{
-   return agentFailureSelectionAdvisory(x,"archive_scan_incomplete")
-  }
-  if explicit&&len(agentFailureExplicitMatches(all,text))>1{
-   return agentFailureSelectionAdvisory(x,"multiple_matching_failure_runs")
-  }
+  archived,truncated:=agentFailureCandidatesForSelection(store,x,!explicit)
+  if truncated{return agentFailureSelectionAdvisory(x,"archive_scan_incomplete")}
+  all=append(append([]agentchat.ToolCallRecord(nil),active...),archived[len(x.ToolCalls):]...)
   call,ok=agentSelectFailureCall(all,currentCall,text)
- }else if currentCall==""&&explicit&&len(agentFailureExplicitMatches(active,text))>1{
-  return agentFailureSelectionAdvisory(x,"multiple_matching_failure_runs")
+ }
+ if currentCall==""&&explicit{
+  matches:=agentFailureExplicitMatches(all,text)
+  if len(matches)>1{
+   // Distinct native runs may be related to the same task. Supply a
+   // bounded catalog of independently bound results, never choose an
+   // arbitrary predecessor. Duplicate identities remain ambiguous.
+   counts:=map[string]int{}
+   for _,m:=range matches{counts[m.RunID]++}
+   projected:=x
+   emitted:=0
+   for _,m:=range matches{
+    if counts[m.RunID]!=1||emitted>=3{continue}
+    next:=s.agentFailureAppendEvidence(store,projected,m)
+    if len(next.History)>len(projected.History){emitted++}
+    projected=next
+   }
+   if emitted<len(matches){projected=agentFailureSelectionAdvisory(projected,"multiple_matching_failure_runs_or_catalog_limit")}
+   return projected
+  }
  }
  if !ok{return x}
+ return s.agentFailureAppendEvidence(store,x,call)
+}
+
+func (s *Server) agentFailureAppendEvidence(store *agentchat.Store,x agentchat.Session,call agentchat.ToolCallRecord)agentchat.Session{
  evidence:=s.agentResolveFailedPatchEvidence(store,x,call)
  if evidence.CallID==""{return x}
  // No external content is included if project/package/History binding
