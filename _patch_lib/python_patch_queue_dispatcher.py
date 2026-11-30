@@ -6876,7 +6876,40 @@ def _agent_retired_predecessor_for_plan(root: Path, row: dict[str, object], prev
         return False
 
 
-def _build_batch_plan(root: Path, chosen: list[QueueItem], available: list[QueueItem], previous: dict[str, object] | None):
+def _bind_single_planner_failure(root: Path, chosen: list[QueueItem], details: list[dict[str, object]], observed_meta: dict[str, PatchMeta]) -> None:
+    """Bind a pre-execution refusal to bytes actually read by the planner.
+
+    Never hash a fresh replacement to retroactively establish an execution.
+    Multi-item refusal attribution is intentionally unchanged: the first row
+    does not necessarily identify which member caused a batch-wide failure.
+    """
+    if len(chosen) != 1 or len(details) != 1:
+        return
+    item, row = chosen[0], details[0]
+    meta = observed_meta.get(item.name)
+    if (item.kind != "PATCH" or row.get("name") != item.name
+            or row.get("status") != "PREFLIGHT_FAIL" or meta is None
+            or not re.fullmatch(r"[0-9a-f]{64}", meta.package_sha256 or "")):
+        return
+    try:
+        if stable_package_sha256(root / "patchs" / item.name) != meta.package_sha256:
+            return
+    except (OSError, BatchPlanError):
+        return
+    diagnosis = row.get("diagnosis")
+    if not isinstance(diagnosis, dict):
+        return
+    row["patch_result"] = {
+        "patch_sha256": meta.package_sha256,
+        "manifest_patch": {"id": meta.patch_id},
+        "stage": "batch_plan",
+        "diagnosis": dict(diagnosis),
+        "preflight": {"target_paths": list(meta.effective_targets)},
+        "partial_modification": {"detected": False},
+    }
+
+
+def _build_batch_plan(root: Path, chosen: list[QueueItem], available: list[QueueItem], previous: dict[str, object] | None, *, observed_meta: dict[str, PatchMeta] | None = None):
     """Resolve explicit dependencies and unresolved-predecessor actions.
 
     Cross-run failure constraints are relation-based, not position-based: an
@@ -6898,7 +6931,12 @@ def _build_batch_plan(root: Path, chosen: list[QueueItem], available: list[Queue
 
     # Load selected metadata once for relation checks before any predecessor is
     # inserted into the work list.
-    initial_meta = {item.name: load_patch_meta(root, item.name) for item in work}
+    initial_meta: dict[str, PatchMeta] = {}
+    for item in work:
+        meta = load_patch_meta(root, item.name)
+        initial_meta[item.name] = meta
+        if observed_meta is not None:
+            observed_meta[item.name] = meta
     related_contexts: list[dict[str, object]] = []
     for failed_row in _merged_failed_recovery_rows(root, previous):
         if _agent_retired_predecessor_for_plan(root, failed_row, previous):
@@ -9551,8 +9589,9 @@ def _run_queue(
             print(f"USER NOT SELECTED: {len(user_not_selected_names)} runnable package(s) preserved in patchs/")
 
     # Resolve dependency order and enforce unresolved-predecessor handling before source changes.
+    planner_observed_meta: dict[str, PatchMeta] = {}
     try:
-        chosen, metas, previous_action = _build_batch_plan(root, chosen, items, _planning_previous(root, previous))
+        chosen, metas, previous_action = _build_batch_plan(root, chosen, items, _planning_previous(root, previous), observed_meta=planner_observed_meta)
     except Exception as exc:
         kind = getattr(exc, "kind", "batch_plan_invalid")
         failure_line = f"BATCH PREFLIGHT FAIL — project unchanged | {kind}: {_safe_display(str(exc))}"
@@ -9561,6 +9600,7 @@ def _run_queue(
             "diagnosis": {"kind": kind, "message": str(exc)},
             "output_tail": failure_line if i == 0 else "",
         } for i, x in enumerate(chosen)]
+        _bind_single_planner_failure(root, chosen, _LAST_EXECUTION_DETAILS, planner_observed_meta)
         print(failure_line, file=sys.stderr)
         return finish_report("FAIL", 2, chosen=chosen, remaining=chosen, failed_item=chosen[0].name if chosen else None)
 
