@@ -86,3 +86,7 @@ run X1 --verbose
 Legacy Python/manual packages and existing conversations remain readable. An
 operator can explicitly restore the old lane; UCE never silently falls back
 to generated Python.
+
+### Verified block shorthand (OMP-05 construction)
+
+Use explicit immutable F opener: `r F1:42:block` with `+` content replaces the block; `d`, `i`, `a` delete or insert before/after it. `cp F1:42:block F2:after:15:block`, `mv`, `cut F1:42:block @name`, `use F1:42:block`, `paste @name F2:after:15:block` reuse original bytes. `body F1:42:block` with `+` content replaces only an existing whole-line Go body, preserving braces. Go declaration/standalone statement opener includes attached declaration docs in the full span. Markdown root ATX headings only, fenced examples excluded. Single-line, shared-line, ambiguous, unseen or unsupported anchors fail closed; use numeric F ranges after targeted COLLECT. No auto-format, semantic rename or broader source authority. Go and Markdown only; Nim and other languages retain numeric ranges. Source capability awaits milestone verification and shared prompt reconciliation.

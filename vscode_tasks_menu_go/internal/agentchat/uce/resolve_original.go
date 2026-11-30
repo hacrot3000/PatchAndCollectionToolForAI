@@ -143,8 +143,33 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 		return nil
 	}
 
-	for _,op:=range p.Ops{
-		switch op.Kind{
+ // One bounded syntax index per immutable reference.
+ blockIndexes:=map[Ref][]SyntaxBlock{}
+ lowerBlock:=func(t *Target,op Operation,body bool)(*Target,error){
+  if t==nil||!t.Block{return t,nil}
+  if t.Ref.Kind!=RefFile||t.Whole||t.Span.Start<1||t.Span.Start!=t.Span.End||t.End||(t.Before&&t.After){return nil,fail(op,CodeSyntax,"invalid block anchor")}
+  blocks,ok:=blockIndexes[t.Ref]
+  if !ok{
+   s,err:=r.snapshot(t.Ref);if err!=nil{return nil,err}
+   blocks,err=VerifiedSyntaxBlocks(s);if err!=nil{return nil,err}
+   blockIndexes[t.Ref]=blocks
+  }
+  b,err:=BlockAtOpener(blocks,t.Span.Start);if err!=nil{return nil,err}
+  span:=b.Span
+  if body{
+   if b.Body.Start<1||b.Body.End<b.Body.Start{return nil,fail(op,CodeUnsupported,"no unambiguous whole-line body; use explicit F range")}
+   span=b.Body
+  }else if t.Before{span=Span{Start:span.Start,End:span.Start}}else if t.After{span=Span{Start:span.End,End:span.End}}
+  next:=*t;next.Block=false;next.Span=span
+  return &next,nil
+ }
+ for _,op:=range p.Ops{
+  if op.Kind==OpBody&&(op.Target==nil||!op.Target.Block){return nil,fail(op,CodeUnsupported,"body requires verified block opener")}
+  var lowerErr error
+  op.Source,lowerErr=lowerBlock(op.Source,op,false);if lowerErr!=nil{return nil,lowerErr}
+  op.Target,lowerErr=lowerBlock(op.Target,op,op.Kind==OpBody);if lowerErr!=nil{return nil,lowerErr}
+  if op.Kind==OpBody{op.Kind=OpReplace}
+  switch op.Kind{
 		case OpSelect,OpRev,OpDrop,OpSet,OpAdd:
 			return nil,fail(op,CodeSyntax,"unexpanded control operation")
 		case OpCreate,OpCompose:

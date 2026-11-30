@@ -23,8 +23,8 @@ type Capabilities struct {
 func DefaultCapabilities() Capabilities {
 	return Capabilities{
 		Version:       ContractVersion,
-		Ops:           []string{"@", "s", "r", "i", "a", "d", "c", "w", "rm", "cp", "mv", "cut", "paste", "keep", "compose", "use", "sr", "srx", "rev", "drop", "set", "add", "run"},
-		Languages:     map[string][]string{"go": {"symbol"}},
+		Ops:           []string{"@", "s", "r", "i", "a", "d", "c", "w", "rm", "cp", "mv", "body", "cut", "paste", "keep", "compose", "use", "sr", "srx", "rev", "drop", "set", "add", "run"},
+		Languages:     map[string][]string{"go": {"symbol", "block", "body"}, "markdown": {"atx_block"}},
 		RegexDialect:  "RE2",
 		MaxPayload:    MaxPayloadBytes,
 		MaxOperations: MaxOperations,

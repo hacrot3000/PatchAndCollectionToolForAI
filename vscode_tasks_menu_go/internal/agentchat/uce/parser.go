@@ -35,7 +35,7 @@ func Parse(raw string) (*Proposal, error) {
 		}
 		if len(current.Strings) == 0 {
 			switch current.Kind {
-			case OpReplace, OpInsert, OpAfter, OpWrite:
+			case OpReplace, OpInsert, OpAfter, OpWrite, OpBody:
 				return newError(CodeSyntax, current.Line, string(current.Kind), "missing + content body; use d for deletion")
 			}
 		}
@@ -268,7 +268,52 @@ func requireQuoted(q []bool, index int, lineNo int, op string) error {
 	return nil
 }
 
+// Explicit F opener expansion keeps the existing operation IR.
 func parseCommand(op *Operation, tokens []string, quoted []bool, selected *Ref, selectedSpan *Span, lineNo int) error {
+ source, destination := 0, 0
+ switch op.Kind {
+ case OpReplace, OpInsert, OpAfter, OpDelete, OpBody, OpUse, OpCut:
+  source=1
+ case OpCopy, OpMove:
+  source,destination=1,2
+ case OpPaste:
+  destination=len(tokens)-1
+ }
+ blockSource,blockDestination:=false,false
+ args:=append([]string(nil),tokens...)
+ for i:=1;i<len(args);i++{
+  if quoted[i]||!strings.HasSuffix(args[i],":block")||(i!=source&&i!=destination){continue}
+  raw:=strings.TrimSuffix(args[i],":block")
+  parts:=strings.Split(raw,":")
+  ref,ok:=parseRef(parts[0])
+  if !ok||ref.Kind!=RefFile{return newError(CodeSyntax,lineNo,string(op.Kind),"block requires explicit F opener; use explicit F range otherwise")}
+  switch {
+  case i==source&&source!=0:
+   if len(parts)!=2{return newError(CodeSyntax,lineNo,string(op.Kind),"block source requires F:line:block")}
+   blockSource=true
+  case i==destination&&destination!=0:
+   if len(parts)!=3||(parts[1]!="after"&&parts[1]!="before"){return newError(CodeSyntax,lineNo,string(op.Kind),"block destination requires F:after:line:block or F:before:line:block")}
+   blockDestination=true
+  default:return newError(CodeUnsupported,lineNo,string(op.Kind),"block suffix not supported for this operand")
+  }
+  args[i]=raw
+ }
+ if err:=parseCommandBase(op,args,quoted,selected,selectedSpan,lineNo);err!=nil{return err}
+ if blockSource{
+  target:=op.Target
+  if op.Kind==OpCopy||op.Kind==OpMove||op.Kind==OpCut{target=op.Source}
+  if target==nil||target.Ref.Kind!=RefFile||target.Whole||target.Span.Start<1||target.Span.Start!=target.Span.End{return newError(CodeSyntax,lineNo,string(op.Kind),"invalid block opener")}
+  target.Block=true
+ }
+ if blockDestination{
+  if op.Target==nil||op.Target.Ref.Kind!=RefFile||op.Target.Whole||op.Target.Span.Start<1||op.Target.Span.Start!=op.Target.Span.End||op.Target.After==op.Target.Before{return newError(CodeSyntax,lineNo,string(op.Kind),"invalid block destination")}
+  op.Target.Block=true
+ }
+ if op.Kind==OpBody&&!blockSource{return newError(CodeUnsupported,lineNo,string(op.Kind),"body requires F:line:block; use explicit F range otherwise")}
+ return nil
+}
+
+func parseCommandBase(op *Operation, tokens []string, quoted []bool, selected *Ref, selectedSpan *Span, lineNo int) error {
 	args := tokens[1:]
 	q := quoted[1:]
 	switch op.Kind {

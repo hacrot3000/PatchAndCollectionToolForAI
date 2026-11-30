@@ -166,6 +166,7 @@ type Target struct {
 	After  bool `json:"after,omitempty"`
 	Before bool `json:"before,omitempty"`
 	End    bool `json:"end,omitempty"`
+	Block  bool `json:"block,omitempty"`
 }
 
 // Operation is the canonical, immutable IR record produced by Parse. Args are

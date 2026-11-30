@@ -1,12 +1,12 @@
 # HANDOFF 23 — Oh My Pi Upstream Integration for TaskDeck UCE
 
-> **Living master plan / progress dashboard / implementation handoff.** Owner-approved direction: selectively reuse Oh My Pi algorithms in UCE, maintain a pinned upstream checkout and a repeatable update/port workflow. Do not fork or replace TaskDeck's agent/native PATCH runtime. HANDOFF 22 is being implemented independently; do not edit its source modules concurrently. Code first, limited unit tests during construction (2–3% of time), consolidated testing at the end; owner performs real-world acceptance after technical delivery.
+> **Living master plan / progress dashboard / implementation handoff.** Owner-approved direction: selectively reuse Oh My Pi algorithms in UCE, maintain a pinned upstream checkout and a repeatable update/port workflow. Do not fork or replace TaskDeck's agent/native PATCH runtime. HANDOFF 22 is being implemented independently; do not edit its source modules concurrently. Code first, limited unit tests during construction (3–5% of time), consolidated testing at the end; owner performs real-world acceptance after technical delivery.
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** inspect B29/B30 CI and native register integration; coordinate HANDOFF24 UCC/UCP contract, finish 04.2 and 03.2 residual work; then OMP-05.
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-05 block self-review and shared prompt/capability reconciliation; finish 04.2/03.2 gaps; milestone-only CI.
 
-**Tiến độ tổng thể: 27/72 subtask = 37,50%** (Lane A 21 + Lane B 6; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 30/72 subtask = 41,67%** (Lane A 21 + Lane B 9; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `2a237c6744f9effb16a63b19912ded83f568ff88` (B30 native saved-register integration fixture and journal repair). B27 all five CLP20 regressions PASS; later server aggregate FAIL, B29/B30 pending.
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 3 | 12 | 25% |
 | Task hoàn tất | 9 | 24 | 37,50% |
-| Subtask đã hoàn tất theo scope | 27 | 72 | 37,50% |
-| Preparation + construction (OMP-00..10) | 27 | 66 | 40,91% |
+| Subtask đã hoàn tất theo scope | 30 | 72 | 41,67% |
+| Preparation + construction (OMP-00..10) | 30 | 66 | 45,45% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -29,7 +29,7 @@
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
-| OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | TODO |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 6/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 9/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -65,7 +65,7 @@ Upstream pin [fbac17db](https://github.com/can1357/oh-my-pi/commit/fbac17db52765
 ## 2. Chỉ thị cho Coder AI
 
 1. Đọc file này, HEAD thực tế và HANDOFF 22; thực hiện lane A ngay, không sửa source đang thuộc coder UCE. Khi lane A hoàn tất và UCE chưa sẵn sàng, báo WAIT_UCE chỉ cho lane B, không tạo công việc giả; khi có checkpoint UCE SOURCE_COMPLETE hoặc owner xác nhận chuyển giao các module ổn định, reconcile rồi tiếp tục. Không coi checkpoint cũ là bằng chứng current HEAD. Nếu UCE đã có tính năng tương đương, ưu tiên nâng cấp hoặc xác nhận reuse, không rewrite.
-2. Ưu tiên hoàn thành code/tooling/source OMP-00..10 trước, chỉ khoảng 2–3% thời gian construction dành cho viết/chạy vài unit test thiết yếu. Không chạy full regression/benchmark sau mỗi task. gofmt/static review/minimal compile khi cần; giữ CI bắt buộc và sửa lỗi correctness rõ ràng. Không dùng quota để che lỗi. Import fixture/viết adapter source thuộc construction, việc chạy suite tập trung tại OMP-11.
+2. Ưu tiên hoàn thành code/tooling/source OMP-00..10 trước, chỉ khoảng 3–5% thời gian construction dành cho viết/chạy vài unit test thiết yếu. Không chạy full regression/benchmark sau mỗi task. Owner update 2026-11-30: target 3–5% construction effort for CI/test; batch source changes, inspect CI at important feature/phase milestones, no waiting/polling per commit, no manual reruns except essential blockers. Mandatory push CI unchanged; this budget controls active agent effort, not unmeasured runner wall time. Final consolidated verification separate. gofmt/static review/minimal compile khi cần; giữ CI bắt buộc và sửa lỗi correctness rõ ràng. Không dùng quota để che lỗi. Import fixture/viết adapter source thuộc construction, việc chạy suite tập trung tại OMP-11.
 3. Sau khi toàn bộ source đạt SOURCE_COMPLETE, chạy một đợt verification/benchmark tập trung, sửa lỗi và rerun impacted checks trong cùng campaign. Không làm yếu test, không bịa PASS. Owner test thực tế sau khi bàn giao; không yêu cầu owner kiểm thử liên tục.
 4. Commit batch có ý nghĩa lên main, chỉ sửa file thuộc scope được phân công; không ghi đè thay đổi đồng thời. Nếu Git không có quyền thì báo đúng blocker, tiếp tục phần độc lập. Dùng native COLLECT/PATCH/command profiles theo contract; checkout upstream là developer maintenance, không cấp thêm quyền Git/shell cho AI runtime.
 5. Mỗi lượt cập nhật chính file này, đặc biệt dashboard ở đầu, next exact task, SHA, evidence, decisions, test budget và blocker. Không tạo handoff trùng lặp. Dừng khi technical delivery hoàn tất hoặc mọi công việc độc lập còn lại thực sự bị chặn.
@@ -342,13 +342,13 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
 
 ### OMP-05 — Block anchor and AST [WAIT_UCE]
 - [ ] OMP-05.1 — Block resolution.
-  - [ ] 05.1.1 Reconcile existing UCE symbol handles and parser; adapt opener-based block resolver on immutable snapshots.
+  - [x] 05.1.1 Reconcile existing UCE symbol handles and parser; adapt opener-based block resolver on immutable snapshots.
   - [ ] 05.1.2 Handle decorator/attribute/doc comment, nested blocks, Markdown headings and shared/single-line boundaries.
-  - [ ] 05.1.3 Reject ambiguous/unsupported/unseen targets, provide explicit range suggestion; no semantic rename inference.
+  - [x] 05.1.3 Reject ambiguous/unsupported/unseen targets, provide explicit range suggestion; no semantic rename inference.
 - [ ] OMP-05.2 — Capability integration.
   - [ ] 05.2.1 Wire block shorthand into current compact DSL/IR, docs and provider capability schema.
   - [ ] 05.2.2 Reuse Go AST/appropriate Tree-sitter adapters; advertise only verified language capabilities, Nim fallback numeric range.
-  - [ ] 05.2.3 Integrate copy/move/delete/body operations and exact byte ranges without auto format.
+  - [x] 05.2.3 Integrate copy/move/delete/body operations and exact byte ranges without auto format.
 
 ### OMP-06 — Boundary guard and byte integrity [WAIT_UCE]
 - [ ] OMP-06.1 — Structural checks.
@@ -451,7 +451,7 @@ Proposed controlled-fixture targets (owner may revise explicitly before acceptan
 
 ## 13. Continuation prompt
 
-Read the latest main version of docs/taskdeck_ai_agent/23-oh-my-pi-upstream-integration.md. Follow the dashboard and exact next subtask. Complete independent lane A now; do not modify UCE parser/registry/compiler while the HANDOFF 22 coder owns those modules. After UCE source checkpoint and reconciliation, selectively port the missing Oh My Pi capabilities, keep the native execution boundary, pin upstream source and maintain PORT_MAP. Code directly and commit/push main as authorized. During construction spend only about 2–3% time on essential unit-test authoring/runs, no repeated full suites. After all source OMP-00..10 complete, execute one consolidated OMP-11 verification/benchmark campaign, fix failures and deliver TECHNICALLY_COMPLETE. Owner performs real-world acceptance afterwards. At each turn update this same file, especially progress dashboard, exact next task, commit SHA and evidence. Do not stop at analysis if actionable code remains; never fabricate build/test/commit results.
+Read the latest main version of docs/taskdeck_ai_agent/23-oh-my-pi-upstream-integration.md. Follow the dashboard and exact next subtask. Complete independent lane A now; do not modify UCE parser/registry/compiler while the HANDOFF 22 coder owns those modules. After UCE source checkpoint and reconciliation, selectively port the missing Oh My Pi capabilities, keep the native execution boundary, pin upstream source and maintain PORT_MAP. Code directly and commit/push main as authorized. During construction spend only about 3–5% time on essential unit-test authoring/runs, no repeated full suites. After all source OMP-00..10 complete, execute one consolidated OMP-11 verification/benchmark campaign, fix failures and deliver TECHNICALLY_COMPLETE. Owner performs real-world acceptance afterwards. At each turn update this same file, especially progress dashboard, exact next task, commit SHA and evidence. Do not stop at analysis if actionable code remains; never fabricate build/test/commit results.
 
 ## 14. Living log, decisions and blockers
 
@@ -459,7 +459,7 @@ Read the latest main version of docs/taskdeck_ai_agent/23-oh-my-pi-upstream-inte
 |---|---|---|---|
 | 2026-11-30 | TaskDeck ab9b32b1; OMP fbac17db | Pinned source research, MIT license, interface and module inventory complete; plan authored. No checkout/build/port/test performed. OMP-00.1 complete (3 subtasks). | OMP-00.2.1 |
 
-Decision register: D01 external checkout not submodule/full fork; D02 Go selective port and optional dev oracle; D03 strict UCE authority/raw SHA-256/coverage; D04 stale recovery candidate only; D05 retain native queue/approval/rollback and receipt; D06 code-first 2–3% construction test budget; D07 CLI first, optional UI later; D08 progress equal subtask weighting, research credit separated from code; D09 benchmark against UCE not legacy-only; D10 separate plan without edits to HANDOFF 22.
+Decision register: D01 external checkout not submodule/full fork; D02 Go selective port and optional dev oracle; D03 strict UCE authority/raw SHA-256/coverage; D04 stale recovery candidate only; D05 retain native queue/approval/rollback and receipt; D06 code-first 3–5% construction test budget; D07 CLI first, optional UI later; D08 progress equal subtask weighting, research credit separated from code; D09 benchmark against UCE not legacy-only; D10 separate plan without edits to HANDOFF 22.
 
 Construction test budget log: none yet (research only). Record approximate code vs test effort by batch; final campaign excluded. Current blockers/dependencies (updated by A5): Lane A source complete via fixture fallback, actual checkout confirmed in CI; local DNS and missing Rust toolchain prevent local oracle build. Lane B waits for current UCE source stabilization/ownership transfer. Actual savings unmeasured. Next exact task: OMP-03.1.1 after HANDOFF 22 source checkpoint.
 
@@ -705,3 +705,8 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Source commits B27 `94a5597aeb1ffd91437f2f8ff5fa9037d0fe9ed4`, B28 `3c43630f6f6d88f40b1347348b5e228d01df8401`, B29 `7618e73c8d015cb0a7b064a05c5fbf23df9387ba`, B30 `2a237c6744f9effb16a63b19912ded83f568ff88`. Verified remote main `2a237c6744f9effb16a63b19912ded83f568ff88`. B30 parent `83a9e93af6ca55015b76ac721759852dbf0a3486` incorporates parallel HANDOFF24 UCC/UCP source and database changes, preserved; no force push. New native fixture currently uses legacy JSON Collection call shape and must be reconciled with active UCC advertisement if needed; do not weaken native receipt checks.
 - CI B27 [46382170485](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46382170485): UCE suite PASS 1.789s; all five former CLP20 tests including four subcases PASS, CLP20 stage PASS 25.322s. Later server aggregate FAIL in nine tests (legacy command/text guidance and rejected-tool journal). Root causes addressed by B29/B30: reasonOK evaluated before JSON decode, missing raw-UCE/normalized ledger binding, duplicate empty invalid-UCE rejection; explicit legacy-only test modes without changing assertions. B28 [46382538983](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46382538983) aggregate FAIL; B29 [46383120509](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46383120509) failed-queue PASS, core still running; B30 [46383475224](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46383475224) in progress when inspected. No B29/B30 PASS assertion. Remote Go earlier cancelled, not PASS.
 - New real native integration fixture tests actual Unified COLLECT, first cut/paste/keep, approval, archive post-state, pre-ACK publication denial, ACK, subsequent P-qualified saved paste, second approval and actual file bytes. Only provider responses mocked; not yet executed. No user/device/production test or consolidated benchmark performed. Source progress remains 27/72 (37.50%), 27/66 construction (40.91%), 04.2 not closed. OMP-03.2 active terminal/retention unresolved. Next inspect CI and HANDOFF24 ownership map, avoid overlapping edits to new UCC/UCP modules; fix any real integration defect before crediting 04.2. No SOURCE_COMPLETE or owner acceptance request.
+
+### Batch B31 — verified opener-based block lowering; owner CI budget update (2026-11-30)
+
+- Parent `6e1a965cae245cbdde552ce21827728bc827caac` (rebased without overlapping paths after concurrent HANDOFF24 commits). Owner requests ~3–5% active construction effort for testing/CI, grouped checks at major feature gates, no manual reruns/polling except essential blockers. Existing mandatory push CI retained. B29 AgentChat core both jobs PASS; B30 core FAIL two CLP20 schema-upgrade tests after concurrent HANDOFF24 UCC changes; coordinate ownership rather than overlap shared modules. No new manual CI/test run this batch; ratio is a target, not measured elapsed time.
+- Ported block resolver concept from pinned upstream block.rs: explicit F opener and after/before gap; Go AST physical declaration/docs and complete nested statements; strict Markdown ATX/fences. Bounded per-resolution index, whole-line source coverage; no shared/single-line/ambiguous fallback or new reader. Lower r/i/a/d, cp/mv/cut/use/paste and restricted Go body to immutable resolver and native approval. Capability catalog/contract updated, no HANDOFF24 shared prompt edit. MAP-03 source partial. Three source leaves credited 05.1.1/.3 and 05.2.3 pending further adapter/prompt work. 04.2/03.2 open. Dashboard 30/72 (41.67%), source 30/66 (45.45%), Lane B 9/45; no SOURCE_COMPLETE or verification claim.

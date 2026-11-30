@@ -34,7 +34,7 @@ func (g GoSymbolIndex) Symbols() ([]GoSymbol, error) {
 	}
 	lines := strings.Split(string(g.Data), "\n")
 	lineOf := func(p token.Pos) int {
-		return fset.Position(p).Line
+		return fset.PositionFor(p, false).Line
 	}
 	valid := func(n int) bool { return n >= 1 && n <= len(lines) }
 	out := []GoSymbol{}
