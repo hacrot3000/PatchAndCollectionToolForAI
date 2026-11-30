@@ -138,7 +138,7 @@ func HandoffMarkdown(x Session) string {
   fmt.Fprintf(&b,"## Last assistant-turn continuation advisory (not acceptance)\n\nDisposition: %s; reason: %s; automatic continuation (without plan): %t\n",
    handoffTrim(c.Disposition,32),handoffTrim(c.Reason,120),x.AutoContinueText&&x.TaskPlan==nil)
   if c.Disposition==TurnBlocked{
-   if x.AutoContinueText&&x.TaskPlan==nil&&RetiredPatchBlockerRecheck(x){
+   if RetiredPatchBlockerRecheck(x)&&((x.TaskPlan==nil&&x.AutoContinueText)||(x.TaskPlan!=nil&&x.TaskPlan.State=="active"&&x.TaskPlan.AutoContinue&&TaskPlanNext(x.TaskPlan)!=nil)){
     b.WriteString("Lifecycle decision: candidate for one fresh automatic recovery turn after exact acknowledged retirement. Live scheduler rechecks consent, unresolved work, no-progress and admission fences. No old native execution will be replayed.\n")
    }else{
     b.WriteString("Lifecycle decision: model-reported blocker (advisory); automatic scheduling is paused unless an independent authorized recovery applies. This is not proof of a native planning refusal.\n")
@@ -267,9 +267,29 @@ func (s *Store) writeHandoffLocked(x Session)error{
 // Handoff is owner/project scoped and always generated from the latest durable
 // revision. It remains available even after a lost response or server restart.
 func (s *Store) Handoff(id,owner string)(string,uint64,error){
- x,err:=s.Get(id,owner)
+ // Repair the on-disk derivative under the same journal lock as Save
+ // and Delete, so a stale reader cannot overwrite a newer checkpoint or
+ // resurrect a deleted session after a restart. Never advance revision.
+ var x Session
+ var content string
+ err:=s.withLock(func()error{
+  current,e:=s.readLocked(id)
+  if e!=nil{return e}
+  if current.Owner!=owner||!s.matchesProject(current){return ErrNotFound}
+  x=current
+  content=HandoffMarkdown(x)
+  file:=s.handoffFile(x.ID)
+  // Avoid reading arbitrary or oversized materialized files. The journal,
+  // not the derivative, is always the source of returned content.
+  if info,e:=os.Lstat(file);e==nil&&info.Mode().IsRegular()&&info.Mode().Perm()==0600&&info.Size()==int64(len(content)){
+   if raw,e:=os.ReadFile(file);e==nil&&string(raw)==content{return nil}
+  }
+  // Best effort: a full disk or invalid derivative must not hide canonical
+  // recovery information or cause a duplicate provider/native operation.
+  _=s.writeHandoffLocked(x)
+  return nil
+ })
  if err!=nil{return "",0,err}
- content:=HandoffMarkdown(x)
  if x.ProviderRun!=nil && x.ProviderRun.Phase=="sending"{
   // A heartbeat is a hint, not an acknowledgement: report the observed
   // timestamp without declaring the provider alive or the task complete.
