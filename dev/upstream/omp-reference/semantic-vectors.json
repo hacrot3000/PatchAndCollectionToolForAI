@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "kind": "TaskDeck authored synthetic cases; not Rust execution receipts",
+  "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+  "vectors": [
+    {
+      "id": "V01",
+      "mapping": "MAP-01",
+      "source": "a\nb\nc\n",
+      "seen": [
+        1
+      ],
+      "operation": "edit line 2",
+      "expect": "REJECT_UNSEEN"
+    },
+    {
+      "id": "V02",
+      "mapping": "MAP-02",
+      "source": "l1\nl2\nl3\nl4\nl5\n",
+      "operation": "move lines 2-3 after line 5",
+      "expect_bytes": "l1\nl4\nl5\nl2\nl3\n",
+      "reference": "parity_clipboard.json: moves a range within a file (CUT + PUT)"
+    },
+    {
+      "id": "V03",
+      "mapping": "MAP-03",
+      "source": "## A\nx\n### B\ny\n## C\nz\n",
+      "operation": "resolve block at line 1",
+      "expect_range": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "V04",
+      "mapping": "MAP-04",
+      "source": "a\nb\nc\n",
+      "current": "x\na\nb\nc\n",
+      "operation": "map line 2",
+      "expect": "candidate line 3 only; no write"
+    },
+    {
+      "id": "V05",
+      "mapping": "MAP-05",
+      "source": "a\nb\nc\n",
+      "operation": "replace ranges 1-2 and 2-3",
+      "expect": "REJECT_OVERLAP"
+    },
+    {
+      "id": "V06",
+      "mapping": "MAP-06",
+      "source": "a\n",
+      "operation": "incomplete destructive replacement",
+      "expect": "REJECT_INCOMPLETE"
+    },
+    {
+      "id": "V07",
+      "mapping": "MAP-07",
+      "source": "abc\n",
+      "coverage": {
+        "line": 1,
+        "columns": [
+          1,
+          2
+        ]
+      },
+      "operation": "replace whole line",
+      "expect": "REJECT_TRUNCATED"
+    },
+    {
+      "id": "V08",
+      "mapping": "MAP-08",
+      "source": "a\nb\nc\n",
+      "operation": "cancel provisional preview",
+      "expect": "no mutation, no registry commit"
+    },
+    {
+      "id": "V09",
+      "mapping": "MAP-09",
+      "source": "﻿a\r\nb\nc",
+      "operation": "replace b with B",
+      "expect_bytes": "﻿a\r\nB\nc"
+    },
+    {
+      "id": "V10",
+      "mapping": "MAP-10",
+      "source": "a\n",
+      "operation": "stage replacement a to b",
+      "expect": "virtual output only; no writer"
+    }
+  ]
+}

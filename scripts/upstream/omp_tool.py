@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 META = ROOT / "docs/taskdeck_ai_agent/upstream/oh-my-pi"
@@ -106,9 +108,15 @@ def fetch(cache, lock, offline):
     if not cache.exists():
         if offline:
             raise RuntimeError("offline cache missing")
-        git(None, "clone", "--no-checkout", "--origin", "origin", "--", URL, str(cache))
-        validate_cache(cache)
-        git(cache, "checkout", "--detach", lock["research_commit"], offline=True)
+        # Failed clone never leaves a half-initialized canonical cache.
+        with tempfile.TemporaryDirectory(prefix=".omp-fetch-", dir=cache.parent) as temp:
+            staging = Path(temp) / "checkout"
+            git(None, "clone", "--no-checkout", "--origin", "origin", "--", URL, str(staging))
+            validate_cache(staging)
+            git(staging, "checkout", "--detach", lock["research_commit"], offline=True)
+            if cache.exists():
+                raise RuntimeError("cache appeared during clone")
+            staging.rename(cache)
     else:
         validate_cache(cache)
         if not offline:
@@ -140,7 +148,15 @@ def inventory(cache, state, lock):
             continue
         ids = sorted({m["mapping_id"] for m in mappings
                       if any(scoped(p, [m["source_path"]]) for p in names)})
+        symbols = sorted({m["symbol"] for m in mappings
+                          if any(scoped(p, [m["source_path"]]) for p in names)})
+        commits = output(cache, "log", "--format=%H", base + ".." + head, "--", *names).splitlines()
         changes.append({"status": kind, "paths": names, "mapping_ids": ids,
+                        "candidate_symbols": symbols,
+                        "commits": commits,
+                        "commit_urls": ["https://github.com/can1357/oh-my-pi/commit/" + c for c in commits],
+                        "base_path_urls": ["https://github.com/can1357/oh-my-pi/blob/" + base + "/" + quote(p, errors="surrogateescape") for p in names],
+                        "head_path_urls": ["https://github.com/can1357/oh-my-pi/blob/" + head + "/" + quote(p, errors="surrogateescape") for p in names],
                         "license_or_dependency": any(
                             re.search(r"(^|/)(LICENSE[^/]*|COPYING[^/]*|Cargo\.(toml|lock)|[^/]*grammar[^/]*)(/|$)", p, re.I)
                             for p in names),
@@ -153,7 +169,8 @@ def inventory(cache, state, lock):
 def markdown(report):
     lines = ["# Oh My Pi candidate report", "", "Base: " + report["comparison_base"],
              "Candidate: " + report["candidate_commit"], "Ancestor: " + str(report["ancestor"]),
-             "Compare: " + report["compare_url"], ""]
+             "Compare: " + report["compare_url"], "",
+             "Non-ancestor history: review required." if not report["ancestor"] else "Ancestry confirmed."]
     if not report["changes"]:
         lines.append("No net tracked changes.")
     for entry in report["changes"]:
@@ -162,6 +179,8 @@ def markdown(report):
         lines.append("- " + entry["status"] + " " + names + " | " +
                      (", ".join(entry["mapping_ids"]) or "unmapped") +
                      (" | license/dependency review" if entry["license_or_dependency"] else ""))
+        lines.append("  - Candidate symbols: " + (", ".join(entry["candidate_symbols"]) or "unmapped"))
+        lines.extend("  - " + url for url in entry["commit_urls"])
     lines.extend(["", "Pending: " + json.dumps(report["pending"], sort_keys=True), "",
                   "Advisory only; no lock frontier advanced."])
     return "\n".join(lines)

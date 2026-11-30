@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+  "license": "MIT",
+  "license_path": "docs/taskdeck_ai_agent/upstream/oh-my-pi/LICENSE",
+  "fixtures": [
+    {
+      "source_path": "crates/edit/tests/fixtures/hashline/parity_seen_line_guard.json",
+      "filename": "parity_seen_line_guard.json",
+      "git_blob_sha": "173d4669f5bd634c17f76ab75311ee2215cacb66",
+      "mapping_ids": [
+        "MAP-01",
+        "MAP-07"
+      ],
+      "case_count": 15,
+      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+    },
+    {
+      "source_path": "crates/edit/tests/fixtures/hashline/parity_snapshots.json",
+      "filename": "parity_snapshots.json",
+      "git_blob_sha": "722d04ea1f80582c1e4ecd1d7b506b3671135d99",
+      "mapping_ids": [
+        "MAP-01"
+      ],
+      "case_count": 13,
+      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+    },
+    {
+      "source_path": "crates/edit/tests/fixtures/hashline/parity_hashline_loop_guard.json",
+      "filename": "parity_hashline_loop_guard.json",
+      "git_blob_sha": "4d6f85166e25780a800d788cde553a6d3ffa6bc6",
+      "mapping_ids": [
+        "MAP-06"
+      ],
+      "case_count": 5,
+      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+    },
+    {
+      "source_path": "crates/edit/tests/fixtures/hashline/parity_diff_preview.json",
+      "filename": "parity_diff_preview.json",
+      "git_blob_sha": "a17881bf8acb51f8118762084860e724fda60c34",
+      "mapping_ids": [
+        "MAP-08"
+      ],
+      "case_count": 5,
+      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+    },
+    {
+      "source_path": "crates/edit/tests/fixtures/hashline/parity_block_replace.json",
+      "filename": "parity_block_replace.json",
+      "git_blob_sha": "f8a687da873c520f2fec0fde010290e7e294d203",
+      "mapping_ids": [
+        "MAP-03"
+      ],
+      "case_count": 14,
+      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+    },
+    {
+      "source_path": "crates/edit/tests/fixtures/hashline/parity_recovery_session_chain.json",
+      "filename": "parity_recovery_session_chain.json",
+      "git_blob_sha": "23c0f37414354a7ea46821dcaf9e80b75949f9b3",
+      "mapping_ids": [
+        "MAP-04"
+      ],
+      "case_count": 11,
+      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+    },
+    {
+      "source_path": "crates/edit/tests/fixtures/hashline/parity_clipboard.json",
+      "filename": "parity_clipboard.json",
+      "git_blob_sha": "9fc2ebf55b8a8ca6ae78803e25b8e7693669e896",
+      "mapping_ids": [
+        "MAP-02"
+      ],
+      "case_count": 24,
+      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+    }
+  ]
+}

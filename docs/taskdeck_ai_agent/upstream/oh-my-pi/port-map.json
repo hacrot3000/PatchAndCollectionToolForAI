@@ -14,7 +14,9 @@
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
-        "V01"
+        "V01",
+        "parity_seen_line_guard.json",
+        "parity_snapshots.json"
       ],
       "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
       "state": "candidate",
@@ -34,7 +36,8 @@
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
-        "V02"
+        "V02",
+        "parity_clipboard.json"
       ],
       "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
       "state": "candidate",
@@ -54,7 +57,8 @@
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
-        "V03"
+        "V03",
+        "parity_block_replace.json"
       ],
       "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
       "state": "candidate",
@@ -74,7 +78,8 @@
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
-        "V04"
+        "V04",
+        "parity_recovery_session_chain.json"
       ],
       "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
       "state": "candidate",
@@ -114,7 +119,8 @@
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
-        "V06"
+        "V06",
+        "parity_hashline_loop_guard.json"
       ],
       "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
       "state": "candidate",
@@ -134,7 +140,8 @@
       "license": "MIT root; file/dependency audit pending",
       "strategy": "compare",
       "fixture_ids": [
-        "V07"
+        "V07",
+        "parity_seen_line_guard.json"
       ],
       "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
       "state": "candidate",
@@ -154,7 +161,8 @@
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
-        "V08"
+        "V08",
+        "parity_diff_preview.json"
       ],
       "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
       "state": "candidate",
@@ -202,24 +210,6 @@
       "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
     },
     {
-      "mapping_id": "MAP-11",
-      "source_path": "crates/edit/prompts",
-      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
-      "source_blob": null,
-      "symbol": "prompts/grammar/settings",
-      "target_hint": "prompt/capability",
-      "local_path": null,
-      "local_symbol": null,
-      "local_commit": null,
-      "license": "MIT root; file/dependency audit pending",
-      "strategy": "reference",
-      "fixture_ids": [],
-      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
-      "state": "candidate",
-      "pending_changes": [],
-      "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
-    },
-    {
       "mapping_id": "MAP-09",
       "source_path": "crates/edit/src/files.rs",
       "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
@@ -258,6 +248,330 @@
       "state": "candidate",
       "pending_changes": [],
       "next_action": "Reconcile with handed-off UCE; verify exact source and dependencies"
+    },
+    {
+      "mapping_id": "MAP-06",
+      "source_path": "crates/edit/src/modes/hashline/tokenizer.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "8d3342b9d8020ba2f44b03d9734f871df70a2d92",
+      "symbol": "tokenizer module",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "parity_hashline_loop_guard.json"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-06",
+      "source_path": "crates/edit/src/modes/hashline/input.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "bb3f32390ac0938891bf5d673e12df559846bd69",
+      "symbol": "input module",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "parity_hashline_loop_guard.json"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-06",
+      "source_path": "crates/edit/src/modes/hashline/messages.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "f1ebec174b6958daa05d98ece3f8a76ee3a636c4",
+      "symbol": "diagnostics module",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "parity_hashline_loop_guard.json"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-06",
+      "source_path": "crates/edit/src/modes/hashline/prefixes.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "9cf49b24838ba5ea32ab592ebb22f9b33e8596c9",
+      "symbol": "prefix handling",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "parity_hashline_loop_guard.json"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-03",
+      "source_path": "crates/edit/src/modes/hashline/syntax.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "8c76c32770e605a73582a4193bf11e8df1961d22",
+      "symbol": "syntax module",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "parity_block_replace.json"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-04",
+      "source_path": "crates/edit/src/modes/hashline/mismatch.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "34d7aa27b676a58968592b2ce09ce84d750e261b",
+      "symbol": "mismatch module",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "parity_recovery_session_chain.json"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-08",
+      "source_path": "crates/edit/src/modes/hashline/format.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "501dbf7c87c9f3b54debff989ac1541f2ed3a1b9",
+      "symbol": "format module",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "parity_diff_preview.json"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-08",
+      "source_path": "crates/edit/src/diff_string.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "3ce3b6efb46d0786c6e2a14b229c8b2c575e927b",
+      "symbol": "diff projection",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "parity_diff_preview.json"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-08",
+      "source_path": "crates/edit/src/stream_json.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "c4cbbcf8c6dcc1f7d6d5be1d5051d81f85582849",
+      "symbol": "ArgStream, ArgSnapshot",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [
+        "parity_diff_preview.json"
+      ],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-10",
+      "source_path": "crates/natives/src/edit.rs",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "d50d8d192b4aeda3b6cac4c519fe16a62467a300",
+      "symbol": "native bridge reference",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-11",
+      "source_path": "crates/edit/prompts/hashline.md",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "2822420d435bd99ab71e42bda77104ec4aeb367a",
+      "symbol": "hashline prompt",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-11",
+      "source_path": "crates/edit/grammars/hashline.lark",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "1b4ed17e4153aa39bdf41e53a1411e3316bc8515",
+      "symbol": "hashline grammar",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-11",
+      "source_path": "packages/coding-agent/src/edit/hashline-compact.md",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "9fcd30d3f9f90d5ba3c95d38960d10a595aa66d5",
+      "symbol": "compact prompt",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-11",
+      "source_path": "packages/coding-agent/src/edit/settings.ts",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "931cffa4e402ef33f49c3387f6bf5ff3d0e1492b",
+      "symbol": "settings module",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-11",
+      "source_path": "packages/coding-agent/src/edit/schemas.ts",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "3edb75bc9a551f1c96b66eb496f091044c6b078d",
+      "symbol": "schemas module",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-11",
+      "source_path": "packages/coding-agent/src/edit/index.ts",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "5f10d989d72f888c8326eedfed885887741526e1",
+      "symbol": "edit entry point",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
+    },
+    {
+      "mapping_id": "MAP-11",
+      "source_path": "packages/coding-agent/src/utils/edit-mode.ts",
+      "source_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "source_blob": "7ac0ebed25971394fb69f4fd61dca96cddecd406",
+      "symbol": "mode settings",
+      "target_hint": "Reconcile with existing UCE",
+      "local_path": null,
+      "local_symbol": null,
+      "local_commit": null,
+      "license": "MIT root; file/dependency audit pending",
+      "strategy": "reference",
+      "fixture_ids": [],
+      "semantic_difference": "See COMPATIBILITY.md",
+      "state": "candidate",
+      "pending_changes": [],
+      "next_action": "Inspect symbol and reconcile with actual UCE"
     }
   ]
 }

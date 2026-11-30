@@ -4,16 +4,16 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_CONSTRUCTION · **Next:** OMP-01.1.3 (checkout evidence) / OMP-01.2.1 (extend inventory)
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_CONSTRUCTION · **Next:** OMP-01.1.3 (checkout evidence) / OMP-10.1.1 (maintenance lifecycle)
 
-**Tiến độ tổng thể: 8/72 subtask = 11,11%** (3 research + 5 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 14/72 subtask = 19,44%** (3 research + 11 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
 | Phase hoàn tất | 1 | 12 | 8,33% |
-| Task hoàn tất | 2 | 24 | 8,33% |
-| Subtask đã hoàn tất theo scope | 8 | 72 | 11,11% |
-| Preparation + construction (OMP-00..10) | 8 | 66 | 12,12% |
+| Task hoàn tất | 4 | 24 | 16,67% |
+| Subtask đã hoàn tất theo scope | 14 | 72 | 19,44% |
+| Preparation + construction (OMP-00..10) | 14 | 66 | 21,21% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -21,8 +21,8 @@
 | ID | Nhóm công việc | Dependency / lane | Task | Subtask | % | Status |
 |---|---|---|---:|---:|---:|---|
 | OMP-00 | Nghiên cứu baseline, quyết định kiến trúc, upstream lock và license | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
-| OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 0/2 | 2/6 | 33,33% | IN_PROGRESS |
-| OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 0/2 | 0/6 | 0% | TODO |
+| OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
+| OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — sau source UCE ổn định | 0/2 | 0/6 | 0% | WAIT_UCE |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 0/2 | 0/6 | 0% | WAIT_UCE |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 0/6 | 0% | WAIT_UCE |
@@ -35,7 +35,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 8/18 subtask (44,44%), cùng OMP-10.1 (0/3) có thể tiến hành độc lập. **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 14/18 subtask (77,78%), cùng OMP-10.1 (0/3) có thể tiến hành độc lập. **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -301,16 +301,16 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 01.1.1 Implement safe canonical clone/fetch, configurable cache, lock and immutable checkout; no runtime install changes.
   - [x] 01.1.2 Implement status/ancestry/pin/dirtiness/offline diagnostics and no silent reset.
   - [ ] 01.1.3 Record actual fetched SHA and developer usage; verify minimal script behavior without large suite.
-- [ ] OMP-01.2 — Diff and reports.
-  - [ ] 01.2.1 Implement rename-aware global change inventory + scope filtering, commit/path/symbol links and dependency/license detection.
-  - [ ] 01.2.2 Produce deterministic JSON/Markdown candidate report linked to mapping IDs, triage and pending items.
-  - [ ] 01.2.3 Handle missing pin, force-push, upstream layout rename, offline, no-change cases; separate fetched/reviewed/integrated frontiers.
+- [x] OMP-01.2 — Diff and reports.
+  - [x] 01.2.1 Implement rename-aware global change inventory + scope filtering, commit/path/symbol links and dependency/license detection.
+  - [x] 01.2.2 Produce deterministic JSON/Markdown candidate report linked to mapping IDs, triage and pending items.
+  - [x] 01.2.3 Handle missing pin, force-push, upstream layout rename, offline, no-change cases; separate fetched/reviewed/integrated frontiers.
 
-### OMP-02 — PORT_MAP, fixtures, reference feasibility [TODO]
-- [ ] OMP-02.1 — Source mapping and fixture import.
-  - [ ] 02.1.1 Create PORT_MAP initial per-symbol records and exact upstream links, license/decision/fixture fields.
-  - [ ] 02.1.2 Implement fixture importer with pinned allowlist, hashes and notices; select relevant upstream tests/edge cases, no wholesale test rewrite.
-  - [ ] 02.1.3 Define common semantic parity vectors and deliberate divergence manifest; retain source provenance.
+### OMP-02 — PORT_MAP, fixtures, reference feasibility [IN_PROGRESS]
+- [x] OMP-02.1 — Source mapping and fixture import.
+  - [x] 02.1.1 Create PORT_MAP initial per-symbol records and exact upstream links, license/decision/fixture fields.
+  - [x] 02.1.2 Implement fixture importer with pinned allowlist, hashes and notices; select relevant upstream tests/edge cases, no wholesale test rewrite.
+  - [x] 02.1.3 Define common semantic parity vectors and deliberate divergence manifest; retain source provenance.
 - [ ] OMP-02.2 — Development oracle feasibility.
   - [ ] 02.2.1 Inspect dependency closure, toolchain, FileSource/ModeEngine API; choose bounded isolated build approach.
   - [ ] 02.2.2 Implement minimal stage-only adapter source if feasible; otherwise record specific blocker and pinned fixture fallback.
@@ -466,3 +466,11 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Evidence: upstream/oh-my-pi/{upstream.lock.json,UPSTREAM.md,LICENSE,COMPATIBILITY.md,CHANGELOG.md,PORT_MAP.md,port-map.json}; scripts/upstream/{omp_tool.py,omp-fetch.sh,omp-status.sh,omp-diff.sh,omp-report.sh}. Null frontiers intentional. Mapping is partial and not credited yet. Initial global rename-aware diff/report code needs commit/path/symbol enrichment and further review; not credited.
 - Construction status: 00.2.1–.3, 01.1.1–.2 coded/self-reviewed, not technically verified. Local `git ls-remote` failed DNS (exit 128); no checkout or fetch receipt; 01.1.3 pending. No unit tests/full suite run this batch. No source integration or benchmark claims.
 - Batch commit identity: this commit (Git cannot embed its own SHA); parent above; subsequent log should record actual returned commit SHA. Next independent code: complete report/mapping, fixture importer and maintenance lifecycle. No force push.
+
+### Batch A2 — report enrichment and fixture source (2026-11-30)
+
+- A1 commit pushed: 2b9410e965c431121e63e505732d99a2e7ff5661. A2 parent: 8592d5e1b2a2d5af6d10950e5d29a5744cb899c7. No UCE files touched.
+- 01.2.1–.3 CODED: global rename-aware net inventory, candidate mapping/symbol and commit/path links, explicit non-ancestor status, pending items, no frontier advancement; failed first clone isolated. Source review only; consolidated Git scenarios pending.
+- 02.1.1–.3 CODED: 29 source mapping records, seven pinned fixture files with exact Git blob identities and MIT notice, external importer and offline integrity verifier, ten authored semantic vectors. Upstream named-only cases are not claimed executable. No fixture or benchmark execution claimed. Source reviewed, integrity execution pending.
+- 02.2.1–.3 remain open: direct manifest dependency inspection recorded in dev/upstream/omp-reference/README.md; full closure/build not verified, fallback interface prepared. 01.1.3 remains blocked by local DNS; no fabricated fetch receipt.
+- Next independent work: OMP-10.1.1–.3 maintenance lifecycle and report; then obtain actual checkout and reference feasibility evidence. Construction tests not run; technical campaign deferred.

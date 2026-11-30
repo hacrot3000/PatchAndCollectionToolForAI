@@ -21,6 +21,7 @@
     "docs/tools/read.md",
     "Cargo.toml",
     "Cargo.lock",
-    "LICENSE"
+    "LICENSE",
+    "crates/vfs"
   ]
 }
