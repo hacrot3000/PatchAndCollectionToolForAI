@@ -172,8 +172,17 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 		progress.Reason = "automatic_run_continuation_not_authorized"
 		return decision,nil
 	}
-	if progress.Disposition == agentchat.TurnBlocked || progress.Disposition == agentchat.TurnWaitingTool {
+	if progress.Disposition == agentchat.TurnWaitingTool {
 		return decision,nil
+	}
+	retiredRecheck := false
+	if progress.Disposition == agentchat.TurnBlocked {
+		// Preserve live/pinned consent and the existing TaskPlan no-progress
+		// brake above. Only a just-acknowledged exact retired failure can
+		// authorize a fresh status-only recheck, not another native run.
+		if (progress.Reason!="model_progress_metadata_unverified"&&progress.Reason!="model_blocker_unverified")||
+			!s.runRetiredFailureRecheck(x,run,inputs,text){return decision,nil}
+		retiredRecheck=true
 	}
 	message := ""
 	if mode == "plan" {
@@ -181,8 +190,11 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 		if step == nil { return decision,nil }
 		message = fmt.Sprintf("TaskDeck owner-authorized continuation of the ORIGINAL task plan. Next unmet milestone %q: %s. Acceptance: %s. Only real native receipts or explicit owner acceptance count. Model claims never complete the plan.",step.ID,step.Title,step.Acceptance)
 	} else {
-		if progress.Disposition != agentchat.TurnInProgress && progress.Disposition != agentchat.TurnNeedsContinuation { return decision,nil }
+		if !retiredRecheck && progress.Disposition != agentchat.TurnInProgress && progress.Disposition != agentchat.TurnNeedsContinuation { return decision,nil }
 		message = "TaskDeck owner-authorized continuation of the ORIGINAL unfinished conversation, not a new task. Verify the next feasible action and do not claim success without independent evidence."
+	}
+	if retiredRecheck {
+		message += " The just-acknowledged failure is already retired in its exact native execution workspace. This is queue lifecycle only, not rollback, test PASS or task acceptance. Inspect current source and submit an eligible fresh correction to native planning; do not ask for a separate manual retirement/planner confirmation or replay the failed operation. A genuine missing owner decision must still be reported."
 	}
 	if progress.NextAction != "" {
 		message += fmt.Sprintf(" Model-proposed next action (UNVERIFIED): %q. Follow it only when consistent with the original task.",progress.NextAction)
