@@ -266,7 +266,7 @@ func TestAgentConfirmedRetirementSurvivesHistoryCleanup(t *testing.T){
 
 
 func TestAgentHistoricalRetirementCannotOverrideCurrentRegistry(t *testing.T){
- for _,tc:=range []string{"newer_run","unresolved","requeued","rolled_back","ambiguous","invalid","queue_replaced","archive_replaced","missing_row","pruned"}{
+ for _,tc:=range []string{"newer_run","unresolved","requeued","rolled_back","ambiguous","invalid","queue_replaced","archive_replaced","missing_row","history_requeued","pruned","earlier_retired","other_unresolved"}{
   t.Run(tc,func(t *testing.T){
    f:=newCLP10FailureFixture(t)
    x:=f.x
@@ -287,12 +287,17 @@ func TestAgentHistoricalRetirementCannotOverrideCurrentRegistry(t *testing.T){
    case "archive_replaced":
     if err=os.WriteFile(f.archivePath,[]byte("different archive"),0600);err!=nil{t.Fatal(err)}
    case "missing_row":f.report["results"]=[]any{};writeCLP10JSON(t,f.reportPath,f.report)
+   case "history_requeued":f.row["requeued_as"]="RETRY-original.zip";writeCLP10JSON(t,f.reportPath,f.report)
    case "pruned":entries=[]any{}
+   case "earlier_retired":
+    entries=append(entries,map[string]any{"last_run_id":"earlier-run","resolved":true,"resolution":"agent_retired_failed_queue_item","row":row})
+   case "other_unresolved":
+    entries=append(entries,map[string]any{"last_run_id":"other-run","resolved":false,"row":row})
    }
    writeCLP10JSON(t,f.registryPath,map[string]any{"format":"python-patch-tool-unresolved-failures","format_version":1,"entries":entries})
    if tc=="invalid"{if err=os.WriteFile(f.registryPath,[]byte("invalid registry"),0600);err!=nil{t.Fatal(err)}}
    e:=f.s.agentResolveFailedPatchEvidence(f.store,x,x.ToolCalls[0])
-   if tc=="pruned"{
+   if tc=="pruned"||tc=="earlier_retired"{
     if e.Predecessor!="retired"||e.PredecessorSource!="durable_native_retirement_and_archive"{t.Fatalf("pruned registry should retain confirmed receipt: %+v",e)}
    }else if e.Predecessor=="retired"{t.Fatalf("historical receipt overrode live contradiction: %+v",e)}
    if tc=="missing_row"&&e.Availability!="native_history_integrity_or_limit_refused"{t.Fatalf("contradictory report treated as pruned: %+v",e)}
