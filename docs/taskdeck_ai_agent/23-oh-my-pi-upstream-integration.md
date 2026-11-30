@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 42/72 subtask = 58,33%** (Lane A 21 + Lane B 21; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `527391f720ce1c4a70e974f53081fbf1bf729d00` (B35 framing normalization, typed no-change and canonical rejection helper). B32 core lifecycle/plan failure unresolved; B33–B35 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `ff24f632a6a54f9a21032e1569a37a8e5974366c` (B36 shared typed denial delivery and repair window). B32 core lifecycle/plan failure unresolved; B33–B36 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -738,3 +738,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B36 — shared UCE denial delivery and repair window (2026-11-30)
 
 - Parent `497bca24d3a5ec564aa896f1a9e2ea1e3519a196`. UCE_INVALID now recognized by the existing consented denial repair window, including typed UCE_NO_CHANGE; no transport retry cap change. Legacy malformed UCE retains actual typed parse diagnostic rather than generic text. Unified single advertised UCE call is parsed before allowing waiting approval; malformed complete call receives original-call-ID structured denial under existing pinned run/permission checks, valid call still waits for approval. Shared decision bridge persists typed definite UCE refusal under turn lock before QUEUING, both manual/run and automatic, only pending and no native attempt; existing run continuation consumes rejected status. No new authority, no changes to post-marker uncertain execution or owner refusal. Canonical UCE prompt instructs fresh repair and revision only under existing lifecycle. Added focused denial/window regression, not executed. 07.2.1/.3 source credited; 07.2.2 exact semantic no-op dedupe remains open (generic consecutive-denial window wired), 07.1.1 production evidence open. 42/72 (58.33%), source 42/66 (63.64%). No manual CI; no verification claim.
+
+- B36 source `ff24f632a6a54f9a21032e1569a37a8e5974366c` verified on main; scoped diff 8 paths. No manual CI or full suite. No verification claim.
