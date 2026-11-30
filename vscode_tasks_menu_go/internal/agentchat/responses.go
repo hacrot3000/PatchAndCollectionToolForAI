@@ -179,6 +179,16 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 	if strings.TrimSpace(c.Instructions) == "" {
 		return nil, errors.New("mandatory instructions required")
 	}
+	// Choose the mutation policy before appending the current native
+	// schema and mutable trusted guidance. The server's UCE composer
+	// begins with the canonical policy and adds scoped instructions;
+	// older callers with legacy base text get a clean UCE policy.
+	if c.EnableEditTool && !c.EnablePatchTool {
+		if !strings.HasPrefix(c.Instructions,UCEModeInstructions()){
+			c.Instructions=UCEModeInstructions()
+		}
+		c.Instructions+=" "+"Reuse cut bytes within one proposal: cut F1:100:299 @h then paste @h F2:after:50, repeat at distinct gaps. Every cut needs a paste. Add keep @h to retain a used cut; after verified native success and acknowledged feedback, paste P<id> @h F2:end uses its immutable saved bytes. Use exact uce_proposal P from prior feedback; expired/unconfirmed registers require targeted COLLECT."
+	}
 	var collectionParameters map[string]any
 	if c.EnableCollectionTool || c.NativeCollectionContract != "" {
 		var guidance string
@@ -186,13 +196,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		c.Instructions += "\n\n" + guidance
 	}
 	c.Instructions += c.CurrentInstructions
-	if c.EnableEditTool && !c.EnablePatchTool {
-		// Compose an explicit UCE-only policy. Do not rename a Python/manifest
-		// instruction with strings.ReplaceAll: the legacy contract must not
-		// leak into the default model prompt.
-		c.Instructions = UCEModeInstructions() + " " +
-			"Reuse cut bytes within one proposal: cut F1:100:299 @h then paste @h F2:after:50, repeat at distinct gaps. Every cut needs a paste. Add keep @h to retain a used cut; after verified native success and acknowledged feedback, paste P<id> @h F2:end uses its immutable saved bytes. Use exact uce_proposal P from prior feedback; expired/unconfirmed registers require targeted COLLECT."
-	}
+
 	if strings.TrimSpace(c.Model) == "" || len(c.Model) > 128 {
 		return nil, errors.New("invalid model")
 	}
