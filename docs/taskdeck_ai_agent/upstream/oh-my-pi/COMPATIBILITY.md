@@ -15,3 +15,11 @@
 | AI | No auxiliary model by default | Magic edit available |
 
 These are requirements, not claims of implemented or verified parity. Lane B must reconcile actual UCE before assigning local targets. Developer-only tools cannot act as production editor or execution engine.
+
+## OMP-06 native boundary decisions (construction)
+
+- Virtual original coordinates remain fixed; no upstream automatic echo removal, relocation, indentation rewrite, formatting, or implicit overwrite. Native approval binds the exact deterministic package, not a suggested range.
+- Unchanged original byte segments are copied directly; authored DSL rows are logical LF, serialized with the selected local EOL; reuse/cut bytes retain original EOL. Original BOM is excluded from line edits; whole write retains BOM; explicit whole-file remove deletes the file. Final newline of a replaced span is inherited from its last original row. Mixed endings in untouched regions are never normalized. Whole-file replacement is an explicit rewrite, not preservation of removed internal rows.
+- For fully delivered, bounded, originally parseable Go files, a newly invalid virtual parse is rejected before package creation; pre-existing invalid, unsupported or partially seen source retains numeric edit semantics. No parser error text containing source is exposed. No inferred relocation.
+- Compiler rejects duplicate/missing target records, mismatched path/raw old/new digests and false no-op classifications. This is a pure consistency gate; native live-byte preflight, scope/fence, approval and exact mutation/rollback targets remain authoritative. Native rollback may fail or be partial; FAIL/UNKNOWN are not proof of unchanged source. No automatic replay.
+- Source reviewed; milestone verification pending. Boundary echo and landing classification are still open.

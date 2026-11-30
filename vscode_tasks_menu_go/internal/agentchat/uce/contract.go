@@ -45,6 +45,7 @@ const (
 	CodeConflict      ErrorCode = "UCE_CONFLICT"
 	CodeRefExpired    ErrorCode = "UCE_REF_EXPIRED"
 	CodeCommandDenied ErrorCode = "UCE_COMMAND_DENIED"
+	CodeSyntaxRegression ErrorCode = "UCE_SYNTAX_REGRESSION"
 )
 
 // UCError carries an exact operation/line position without leaking file

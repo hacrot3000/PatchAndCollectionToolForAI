@@ -93,18 +93,18 @@
       "source_blob": "2304a8c3300aca77c4cf45584bf2a7a8645c9420",
       "symbol": "boundary_fix_rejection, landing_rejection",
       "target_hint": "resolve_original.go / compile.go",
-      "local_path": null,
-      "local_symbol": null,
+      "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/boundary_guard.go",
+      "local_symbol": "guardGoSyntax; resolveOriginal; validateResolvedChanges",
       "local_commit": null,
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
         "V05"
       ],
-      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
-      "state": "reconciled_candidate",
+      "semantic_difference": "Bounded complete-proof originally-valid Go syntax regression rejection; no range rewrite, no source text in diagnostic. Native package consistency and raw SHA gate, no compiler writes. Echo/landing guards pending.",
+      "state": "source_partial",
       "pending_changes": [],
-      "next_action": "See UCE_RECONCILIATION.md and HANDOFF 23; actual source port/verification pending"
+      "next_action": "Implement bounded echo and indentation/closer landing guards; milestone verification."
     },
     {
       "mapping_id": "MAP-06",

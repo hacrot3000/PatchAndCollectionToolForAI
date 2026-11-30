@@ -51,11 +51,12 @@ func preferredEOL(data []byte, lines []rawLine, at int) string {
 	return "\n"
 }
 
-type originalEdit struct{start,end int; data []byte; id string}
+type originalEdit struct{start,end int; data []byte; id string; line int}
 type originalPlan struct {
 	file *VirtualFile
 	edits []originalEdit
 	create,remove bool
+	fullProof bool
 }
 
 func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
@@ -77,7 +78,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 		}
 		if err:=addBytes(len(s.Bytes));err!=nil{return nil,err}
 		f:=&VirtualFile{Path:s.Path,Original:s.Bytes,SHA256:s.SHA256,EOL:s.EOL,Trailing:s.Trailing}
-		v:=&originalPlan{file:f};plans[s.Path]=v;return v,nil
+		v:=&originalPlan{file:f,fullProof:s.Coverage.Full&&s.Coverage.ProofVersion==1&&s.Coverage.Digest==s.SHA256};plans[s.Path]=v;return v,nil
 	}
 	create:=func(op Operation,path string,data []byte)(*originalPlan,error){
 		if _,err:=validateRelativePath(path,op.Line);err!=nil{return nil,err}
@@ -97,7 +98,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 			}
 		}
 		if err:=addBytes(len(data));err!=nil{return err}
-		v.edits=append(v.edits,originalEdit{start,end,append([]byte(nil),data...),op.ID});return nil
+		v.edits=append(v.edits,originalEdit{start,end,append([]byte(nil),data...),op.ID,op.Line});return nil
 	}
 	selectSource:=func(t *Target,op Operation)(*Snapshot,Span,bool,[]byte,error){
 		_,span,whole,s,err:=r.resolveTarget(t,op.Line,op.Kind)
@@ -343,6 +344,9 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 			if bytes.Equal(f.Bytes,f.Original){action="unchanged"}
 		}
 		if !utf8Valid(f.Bytes){return nil,newError(CodeUnsupported,0,"","invalid UTF-8 result")}
+		if action=="modify"&&v.fullProof {
+			if err:=guardGoSyntax(f,v.edits);err!=nil{return nil,err}
+		}
 		if action=="delete"{f.NewSHA=""}else{f.NewSHA=digestBytes(f.Bytes)}
 		out.Files[path]=f;out.Changes=append(out.Changes,FileChange{Path:path,Action:action})
 	}

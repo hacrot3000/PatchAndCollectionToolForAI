@@ -42,6 +42,9 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	if opts.Identity.Key == "" || opts.Identity.ID == "" {
 		return nil, errors.New("missing verified project identity")
 	}
+	if err := validateResolvedChanges(opts.Resolved); err != nil {
+		return nil, err
+	}
 	ops := []map[string]any{}
 	targets := []string{}
 	seenTargets := map[string]bool{}

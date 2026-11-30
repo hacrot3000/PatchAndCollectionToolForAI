@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-05.2.2 adapter compatibility; finish 04.2/03.2 gaps; proceed OMP-06 boundary/byte guards; milestone-only CI.
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-06.1.1/.2 echo and landing checks, 06.2.1 mixed EOL/compose audit; 05.2.2 adapter verification and 04.2/03.2 gaps remain; milestone-only CI.
 
-**Tiến độ tổng thể: 32/72 subtask = 44,44%** (Lane A 21 + Lane B 11; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 35/72 subtask = 48,61%** (Lane A 21 + Lane B 14; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `9c487e01951c3cdf1d0344f4308f4a48709ad353` (B32 block boundary self-review and shared schema). B29 core both jobs PASS; B30 core FAIL two CLP20 schema-upgrade tests after concurrent UCC changes; B31/B32 verification deferred to milestone.
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 3 | 12 | 25% |
 | Task hoàn tất | 10 | 24 | 41,67% |
-| Subtask đã hoàn tất theo scope | 32 | 72 | 44,44% |
-| Preparation + construction (OMP-00..10) | 32 | 66 | 48,48% |
+| Subtask đã hoàn tất theo scope | 35 | 72 | 48,61% |
+| Preparation + construction (OMP-00..10) | 35 | 66 | 53,03% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -30,7 +30,7 @@
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | TODO |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 11/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 14/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -354,11 +354,11 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
 - [ ] OMP-06.1 — Structural checks.
   - [ ] 06.1.1 Adapt bounds/overlap/ordering, replacement group and duplicate boundary echo guards.
   - [ ] 06.1.2 Adapt indentation/structural closer/landing checks; report suggestions, never rewrite target.
-  - [ ] 06.1.3 Compare syntax regression before/after where parser supported; policy-controlled warning/reject.
+  - [x] 06.1.3 Compare syntax regression before/after where parser supported; policy-controlled warning/reject.
 - [ ] OMP-06.2 — Exact byte semantics.
   - [ ] 06.2.1 Preserve BOM/UTF-8/mixed EOL/final newline and untouched regions; explicit normalization only.
-  - [ ] 06.2.2 Ensure native preflight raw hashes, exact target set, no-op correctness and no writes from compiler.
-  - [ ] 06.2.3 Document divergent upstream normalization/overwrite behavior, native rollback/partial semantics.
+  - [x] 06.2.2 Ensure native preflight raw hashes, exact target set, no-op correctness and no writes from compiler.
+  - [x] 06.2.3 Document divergent upstream normalization/overwrite behavior, native rollback/partial semantics.
 
 ### OMP-07 — Parser and diagnostics [WAIT_UCE]
 - [ ] OMP-07.1 — Safe normalization.
@@ -716,3 +716,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `0d3d1a7ce0223d3acba55c2a6125c2f01cb04a36`. Reviewed B31 immutable Go AST spans, declaration docs, nested whole statements and strict Markdown ATX/fences. Foreign decorators/attributes (including Nim) explicitly require numeric fallback; no new parser authority. Reject HTML comment and tab-indented Markdown ambiguity. Bind resolver errors to request operation ID/line. Shared block guidance in canonical UCE policy and edit schema; no UCC collection changes. Focused regression authored, not run. No manual CI rerun or full suite. 05.1.2 and 05.2.1 source credited after review; 05.2.2 stays open pending adapter compatibility/verification. 32/72 (44.44%), source 32/66 (48.48%). No SOURCE_COMPLETE claim.
 
 - B32 source checkpoint `9c487e01951c3cdf1d0344f4308f4a48709ad353` confirmed on remote main; exact diff contains eight intended paths only. No manual CI polling/rerun; no test PASS claim.
+
+### Batch B33 — bounded Go syntax and raw native package consistency (2026-11-30)
+
+- Parent `4cb49260e533c51b6cb19c75f7d49d5bb560a6fb`. Adapted pinned apply.rs parse regression concept: only complete delivered proof, originally parseable Go, bounded 1 MiB inputs; reject newly invalid final virtual syntax, operation attribution only for one staged edit. No auto relocation or formatting. Unsupported/partially seen/pre-existing invalid sources retain explicit ranges. Compiler verifies unique exact resolved path set, raw old/new digests and create/delete/modify/no-op classification before generating any native package; native preflight remains authoritative. Updated compatibility and MAP-05. Authored focused regressions; not run. B32 existing mandatory CI native History 46385955516 PASS, core 46385955599 failed autonomous lifecycle/plan stage (failed-queue PASS); subsequent package suite skipped, no adapter verification credit. No manual CI reruns. 06.1.3, 06.2.2/.3 credited as source/documentation only; 35/72 (48.61%), source 35/66 (53.03%). 05.2.2 pending. No SOURCE_COMPLETE.
