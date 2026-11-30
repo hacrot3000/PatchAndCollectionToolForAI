@@ -48,6 +48,7 @@ const (
 	CodeSyntaxRegression ErrorCode = "UCE_SYNTAX_REGRESSION"
 	CodeNoChange ErrorCode = "UCE_NO_CHANGE"
 	CodeBoundaryEcho ErrorCode = "UCE_BOUNDARY_ECHO"
+	CodeStaleCandidate ErrorCode = "UCE_STALE_CANDIDATE"
 )
 
 // UCError carries an exact operation/line position without leaking file
@@ -59,6 +60,7 @@ type UCError struct {
 	Msg  string    `json:"msg"`
 	// NoChangeSHA256 is a compiler-derived semantic identity, never a native receipt.
 	NoChangeSHA256 string `json:"no_change_sha256,omitempty"`
+	StaleMapping *StaleCandidate `json:"stale_mapping,omitempty"`
 }
 
 func (e *UCError) Error() string { return string(e.Code) + ": " + e.Msg }

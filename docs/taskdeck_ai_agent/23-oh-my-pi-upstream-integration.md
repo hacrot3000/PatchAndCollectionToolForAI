@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-08.2 scoped revision bridge and lineage; 07.1.1 production slip evidence, 05.2.2 and 04.2/03.2 remain; milestone-only CI.
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-08.2.2/.3 exact predecessor evidence and persisted advisory lineage/concurrency; 07.1.1 production slip evidence, 05.2.2 and 04.2/03.2 remain; milestone-only CI.
 
-**Tiến độ tổng thể: 46/72 subtask = 63,89%** (Lane A 21 + Lane B 25; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 47/72 subtask = 65,28%** (Lane A 21 + Lane B 26; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `ef7233a3c161d4f42ee02f00f817b18f5ad085ae` (B38 bounded exact stale snapshot advisory). B32 core lifecycle/plan failure unresolved; B33–B38 milestone verification pending.
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 4 | 12 | 33,33% |
 | Task hoàn tất | 14 | 24 | 58,33% |
-| Subtask đã hoàn tất theo scope | 46 | 72 | 63,89% |
-| Preparation + construction (OMP-00..10) | 46 | 66 | 69,70% |
+| Subtask đã hoàn tất theo scope | 47 | 72 | 65,28% |
+| Preparation + construction (OMP-00..10) | 47 | 66 | 71,21% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -32,14 +32,14 @@
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-08 | Stale snapshot recovery và revision | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
+| OMP-08 | Stale snapshot recovery và revision | B | 1/2 | 4/6 | 66,67% | IN_PROGRESS |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 25/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 26/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -376,7 +376,7 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 08.1.2 Reject duplicate/ambiguous/changed target or insufficient coverage, syntax and overlap concerns.
   - [x] 08.1.3 Return candidate mapping + reason and concise corrective op, no source write or auto-rebase.
 - [ ] OMP-08.2 — Revision bridge.
-  - [ ] 08.2.1 Obtain verified new ref via native COLLECT; bind new raw hash and scope.
+  - [x] 08.2.1 Obtain verified new ref via native COLLECT; bind new raw hash and scope.
   - [ ] 08.2.2 Integrate P predecessor disposition, partial/UNKNOWN reconciliation and reapproval per UCE.
   - [ ] 08.2.3 Persist candidate/lineage and handle concurrent workspace changes; no hidden policy expansion.
 
@@ -752,3 +752,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `0215f4e4e3b8b82c835aa675629d133494bb788c`. Adapted pinned recovery.rs line-map/context concept as conservative exact raw row KMP unique-window matching rather than upstream fuzzy/recovered application. Full delivered proof both snapshots, same path/BOM, distinct F/raw hash. Require unique target and unchanged adjacent context in both; reject duplicate, changed, missing, unsupported or overlapping operations. Single-file numeric r/d/s only, max 32 ops, 1 MiB/100k rows per snapshot; Go baseline parse and ordinary virtual resolver both versions, no source write or proposal/package creation. Returns coordinates, short advisory header and old/new raw hashes; not executable or approval. Registry scope, current ref delivery, predecessor disposition and persistence still pending 08.2. Fixed B37 substitution regression fixture to use actual @F / s grammar (no parser expansion). Added focused mapping tests; not executed. 08.1.1/.2/.3 source credited, 46/72 (63.89%), source 46/66 (69.70%). No manual CI; no verified claim.
 
 - B38 source `ef7233a3c161d4f42ee02f00f817b18f5ad085ae` verified on main; scoped diff 7 paths. No manual CI or full suite. No verification claim.
+
+### Batch B39 — scoped mixed-version revision advisory bridge (2026-11-30)
+
+- Parent `7747ec4b8f4bc37773634a2994fb44c571cfa85f`. Added registry transaction bridge for an explicit mixed-version revision of a bound, terminal FAIL/PREFLIGHT_FAIL, explicitly UNCHANGED P. Require retained immutable parent ops and explicitly supplied newer F of same path from native COLLECT, same owner/session/worktree/project scope, later creation/delivery and exact full raw proof. No discovery of foreign/undelivered refs. Validate retained candidate and complete mapped/explicit combined virtual batch for collisions; never return executable program, mutate proposal or queue. Existing shared revision expansion returns typed UCE_STALE_CANDIDATE and structured rejection with coordinate-only hints. Other cases retain ordinary resolver/approval. Exact independent native predecessor receipt reconciliation, full candidate lineage persistence/concurrency and broader stale recovery remain 08.2.2/.3; no additional mutation authority granted. Added focused registry scope/delivery fixture, not run. 08.2.1 source credited only, 47/72 (65.28%), source 47/66 (71.21%). No manual CI; no verified claim.

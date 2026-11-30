@@ -49,6 +49,12 @@ func (s *Server) agentExpandUCEProposal(owner, sessionID string, proposal *uce.P
 	if err != nil {
 		return nil, err
 	}
+	// Advisory only: a mixed old/new version cannot be compiled by the
+	// existing original-coordinate resolver. Preserve explicit revision
+	// semantics and require a fresh proposal rather than rewriting it.
+	if candidate, candidateErr := reg.ScopedStaleRevisionCandidate(scope, *proposal.Revision, next); candidateErr == nil && candidate != nil {
+		return nil, &uce.UCError{Code: uce.CodeStaleCandidate, Msg: "mixed snapshot versions; explicit revision required", StaleMapping: candidate}
+	}
 	return next, nil
 }
 

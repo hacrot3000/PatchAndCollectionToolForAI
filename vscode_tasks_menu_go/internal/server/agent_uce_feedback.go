@@ -52,6 +52,12 @@ func agentUCERejectionFeedback(err error) string {
 	// bounded inside message, never copied from arbitrary model tokens.
 	var ue *uce.UCError
 	if asUCError(err, &ue) {
+		if ue.Code == uce.CodeStaleCandidate {
+			hint := uce.StaleCandidateRepairHint(ue.StaleMapping)
+			if hint != "" {
+				return agentRejectedPatchFeedback("UCE_INVALID", uce.RepairDiagnostic(ue)+"; advisory only: "+hint, true)
+			}
+		}
 		if ue.Code == uce.CodeNoChange && validUCENoChangeSHA(ue.NoChangeSHA256) {
 			return agentUCENoChangeFeedback(ue, false)
 		}

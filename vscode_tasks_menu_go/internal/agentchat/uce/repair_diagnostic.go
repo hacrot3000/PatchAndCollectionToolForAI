@@ -16,6 +16,7 @@ func RepairDiagnostic(e *UCError) string {
  switch code {
  case CodeRefExpired,CodeScope:hint="targeted native COLLECT; use newly delivered F/H/Q"
  case CodeDrift:hint="refresh targeted native COLLECT; verify literal and range"
+ case CodeStaleCandidate:hint="mixed snapshot versions; inspect advisory coordinates and submit explicit revised operations with fresh approval"
  case CodeBoundaryEcho:hint="remove duplicated boundary rows or use explicit cp for intentional reuse"
  case CodeSyntaxRegression:hint="verify range, indentation and closers; revise explicit edit"
  case CodeNoChange:hint="desired bytes already match snapshot; verify objective, do not repeat identical edit"
