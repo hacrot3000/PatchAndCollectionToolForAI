@@ -88,6 +88,10 @@ jobs:
         working-directory: vscode_tasks_menu_go
         run: |
           go test -count=1 -run '^TestNativeCoverageMetadataAggregateBoundAndRenameDelete$' -bench '^BenchmarkNativeCoverageMetadata$' -benchtime=200ms -benchmem -v ./internal/agentchat/collectionprogress
+      - name: Verify autonomous run lifecycle and plan admission
+        working-directory: vscode_tasks_menu_go
+        run: |
+          go test -v -race -count=1 ./internal/server -run '^(TestAgentRunPatchFeedbackAck|TestAgentRunFailureBindingAndOneShotRecheck|TestAgentRunRetiredFailureAfterCollectionChain|TestAgentRunArchivedFailureAdvisoryBinding|TestAgentPlanAdmissionRechecksCurrentMilestoneAndConsent)'
       - name: Test agent chat context and session store
         working-directory: vscode_tasks_menu_go
         run: |
