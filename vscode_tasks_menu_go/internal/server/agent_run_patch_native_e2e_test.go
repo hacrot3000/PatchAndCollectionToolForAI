@@ -225,6 +225,13 @@ func TestAgentRunNativePatchRoundTripExecutesOnceAcrossRestart(t *testing.T) {
 func TestAgentRunNativeFailureCorrectionRetest(t *testing.T) {
 	t.Setenv("TASKDECK_EDIT_MODE","legacy")
 	s, conversation, provider := prepareRunAPIServer(t, true)
+	s.AgentRunExecutor=nil
+	provider.Models[0].ToolCalling=true
+	providers,err:=s.agentChatProviders();if err!=nil{t.Fatal(err)}
+	if err=providers.Put("local",provider);err!=nil{t.Fatal(err)}
+	caps,err:=s.agentChatCapabilities();if err!=nil{t.Fatal(err)}
+	if err=caps.Put("local",agentchat.CapabilityRecord{ProviderID:provider.ID,ModelID:provider.Models[0].ID,Fingerprint:agentchat.CapabilityFingerprint(provider,provider.Models[0]),Version:agentchat.CapabilityProbeVersion,Capabilities:map[string]string{agentchat.ProbeToolCalling:agentchat.CapabilityVerified},ProbedAt:time.Now().UTC()});err!=nil{t.Fatal(err)}
+
 	if err:=os.MkdirAll(filepath.Join(s.Workspace,"scripts"),0700);err!=nil{t.Fatal(err)}
 	if err:=os.WriteFile(filepath.Join(s.Workspace,"scripts","regression.sh"),[]byte("#!/bin/bash\nset -eu\ngrep -qx corrected source.txt\n"),0700);err!=nil{t.Fatal(err)}
 	if err := os.WriteFile(filepath.Join(s.Workspace, ".gitignore"), []byte("patchs/\n"), 0600); err != nil {
@@ -369,6 +376,7 @@ func TestAgentRunNativeFailureCorrectionRetest(t *testing.T) {
 	waitForAgentRunStatus(t, manager, runID, agentrun.WaitingTool)
 
 
+	defer manager.Close()
 	store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
 	findCall:=func(id string)agentchat.ToolCallRecord{
 		t.Helper()
