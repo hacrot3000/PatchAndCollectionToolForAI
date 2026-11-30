@@ -31,18 +31,18 @@
       "symbol": "resolve_clipboard_edits, validate_clipboard_sequence",
       "target_hint": "parser.go / resolve_original.go",
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/register_batch.go",
-      "local_symbol": "batchRegisters.capture/paste/validateComplete; resolveOriginal cut/paste",
-      "local_commit": "01fac785d290344b76c186d43becb236bba4aeb4",
+      "local_symbol": "batchRegisters.capture/paste/keep/exports; resolveOriginal; Registry.LoadPublishedRegisters",
+      "local_commit": "c2cdb0d1e8eef730127d7cbc27124bbe19c5968d",
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
         "V02",
         "parity_clipboard.json"
       ],
-      "semantic_difference": "Named batch-local single-assignment only; raw bytes not normalized lines; unused cut/unknown register/repeated same gap rejected. Native preflight and persistent receipt lifecycle pending.",
+      "semantic_difference": "Raw-byte batch-local single assignment; explicit keep + immutable P/name retained only after native proof and ACK; no unused cut, anonymous/overwrite/ambiguous gap. Legacy staging wired; Unified and prompt/revision reconciliation pending.",
       "state": "source_partial",
       "pending_changes": [],
-      "next_action": "OMP-04.1.3 and 04.2, then verify V02/parity_clipboard.json"
+      "next_action": "Finish OMP-04.2 integration, then consolidated V02 fixture/native parity"
     },
     {
       "mapping_id": "MAP-03",
