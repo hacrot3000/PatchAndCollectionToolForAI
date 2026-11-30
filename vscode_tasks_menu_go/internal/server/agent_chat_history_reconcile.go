@@ -121,7 +121,7 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
  if err!=nil || len(entries)>agentHistoryReconcileMaxEntries { return "","","",false }
  name:=filepath.Base(call.QueuePath)
  manualRecovery:=agentManualPatchAfterRefusedSelection(call)
- unconfirmedSelection:=agentPatchSelectionUnconfirmed(call)
+ unconfirmedSelection:=!manualRecovery&&agentPatchSelectionUnconfirmed(call)
  unselectedRecovery:=manualRecovery||unconfirmedSelection
  var scannedBytes int64
  type row struct {
@@ -142,9 +142,8 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
   if entry.IsDir() || entry.Type()&os.ModeSymlink!=0 || !strings.HasSuffix(entry.Name(),".json") { continue }
   fi,err:=entry.Info()
   if err!=nil || !fi.Mode().IsRegular() || fi.Size()==0 || fi.Size()>1<<20 { continue }
-  // A known native run can use its exact History filename in modern
-  // engines, but legacy filenames are also supported. Account for every
-  // candidate read; never assert uniqueness after exceeding the bound.
+  // Account for every candidate read; never assert uniqueness after
+  // exceeding the bound. Legacy History filenames remain supported.
   if fi.Size()>agentHistoryReconcileMaxBytes-scannedBytes{return "","","",false}
   scannedBytes+=fi.Size()
   raw,err:=os.ReadFile(filepath.Join(path,entry.Name()))
