@@ -21,8 +21,9 @@ func runBoundFailureCall(x agentchat.Session,spec agentchat.RunSpec,history []ag
  pair,err:=runPatchEvidencePair(history,spec,callID)
  if err!=nil{return empty,false}
  call,err:=canonicalRunToolCall(x.ToolCalls,callID,spec.RunID)
- if err!=nil||call.AgentRunID!=spec.RunID||!agentFailureTerminalCandidate(call)||call.TextFallback||
-  call.ArgumentsSHA256!=agentPatchPayloadSHA256(pair[0].Arguments)||call.Result!=pair[1].Content{return empty,false}
+ digest:=runPatchPairArgumentSHA(pair[0])
+ if err!=nil||digest==""||call.AgentRunID!=spec.RunID||!agentFailureTerminalCandidate(call)||call.TextFallback||
+  call.ArgumentsSHA256!=digest||call.Result!=pair[1].Content{return empty,false}
  var receipt struct{Status string `json:"status"`;RunID string `json:"run_id"`}
  if json.Unmarshal([]byte(call.Result),&receipt)!=nil||!agentFailureStatus(receipt.Status)||receipt.RunID!=call.RunID{return empty,false}
  return call,true
