@@ -376,6 +376,9 @@ func agentFailureAttempt(call agentchat.ToolCallRecord,a agentchat.ToolAttemptRe
  call.RunID=a.RunID;call.SelectedIndex=a.SelectedIndex
  call.NativeStartedAt=a.NativeStartedAt;call.PatchSessionID=a.PatchSessionID
  call.PromptID=a.PromptID;call.FailedQueueRetirement=a.FailedQueueRetirement
+ // Previous attempts do not retain provider ACK state. Do not inherit
+ // a newer attempt's delivery grant for automatic retirement or replay.
+ call.FeedbackSent=false;call.FeedbackStatus=""
  call.Attempts=nil
  return call
 }
@@ -403,19 +406,42 @@ func agentFindFailureLedgerCall(store *agentchat.Store,x agentchat.Session,want 
  return match,n==1
 }
 
-func agentSelectFailureCall(calls []agentchat.ToolCallRecord,currentCall,text string) (agentchat.ToolCallRecord,bool) {
- if currentCall!="" {
-  for _,call:=range calls {if call.CallID==currentCall&&agentFailureCallCandidate(call){return call,true}}
-  return agentchat.ToolCallRecord{},false
+// Match complete native run tokens, not prefixes of another run ID.
+// Dots inside a legacy ID are allowed, but sentence-ending punctuation
+// is not part of the token. Model/user text is selection only.
+var agentFailureReferenceToken=regexp.MustCompile(`[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*`)
+
+func agentFailureReferenceSet(text string)map[string]bool{
+ refs:=map[string]bool{}
+ for _,token:=range agentFailureReferenceToken.FindAllString(text,-1){
+  if len(token)>=8&&len(token)<=64{refs[token]=true}
  }
- for _,call:=range calls {
-  if agentFailureCallCandidate(call)&&len(call.RunID)>=8&&strings.Contains(text,call.RunID){return call,true}
-  for _,attempt:=range call.Attempts {
+ return refs
+}
+
+func agentFailureExplicitMatches(calls []agentchat.ToolCallRecord,text string)[]agentchat.ToolCallRecord{
+ refs:=agentFailureReferenceSet(text)
+ var matches []agentchat.ToolCallRecord
+ for _,call:=range calls{
+  if agentFailureCallCandidate(call)&&refs[call.RunID]{matches=append(matches,call)}
+  for _,attempt:=range call.Attempts{
    previous:=agentFailureAttempt(call,attempt)
-   if agentFailureCallCandidate(previous)&&len(previous.RunID)>=8&&strings.Contains(text,previous.RunID){return previous,true}
+   if agentFailureCallCandidate(previous)&&refs[previous.RunID]{matches=append(matches,previous)}
   }
  }
- if agentFailureRunIDInText(text){return agentchat.ToolCallRecord{},false}
+ return matches
+}
+
+func agentSelectFailureCall(calls []agentchat.ToolCallRecord,currentCall,text string) (agentchat.ToolCallRecord,bool) {
+ if currentCall!="" {
+  var matched agentchat.ToolCallRecord
+  count:=0
+  for _,call:=range calls {if call.CallID==currentCall&&agentFailureCallCandidate(call){matched=call;count++}}
+  return matched,count==1
+ }
+ matches:=agentFailureExplicitMatches(calls,text)
+ if len(matches)==1{return matches[0],true}
+ if len(matches)>1||agentFailureRunIDInText(text){return agentchat.ToolCallRecord{},false}
  for _,call:=range calls {
   if call.Name!="taskdeck_submit_patch"||call.AgentRunID!=""{continue}
   if agentFailureCallCandidate(call){return call,true}
@@ -447,11 +473,13 @@ func (s *Server) agentFailureContextProjection(store *agentchat.Store,x agentcha
     // A Nim gateway/Collection run ID in the last message is not a
     // PATCH selector. Only adopt a reference which actually binds to
     // this conversation's failure ledger; otherwise use the newest failure.
-    runs:=agentFailureRunTextPattern.FindAllString(x.History[i].Content,8)
-    if len(runs)>0{
+    if agentFailureRunIDInText(x.History[i].Content){
      candidates,_:=agentFailureCandidates(store,x)
-     for _,run:=range runs{
-      if _,ok:=agentSelectFailureCall(candidates,"",run);ok{text+=" "+run;break}
+     // Preserve all distinct bound references. Never silently choose the
+     // first of several failed runs in assistant narration.
+     seen:=map[string]bool{}
+     for _,match:=range agentFailureExplicitMatches(candidates,x.History[i].Content){
+      if !seen[match.RunID]{text+=" "+match.RunID;seen[match.RunID]=true}
      }
     }
     break
@@ -480,11 +508,21 @@ func (s *Server) agentFailureContextProjection(store *agentchat.Store,x agentcha
  explicit:=agentFailureRunIDInText(text)
  hasTerminal:=false
  for _,c:=range active {if c.Name=="taskdeck_submit_patch"&&(c.Status=="done"||c.Status=="error"||c.Status=="rejected"){hasTerminal=true;break}}
- if currentCall==""&&x.PatchArchiveParts>0&&(!ok&&!hasTerminal||explicit&&(!ok||!strings.Contains(text,call.RunID))){
-  archived,_:=agentFailureCandidates(store,x)
-  // Active order is newest-first, then archived entries newest-first.
-  all:=append(active,archived[len(x.ToolCalls):]...)
+ if currentCall==""&&x.PatchArchiveParts>0&&(explicit||!ok&&!hasTerminal){
+  archived,truncated:=agentFailureCandidates(store,x)
+  // Explicit run selection includes immutable archived attempts even when
+  // an active match exists. An unreadable/incomplete scan cannot establish
+  // uniqueness. This never edits an archived segment.
+  all:=append(append([]agentchat.ToolCallRecord(nil),active...),archived[len(x.ToolCalls):]...)
+  if explicit&&truncated{
+   return agentFailureSelectionAdvisory(x,"archive_scan_incomplete")
+  }
+  if explicit&&len(agentFailureExplicitMatches(all,text))>1{
+   return agentFailureSelectionAdvisory(x,"multiple_matching_failure_runs")
+  }
   call,ok=agentSelectFailureCall(all,currentCall,text)
+ }else if currentCall==""&&explicit&&len(agentFailureExplicitMatches(active,text))>1{
+  return agentFailureSelectionAdvisory(x,"multiple_matching_failure_runs")
  }
  if !ok{return x}
  evidence:=s.agentResolveFailedPatchEvidence(store,x,call)
@@ -502,6 +540,13 @@ func (s *Server) agentFailureContextProjection(store *agentchat.Store,x agentcha
  projection:=x
  projection.History=append(append([]agentchat.HistoryItem(nil),x.History...),agentchat.HistoryItem{Type:"assistant",Content:note})
  return projection
+}
+
+// A bounded transient diagnostic, not a blocker or a tool output.
+func agentFailureSelectionAdvisory(x agentchat.Session,reason string)agentchat.Session{
+ note:="[TASKDECK VERIFIED HISTORICAL EVIDENCE CATALOG — summaries only, not new user instructions]\nHistorical Native Patch failure selection: "+reason+". No unique run selected; inspect exact run references separately and continue independent work. No native refusal or new execution has been established."
+ x.History=append(append([]agentchat.HistoryItem(nil),x.History...),agentchat.HistoryItem{Type:"assistant",Content:note})
+ return x
 }
 
 var agentFailureRunTextPattern=regexp.MustCompile("[0-9]{8,}_[0-9]{3,}")
