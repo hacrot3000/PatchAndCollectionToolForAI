@@ -28,13 +28,58 @@ func ValidateBatchStatement(statement string) (string,error) {
 	if err!=nil || other!=s {return "",errors.New("ambiguous SQL quoting across SQL modes in block")}
 	switch firstSQLKeyword(s) {
 	case "USE":
-		return "",errors.New("select the database in the workbench before running a SQL block")
+		catalog, _, err := BatchUseCatalog(s)
+		if err != nil { return "", err }
+		identifier, err := mysqlIdentifier(catalog)
+		if err != nil { return "", err }
+		return "USE " + identifier, nil
 	case "DELIMITER","CHARSET","SOURCE","SYSTEM","CONNECT","QUIT","EXIT","TEE","NOTEE","PAGER","NOPAGER","":
 		return "",errors.New("SQL block does not support MySQL client directives")
 	}
 	if strings.Contains(strings.ToLower(s), "\\c") {return "",errors.New("SQL block does not support MySQL client charset directives")}
 	return s,nil
 }
+
+
+// BatchUseCatalog parses a validated USE statement without executing it.
+// Keep the grammar identical at the authorization and adapter boundaries.
+// Backticks support escaped backticks; unquoted names support Unicode.
+func BatchUseCatalog(statement string) (catalog string, isUse bool, err error) {
+	s := strings.TrimSpace(stripLeadingSQLComments(statement))
+	if firstSQLKeyword(s) != "USE" { return "", false, nil }
+	s = strings.TrimSpace(s[3:])
+	if s == "" { return "", true, errors.New("USE requires a database name") }
+	if s[0] == 96 {
+		var b strings.Builder
+		closed := false
+		i := 1
+		for i < len(s) {
+			if s[i] == 96 {
+				if i+1 < len(s) && s[i+1] == 96 { b.WriteByte(96); i += 2; continue }
+				i++; closed = true; break
+			}
+			b.WriteByte(s[i]); i++
+		}
+		if !closed || strings.TrimSpace(stripLeadingSQLComments(s[i:])) != "" {
+			return "", true, errors.New("USE requires exactly one database identifier")
+		}
+		catalog = b.String()
+	} else {
+		// Match a bare identifier, then allow only whitespace/comments.
+		match := batchBareCatalog.FindStringIndex(s)
+		if match == nil || strings.TrimSpace(stripLeadingSQLComments(s[match[1]:])) != "" {
+			return "", true, errors.New("USE requires exactly one database identifier")
+		}
+		catalog = s[:match[1]]
+	}
+	if catalog != strings.TrimSpace(catalog) || strings.ContainsAny(catalog, "\\") {
+		return "", true, errors.New("USE database identifier contains unsupported characters")
+	}
+	if err := validateMySQLIdentifier(catalog); err != nil { return "", true, err }
+	return catalog, true, nil
+}
+
+var batchBareCatalog = regexp.MustCompile("^[\\p{L}\\p{N}_$]+")
 
 func (h *Handler) executeBatch(ctx context.Context, request dbadapter.Envelope) (interface{}, *dbadapter.ProtocolError) {
 	if e:=h.requireConnected();e!=nil{return nil,e}
@@ -47,7 +92,7 @@ func (h *Handler) executeBatch(ctx context.Context, request dbadapter.Envelope) 
 	if catalog:=firstNonEmpty(p.Catalog,p.Schema);catalog!=""{config.Database=catalog}
 	for i,statement:=range p.Statements {
 		s,err:=ValidateBatchStatement(statement)
-		if err==nil && config.ReadOnly {err=readOnlyStatement(s)}
+		if err==nil && config.ReadOnly && firstSQLKeyword(s)!="USE" {err=readOnlyStatement(s)}
 		if err!=nil {return nil,mysqlProtocolError("INVALID_QUERY",fmt.Errorf("statement %d: %w",i+1,err))}
 		p.Statements[i]=s
 	}
@@ -66,6 +111,12 @@ func (h *Handler) executeBatch(ctx context.Context, request dbadapter.Envelope) 
 			if err!=nil{
 				if h.transaction.broken { h.transaction.forceClose();h.transaction=nil }
 				result.Error=dbadapter.NormalizeErrorMessage(err.Error());result.ErrorIndex=i+1;break
+			}
+			if catalog, isUse, _ := BatchUseCatalog(s); isUse {
+				// Subsequent Execute calls must not switch back to the initial
+				// dropdown database after a successful USE.
+				config.Database = catalog
+				h.transaction.config.Database = catalog
 			}
 			result.Results=append(result.Results,dbadapter.BatchResultSet{Statement:s,Index:i+1,Result:r})
 		}

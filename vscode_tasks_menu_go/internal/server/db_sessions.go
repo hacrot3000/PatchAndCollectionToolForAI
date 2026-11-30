@@ -278,44 +278,56 @@ func (s *Server) dbSessionItem(w http.ResponseWriter, r *http.Request) {
 	// Use the already ownership-checked session metadata; do not resolve a
 	// second session snapshot after authorization.
 	permission := databaseOperationPermission(sessionMeta, req.Operation, payload)
-	if batch,ok:=payload.(dbadapter.ExecuteBatchPayload);ok {
-		kind:=strings.ToLower(sessionMeta.AdapterKind)
-		if kind!="mysql" && kind!="sqlite"{http.Error(w,"SQL blocks are supported only for relational databases",http.StatusBadRequest);return}
-		seen:=map[string]bool{}
-		permission=identity.PermissionDBRead
-		for i,statement:=range batch.Statements{
-			if kind=="mysql"{
-				normalized,err:=dbmysql.ValidateBatchStatement(statement)
-				if err!=nil{http.Error(w,fmt.Sprintf("statement %d: %s",i+1,err),http.StatusBadRequest);return}
-				statement=normalized
+	if batch, ok := payload.(dbadapter.ExecuteBatchPayload); ok {
+		kind := strings.ToLower(sessionMeta.AdapterKind)
+		if kind != "mysql" && kind != "sqlite" {
+			http.Error(w, "SQL blocks are supported only for relational databases", http.StatusBadRequest)
+			return
+		}
+		seen := map[string]bool{}
+		approved := map[string]bool{}
+		catalog := batch.Catalog
+		if catalog == "" { catalog = batch.Schema }
+		for i, statement := range batch.Statements {
+			isUse := false
+			if kind == "mysql" {
+				normalized, err := dbmysql.ValidateBatchStatement(statement)
+				if err != nil {
+					http.Error(w, fmt.Sprintf("statement %d: %s", i+1, err), http.StatusBadRequest)
+					return
+				}
+				statement = normalized
+				target, use, err := dbmysql.BatchUseCatalog(statement)
+				if err != nil {
+					http.Error(w, fmt.Sprintf("statement %d: %s", i+1, err), http.StatusBadRequest)
+					return
+				}
+				if use { catalog, isUse = target, true }
 			}
-			required:=databaseOperationPermission(sessionMeta,dbadapter.OpExecute,dbadapter.ExecutePayload{Statement:statement})
+			required := databaseOperationPermission(sessionMeta, dbadapter.OpExecute, dbadapter.ExecutePayload{Statement: statement})
+			if isUse { required = identity.PermissionDBRead }
 			if !seen[required] {
-				if !s.requireSharedActionPermission(w,r,required,string(req.Operation),"db_session:"+id){return}
-				seen[required]=true
+				if !s.requireSharedActionPermission(w, r, required, string(req.Operation), "db_session:"+id) { return }
+				seen[required] = true
 			}
-			if required==identity.PermissionDBSchema || (required==identity.PermissionDBWrite && permission==identity.PermissionDBRead){permission=required}
+			if (required == identity.PermissionDBWrite || required == identity.PermissionDBSchema) && !approved[catalog] {
+				if !s.requireProductionDatabaseApproval(w, r, sessionMeta, required, catalog) { return }
+				approved[catalog] = true
+			}
 		}
-	} else if !s.requireSharedActionPermission(w, r, permission, string(req.Operation), "db_session:"+id) {
-		return
-	}
-	catalog := ""
-	switch value := payload.(type) {
-	case dbadapter.ExecutePayload:
-		catalog = value.Catalog
-	case dbadapter.ExecuteBatchPayload:
-		catalog = value.Catalog
-		if catalog==""{catalog=value.Schema}
-	case dbadapter.MutateRowsPayload:
-		catalog = value.Catalog
-	case dbadapter.ObjectActionPayload:
-		catalog = value.Catalog
-		if strings.EqualFold(value.Kind, "database") {
-			catalog = value.Name
+	} else {
+		if !s.requireSharedActionPermission(w, r, permission, string(req.Operation), "db_session:"+id) { return }
+		catalog := ""
+		switch value := payload.(type) {
+		case dbadapter.ExecutePayload:
+			catalog = value.Catalog
+		case dbadapter.MutateRowsPayload:
+			catalog = value.Catalog
+		case dbadapter.ObjectActionPayload:
+			catalog = value.Catalog
+			if strings.EqualFold(value.Kind, "database") { catalog = value.Name }
 		}
-	}
-	if !s.requireProductionDatabaseApproval(w, r, sessionMeta, permission, catalog) {
-		return
+		if !s.requireProductionDatabaseApproval(w, r, sessionMeta, permission, catalog) { return }
 	}
 	requestCtx, cancel := context.WithTimeout(r.Context(), databaseOpenTimeout)
 	response, err := manager.Request(requestCtx, id, req.Operation, payload)
