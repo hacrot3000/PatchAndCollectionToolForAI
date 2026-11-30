@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 )
 
 // ContextMode defines how the provider retains previous turns. A provider
@@ -34,29 +36,30 @@ type HistoryItem struct {
 	ModelID               string `json:"model_id,omitempty"`
 	ParentTurnID          string `json:"parent_turn_id,omitempty"`
 	ExcludedPendingRunIDs string `json:"excluded_pending_run_ids,omitempty"`
-	RequestEffort string `json:"request_effort,omitempty"`
-	RequestContext string `json:"request_context,omitempty"`
-	RequestAt string `json:"request_at,omitempty"`
-	RequestInputTokens int `json:"request_input_tokens,omitempty"`
+	RequestEffort         string `json:"request_effort,omitempty"`
+	RequestContext        string `json:"request_context,omitempty"`
+	RequestAt             string `json:"request_at,omitempty"`
+	RequestInputTokens    int    `json:"request_input_tokens,omitempty"`
 }
 
 type RequestConfig struct {
-	Model                string
-	PromptCacheKey string
-	PromptCacheRetention string
-	PromptCacheTTL string
-	Instructions         string
-	CurrentInstructions string // trusted, mutable server guidance; appended after stable native contract
-	Mode                 ContextMode
-	PreviousResponseID   string
-	ConversationID       string
-	History              []HistoryItem
-	Next                 []HistoryItem
-	MaxOutputTokens      int
-	ReasoningEffort      string
-	EnablePatchTool      bool // gated, approval-required native Patch function
-	EnableCollectionTool bool // bounded, read-only project inspection
-	EnableAskUserTool bool // explicitly interactive legacy conversation tool
+	Model                    string
+	PromptCacheKey           string
+	PromptCacheRetention     string
+	PromptCacheTTL           string
+	Instructions             string
+	CurrentInstructions      string // trusted, mutable server guidance; appended after stable native contract
+	Mode                     ContextMode
+	PreviousResponseID       string
+	ConversationID           string
+	History                  []HistoryItem
+	Next                     []HistoryItem
+	MaxOutputTokens          int
+	ReasoningEffort          string
+	EnablePatchTool          bool   // gated, approval-required legacy Python/manifest Patch function
+	EnableEditTool           bool   // gated, compact UCE native data-only edit
+	EnableCollectionTool     bool   // bounded, read-only project inspection
+	EnableAskUserTool        bool   // explicitly interactive legacy conversation tool
 	NativeCollectionContract string // current installed native schema document, advisory only
 	// ProbeToolName advertises a single harmless function with no required
 	// arguments. It exists only for a user-triggered capability probe and can
@@ -127,23 +130,31 @@ func encodeHistory(items []HistoryItem) ([]map[string]string, error) {
 // legitimately contain the matching call server-side, so validate only full
 // stateless replays.
 func validateStatelessToolPairs(items []HistoryItem) error {
- calls:=map[string]bool{}
- outputs:=map[string]bool{}
- for _,item:=range items {
-  switch item.Type {
-  case "function_call":
-   if calls[item.CallID] {return fmt.Errorf("duplicate stateless function call %q",item.CallID)}
-   calls[item.CallID]=true
-  case "function_call_output":
-   if !calls[item.CallID] {return fmt.Errorf("stateless tool output %q has no matching function call",item.CallID)}
-   if outputs[item.CallID] {return fmt.Errorf("duplicate stateless tool output %q",item.CallID)}
-   outputs[item.CallID]=true
-  }
- }
- for id:=range calls{
-  if !outputs[id]{return fmt.Errorf("stateless function call %q has no tool output",id)}
- }
- return nil
+	calls := map[string]bool{}
+	outputs := map[string]bool{}
+	for _, item := range items {
+		switch item.Type {
+		case "function_call":
+			if calls[item.CallID] {
+				return fmt.Errorf("duplicate stateless function call %q", item.CallID)
+			}
+			calls[item.CallID] = true
+		case "function_call_output":
+			if !calls[item.CallID] {
+				return fmt.Errorf("stateless tool output %q has no matching function call", item.CallID)
+			}
+			if outputs[item.CallID] {
+				return fmt.Errorf("duplicate stateless tool output %q", item.CallID)
+			}
+			outputs[item.CallID] = true
+		}
+	}
+	for id := range calls {
+		if !outputs[id] {
+			return fmt.Errorf("stateless function call %q has no tool output", id)
+		}
+	}
+	return nil
 }
 
 // BuildResponsesRequest builds a Responses API JSON request. Required
@@ -153,7 +164,9 @@ func validateStatelessToolPairs(items []HistoryItem) error {
 // In the absence of a verified reference, stateful modes fail closed by
 // replaying local history rather than assuming the provider remembers it.
 func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
-	if strings.TrimSpace(c.Instructions)=="" {return nil,errors.New("mandatory instructions required")}
+	if strings.TrimSpace(c.Instructions) == "" {
+		return nil, errors.New("mandatory instructions required")
+	}
 	var collectionParameters map[string]any
 	if c.EnableCollectionTool || c.NativeCollectionContract != "" {
 		var guidance string
@@ -161,6 +174,16 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		c.Instructions += "\n\n" + guidance
 	}
 	c.Instructions += c.CurrentInstructions
+	if c.EnableEditTool && !c.EnablePatchTool {
+		c.Instructions = strings.ReplaceAll(c.Instructions, "taskdeck_submit_patch", "taskdeck_edit")
+		c.Instructions += "\n\nUCE EDIT MODE: For every source mutation call taskdeck_edit with exactly one compact string e. " +
+			"Never emit Python patches or full manifests unless the user explicitly restored legacy mode. " +
+			"Reference first: use F/H/Q handles from verified native COLLECT; do not repeat paths, project IDs, hashes or unchanged source. " +
+			"Local edits use @F7 then s 124 \"old\" \"new\", r/i/a/d, c/w/rm, cp/mv/compose/use. " +
+			"Bulk replacement across multiple matches uses sr Q12 \"replacement\" or srx Q12 \"pattern\" ONLY; for one local edit use s. " +
+			"Commands use run X1 args. Revision uses rev P42 with drop OP7 / set OP8 or add and end. " +
+			"Output only the e string in tool arguments; no Markdown, explanation, derived project identity or generated code already available from COLLECT."
+	}
 	if strings.TrimSpace(c.Model) == "" || len(c.Model) > 128 {
 		return nil, errors.New("invalid model")
 	}
@@ -193,8 +216,8 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 	items := c.Next
 	if !hasPrevious && !hasConversation {
 		items = append(append([]HistoryItem{}, c.History...), c.Next...)
-		if err:=validateStatelessToolPairs(items);err!=nil {
-			return nil, fmt.Errorf("invalid stateless provider context: %w",err)
+		if err := validateStatelessToolPairs(items); err != nil {
+			return nil, fmt.Errorf("invalid stateless provider context: %w", err)
 		}
 	}
 	input, err := encodeHistory(items)
@@ -217,12 +240,20 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 	} else {
 		req["store"] = false
 	}
-	if !validPromptCacheLifetime(c.PromptCacheRetention,c.PromptCacheTTL){return nil,errors.New("invalid prompt cache lifetime")}
-	if c.PromptCacheRetention!=""{req["prompt_cache_retention"]=c.PromptCacheRetention}
-	if c.PromptCacheTTL!=""{req["prompt_cache_options"]=map[string]string{"ttl":c.PromptCacheTTL}}
-	if c.PromptCacheKey!="" {
-		if !validAffinityKey(c.PromptCacheKey){return nil,errors.New("invalid prompt cache key")}
-		req["prompt_cache_key"]=c.PromptCacheKey
+	if !validPromptCacheLifetime(c.PromptCacheRetention, c.PromptCacheTTL) {
+		return nil, errors.New("invalid prompt cache lifetime")
+	}
+	if c.PromptCacheRetention != "" {
+		req["prompt_cache_retention"] = c.PromptCacheRetention
+	}
+	if c.PromptCacheTTL != "" {
+		req["prompt_cache_options"] = map[string]string{"ttl": c.PromptCacheTTL}
+	}
+	if c.PromptCacheKey != "" {
+		if !validAffinityKey(c.PromptCacheKey) {
+			return nil, errors.New("invalid prompt cache key")
+		}
+		req["prompt_cache_key"] = c.PromptCacheKey
 	}
 	if c.MaxOutputTokens > 0 {
 		req["max_output_tokens"] = c.MaxOutputTokens
@@ -256,10 +287,28 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		req["tools"] = []any{map[string]any{
 			"type": "function", "name": "taskdeck_collect_workspace",
 			"description": "Run the SAME native Python Patch Tool COLLECT as its manual Queue/Paste text workflow. Use current COLLECT_ACTION_SCHEMA.json. Actions include overview, find, search, file, range, head, tail, symbol, references, dependencies, directory, decompile, ida, ghidra, database_select, git, command and pack. For a 150 MB decompile/source dump prefer targeted decompile/address/symbol/search instead of pack. COLLECT command actions are read-only whitelist evidence; use an approved native command-only PATCH, not COLLECT, to run an eligible existing local project script. Tool produces ZIP + TXT, and INCOMPLETE rc=3 retains usable evidence; never assume missing matches prove absence. Do not print Collection JSON as chat text.",
-			"strict": false,
-			"parameters": collectionParameters,
+			"strict":      false,
+			"parameters":  collectionParameters,
 		}}
-		req["parallel_tool_calls"]=false
+		req["parallel_tool_calls"] = false
+	}
+	if c.EnableEditTool {
+		tools, _ := req["tools"].([]any)
+		req["tools"] = append(tools, map[string]any{
+			"type":        "function",
+			"name":        uce.ToolName,
+			"description": "Submit one compact TaskDeck UCE edit string e. Use short handles from native COLLECT (@F7, H/Q/P/X), never paths or project IDs. Local edits: @F7 then s 124 \"old\" \"new\", r/i/a/d, c/w/rm, cp/mv/compose/use. Bulk broad replacement only: sr Q12 \"replacement\" or srx Q12 \"pattern\". Run approved profiles: run X1 arg1. Revise: rev P42, drop OP7, set OP8 + content + end, add +content+ end. Supported transforms are the native-checked local edits listed above; other transforms are rejected as UCE_UNSUPPORTED. No Python, shell, Markdown or explanation inside e. TaskDeck validates, previews and asks for native approval before execution; submission is not execution.",
+			"strict":      true,
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"e": map[string]string{"type": "string", "description": "One UCE v1 compact edit program; empty only when running a profile-only call"},
+				},
+				"required":             []string{"e"},
+				"additionalProperties": false,
+			},
+		})
+		req["parallel_tool_calls"] = false
 	}
 	if c.EnablePatchTool {
 		tools, _ := req["tools"].([]any)
@@ -271,8 +320,8 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"name":         map[string]string{"type": "string", "description": "Short descriptive patch name"},
-					"patch_python": map[string]string{"type": "string", "description": "Complete TaskDeck Python patch with identity headers, or empty when submitting a command-only manifest"},
+					"name":           map[string]string{"type": "string", "description": "Short descriptive patch name"},
+					"patch_python":   map[string]string{"type": "string", "description": "Complete TaskDeck Python patch with identity headers, or empty when submitting a command-only manifest"},
 					"patch_manifest": map[string]string{"type": "string", "description": "JSON string of a native command-only PATCH_TOOL_MANIFEST.json, or empty for Python. Exactly one existing project-local command, legacy_strict, no payload or predecessor override."},
 				},
 				"required":             []string{"name", "patch_python", "patch_manifest"},
@@ -282,9 +331,9 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		req["parallel_tool_calls"] = false
 	}
 	if c.EnableAskUserTool {
-		tools,_:=req["tools"].([]any)
-		req["tools"]=append(tools,AskUserToolSchema())
-		req["parallel_tool_calls"]=false
+		tools, _ := req["tools"].([]any)
+		req["tools"] = append(tools, AskUserToolSchema())
+		req["parallel_tool_calls"] = false
 	}
 	b, err := json.Marshal(req)
 	if err != nil {
@@ -309,7 +358,7 @@ type ResponsesResult struct {
 	Text           string
 	Calls          []FunctionCall
 	InputTokens    int
-	CacheUsage ProviderCacheUsage
+	CacheUsage     ProviderCacheUsage
 	OutputTokens   int
 	Status         string
 	FinishReason   string
@@ -356,7 +405,7 @@ func ParseResponsesResult(body []byte) (ResponsesResult, error) {
 	if raw.Status != "" && raw.Status != "completed" {
 		return ResponsesResult{}, fmt.Errorf("provider returned status %q", raw.Status)
 	}
-	res := ResponsesResult{ResponseID: raw.ID, Status: raw.Status, InputTokens: raw.Usage.InputTokens, OutputTokens: raw.Usage.OutputTokens, CacheUsage:raw.Usage.CacheUsageFields.normalized(raw.Usage.InputTokens)}
+	res := ResponsesResult{ResponseID: raw.ID, Status: raw.Status, InputTokens: raw.Usage.InputTokens, OutputTokens: raw.Usage.OutputTokens, CacheUsage: raw.Usage.CacheUsageFields.normalized(raw.Usage.InputTokens)}
 	if len(raw.Conversation) != 0 && string(raw.Conversation) != "null" {
 		if raw.Conversation[0] == '"' {
 			if err := json.Unmarshal(raw.Conversation, &res.ConversationID); err != nil {

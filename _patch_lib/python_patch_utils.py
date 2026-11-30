@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 from difflib import SequenceMatcher
 from pathlib import Path, PurePosixPath
 import os
@@ -368,6 +369,53 @@ def op_write(state: PatchRunState, op: dict[str, Any]) -> bool:
     return _write_text(state, op["file"], str(op.get("content", "")), create=bool(op.get("create", True)))
 
 
+def op_uce_write(state: PatchRunState, op: dict[str, Any]) -> bool:
+    """Hash-guarded data-only UCE write: exact old bytes, exact new bytes.
+
+    Never overwrites an unregistered destination and never accepts a stale
+    source snapshot. The native preflight and dry-run mirror apply the same
+    executor before the real project is allowed to mutate.
+    """
+    rel = op["file"]
+    text = str(op.get("content", ""))
+    expected_old = str(op.get("sha256", "")).lower()
+    expected_new = str(op.get("new_sha256", "")).lower()
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != expected_new:
+        raise PatchFailure(rel, "UCE operation new content digest mismatch")
+    path = resolve_project_path(state.project_root, rel, may_create=True)
+    if path.exists():
+        if path.is_symlink() or not path.is_file():
+            raise PatchFailure(rel, "UCE write refuses symlink/non-regular target")
+        current = hashlib.sha256(path.read_bytes()).hexdigest()
+        if current != expected_old:
+            raise PatchFailure(rel, "UCE operation source digest drift", expected=expected_old)
+        if current == expected_new:
+            state.stats.unchanged += 1
+            print(f"unchanged/check: {rel}")
+            return False
+    elif expected_old:
+        raise PatchFailure(rel, "UCE operation expected an existing file")
+    return _write_text(state, rel, text, create=True)
+
+
+def op_uce_remove(state: PatchRunState, op: dict[str, Any]) -> bool:
+    """Hash-guarded data-only UCE file removal with native backup semantics."""
+    rel = op["file"]
+    expected_old = str(op.get("sha256", "")).lower()
+    path = resolve_project_path(state.project_root, rel)
+    if not path.exists() or path.is_symlink() or not path.is_file():
+        raise PatchFailure(rel, "UCE remove target is missing or unsafe")
+    current = hashlib.sha256(path.read_bytes()).hexdigest()
+    if current != expected_old:
+        raise PatchFailure(rel, "UCE operation source digest drift", expected=expected_old)
+    _backup_file(state, rel)
+    path.unlink()
+    state.changed_files.add(rel)
+    state.stats.patched += 1
+    print(f"removed: {rel}")
+    return True
+
+
 def _condition(state: PatchRunState, cond: dict[str, Any]) -> bool:
     if "path_exists" in cond:
         try:
@@ -439,6 +487,8 @@ OPS: dict[str, Callable[[PatchRunState, dict[str, Any]], bool]] = {
     "append": op_append,
     "prepend": op_prepend,
     "write": op_write,
+    "uce_write": op_uce_write,
+    "uce_remove": op_uce_remove,
     "if": op_if,
     "first_success": op_first_success,
 }

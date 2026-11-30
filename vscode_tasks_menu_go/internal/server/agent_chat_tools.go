@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/identity"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 	"bletonfc/vscode_tasks_menu/internal/session"
@@ -26,9 +27,36 @@ import (
 const agentApprovalTTL = 10 * time.Minute
 
 type agentPatchArguments struct {
-	Name        string `json:"name"`
-	PatchPython string `json:"patch_python"`
+	Name          string `json:"name,omitempty"`
+	PatchPython   string `json:"patch_python,omitempty"`
 	PatchManifest string `json:"patch_manifest,omitempty"`
+	E             string `json:"e,omitempty"`
+	UCE           bool   `json:"uce,omitempty"`
+}
+
+// parseAgentUCEToolArguments accepts the minimal {"e":"..."} wire shape and
+// wraps it in canonical journal arguments. Raw provider history keeps the
+// original tool name; only the normalized proposal is marked UCE-bound.
+func parseAgentUCEToolArguments(raw string) (agentPatchArguments, error) {
+	var payload struct {
+		E string `json:"e"`
+	}
+	if len(raw) == 0 || len(raw) > uce.MaxPayloadBytes+4096 || !utf8.ValidString(raw) {
+		return agentPatchArguments{}, errors.New("invalid or oversized UCE arguments")
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&payload); err != nil {
+		return agentPatchArguments{}, errors.New("invalid UCE function arguments")
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return agentPatchArguments{}, errors.New("UCE function must contain exactly one JSON object")
+	}
+	if _, err := uce.Parse(payload.E); err != nil {
+		return agentPatchArguments{}, fmt.Errorf("invalid UCE program: %w", err)
+	}
+	return agentPatchArguments{Name: "uce-edit", E: payload.E, UCE: true}, nil
 }
 
 func parseAgentPatchArguments(raw string) (agentPatchArguments, error) {
@@ -45,6 +73,12 @@ func parseAgentPatchArguments(raw string) (agentPatchArguments, error) {
 	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return agentPatchArguments{}, errors.New("patch function must contain exactly one JSON object")
 	}
+	if args.UCE {
+		if _, err := uce.Parse(args.E); err != nil {
+			return agentPatchArguments{}, fmt.Errorf("invalid UCE program: %w", err)
+		}
+		return args, nil
+	}
 	args.Name = strings.TrimSpace(args.Name)
 	if args.Name == "" || len(args.Name) > 80 {
 		return agentPatchArguments{}, errors.New("invalid patch name")
@@ -52,11 +86,13 @@ func parseAgentPatchArguments(raw string) (agentPatchArguments, error) {
 	if (strings.TrimSpace(args.PatchPython) == "") == (strings.TrimSpace(args.PatchManifest) == "") {
 		return agentPatchArguments{}, errors.New("provide exactly one nonempty patch_python or patch_manifest")
 	}
-	if len(args.PatchPython) > 480<<10 || strings.ContainsRune(args.PatchPython, 0) || len(args.PatchManifest)>64<<10 || strings.ContainsRune(args.PatchManifest,0) {
+	if len(args.PatchPython) > 480<<10 || strings.ContainsRune(args.PatchPython, 0) || len(args.PatchManifest) > 64<<10 || strings.ContainsRune(args.PatchManifest, 0) {
 		return agentPatchArguments{}, errors.New("invalid or oversized patch body")
 	}
-	if strings.TrimSpace(args.PatchManifest)!="" {
-		if _,err:=parseCommandOnlyManifest(args.PatchManifest);err!=nil{return agentPatchArguments{},err}
+	if strings.TrimSpace(args.PatchManifest) != "" {
+		if _, err := parseCommandOnlyManifest(args.PatchManifest); err != nil {
+			return agentPatchArguments{}, err
+		}
 	}
 	return args, nil
 }
@@ -74,7 +110,7 @@ func findAgentToolCall(history []agentchat.HistoryItem, callID string) (agentcha
 // entrypoint in-process. It DOES NOT execute Python or bypass native Patch
 // schema / project-key checks. The caller must separately authorize patch.run.
 func (s *Server) agentQueueViaNativePaste(r *http.Request, args agentPatchArguments) (patchUploadResult, error) {
-	kind,body:=args.pastePayload()
+	kind, body := args.pastePayload()
 	input, err := json.Marshal(patchPasteRequest{Kind: kind, Name: args.Name, Text: body})
 	if err != nil {
 		return patchUploadResult{}, err
@@ -213,7 +249,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			break
 		}
 	}
-	if idx < 0 || x.ToolCalls[idx].Name!="taskdeck_submit_patch" || x.ToolCalls[idx].Status != "pending" {
+	if idx < 0 || x.ToolCalls[idx].Name != "taskdeck_submit_patch" || x.ToolCalls[idx].Status != "pending" {
 		http.Error(w, "pending approved tool call not found", 409)
 		return
 	}
@@ -232,8 +268,10 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		}
 		x.ToolCalls[idx].Status = "rejected"
 		message := "Native Patch contract validation refused the proposal before queueing. No Patch was queued or executed. Correct the project-bound arguments and produce a NEW proposal with a new call ID."
-		if len(reason)==1 {message += " " + reason[0]}
-		x.ToolCalls[idx].Result = agentRejectedPatchFeedback("INVALID_PATCH_ARGUMENTS",message,true)
+		if len(reason) == 1 {
+			message += " " + reason[0]
+		}
+		x.ToolCalls[idx].Result = agentRejectedPatchFeedback("INVALID_PATCH_ARGUMENTS", message, true)
 		x.ToolCalls[idx].AutoRunOnce = false
 		x.ToolCalls[idx].SendAfterRetry = false
 		x.Status = "tool_rejected"
@@ -242,12 +280,14 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			http.Error(w, "cannot persist invalid Patch rejection", 409)
 			return true
 		}
-		writeJSON(w, 200, map[string]any{"session_id":sessionID,"call_id":callID,"status":"rejected","execution_enabled":false})
+		writeJSON(w, 200, map[string]any{"session_id": sessionID, "call_id": callID, "status": "rejected", "execution_enabled": false})
 		return true
 	}
 	arguments, err := parseAgentPatchArguments(call.Arguments)
 	if err != nil {
-		if denyInvalidAutomatic() { return }
+		if denyInvalidAutomatic() {
+			return
+		}
 		http.Error(w, "invalid original tool arguments", 400)
 		return
 	}
@@ -260,9 +300,9 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	if request.Action == "reject" {
 		x.ToolCalls[idx].Status = "rejected"
 		x.ToolCalls[idx].Result = agentRejectedPatchFeedback(
-            "USER_REJECTED",
-            "The user rejected this Patch. No Patch was queued or executed. Do not resubmit the rejected Patch without a new user instruction.",
-            false)
+			"USER_REJECTED",
+			"The user rejected this Patch. No Patch was queued or executed. Do not resubmit the rejected Patch without a new user instruction.",
+			false)
 		x.AppendEvent("tool_rejected", "tool_rejected", callID, "")
 		x.Status = "tool_rejected"
 		x, err = store.Save(x, x.Revision)
@@ -277,12 +317,16 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	}
 	// Native validation checks BOTH identity headers against this workspace.
 	if err = s.validateAgentNimGatewayProposal(arguments, identity.ID); err != nil {
-		if denyInvalidAutomatic(err.Error()) { return }
+		if denyInvalidAutomatic(err.Error()) {
+			return
+		}
 		http.Error(w, err.Error(), 400)
 		return
 	}
 	if _, err = agentPatchPackage(arguments, identity); err != nil {
-		if denyInvalidAutomatic() { return }
+		if denyInvalidAutomatic() {
+			return
+		}
 		http.Error(w, "Patch Tool contract validation failed: "+err.Error(), 400)
 		return
 	}
@@ -290,49 +334,58 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	// so two Agent approvals cannot mutate the same worktree concurrently.
 	// Wait before any QUEUING marker or ZIP publication. Revalidate the
 	// original approval and current owner settings when the slot is free.
-	waitCtx,cancelWait:=context.WithCancel(agentNativeWaitContext(r.Context(),s.Workspace,owner,sessionID))
+	waitCtx, cancelWait := context.WithCancel(agentNativeWaitContext(r.Context(), s.Workspace, owner, sessionID))
 	defer cancelWait()
-	unregisterWait:=registerAgentRequest(agentRequestKey(s.Workspace,owner,sessionID),cancelWait)
+	unregisterWait := registerAgentRequest(agentRequestKey(s.Workspace, owner, sessionID), cancelWait)
 	defer unregisterWait()
-	r=r.WithContext(waitCtx)
-	cancelAdmission:=func(){
+	r = r.WithContext(waitCtx)
+	cancelAdmission := func() {
 		// Explicit Stop must not turn into another automatic approval.
-		if errors.Is(waitCtx.Err(),context.Canceled){
-			fresh,e:=store.Get(sessionID,owner)
-			if e==nil&&idx<len(fresh.ToolCalls)&&fresh.ToolCalls[idx].CallID==callID&&fresh.ToolCalls[idx].Status=="pending"{
-				fresh.ToolCalls[idx].AutoRunOnce=false
-				fresh.ToolCalls[idx].SendAfterRetry=false
-				fresh.ToolCalls[idx].ManualRetryOnly=true
-				fresh.AppendEvent("tool_wait_cancelled",fresh.Status,callID,"no_package_queued")
-				if _,e=store.Save(fresh,fresh.Revision);e==nil{
-					writeJSON(w,200,map[string]any{"session_id":sessionID,"call_id":callID,"status":"pending","note":"Patch wait cancelled; no package queued. Approve again to resume."})
+		if errors.Is(waitCtx.Err(), context.Canceled) {
+			fresh, e := store.Get(sessionID, owner)
+			if e == nil && idx < len(fresh.ToolCalls) && fresh.ToolCalls[idx].CallID == callID && fresh.ToolCalls[idx].Status == "pending" {
+				fresh.ToolCalls[idx].AutoRunOnce = false
+				fresh.ToolCalls[idx].SendAfterRetry = false
+				fresh.ToolCalls[idx].ManualRetryOnly = true
+				fresh.AppendEvent("tool_wait_cancelled", fresh.Status, callID, "no_package_queued")
+				if _, e = store.Save(fresh, fresh.Revision); e == nil {
+					writeJSON(w, 200, map[string]any{"session_id": sessionID, "call_id": callID, "status": "pending", "note": "Patch wait cancelled; no package queued. Approve again to resume."})
 					return
 				}
 			}
 		}
-		http.Error(w,"Agent Patch admission cancelled or unavailable; no package queued",409)
+		http.Error(w, "Agent Patch admission cancelled or unavailable; no package queued", 409)
 	}
 	var lease func()
-	err=waitAgentNativeAdmission(waitCtx,func()error{
+	err = waitAgentNativeAdmission(waitCtx, func() error {
 		var e error
-		lease,e=agentReserveWorkspaceExecution(waitCtx,s.Workspace)
+		lease, e = agentReserveWorkspaceExecution(waitCtx, s.Workspace)
 		return e
 	})
-	if err!=nil{cancelAdmission();return}
-	defer lease()
-	intentRelease,err:=s.reserveAgentNativeIntent(waitCtx,"PATCH")
-	if err!=nil{cancelAdmission();return}
-	defer intentRelease()
-	fresh,e:=store.Get(sessionID,owner)
-	if e!=nil||fresh.Status!="waiting_tool"||fresh.Workspace!=x.Workspace||
-		idx>=len(fresh.ToolCalls)||fresh.ToolCalls[idx].CallID!=callID||fresh.ToolCalls[idx].Status!="pending"||
-		fresh.ToolCalls[idx].ArgumentsSHA256!=x.ToolCalls[idx].ArgumentsSHA256||
-		(request.Automatic&&!agentAutoApprovalAuthorized(fresh,callID)){
-		http.Error(w,"Patch approval changed while waiting; no package queued",409)
+	if err != nil {
+		cancelAdmission()
 		return
 	}
-	x=fresh
-	if waitCtx.Err()!=nil{cancelAdmission();return}
+	defer lease()
+	intentRelease, err := s.reserveAgentNativeIntent(waitCtx, "PATCH")
+	if err != nil {
+		cancelAdmission()
+		return
+	}
+	defer intentRelease()
+	fresh, e := store.Get(sessionID, owner)
+	if e != nil || fresh.Status != "waiting_tool" || fresh.Workspace != x.Workspace ||
+		idx >= len(fresh.ToolCalls) || fresh.ToolCalls[idx].CallID != callID || fresh.ToolCalls[idx].Status != "pending" ||
+		fresh.ToolCalls[idx].ArgumentsSHA256 != x.ToolCalls[idx].ArgumentsSHA256 ||
+		(request.Automatic && !agentAutoApprovalAuthorized(fresh, callID)) {
+		http.Error(w, "Patch approval changed while waiting; no package queued", 409)
+		return
+	}
+	x = fresh
+	if waitCtx.Err() != nil {
+		cancelAdmission()
+		return
+	}
 	// The proposal normally captured Git evidence when the model returned the
 	// tool call. Legacy/pending records without a snapshot are captured here.
 	// An already expired approval is refused; a fresh one gets a bounded TTL.
@@ -345,7 +398,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 				http.Error(w, "cannot persist expired Patch rejection", 409)
 				return
 			}
-			writeJSON(w, 200, map[string]any{"session_id":sessionID,"call_id":callID,"status":"rejected","execution_enabled":false,"note":"Approval expired before queueing; request a new Patch proposal."})
+			writeJSON(w, 200, map[string]any{"session_id": sessionID, "call_id": callID, "status": "rejected", "execution_enabled": false, "note": "Approval expired before queueing; request a new Patch proposal."})
 			return
 		}
 		http.Error(w, "approval has expired; request a new proposal", 409)
@@ -387,8 +440,11 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	}
 	// Owner may revoke or update the Nim registration while waiting for native admission.
 	if err = s.validateAgentNimGatewayProposal(arguments, identity.ID); err != nil {
-		if denyInvalidAutomatic(err.Error()) {return}
-		http.Error(w, err.Error(),409);return
+		if denyInvalidAutomatic(err.Error()) {
+			return
+		}
+		http.Error(w, err.Error(), 409)
+		return
 	}
 	// Commit a non-retryable QUEUING marker BEFORE the file-side effect.
 	// A crash after this point is explicitly UNKNOWN; no duplicate package or
@@ -417,7 +473,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 				http.Error(w, "cannot persist pre-handoff Patch rejection", 409)
 				return
 			}
-			writeJSON(w, 200, map[string]any{"session_id":sessionID,"call_id":callID,"status":"rejected","execution_enabled":false,"note":"Workspace changed before native paste; request a new proposal."})
+			writeJSON(w, 200, map[string]any{"session_id": sessionID, "call_id": callID, "status": "rejected", "execution_enabled": false, "note": "Workspace changed before native paste; request a new proposal."})
 			return
 		}
 		x.ToolCalls[idx].Status = "unknown"
@@ -427,7 +483,39 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		http.Error(w, "workspace changed before queue handoff; approval is stale", 409)
 		return
 	}
-	receipt, err := s.agentQueueViaNativePaste(r, arguments)
+	var receipt patchUploadResult
+	if arguments.UCE {
+		proposal, uceErr := agentUCEProposal(arguments)
+		if uceErr != nil {
+			x.ToolCalls[idx].Status = "rejected"
+			x.ToolCalls[idx].Result = agentUCERejectionFeedback(uceErr)
+			x.Status = "tool_rejected"
+			_, _ = store.Save(x, x.Revision)
+			http.Error(w, "invalid UCE proposal: "+uceErr.Error(), 400)
+			return
+		}
+		resolution, uceErr := s.agentResolveUCEProposal(owner, sessionID, proposal)
+		if uceErr != nil {
+			x.ToolCalls[idx].Status = "rejected"
+			x.ToolCalls[idx].Result = agentUCERejectionFeedback(uceErr)
+			x.Status = "tool_rejected"
+			_, _ = store.Save(x, x.Revision)
+			http.Error(w, "UCE reference validation failed: "+uceErr.Error(), 400)
+			return
+		}
+		uceResult, uceErr := s.agentQueueUCE(owner, sessionID, callID, arguments.Name, proposal, resolution, identity)
+		if uceErr != nil {
+			x.ToolCalls[idx].Status = "unknown"
+			x.ToolCalls[idx].Result = "UCE queue handoff failed/ambiguous; inspect Patch Tool queue before retry."
+			x.Status = "tool_unknown"
+			_, _ = store.Save(x, x.Revision)
+			http.Error(w, "native UCE queue handoff failed; call is marked UNKNOWN and will not be retried automatically", 502)
+			return
+		}
+		receipt = uceResult.Receipt
+	} else {
+		receipt, err = s.agentQueueViaNativePaste(r, arguments)
+	}
 	if err != nil {
 		x.ToolCalls[idx].Status = "unknown"
 		x.ToolCalls[idx].Result = "Patch queue handoff failed/ambiguous; inspect Patch Tool queue before retry."

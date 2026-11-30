@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
@@ -39,12 +41,27 @@ func (s *Server) syncAgentRunConversation(owner string, run agentrun.Record, exe
 	// calls may create approval records.
 	resolved := map[string]bool{}
 	for _, item := range run.History {
-		if item.Type == "function_call_output" { resolved[item.CallID] = true }
+		if item.Type == "function_call_output" {
+			resolved[item.CallID] = true
+		}
 	}
-	changed := !reflect.DeepEqual(session.History, run.History) || session.Status != string(run.Status)
-	session.History = append([]agentchat.HistoryItem(nil), run.History...)
-	session.Status = string(run.Status)
+	canonicalHistory := make([]agentchat.HistoryItem, 0, len(run.History))
 	for _, item := range run.History {
+		if item.Type == "function_call" && item.Name == uce.ToolName {
+			normalized, _, isUCE, err := normalizeAgentCall(agentchat.FunctionCall{CallID: item.CallID, Name: item.Name, Arguments: item.Arguments}, true)
+			if err != nil || !isUCE {
+				return agentchat.Session{}, fmt.Errorf("invalid UCE run call: %w", err)
+			}
+			item = agentchat.HistoryItem{Type: item.Type, CallID: normalized.CallID, Name: normalized.Name,
+				Arguments: normalized.Arguments, OriginRunID: item.OriginRunID, ProviderID: item.ProviderID,
+				ModelID: item.ModelID, ParentTurnID: item.ParentTurnID}
+		}
+		canonicalHistory = append(canonicalHistory, item)
+	}
+	changed := !reflect.DeepEqual(session.History, canonicalHistory) || session.Status != string(run.Status)
+	session.History = canonicalHistory
+	session.Status = string(run.Status)
+	for _, item := range canonicalHistory {
 		if item.Type != "function_call" || resolved[item.CallID] {
 			continue
 		}

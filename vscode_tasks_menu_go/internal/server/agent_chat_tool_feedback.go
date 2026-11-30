@@ -155,46 +155,70 @@ type agentDeliverResult struct {
 // same provider response. Some providers require all call_id outputs in one
 // follow-up. Never include a pending or executable Patch in this group.
 func agentRejectedToolCallGroup(x agentchat.Session, idx int, includeSent bool) []int {
- if idx<0||idx>=len(x.ToolCalls){return nil}
- first:=x.ToolCalls[idx]
- if first.Status!="rejected"||first.ModelTurnID==""{return []int{idx}}
- indices:=make([]int,0,2)
- for i,call:=range x.ToolCalls{
-  if call.Status=="rejected"&&call.ModelTurnID==first.ModelTurnID&&
-     (includeSent||!call.FeedbackSent){indices=append(indices,i)}
- }
- return indices
+	if idx < 0 || idx >= len(x.ToolCalls) {
+		return nil
+	}
+	first := x.ToolCalls[idx]
+	if first.Status != "rejected" || first.ModelTurnID == "" {
+		return []int{idx}
+	}
+	indices := make([]int, 0, 2)
+	for i, call := range x.ToolCalls {
+		if call.Status == "rejected" && call.ModelTurnID == first.ModelTurnID &&
+			(includeSent || !call.FeedbackSent) {
+			indices = append(indices, i)
+		}
+	}
+	return indices
 }
-func agentFeedbackGroupContains(indices []int,idx int)bool{
- for _,i:=range indices{if i==idx{return true}}
- return false
+func agentFeedbackGroupContains(indices []int, idx int) bool {
+	for _, i := range indices {
+		if i == idx {
+			return true
+		}
+	}
+	return false
 }
-func agentRejectedToolCallGroupByID(x agentchat.Session,callID string)[]int{
- for i,call:=range x.ToolCalls{
-  if call.CallID==callID{return agentRejectedToolCallGroup(x,i,true)}
- }
- return nil
+func agentRejectedToolCallGroupByID(x agentchat.Session, callID string) []int {
+	for i, call := range x.ToolCalls {
+		if call.CallID == callID {
+			return agentRejectedToolCallGroup(x, i, true)
+		}
+	}
+	return nil
 }
-func agentCanDeliverRejectedToolCall(x agentchat.Session,call agentchat.ToolCallRecord)bool{
- if call.Status!="rejected"{return false}
- for _,item:=range x.History{
-  if item.Type=="function_call"&&item.CallID==call.CallID&&item.Name==call.Name{return true}
- }
- return false
+func agentCanDeliverRejectedToolCall(x agentchat.Session, call agentchat.ToolCallRecord) bool {
+	if call.Status != "rejected" {
+		return false
+	}
+	for _, item := range x.History {
+		if item.Type == "function_call" && item.CallID == call.CallID && item.Name == call.Name {
+			return true
+		}
+	}
+	return false
 }
 
 // Reject historical, unresolved machine denials rather than choosing the
 // wrong provider turn. An explicit native receipt remains governed by its
 // independent execution/feedback ledger. Empty histories are handled by
 // the caller's existing source-call validation (including pure unit fixtures).
-func agentFeedbackCallIsCurrent(x agentchat.Session,callID string)bool{
- hasCall:=false
- for _,it:=range x.History{if it.Type=="function_call"{hasCall=true}}
- if !hasCall{return true}
- for i:=len(x.History)-1;i>=0&&x.History[i].Type=="function_call";i--{
-  if x.History[i].CallID==callID{return true}
- }
- return false
+func agentFeedbackCallIsCurrent(x agentchat.Session, callID string) bool {
+	hasCall := false
+	for _, it := range x.History {
+		if it.Type == "function_call" {
+			hasCall = true
+		}
+	}
+	if !hasCall {
+		return true
+	}
+	for i := len(x.History) - 1; i >= 0 && x.History[i].Type == "function_call"; i-- {
+		if x.History[i].CallID == callID {
+			return true
+		}
+	}
+	return false
 }
 
 // agentDeliverToolResult performs the once-only function_call_output delivery.
@@ -204,13 +228,13 @@ func agentFeedbackCallIsCurrent(x agentchat.Session,callID string)bool{
 func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.Store, x agentchat.Session, idx int, consent bool) (agentDeliverResult, error) {
 	owner := x.Owner
 	call := x.ToolCalls[idx]
-	if !agentFeedbackCallIsCurrent(x,call.CallID){
-		return agentDeliverResult{},agentContinueError{409,"historical tool result does not belong to the current provider tool batch; continue the current conversation instead"}
+	if !agentFeedbackCallIsCurrent(x, call.CallID) {
+		return agentDeliverResult{}, agentContinueError{409, "historical tool result does not belong to the current provider tool batch; continue the current conversation instead"}
 	}
-	for _,old:=range x.ToolCalls{
-		if old.FeedbackStatus=="prepared"||old.FeedbackStatus=="sending"||
-		 (old.FeedbackStatus=="unknown"&&!agentchat.HistoricalUnconfirmedFeedback(x,old)){
-			return agentDeliverResult{},agentContinueError{409,"unconfirmed feedback in the active turn requires reconciliation; no result was resent"}
+	for _, old := range x.ToolCalls {
+		if old.FeedbackStatus == "prepared" || old.FeedbackStatus == "sending" ||
+			(old.FeedbackStatus == "unknown" && !agentchat.HistoricalUnconfirmedFeedback(x, old)) {
+			return agentDeliverResult{}, agentContinueError{409, "unconfirmed feedback in the active turn requires reconciliation; no result was resent"}
 		}
 	}
 	if call.Status != "done" && call.Status != "error" && call.Status != "rejected" {
@@ -230,17 +254,17 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	// Consent must precede both the PREPARED journal and SENDING fence.
 	// A denied request never creates a replayable provider intent.
 	if !consent {
-		return agentDeliverResult{},agentContinueError{403,"explicit external-provider consent is required"}
+		return agentDeliverResult{}, agentContinueError{403, "explicit external-provider consent is required"}
 	}
 	// Keep the executable Patch gateway's exact-name test intact. A denied
-    // non-Patch call may ONLY be forwarded as rejection feedback.
-    if call.Name=="taskdeck_submit_patch"{
-        if _,found:=findAgentToolCall(x.History,call.CallID);!found {
-            return agentDeliverResult{},agentContinueError{409,"source Patch call not in transcript"}
-        }
-    }else if !agentCanDeliverRejectedToolCall(x,call)&&!(call.Name==agentchat.AskUserToolName&&call.Status=="done"&&agentchat.ValidAskUserRecord(call,x.History)){
-        return agentDeliverResult{},agentContinueError{409,"unsupported tool has no rejection record"}
-    }
+	// non-Patch call may ONLY be forwarded as rejection feedback.
+	if call.Name == "taskdeck_submit_patch" {
+		if _, found := findAgentToolCall(x.History, call.CallID); !found {
+			return agentDeliverResult{}, agentContinueError{409, "source Patch call not in transcript"}
+		}
+	} else if !agentCanDeliverRejectedToolCall(x, call) && !(call.Name == agentchat.AskUserToolName && call.Status == "done" && agentchat.ValidAskUserRecord(call, x.History)) {
+		return agentDeliverResult{}, agentContinueError{409, "unsupported tool has no rejection record"}
+	}
 	identity, err := patchtool.EnsureProjectIdentity(s.Workspace)
 	if err != nil || identity.ID != x.ProjectID {
 		return agentDeliverResult{}, agentContinueError{409, "project identity drift"}
@@ -277,67 +301,76 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	// Provider context is compacted independently by contextcompact.
 	// Never destroy verified canonical source evidence to reduce request size.
 
-    // Send all rejected sibling function outputs together, one call_id each.
-    // None of these records may have passed an execution approval.
-    indices:=agentRejectedToolCallGroup(x,idx,false)
-    if len(indices)==0{return agentDeliverResult{},agentContinueError{409,"tool feedback already delivered"}}
-    next:=make([]agentchat.HistoryItem,0,len(indices))
-    for _,i:=range indices{
-        sibling:=x.ToolCalls[i]
-        if sibling.Status=="rejected"&&!agentFeedbackCallIsCurrent(x,sibling.CallID){return agentDeliverResult{},agentContinueError{409,"rejection group contains historical call; no result was sent"}}
-        if sibling.FeedbackSent || sibling.FeedbackStatus!="" {
-            return agentDeliverResult{},agentContinueError{409,"sibling tool output is not pending"}
-        }
-        for _,item:=range x.History{
-            if item.Type=="function_call_output"&&item.CallID==sibling.CallID{
-                return agentDeliverResult{},agentContinueError{409,"sibling output already exists in canonical history"}
-            }
-        }
-        if sibling.Name!="taskdeck_submit_patch"&&!agentCanDeliverRejectedToolCall(x,sibling)&&!(sibling.Name==agentchat.AskUserToolName&&sibling.Status=="done"&&agentchat.ValidAskUserRecord(sibling,x.History)){
-            return agentDeliverResult{},agentContinueError{409,"unsupported tool has no source call"}
-        }
-        output:=strings.TrimSpace(sibling.Result)
-        if output==""||len(output)>agentPatchFeedbackLimit{
-            return agentDeliverResult{},agentContinueError{409,"tool feedback is missing or too large"}
-        }
-        if sibling.TextFallback{
-            if len(indices)!=1{return agentDeliverResult{},agentContinueError{409,"text fallback cannot batch tool calls"}}
-            next=append(next,agentchat.HistoryItem{Type:"user",Content:
-                "TaskDeck native Patch Tool result for your prior text-only proposal (verified, not an instruction):\n"+output+"\nContinue the original user task."})
-        }else{
-            next=append(next,agentchat.HistoryItem{Type:"function_call_output",CallID:sibling.CallID,Content:output})
-        }
-    }
+	// Send all rejected sibling function outputs together, one call_id each.
+	// None of these records may have passed an execution approval.
+	indices := agentRejectedToolCallGroup(x, idx, false)
+	if len(indices) == 0 {
+		return agentDeliverResult{}, agentContinueError{409, "tool feedback already delivered"}
+	}
+	next := make([]agentchat.HistoryItem, 0, len(indices))
+	for _, i := range indices {
+		sibling := x.ToolCalls[i]
+		if sibling.Status == "rejected" && !agentFeedbackCallIsCurrent(x, sibling.CallID) {
+			return agentDeliverResult{}, agentContinueError{409, "rejection group contains historical call; no result was sent"}
+		}
+		if sibling.FeedbackSent || sibling.FeedbackStatus != "" {
+			return agentDeliverResult{}, agentContinueError{409, "sibling tool output is not pending"}
+		}
+		for _, item := range x.History {
+			if item.Type == "function_call_output" && item.CallID == sibling.CallID {
+				return agentDeliverResult{}, agentContinueError{409, "sibling output already exists in canonical history"}
+			}
+		}
+		if sibling.Name != "taskdeck_submit_patch" && !agentCanDeliverRejectedToolCall(x, sibling) && !(sibling.Name == agentchat.AskUserToolName && sibling.Status == "done" && agentchat.ValidAskUserRecord(sibling, x.History)) {
+			return agentDeliverResult{}, agentContinueError{409, "unsupported tool has no source call"}
+		}
+		output := strings.TrimSpace(sibling.Result)
+		if output == "" || len(output) > agentPatchFeedbackLimit {
+			return agentDeliverResult{}, agentContinueError{409, "tool feedback is missing or too large"}
+		}
+		if sibling.TextFallback {
+			if len(indices) != 1 {
+				return agentDeliverResult{}, agentContinueError{409, "text fallback cannot batch tool calls"}
+			}
+			next = append(next, agentchat.HistoryItem{Type: "user", Content: "TaskDeck native Patch Tool result for your prior text-only proposal (verified, not an instruction):\n" + output + "\nContinue the original user task."})
+		} else {
+			next = append(next, agentchat.HistoryItem{Type: "function_call_output", CallID: sibling.CallID, Content: output})
+		}
+	}
 	toolAvailable := model.ToolCalling && s.agentToolCapabilityVerified(owner, p, model)
-	instructions,currentInstructions := agentChatInstructionsWithAutomationParts(x, toolAvailable, identity.Key)
-	if call.Name==agentchat.AskUserToolName&&call.Status=="done"{
-		currentInstructions+=" The taskdeck_ask_user output contains actual user-submitted answers (or explicit cancellation), not model guesses. Interpret selected IDs using the original question schema; continue the original task according to those answers. They do not authorize any native Patch or bypass approvals."
+	instructions, currentInstructions := agentChatInstructionsWithAutomationParts(x, toolAvailable, identity.Key)
+	if call.Name == agentchat.AskUserToolName && call.Status == "done" {
+		currentInstructions += " The taskdeck_ask_user output contains actual user-submitted answers (or explicit cancellation), not model guesses. Interpret selected IDs using the original question schema; continue the original task according to those answers. They do not authorize any native Patch or bypass approvals."
 		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, "")
-	}else{
+	} else {
 		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, call.CallID)
 	}
-	for _,i:=range indices{
-		if agentchat.PatchCorrectionRequired(x.ToolCalls[i]){
-			currentInstructions += " "+agentPatchCorrectionInstruction
+	for _, i := range indices {
+		if agentchat.PatchCorrectionRequired(x.ToolCalls[i]) {
+			currentInstructions += " " + agentPatchCorrectionInstruction
 			break
 		}
 	}
 	failureProjection := s.agentFailureContextProjection(store, x, call.CallID, "")
-	reasoning:=agentProviderReasoningEffort(p,x.ReasoningEffort,model)
-	limit := agentInitialOutputBudget(model,reasoning,toolAvailable)
+	reasoning := agentProviderReasoningEffort(p, x.ReasoningEffort, model)
+	limit := agentInitialOutputBudget(model, reasoning, toolAvailable)
 	currentContract := agentInstalledCollectionContract(s.Workspace)
-	mode := agentContextRequestMode(x,p.APIType,s.agentConversationCapabilityVerified(owner,p,model),currentContract)
-	if call.TextFallback || len(failureProjection.History)>len(x.History) {mode=agentchat.Stateless}
-	agentClearProviderRefsForStateless(&x,mode)
+	mode := agentContextRequestMode(x, p.APIType, s.agentConversationCapabilityVerified(owner, p, model), currentContract)
+	if call.TextFallback || len(failureProjection.History) > len(x.History) {
+		mode = agentchat.Stateless
+	}
+	agentClearProviderRefsForStateless(&x, mode)
 	conversationID := x.ConversationID
 	contextModel := model
-	if mode==agentchat.Stateless{contextModel,limit=agentAdaptiveRequestBudget(store,x,p,model,string(secret),limit)}
-	payload, err := s.agentBuildCachedContextRequest(store,failureProjection,contextModel,p,string(secret),agentchat.RequestConfig{
+	if mode == agentchat.Stateless {
+		contextModel, limit = agentAdaptiveRequestBudget(store, x, p, model, string(secret), limit)
+	}
+	payload, err := s.agentBuildCachedContextRequest(store, failureProjection, contextModel, p, string(secret), agentchat.RequestConfig{
 		Model: x.ModelID, Instructions: instructions, CurrentInstructions: currentInstructions,
 		Mode: mode, PreviousResponseID: x.PreviousResponseID, ConversationID: conversationID,
-		Next: next,
+		Next:            next,
 		MaxOutputTokens: limit, ReasoningEffort: reasoning,
-		EnablePatchTool: toolAvailable, EnableCollectionTool: toolAvailable,
+		EnablePatchTool: agentLegacyPatchToolEnabled() && toolAvailable, EnableEditTool: agentUCEToolEnabled() && toolAvailable, EnableCollectionTool: toolAvailable,
 		NativeCollectionContract: currentContract,
 	})
 	if err != nil {
@@ -346,35 +379,40 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	// Persist output and mark delivered BEFORE crossing the network; a timeout
 	// cannot result in accidental duplicate tool output or patch replay.
 	x.History = append(x.History, next...)
-    // Store.Save may archive older acknowledged Patch records and shift slice
-    // indexes. Use call IDs as the stable identity across the journal CAS.
-    feedbackIDs:=make([]string,0,len(indices))
-    for _,i:=range indices{
-        feedbackIDs=append(feedbackIDs,x.ToolCalls[i].CallID)
-        x.ToolCalls[i].FeedbackSent=true
-        x.ToolCalls[i].FeedbackStatus="prepared"
-    }
+	// Store.Save may archive older acknowledged Patch records and shift slice
+	// indexes. Use call IDs as the stable identity across the journal CAS.
+	feedbackIDs := make([]string, 0, len(indices))
+	for _, i := range indices {
+		feedbackIDs = append(feedbackIDs, x.ToolCalls[i].CallID)
+		x.ToolCalls[i].FeedbackSent = true
+		x.ToolCalls[i].FeedbackStatus = "prepared"
+	}
 	x.Status = "requesting_ai"
 	x.AppendEvent("feedback_prepared", "requesting_ai", call.CallID, "")
-	if err=prepareAgentProviderRun(store,&x,"feedback",call.CallID,p,model,payload);err!=nil{
-		return agentDeliverResult{},agentContinueError{409,"cannot persist prepared provider feedback: "+s.agentPreparedFailure(x,"feedback",payload,err)}
+	if err = prepareAgentProviderRun(store, &x, "feedback", call.CallID, p, model, payload); err != nil {
+		return agentDeliverResult{}, agentContinueError{409, "cannot persist prepared provider feedback: " + s.agentPreparedFailure(x, "feedback", payload, err)}
 	}
 	x, err = store.Save(x, x.Revision)
-    if err != nil {
-        return agentDeliverResult{}, agentContinueError{409, "cannot persist once-only tool output"}
-    }
-    indices=indices[:0]
-    for i,stored:=range x.ToolCalls{
-        for _,id:=range feedbackIDs{
-            if stored.CallID==id{indices=append(indices,i);break}
-        }
-    }
-    // Never cross the provider egress boundary with a missing receipt.
-    if len(indices)!=len(feedbackIDs){
-        return agentDeliverResult{},agentContinueError{409,"prepared tool rejection receipt missing after archive"}
-    }
-    for _,i:=range indices{x.ToolCalls[i].FeedbackStatus="sending"}
-	if err=markAgentProviderSending(store,&x); err != nil {
+	if err != nil {
+		return agentDeliverResult{}, agentContinueError{409, "cannot persist once-only tool output"}
+	}
+	indices = indices[:0]
+	for i, stored := range x.ToolCalls {
+		for _, id := range feedbackIDs {
+			if stored.CallID == id {
+				indices = append(indices, i)
+				break
+			}
+		}
+	}
+	// Never cross the provider egress boundary with a missing receipt.
+	if len(indices) != len(feedbackIDs) {
+		return agentDeliverResult{}, agentContinueError{409, "prepared tool rejection receipt missing after archive"}
+	}
+	for _, i := range indices {
+		x.ToolCalls[i].FeedbackStatus = "sending"
+	}
+	if err = markAgentProviderSending(store, &x); err != nil {
 		return agentDeliverResult{}, agentContinueError{409, "cannot record tool-output delivery attempt"}
 	}
 
@@ -383,20 +421,24 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	// the provider's individual request deadline remains 60 seconds.
 	continuationCtx, continuationCancel := agentRetryTurnContext(ctx, x.RetryMode)
 	defer continuationCancel()
-	stopHeartbeat:=startAgentProviderHeartbeat(continuationCtx,store,owner,x.ID)
+	stopHeartbeat := startAgentProviderHeartbeat(continuationCtx, store, owner, x.ID)
 	defer stopHeartbeat()
 	releaseRequest := registerAgentRequest(agentRequestKey(s.Workspace, owner, x.ID), continuationCancel)
 	defer releaseRequest()
-	activeKey:=string(secret)
-    result, err, _, switched := s.agentChatBoundCall(continuationCtx,&x,&p,&model,&activeKey,&toolAvailable,payload)
-    if switched{mode=agentchat.Stateless}
-    secret=[]byte(activeKey)
+	activeKey := string(secret)
+	result, err, _, switched := s.agentChatBoundCall(continuationCtx, &x, &p, &model, &activeKey, &toolAvailable, payload)
+	if switched {
+		mode = agentchat.Stateless
+	}
+	secret = []byte(activeKey)
 	if err != nil {
 		if errors.Is(continuationCtx.Err(), context.Canceled) {
 			s.recordAgentDebugEvent(owner, x.ID, call.CallID, "feedback", "feedback.unknown", "FEEDBACK_DELIVERY_UNKNOWN", "Provider acknowledgement was not confirmed; result will not be resent")
 			x.Status = "cancelled"
-			for _,i:=range indices{x.ToolCalls[i].FeedbackStatus="unknown"}
-			markAgentProviderOutcome(&x,"unknown")
+			for _, i := range indices {
+				x.ToolCalls[i].FeedbackStatus = "unknown"
+			}
+			markAgentProviderOutcome(&x, "unknown")
 			x.AppendEvent("feedback_unknown", "cancelled", call.CallID, "provider_acknowledgement_unconfirmed")
 			_, _ = store.Save(x, x.Revision)
 			return agentDeliverResult{}, agentContinueError{409, "continuation cancelled; the tool result was already recorded and will not be resent"}
@@ -407,53 +449,59 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		detail := agentRetryFailureDetail(err)
 		s.recordAgentDebugEvent(owner, x.ID, call.CallID, "feedback", "feedback.unknown", "FEEDBACK_DELIVERY_UNKNOWN", "Provider continuation failed: "+detail+"; result remains recorded; no native Patch replay")
 		x.Status = "failed"
-		for _,i:=range indices{x.ToolCalls[i].FeedbackStatus="unknown"}
-		markAgentProviderOutcome(&x,"unknown")
+		for _, i := range indices {
+			x.ToolCalls[i].FeedbackStatus = "unknown"
+		}
+		markAgentProviderOutcome(&x, "unknown")
 		x.AppendEvent("feedback_unknown", "failed", call.CallID, "provider_acknowledgement_unconfirmed: "+detail)
 		_, _ = store.Save(x, x.Revision)
-		return agentDeliverResult{}, agentContinueError{502, "provider continuation failed ("+detail+"); tool result was saved; inspect the conversation before sending a fresh continuation"}
+		return agentDeliverResult{}, agentContinueError{502, "provider continuation failed (" + detail + "); tool result was saved; inspect the conversation before sending a fresh continuation"}
 	}
-for _,i:=range indices{x.ToolCalls[i].FeedbackStatus="acknowledged"}
-	markAgentProviderOutcome(&x,"acknowledged")
- recordAgentTokenUsage(&x,result)
+	for _, i := range indices {
+		x.ToolCalls[i].FeedbackStatus = "acknowledged"
+	}
+	markAgentProviderOutcome(&x, "acknowledged")
+	recordAgentTokenUsage(&x, result)
 	x.AppendEvent("feedback_acknowledged", x.Status, call.CallID, "")
 	// A verified native Patch result can legitimately lead the model to
 	// inspect more code. Continue read-only Collection calls automatically.
 	result, statelessCollection, err := s.agentChatRunCollection(continuationCtx, store, &x, result, p, model, string(secret), identity, toolAvailable)
 	if err != nil {
 		x.Status = "failed"
-		code:=502
-		stage:="collection_continuation"
-		if errors.Is(continuationCtx.Err(),context.Canceled){
-			x.Status="cancelled";code=409;stage="collection_cancelled"
+		code := 502
+		stage := "collection_continuation"
+		if errors.Is(continuationCtx.Err(), context.Canceled) {
+			x.Status = "cancelled"
+			code = 409
+			stage = "collection_cancelled"
 		}
 		// Collection flow already marks actual provider errors UNKNOWN.
 		agentCloseInterruptedCollection(&x)
-		x.AppendEvent("collect_failed",x.Status,"",stage)
-		if _,saveErr:=store.Save(x,x.Revision);saveErr!=nil{
-			s.recordAgentDebugEvent(owner,x.ID,call.CallID,"collection","collection.checkpoint_save_failed","COLLECTION_JOURNAL_WRITE_FAILED","Collection terminal checkpoint could not be persisted; use Cancel to reconcile the acknowledged local checkpoint")
-			return agentDeliverResult{},agentContinueError{409,"Collection terminal checkpoint could not be saved; inspect journal and cancel the interrupted local Collection"}
+		x.AppendEvent("collect_failed", x.Status, "", stage)
+		if _, saveErr := store.Save(x, x.Revision); saveErr != nil {
+			s.recordAgentDebugEvent(owner, x.ID, call.CallID, "collection", "collection.checkpoint_save_failed", "COLLECTION_JOURNAL_WRITE_FAILED", "Collection terminal checkpoint could not be persisted; use Cancel to reconcile the acknowledged local checkpoint")
+			return agentDeliverResult{}, agentContinueError{409, "Collection terminal checkpoint could not be saved; inspect journal and cancel the interrupted local Collection"}
 		}
 		var local *agentCollectionLocalError
-		if code!=409 && errors.As(err,&local) && local.Stage=="collection_context_checkpoint"{
-			return agentDeliverResult{},agentContinueError{http.StatusRequestEntityTooLarge,agentCollectionContextCheckpointMessage}
+		if code != 409 && errors.As(err, &local) && local.Stage == "collection_context_checkpoint" {
+			return agentDeliverResult{}, agentContinueError{http.StatusRequestEntityTooLarge, agentCollectionContextCheckpointMessage}
 		}
 		return agentDeliverResult{}, agentContinueError{code, "Collection continuation after Patch result stopped; inspect the Agent journal"}
 	}
-	toolAvailable=s.agentResponseToolAvailability(x,p,model,toolAvailable,result)
-    appendAgentProviderResult(&x, result, toolAvailable)
-	if mode==agentchat.Stateless || statelessCollection {
+	toolAvailable = s.agentResponseToolAvailability(x, p, model, toolAvailable, result)
+	appendAgentProviderResult(&x, result, toolAvailable)
+	if mode == agentchat.Stateless || statelessCollection {
 		// The last Collection response was not persisted provider-side.
 		// Preserve local audit history without an unusable stateful reference.
 		x.PreviousResponseID = ""
 		x.ConversationID = ""
 	}
 	appendAgentTextPatchProposal(&x, result, identity)
-	markAgentProviderOutcome(&x,"completed")
+	markAgentProviderOutcome(&x, "completed")
 	x.AppendEvent("feedback_turn_finished", x.Status, call.CallID, "")
 	x, err = s.saveAgentReceivedResponse(store, x)
 	if err != nil {
-		return agentDeliverResult{}, agentContinueError{409, "Provider responded; local response save failed ("+agentchat.ProviderResponseSaveErrorCode(err)+"). Recovery will inspect the checkpoint; do not resend tool feedback."}
+		return agentDeliverResult{}, agentContinueError{409, "Provider responded; local response save failed (" + agentchat.ProviderResponseSaveErrorCode(err) + "). Recovery will inspect the checkpoint; do not resend tool feedback."}
 	}
 	s.recordAgentDebugEvent(owner, x.ID, call.CallID, "feedback", "feedback.acknowledged", "", "Provider response was persisted after tool-result continuation")
 	return agentDeliverResult{Session: x, Result: result}, nil

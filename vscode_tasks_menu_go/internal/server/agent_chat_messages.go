@@ -51,11 +51,11 @@ func (s *Server) agentChatObservedCall(ctx context.Context, owner, action, sessi
 	metadata.APIKeyPresent = key != ""
 	metadata.Streaming = streaming
 	recorder.RecordProviderDiagnostic(metadata)
-	if hint:=agentchat.PromptCacheKeyFingerprint(payload);hint!=""{
-		recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"affinity.cache_key",SafeMessage:"prompt_cache_key present; fingerprint="+hint})
+	if hint := agentchat.PromptCacheKeyFingerprint(payload); hint != "" {
+		recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level: "info", Stage: "provider_cache", Event: "affinity.cache_key", SafeMessage: "prompt_cache_key present; fingerprint=" + hint})
 	}
-	startedAt:=time.Now().UTC()
-	requestDisplay:=agentRequestDisplay(p,payload,startedAt)
+	startedAt := time.Now().UTC()
+	requestDisplay := agentRequestDisplay(p, payload, startedAt)
 	var result agentchat.ResponsesResult
 	var err error
 	var onEvent func(agentchat.StreamEvent) error
@@ -101,23 +101,23 @@ func (s *Server) agentChatObservedCall(ctx context.Context, owner, action, sessi
 			})
 		}
 	} else {
-		recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.usage",SafeMessage:result.CacheUsage.Summary(result.InputTokens)})
+		recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level: "info", Stage: "provider_cache", Event: "cache.usage", SafeMessage: result.CacheUsage.Summary(result.InputTokens)})
 		recorder.finish("", "Provider request completed")
 	}
-	if action=="provider_request"&&sessionID!=""&&len(attempts)==1&&attempts[0].runID!="" {
-		if store,e:=s.agentChatStore();e==nil{
-			if note,stats,e:=store.RecordCacheObservation(sessionID,owner,attempts[0].runID,attempts[0].attempt,p,key,payload,startedAt,result.InputTokens,result.CacheUsage,err==nil);e==nil{
-				recordAgentCacheObservationDiagnostics(recorder,note,stats)
-			}else{
-				recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"warn",Stage:"provider_cache",Event:"cache.observation_unavailable",SafeMessage:"Cache observation unavailable; attempt identity, scope or private metadata validation failed. Provider result is unchanged."})
+	if action == "provider_request" && sessionID != "" && len(attempts) == 1 && attempts[0].runID != "" {
+		if store, e := s.agentChatStore(); e == nil {
+			if note, stats, e := store.RecordCacheObservation(sessionID, owner, attempts[0].runID, attempts[0].attempt, p, key, payload, startedAt, result.InputTokens, result.CacheUsage, err == nil); e == nil {
+				recordAgentCacheObservationDiagnostics(recorder, note, stats)
+			} else {
+				recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level: "warn", Stage: "provider_cache", Event: "cache.observation_unavailable", SafeMessage: "Cache observation unavailable; attempt identity, scope or private metadata validation failed. Provider result is unchanged."})
 			}
-		}else{
-			recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"warn",Stage:"provider_cache",Event:"cache.observation_unavailable",SafeMessage:"Cache observation store unavailable. Provider result is unchanged."})
+		} else {
+			recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level: "warn", Stage: "provider_cache", Event: "cache.observation_unavailable", SafeMessage: "Cache observation store unavailable. Provider result is unchanged."})
 		}
 	}
 	// Attach local metadata after the transport returns, including the exact
 	// payload of the successful retry rather than the current UI selection.
-	result.RequestDisplay=requestDisplay
+	result.RequestDisplay = requestDisplay
 	return result, err, traceID
 }
 
@@ -152,8 +152,8 @@ func agentRequestDiagnosticMetadata(payload []byte) agentchat.DiagnosticEvent {
 }
 
 // Agent turns span multiple journal writes and may hold provider I/O open.
- // Store revision CAS alone cannot exclude a second daemon between those
- // writes, so each turn also takes a per-session nonblocking OS lease.
+// Store revision CAS alone cannot exclude a second daemon between those
+// writes, so each turn also takes a per-session nonblocking OS lease.
 var agentTurnLocks sync.Map // key: workspace + owner + session ID
 func lockAgentTurn(workspace, owner, id string) (func(), bool) {
 	key := workspace + "\x00" + owner + "\x00" + id
@@ -217,9 +217,9 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		// RequestID is an optional client-generated idempotency key. A retried
 		// request with the same key replays the recorded outcome instead of
 		// contacting the provider a second time.
-		RequestID string `json:"request_id,omitempty"`
-		ResumeCollectionRunID string `json:"resume_collection_run_id,omitempty"`
-		ResendReceipt *agentReceiptResendTarget `json:"resend_receipt,omitempty"`
+		RequestID             string                    `json:"request_id,omitempty"`
+		ResumeCollectionRunID string                    `json:"resume_collection_run_id,omitempty"`
+		ResendReceipt         *agentReceiptResendTarget `json:"resend_receipt,omitempty"`
 		// Optional next-turn composer binding (UAG-02). Empty fields keep the
 		// persisted session selection.
 		ProviderID      string `json:"provider_id,omitempty"`
@@ -253,17 +253,21 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	// attachments is a conflict rather than a silent replay.
 	requestDigest := agentRequestDigest(msg + "\n\n" + attachmentContext)
 	if req.ProviderID != "" || req.ModelID != "" || req.ReasoningEffort != "" {
-		requestDigest = agentRequestDigest(requestDigest+"\x00"+req.ProviderID+"\x00"+req.ModelID+"\x00"+req.ReasoningEffort)
+		requestDigest = agentRequestDigest(requestDigest + "\x00" + req.ProviderID + "\x00" + req.ModelID + "\x00" + req.ReasoningEffort)
 	}
-	if req.ResumeCollectionRunID!=""{
-		if len(req.ResumeCollectionRunID)>96||len(req.Attachments)!=0||isCollectionContinuation(r.Context())||strings.TrimSpace(req.RequestID)==""{http.Error(w,"explicit collection resume requires a run ID, request ID and no attachments",400);return}
-		requestDigest=agentRequestDigest(requestDigest+"\x00collection-resume\x00"+req.ResumeCollectionRunID)
-	}
-	if req.ResendReceipt!=nil{
-		if req.ResumeCollectionRunID!=""||len(req.Attachments)!=0||admitPending||isCollectionContinuation(r.Context())||strings.TrimSpace(req.RequestID)==""{
-			http.Error(w,"receipt resend requires an explicit new request ID and no attachments",400);return
+	if req.ResumeCollectionRunID != "" {
+		if len(req.ResumeCollectionRunID) > 96 || len(req.Attachments) != 0 || isCollectionContinuation(r.Context()) || strings.TrimSpace(req.RequestID) == "" {
+			http.Error(w, "explicit collection resume requires a run ID, request ID and no attachments", 400)
+			return
 		}
-		requestDigest=agentRequestDigest(requestDigest+"\x00receipt-resend\x00"+req.ResendReceipt.RunID+"\x00"+req.ResendReceipt.SHA256)
+		requestDigest = agentRequestDigest(requestDigest + "\x00collection-resume\x00" + req.ResumeCollectionRunID)
+	}
+	if req.ResendReceipt != nil {
+		if req.ResumeCollectionRunID != "" || len(req.Attachments) != 0 || admitPending || isCollectionContinuation(r.Context()) || strings.TrimSpace(req.RequestID) == "" {
+			http.Error(w, "receipt resend requires an explicit new request ID and no attachments", 400)
+			return
+		}
+		requestDigest = agentRequestDigest(requestDigest + "\x00receipt-resend\x00" + req.ResendReceipt.RunID + "\x00" + req.ResendReceipt.SHA256)
 	}
 	if attachmentContext != "" {
 		msg = msg + "\n\n" + attachmentContext
@@ -330,8 +334,9 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if digest, ok := r.Context().Value(standaloneContinuationContextKey{}).(string); ok {
-		if s.Config.SharedServerEnabled || owner!="local" || !agentchat.StandaloneAutoContinueCandidate(session) || session.Continuation.ResponseDigest!=digest {
-			http.Error(w,"automatic continuation no longer authorized or eligible",409);return
+		if s.Config.SharedServerEnabled || owner != "local" || !agentchat.StandaloneAutoContinueCandidate(session) || session.Continuation.ResponseDigest != digest {
+			http.Error(w, "automatic continuation no longer authorized or eligible", 409)
+			return
 		}
 	}
 	runRecords, err := s.completedAgentRuns(owner, id)
@@ -339,54 +344,47 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Agent Run history unavailable; cannot build conversation context", http.StatusServiceUnavailable)
 		return
 	}
-	// Internal plan ticks must recheck current consent and the milestone
-	// under the message API's admission lock. A stale scheduler read is
-	// not permission to send a provider request after Stop/OFF.
-	if stepID,ok:=r.Context().Value(planContinuationContextKey{}).(string);ok{
-		step:=agentchat.TaskPlanNext(session.TaskPlan)
-		if s.Config.SharedServerEnabled||owner!="local"||len(runRecords)!=0||
-			!agentchat.TaskPlanAutoContinueCandidate(session)||step==nil||step.ID!=stepID{
-			http.Error(w,"automatic plan continuation no longer authorized or eligible",409);return
+	manualReceiptResend := req.ResendReceipt != nil
+	resendWireText := ""
+	if manualReceiptResend {
+		target := agentReceiptResendCandidate(session)
+		if target == nil || *target != *req.ResendReceipt || s.Config.SharedServerEnabled || len(runRecords) != 0 {
+			http.Error(w, "Saved receipt is no longer eligible for resend; refresh conversation. No native tool was executed.", 409)
+			return
 		}
-	}
-	manualReceiptResend:=req.ResendReceipt!=nil
-	resendWireText:=""
-	if manualReceiptResend{
-		target:=agentReceiptResendCandidate(session)
-		if target==nil||*target!=*req.ResendReceipt||s.Config.SharedServerEnabled||len(runRecords)!=0{
-			http.Error(w,"Saved receipt is no longer eligible for resend; refresh conversation. No native tool was executed.",409);return
-		}
-		resendWireText=agentReceiptResendText(target.Kind,session.History[target.Index].Content)
+		resendWireText = agentReceiptResendText(target.Kind, session.History[target.Index].Content)
 		// The original receipt remains in canonical history. Keep only a
 		// reference in the new user turn; the exact receipt is mandatory on wire.
-		msg=agentReceiptResendPrefix+"Kind: "+target.Kind+". Saved receipt SHA-256: "+target.SHA256+". Continue the original unfinished task."
+		msg = agentReceiptResendPrefix + "Kind: " + target.Kind + ". Saved receipt SHA-256: " + target.SHA256 + ". Continue the original unfinished task."
 	}
-	patchResumeID,_:=r.Context().Value(patchFeedbackAutoResumeKey{}).(string)
-	autoResumePatchFeedback:=patchResumeID!=""
-	if autoResumePatchFeedback&&(s.Config.SharedServerEnabled||owner!="local"||len(runRecords)!=0||
-		!agentPatchFeedbackAutoResumeReady(session)||session.ProviderRun.ID!=patchResumeID||
-		msg!=agentPatchFeedbackResumeInstruction||req.ResumeCollectionRunID!=""){
-		http.Error(w,"automatic PATCH feedback recovery no longer authorized or eligible",409);return
-	}
-	resumeCollection:=req.ResumeCollectionRunID!=""
-	autoResumeID:=collectionAutoResumeRunID(r.Context())
-	autoResumeCollection:=autoResumeID!=""
-	if autoResumeCollection&&(!resumeCollection||autoResumeID!=req.ResumeCollectionRunID||
-		owner!="local"||!agentUnknownCollectionResumeCandidate(session)){
-		http.Error(w,"automatic Collection continuation no longer authorized or eligible",409)
+	patchResumeID, _ := r.Context().Value(patchFeedbackAutoResumeKey{}).(string)
+	autoResumePatchFeedback := patchResumeID != ""
+	if autoResumePatchFeedback && (s.Config.SharedServerEnabled || owner != "local" || len(runRecords) != 0 ||
+		!agentPatchFeedbackAutoResumeReady(session) || session.ProviderRun.ID != patchResumeID ||
+		msg != agentPatchFeedbackResumeInstruction || req.ResumeCollectionRunID != "") {
+		http.Error(w, "automatic PATCH feedback recovery no longer authorized or eligible", 409)
 		return
 	}
-	if resumeCollection{
-		_,eligible:=agentchat.CollectionResumeReceipt(session)
-		if !eligible||session.ProviderRun.ID!=req.ResumeCollectionRunID||s.Config.SharedServerEnabled||len(runRecords)!=0{
-			http.Error(w,"Collection resume is not safe for this checkpoint; reconcile the exact prior provider run and any unresolved tool work",409);return
+	resumeCollection := req.ResumeCollectionRunID != ""
+	autoResumeID := collectionAutoResumeRunID(r.Context())
+	autoResumeCollection := autoResumeID != ""
+	if autoResumeCollection && (!resumeCollection || autoResumeID != req.ResumeCollectionRunID ||
+		owner != "local" || !agentUnknownCollectionResumeCandidate(session)) {
+		http.Error(w, "automatic Collection continuation no longer authorized or eligible", 409)
+		return
+	}
+	if resumeCollection {
+		_, eligible := agentchat.CollectionResumeReceipt(session)
+		if !eligible || session.ProviderRun.ID != req.ResumeCollectionRunID || s.Config.SharedServerEnabled || len(runRecords) != 0 {
+			http.Error(w, "Collection resume is not safe for this checkpoint; reconcile the exact prior provider run and any unresolved tool work", 409)
+			return
 		}
-		msg=agentCollectionResumeInstruction
+		msg = agentCollectionResumeInstruction
 	}
 	// Send itself authorizes a new request, not replay of an old delivery.
 	newAfterCollection := !resumeCollection && agentchat.HasUnknownCollectionDelivery(session)
 	if newAfterCollection && !agentchat.CanSendAfterUnknownCollection(session) {
-		http.Error(w,"Native Patch work is unresolved; reconcile its exact result before starting another turn",409)
+		http.Error(w, "Native Patch work is unresolved; reconcile its exact result before starting another turn", 409)
 		return
 	}
 	if len(runRecords) != 0 {
@@ -448,12 +446,12 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	}
 	// Automatic recovery may not silently route prior project context through
 	// a changed endpoint or credential. Explicit Send may choose a new agent.
-	if (autoResumeCollection||autoResumePatchFeedback)&&(session.ProviderRun.ProviderFingerprint!=agentchat.CapabilityFingerprint(p,model)||
-		(session.TurnBinding!=nil&&(session.TurnBinding.ProviderID!=p.ID||
-		 session.TurnBinding.ModelID!=model.ID||
-		 session.TurnBinding.ProviderConfigVersion!=agentchat.RunProviderConfigVersion(p,model)||
-		 session.TurnBinding.CredentialFingerprint!=agentchat.RunCredentialFingerprint(secret)))){
-		http.Error(w,"automatic recovery provider binding changed; send a new message to confirm the selection",409)
+	if (autoResumeCollection || autoResumePatchFeedback) && (session.ProviderRun.ProviderFingerprint != agentchat.CapabilityFingerprint(p, model) ||
+		(session.TurnBinding != nil && (session.TurnBinding.ProviderID != p.ID ||
+			session.TurnBinding.ModelID != model.ID ||
+			session.TurnBinding.ProviderConfigVersion != agentchat.RunProviderConfigVersion(p, model) ||
+			session.TurnBinding.CredentialFingerprint != agentchat.RunCredentialFingerprint(secret)))) {
+		http.Error(w, "automatic recovery provider binding changed; send a new message to confirm the selection", 409)
 		return
 	}
 	identity, err := patchtool.EnsureProjectIdentity(s.Workspace)
@@ -530,7 +528,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	if !manualReceiptResend && !autoResumeCollection && !autoResumePatchFeedback && !patchToolAvailable && agentNeedsWorkspaceTools(msg) {
 		patchToolAvailable = s.agentChatEnsureTools(r.Context(), owner, p, model, string(secret))
 	}
-	instructions,currentInstructions := agentChatInstructionsWithAutomationParts(session, patchToolAvailable, identity.Key)
+	instructions, currentInstructions := agentChatInstructionsWithAutomationParts(session, patchToolAvailable, identity.Key)
 	if !manualReceiptResend {
 		currentInstructions += s.agentRetireKnownFailedPatches(r.Context(), &session, identity, "")
 		// Only fresh authorized requests may reconcile an exact archived
@@ -548,33 +546,43 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	// endpoint/model. Otherwise replay canonical history statelessly; the stored
 	// session mode stays immutable for audit and a later verified retry.
 	currentContract := agentInstalledCollectionContract(s.Workspace)
-	mode := agentContextRequestMode(session,p.APIType,s.agentConversationCapabilityVerified(owner,p,model),currentContract)
+	mode := agentContextRequestMode(session, p.APIType, s.agentConversationCapabilityVerified(owner, p, model), currentContract)
 	if manualReceiptResend || len(runRecords) != 0 || resumeCollection || autoResumePatchFeedback || newAfterCollection ||
-		previousProvider != p.ID || previousModel != model.ID || len(failureProjection.History)>len(session.History) {
+		previousProvider != p.ID || previousModel != model.ID || len(failureProjection.History) > len(session.History) {
 		mode = agentchat.Stateless
 	}
-	agentClearProviderRefsForStateless(&session,mode)
+	agentClearProviderRefsForStateless(&session, mode)
 	conversationID := session.ConversationID
 	contextModel := model
-	if mode==agentchat.Stateless{contextModel,limit=agentAdaptiveRequestBudget(store,session,p,model,string(secret),limit)}
-	requestNext:=[]agentchat.HistoryItem{next}
-	if manualReceiptResend{requestNext[0].Content=resendWireText}
-	if autoResumePatchFeedback{
-		var ok bool
-		failureProjection.History,requestNext,ok=agentPatchFeedbackResumeProjection(session,failureProjection.History,next)
-		if !ok{http.Error(w,"cannot project exact saved PATCH receipt; canonical history retained",409);return}
+	if mode == agentchat.Stateless {
+		contextModel, limit = agentAdaptiveRequestBudget(store, session, p, model, string(secret), limit)
 	}
-	if resumeCollection{
-		var ok bool
-		failureProjection.History,requestNext,ok=agentCollectionResumeProjection(session,failureProjection.History,next)
-		if !ok{http.Error(w,"cannot project the exact saved Collection checkpoint; canonical history retained",409);return}
+	requestNext := []agentchat.HistoryItem{next}
+	if manualReceiptResend {
+		requestNext[0].Content = resendWireText
 	}
-	payload, err := s.agentBuildCachedContextRequest(store,failureProjection,contextModel,p,string(secret),agentchat.RequestConfig{
+	if autoResumePatchFeedback {
+		var ok bool
+		failureProjection.History, requestNext, ok = agentPatchFeedbackResumeProjection(session, failureProjection.History, next)
+		if !ok {
+			http.Error(w, "cannot project exact saved PATCH receipt; canonical history retained", 409)
+			return
+		}
+	}
+	if resumeCollection {
+		var ok bool
+		failureProjection.History, requestNext, ok = agentCollectionResumeProjection(session, failureProjection.History, next)
+		if !ok {
+			http.Error(w, "cannot project the exact saved Collection checkpoint; canonical history retained", 409)
+			return
+		}
+	}
+	payload, err := s.agentBuildCachedContextRequest(store, failureProjection, contextModel, p, string(secret), agentchat.RequestConfig{
 		Model: session.ModelID, Instructions: instructions, CurrentInstructions: currentInstructions, Mode: mode,
 		PreviousResponseID: session.PreviousResponseID, ConversationID: conversationID,
 		Next: requestNext, MaxOutputTokens: limit,
 		ReasoningEffort: reasoning,
-		EnablePatchTool: patchToolAvailable, EnableCollectionTool: patchToolAvailable,
+		EnablePatchTool: agentLegacyPatchToolEnabled() && patchToolAvailable, EnableEditTool: agentUCEToolEnabled() && patchToolAvailable, EnableCollectionTool: patchToolAvailable,
 		NativeCollectionContract: currentContract,
 	})
 	if err != nil {
@@ -582,19 +590,27 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	oldRevision := session.Revision
-	if autoResumePatchFeedback{session.AppendEvent("patch_feedback_resume_new",session.Status,session.ProviderRun.CallID,session.ProviderRun.ID)}
-	if resumeCollection{
-		bindLegacyCollectionObjective(collectionContinuationContext(r.Context()),&session,"Continue")
-		kind:="collection_resume_new"
-		if autoResumeCollection{kind="collection_auto_resume_new"}
-		session.AppendEvent(kind,session.Status,session.ProviderRun.CallID,session.ProviderRun.ID)
-	}else{
-		if manualReceiptResend{bindLegacyCollectionObjective(collectionContinuationContext(r.Context()),&session,"Continue")}else{bindLegacyCollectionObjective(r.Context(), &session, strings.TrimSpace(req.Message))}
+	if autoResumePatchFeedback {
+		session.AppendEvent("patch_feedback_resume_new", session.Status, session.ProviderRun.CallID, session.ProviderRun.ID)
+	}
+	if resumeCollection {
+		bindLegacyCollectionObjective(collectionContinuationContext(r.Context()), &session, "Continue")
+		kind := "collection_resume_new"
+		if autoResumeCollection {
+			kind = "collection_auto_resume_new"
+		}
+		session.AppendEvent(kind, session.Status, session.ProviderRun.CallID, session.ProviderRun.ID)
+	} else {
+		if manualReceiptResend {
+			bindLegacyCollectionObjective(collectionContinuationContext(r.Context()), &session, "Continue")
+		} else {
+			bindLegacyCollectionObjective(r.Context(), &session, strings.TrimSpace(req.Message))
+		}
 		if newAfterCollection {
-			session.AppendEvent("collection_new_message",session.Status,session.ProviderRun.CallID,session.ProviderRun.ID)
+			session.AppendEvent("collection_new_message", session.Status, session.ProviderRun.CallID, session.ProviderRun.ID)
 		}
 	}
-	next=agentRequestDisplay(p,payload,time.Now().UTC()).WithHistoryItem(next)
+	next = agentRequestDisplay(p, payload, time.Now().UTC()).WithHistoryItem(next)
 	session.History = append(session.History, next)
 	if admitPending {
 		// The durable binding currently records session.Mode. Do not admit a
@@ -613,19 +629,23 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	if manualReceiptResend{session.AppendEvent("tool_receipt_resend",session.Status,req.ResendReceipt.CallID,req.ResendReceipt.SHA256)}
+	if manualReceiptResend {
+		session.AppendEvent("tool_receipt_resend", session.Status, req.ResendReceipt.CallID, req.ResendReceipt.SHA256)
+	}
 	session.Status = "requesting_ai"
 	session.AppendEvent("turn_started", "requesting_ai", "", "")
 	// Write the EXACT future request to private disk before publishing
 	// PREPARED in the authoritative journal. It can be recovered only if
 	// process failure occurred before the durable SENDING transition.
-	if err=prepareAgentProviderRun(store,&session,"message","",p,model,payload);err!=nil{
-		http.Error(w,"cannot persist prepared provider request: "+s.agentPreparedFailure(session,"message",payload,err),409)
+	if err = prepareAgentProviderRun(store, &session, "message", "", p, model, payload); err != nil {
+		http.Error(w, "cannot persist prepared provider request: "+s.agentPreparedFailure(session, "message", payload, err), 409)
 		return
 	}
-	if autoResumePatchFeedback&&session.ProviderRun!=nil{session.ProviderRun.FeedbackAutoResume=true}
-	if err=agentPinActiveTurnBinding(&session,mode,p,model,reasoning,secret,payload,requestKey);err!=nil{
-		http.Error(w,"cannot persist turn binding",409)
+	if autoResumePatchFeedback && session.ProviderRun != nil {
+		session.ProviderRun.FeedbackAutoResume = true
+	}
+	if err = agentPinActiveTurnBinding(&session, mode, p, model, reasoning, secret, payload, requestKey); err != nil {
+		http.Error(w, "cannot persist turn binding", 409)
 		return
 	}
 	// Persist the idempotency intent BEFORE egress so a crash/retry cannot send
@@ -641,8 +661,8 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "cannot persist user message", 409)
 		return
 	}
-	if err=markAgentProviderSending(store,&session);err!=nil{
-		http.Error(w,"cannot persist provider egress boundary; request was not sent",409)
+	if err = markAgentProviderSending(store, &session); err != nil {
+		http.Error(w, "cannot persist provider egress boundary; request was not sent", 409)
 		return
 	}
 	// A model may inspect several files before proposing one Patch. The whole
@@ -652,22 +672,24 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	turnCtx := s.agentServerContext()
 	ctx, cancel := agentRetryTurnContext(turnCtx, session.RetryMode)
 	defer cancel()
-	stopHeartbeat:=startAgentProviderHeartbeat(ctx,store,owner,id)
+	stopHeartbeat := startAgentProviderHeartbeat(ctx, store, owner, id)
 	defer stopHeartbeat()
 	// Keep cancellation registered through every read-only Collection round.
 	// Unregister only when this turn actually finishes or fails.
 	releaseRequest := registerAgentRequest(agentRequestKey(s.Workspace, owner, id), cancel)
 	defer releaseRequest()
-	activeKey:=string(secret)
-    result, callErr, traceID, switched := s.agentChatBoundCall(ctx,&session,&p,&model,&activeKey,&patchToolAvailable,payload)
-    if switched{mode=agentchat.Stateless}
-    secret=[]byte(activeKey)
+	activeKey := string(secret)
+	result, callErr, traceID, switched := s.agentChatBoundCall(ctx, &session, &p, &model, &activeKey, &patchToolAvailable, payload)
+	if switched {
+		mode = agentchat.Stateless
+	}
+	secret = []byte(activeKey)
 	if callErr != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			// The turn was explicitly cancelled: keep the user's message, but never
 			// record a partial or late provider response as final.
 			session.Status = "cancelled"
-			markAgentProviderOutcome(&session,"unknown")
+			markAgentProviderOutcome(&session, "unknown")
 			session.AppendEvent("turn_cancelled", "cancelled", "", "")
 			_, saveErr := store.Save(session, session.Revision)
 			if saveErr != nil {
@@ -681,7 +703,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		// user turn and neither is retried automatically. A timeout may still have
 		// reached the provider, so the durable status is failed (not "safe to retry").
 		session.Status = "failed"
-		markAgentProviderOutcome(&session,"unknown")
+		markAgentProviderOutcome(&session, "unknown")
 		session.AppendEvent("turn_failed", "failed", "", agentRetryFailureDetail(callErr))
 		if errors.Is(callErr, context.DeadlineExceeded) {
 			if _, saveErr := store.Save(session, session.Revision); saveErr != nil {
@@ -698,8 +720,8 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		writeAgentStructuredError(w, 502, callErr, traceID, "PROVIDER_REQUEST_FAILED", "provider_http", "AI provider request failed; original turn was retained and will not be retried automatically")
 		return
 	}
-	markAgentProviderOutcome(&session,"acknowledged")
- recordAgentTokenUsage(&session,result)
+	markAgentProviderOutcome(&session, "acknowledged")
+	recordAgentTokenUsage(&session, result)
 	// Collection tool calls (and project-bound legacy Collection JSON) are
 	// read-only. Execute and feed them back to the provider automatically until
 	// it answers or proposes a Patch requiring the existing human approval.
@@ -724,7 +746,9 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		var providerErr *agentchat.ProviderError
 		if errors.As(callErr, &providerErr) {
 			code = "COLLECTION_PROVIDER_FAILED"
-			if providerErr.HTTPStatus == 429 { httpStatus = http.StatusTooManyRequests }
+			if providerErr.HTTPStatus == 429 {
+				httpStatus = http.StatusTooManyRequests
+			}
 		} else if errors.Is(callErr, context.DeadlineExceeded) {
 			code, httpStatus = "COLLECTION_PROVIDER_TIMEOUT", http.StatusGatewayTimeout
 		} else if errors.Is(ctx.Err(), context.Canceled) {
@@ -732,38 +756,49 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		} else {
 			var localErr *agentCollectionLocalError
 			if errors.As(callErr, &localErr) {
-				switch localErr.Stage{
-				case "invalid_project_identity":code,httpStatus="COLLECTION_IDENTITY_REJECTED",http.StatusConflict
-				case "collection_progress_checkpoint":code,httpStatus="COLLECTION_PROGRESS_CHECKPOINT",http.StatusConflict
-				case "collection_context_checkpoint":code,httpStatus="COLLECTION_CONTEXT_CHECKPOINT",http.StatusRequestEntityTooLarge
+				switch localErr.Stage {
+				case "invalid_project_identity":
+					code, httpStatus = "COLLECTION_IDENTITY_REJECTED", http.StatusConflict
+				case "collection_progress_checkpoint":
+					code, httpStatus = "COLLECTION_PROGRESS_CHECKPOINT", http.StatusConflict
+				case "collection_context_checkpoint":
+					code, httpStatus = "COLLECTION_CONTEXT_CHECKPOINT", http.StatusRequestEntityTooLarge
 				}
 			}
 		}
 		var nested *agentCollectionProviderError
-		if errors.As(callErr,&nested)&&nested.TraceID!=""{traceID=nested.TraceID}
+		if errors.As(callErr, &nested) && nested.TraceID != "" {
+			traceID = nested.TraceID
+		}
 		var local *agentCollectionLocalError
-		if errors.As(callErr,&local)&&local.TraceID!=""{traceID=local.TraceID}
+		if errors.As(callErr, &local) && local.TraceID != "" {
+			traceID = local.TraceID
+		}
 		s.recordAgentDebugEvent(owner, id, "", "collection", "collection.failed", code,
 			"stage="+stage+" trace="+traceID+" cause="+scrubAIContext(agentchat.SafeProviderText(callErr.Error()), 600))
 		publicMessage := "Collection result or request was saved, but continuation could not finish. No Patch was executed. Inspect the provider trace and Agent events."
-		if code=="COLLECTION_PROGRESS_CHECKPOINT"{publicMessage="Collection paused at a committed native receipt. Resume the same conversation with a new missing scope; no old provider request will be replayed."}
-		if code=="COLLECTION_CONTEXT_CHECKPOINT"{publicMessage=agentCollectionContextCheckpointMessage}
+		if code == "COLLECTION_PROGRESS_CHECKPOINT" {
+			publicMessage = "Collection paused at a committed native receipt. Resume the same conversation with a new missing scope; no old provider request will be replayed."
+		}
+		if code == "COLLECTION_CONTEXT_CHECKPOINT" {
+			publicMessage = agentCollectionContextCheckpointMessage
+		}
 		if code == "COLLECTION_IDENTITY_REJECTED" {
 			publicMessage = "Collection NOT executed: AI supplied a missing or mismatched project identity. Both project.key and project.id must match the active workspace."
 		}
 		writeAgentStructuredError(w, httpStatus, callErr, traceID, code, stage, publicMessage)
 		return
 	}
-	patchToolAvailable=s.agentResponseToolAvailability(session,p,model,patchToolAvailable,result)
-    appendAgentProviderResult(&session, result, patchToolAvailable)
-	if mode==agentchat.Stateless || statelessCollection {
+	patchToolAvailable = s.agentResponseToolAvailability(session, p, model, patchToolAvailable, result)
+	appendAgentProviderResult(&session, result, patchToolAvailable)
+	if mode == agentchat.Stateless || statelessCollection {
 		// The last Collection response was not persisted provider-side.
 		// Preserve local audit history without an unusable stateful reference.
 		session.PreviousResponseID = ""
 		session.ConversationID = ""
 	}
 	appendAgentTextPatchProposal(&session, result, identity)
-	markAgentProviderOutcome(&session,"completed")
+	markAgentProviderOutcome(&session, "completed")
 	agentClearActiveTurnBinding(&session)
 	session.AppendEvent("turn_finished", session.Status, "", "")
 	// Capture the reviewed workspace state now, at proposal time, so a later

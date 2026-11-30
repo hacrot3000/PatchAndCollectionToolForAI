@@ -1472,6 +1472,13 @@ function renderAgentTool(session,item){
  try{args=JSON.parse(item.arguments||'');}catch{}
  const pythonBody=typeof args?.patch_python==='string'?args.patch_python:'';
  const manifestBody=typeof args?.patch_manifest==='string'?args.patch_manifest:'';
+ const uceBody=typeof args?.e==='string'?args.e:'';
+ if(uceBody){
+  box.append(agentEl('strong','',(record?.text_fallback?'Text-only UCE edit':'UCE compact edit')+' · '+state.toUpperCase()));
+  const pre=agentEl('pre','agentchat-tool-patch',uceBody);box.append(pre);
+  if(record?.result)box.append(agentEl('pre','agentchat-tool-summary',String(record.result)));
+  return box;
+ }
  if(!record||!args||Boolean(pythonBody.trim())===Boolean(manifestBody.trim())){
   const rejected=[...(session.events||[])].reverse().find(event=>
    event.kind==='tool_proposal_rejected'&&event.call_id===item.call_id);

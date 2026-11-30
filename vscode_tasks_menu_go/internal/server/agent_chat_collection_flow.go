@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
- cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
+	cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -22,22 +22,27 @@ import (
 // Every Collection request is read-only; local formatting/persistence
 // failures can be diagnosed safely without claiming ambiguous Patch execution.
 type agentCollectionLocalError struct {
-	Stage string
-	Round int
-	Cause error
+	Stage   string
+	Round   int
+	Cause   error
 	TraceID string
 }
-func (e *agentCollectionLocalError) Error() string { return fmt.Sprintf("Collection round %d %s: %v", e.Round, e.Stage, e.Cause) }
+
+func (e *agentCollectionLocalError) Error() string {
+	return fmt.Sprintf("Collection round %d %s: %v", e.Round, e.Stage, e.Cause)
+}
 func (e *agentCollectionLocalError) Unwrap() error { return e.Cause }
 
 type agentCollectionProviderError struct {
-	Round int
+	Round   int
 	TraceID string
-	Cause error
+	Cause   error
 }
-func (e *agentCollectionProviderError) Error() string { return fmt.Sprintf("Collection round %d provider continuation: %v", e.Round, e.Cause) }
-func (e *agentCollectionProviderError) Unwrap() error { return e.Cause }
 
+func (e *agentCollectionProviderError) Error() string {
+	return fmt.Sprintf("Collection round %d provider continuation: %v", e.Round, e.Cause)
+}
+func (e *agentCollectionProviderError) Unwrap() error { return e.Cause }
 
 // Requests that need workspace access may establish the harmless tool
 // capability probe on first use. Ordinary conversation should not silently
@@ -88,8 +93,8 @@ func (s *Server) agentChatEnsureTools(ctx context.Context, owner string, provide
 	if !found {
 		record = agentchat.CapabilityRecord{
 			ProviderID: provider.ID, ModelID: model.ID,
-			Fingerprint: agentchat.CapabilityFingerprint(provider, model),
-			Version: agentchat.CapabilityProbeVersion,
+			Fingerprint:  agentchat.CapabilityFingerprint(provider, model),
+			Version:      agentchat.CapabilityProbeVersion,
 			Capabilities: map[string]string{}, Detail: map[string]string{},
 		}
 	}
@@ -115,10 +120,12 @@ func (s *Server) agentChatRunCollection(
 	model agentchat.ModelConfig, key string, identity patchtool.ProjectIdentity,
 	toolAvailable bool,
 ) (out agentchat.ResponsesResult, clear bool, finalErr error) {
-	lastTraceID:=""
-	defer func(){
+	lastTraceID := ""
+	defer func() {
 		var local *agentCollectionLocalError
-		if errors.As(finalErr,&local)&&lastTraceID!=""{local.TraceID=lastTraceID}
+		if errors.As(finalErr, &local) && lastTraceID != "" {
+			local.TraceID = lastTraceID
+		}
 	}()
 	result := first
 	// A text-JSON fallback is a full-history stateless exchange. Never reuse
@@ -131,128 +138,152 @@ func (s *Server) agentChatRunCollection(
 	// later verified adoption. Only the text-JSON fallback guarantees the
 	// response was not stored and requires discarding provider references.
 	clearProviderRefs := provider.APIType == "chat_completions"
-	recentReads:=newCollectionRequestAdvisories()
+	recentReads := newCollectionRequestAdvisories()
 	consecutiveRepairs := 0
 	for round := 0; ; round++ {
 		if err := ctx.Err(); err != nil {
-			return result, clearProviderRefs, &agentCollectionLocalError{Stage:"cancelled_before_collection",Round:round+1,Cause:err}
+			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "cancelled_before_collection", Round: round + 1, Cause: err}
 		}
 		var nativeRequest []byte
 		typed, fallback := false, false
 		var validationErr error
 		if len(result.Calls) == 1 && result.Calls[0].Name == "taskdeck_collect_workspace" && toolAvailable {
 			typed = true
-			nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments,identity,false)
+			nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false)
 		} else if len(result.Calls) == 0 {
 			// Models sometimes emit native COLLECT as standalone assistant JSON
 			// even when the tool schema was advertised. Do not silently treat
 			// malformed JSON or an unsupported action as a completed task.
-			nativeRequest, fallback, validationErr = agentNativeCollectionTextRequest(result.Text,identity)
+			nativeRequest, fallback, validationErr = agentNativeCollectionTextRequest(result.Text, identity)
 		}
 		if !typed && !fallback {
 			return result, clearProviderRefs, nil
 		}
-		latest,settingsErr:=store.Get(x.ID,x.Owner)
-		if settingsErr!=nil||latest.Revision!=x.Revision{
-			if settingsErr==nil{settingsErr=agentchat.ErrStaleRevision}
-			return result,clearProviderRefs,&agentCollectionLocalError{Stage:"refresh_automation",Round:round+1,Cause:settingsErr}
+		latest, settingsErr := store.Get(x.ID, x.Owner)
+		if settingsErr != nil || latest.Revision != x.Revision {
+			if settingsErr == nil {
+				settingsErr = agentchat.ErrStaleRevision
+			}
+			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "refresh_automation", Round: round + 1, Cause: settingsErr}
 		}
 		x.RefreshAutomation(latest)
 		if x.AutoCollection != nil && !*x.AutoCollection {
 			// Explicit opt-out: do not access workspace contents, even for a
 			// read-only model request. Finish with an actionable message.
-			return agentchat.ResponsesResult{ResponseID:result.ResponseID,
-				ConversationID:result.ConversationID,
-				RequestDisplay:result.RequestDisplay,
-				Text:"Automatic Collection is disabled for this conversation. Enable Auto Collection in the Automation menu and send the request again. No Collection or Patch was executed."},clearProviderRefs,nil
+			return agentchat.ResponsesResult{ResponseID: result.ResponseID,
+				ConversationID: result.ConversationID,
+				RequestDisplay: result.RequestDisplay,
+				Text:           "Automatic Collection is disabled for this conversation. Enable Auto Collection in the Automation menu and send the request again. No Collection or Patch was executed."}, clearProviderRefs, nil
 		}
 
 		// Persist the actual model response before any native operation. On
 		// restart a pending Collection can be closed as unverified, not replayed.
-		if result.Text!=""{x.History=append(x.History,result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type:"assistant",Content:result.Text}))}
-		callID:=""
-		if typed{
-			call:=result.Calls[0];callID=call.CallID
-			x.History=append(x.History,result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type:"function_call",CallID:call.CallID,Name:call.Name,Arguments:call.Arguments}))
+		if result.Text != "" {
+			x.History = append(x.History, result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type: "assistant", Content: result.Text}))
+		}
+		callID := ""
+		if typed {
+			call := result.Calls[0]
+			callID = call.CallID
+			x.History = append(x.History, result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type: "function_call", CallID: call.CallID, Name: call.Name, Arguments: call.Arguments}))
 		}
 		legacyCollectionRequested(x, callID, toolAvailable)
-		if x.ProviderRun!=nil&&x.ProviderRun.Phase=="acknowledged"{
-			x.AppendEvent("collect_response_checkpoint",x.Status,callID,x.ProviderRun.ID)
-			saved,err:=store.Save(*x,x.Revision)
-			if err!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"persist_acknowledgement",Round:round+1,Cause:err}}
-			*x=saved
+		if x.ProviderRun != nil && x.ProviderRun.Phase == "acknowledged" {
+			x.AppendEvent("collect_response_checkpoint", x.Status, callID, x.ProviderRun.ID)
+			saved, err := store.Save(*x, x.Revision)
+			if err != nil {
+				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_acknowledgement", Round: round + 1, Cause: err}
+			}
+			*x = saved
 		}
 		observed := ""
 		nativeRead := false
 		if validationErr != nil {
-			kind:=agentCollectionIdentityKind(validationErr)
-			reason:=scrubAIContext(validationErr.Error(),256)
-			if kind!=""{
-				reason="Collection rejected before any file read or execution: "+reason+". project must be an object, not a string. Typed calls must omit project; standalone text must use the exact active AI Pack identity."
+			kind := agentCollectionIdentityKind(validationErr)
+			reason := scrubAIContext(validationErr.Error(), 256)
+			if kind != "" {
+				reason = "Collection rejected before any file read or execution: " + reason + ". project must be an object, not a string. Typed calls must omit project; standalone text must use the exact active AI Pack identity."
 			}
-			if !typed&&(kind=="foreign"||kind=="missing"){
+			if !typed && (kind == "foreign" || kind == "missing") {
 				// Preserve the standalone-text authorization boundary.
-				x.AppendEvent("collect_request_rejected","failed",callID,reason)
-				x.History=append(x.History,agentchat.HistoryItem{Type:"user",Content:"TaskDeck rejected the preceding standalone Collection before execution: "+reason})
-				return result,clearProviderRefs,&agentCollectionLocalError{Stage:"invalid_project_identity",Round:round+1,Cause:validationErr}
+				x.AppendEvent("collect_request_rejected", "failed", callID, reason)
+				x.History = append(x.History, agentchat.HistoryItem{Type: "user", Content: "TaskDeck rejected the preceding standalone Collection before execution: " + reason})
+				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "invalid_project_identity", Round: round + 1, Cause: validationErr}
 			}
-			code:="INVALID_COLLECTION_REQUEST"
-			if kind=="foreign"{code="COLLECTION_IDENTITY_REJECTED"}
-			observed=runCollectionDiagnostic(code,reason,true)
-			x.AppendEvent("collect_request_rejected","requesting_ai",callID,reason)
+			code := "INVALID_COLLECTION_REQUEST"
+			if kind == "foreign" {
+				code = "COLLECTION_IDENTITY_REJECTED"
+			}
+			observed = runCollectionDiagnostic(code, reason, true)
+			x.AppendEvent("collect_request_rejected", "requesting_ai", callID, reason)
 		} else if s.AgentCollectionCall != nil {
 			// Only tests install this mock. Production has exactly one Collection
 			// backend: the existing native Python Patch Tool runner/queue.
-			observed = s.AgentCollectionCall(s.Workspace,identity,nativeRequest)
+			observed = s.AgentCollectionCall(s.Workspace, identity, nativeRequest)
 			nativeRead = true
-			if code,_,_:=agentCollectionRepairError(observed);code=="COLLECT_SCHEMA_INVALID"{nativeRead=false}
+			if code, _, _ := agentCollectionRepairError(observed); code == "COLLECT_SCHEMA_INVALID" {
+				nativeRead = false
+			}
 		} else {
 			// A native large-file COLLECT may run for minutes. Persist its phase
 			// BEFORE the local process starts so browser polling shows a truthful
 			// "Running native Collection" status instead of a frozen "Thinking".
-			x.AppendEvent("collect_started","requesting_ai",callID,"native_patch_tool_collect")
+			x.AppendEvent("collect_started", "requesting_ai", callID, "native_patch_tool_collect")
 			var saveErr error
-			saved,saveErr:=store.Save(*x,x.Revision)
-			if saveErr!=nil {
-				return result,clearProviderRefs,&agentCollectionLocalError{
-					Stage:"persist_native_collect_start",Round:round+1,Cause:saveErr}
+			saved, saveErr := store.Save(*x, x.Revision)
+			if saveErr != nil {
+				return result, clearProviderRefs, &agentCollectionLocalError{
+					Stage: "persist_native_collect_start", Round: round + 1, Cause: saveErr}
 			}
-			*x=saved
+			*x = saved
 			var nativeErr error
-			observed,nativeErr = s.agentRunNativeCollection(agentNativeWaitContext(ctx,s.Workspace,x.Owner,x.ID),x.Owner,nativeRequest,identity)
+			observed, nativeErr = s.agentRunNativeCollection(agentNativeWaitContext(ctx, s.Workspace, x.Owner, x.ID), x.Owner, nativeRequest, identity)
 			nativeRead = nativeErr == nil
-			if nativeErr!=nil {
-				code:="NATIVE_COLLECTION_FAILED"
-				message:="A native COLLECT did not provide verified evidence. Do not claim inspection succeeded. Inspect the native session; never automatically replay an ambiguous run."
-				retryAllowed:=false
+			if nativeErr != nil {
+				code := "NATIVE_COLLECTION_FAILED"
+				message := "A native COLLECT did not provide verified evidence. Do not claim inspection succeeded. Inspect the native session; never automatically replay an ambiguous run."
+				retryAllowed := false
 				var schemaErr *agentNativeCollectValidationError
-				if errors.As(nativeErr,&schemaErr){
-					code="COLLECT_SCHEMA_INVALID"
-					message="Schema-only preflight rejected the unexecuted request. Repair the ORIGINAL JSON arguments against the bundled COLLECT_ACTION_SCHEMA.json, preserve project identity and valid actions, then submit a distinct valid request. A new ZIP was NOT queued."
-					retryAllowed=true
+				if errors.As(nativeErr, &schemaErr) {
+					code = "COLLECT_SCHEMA_INVALID"
+					message = "Schema-only preflight rejected the unexecuted request. Repair the ORIGINAL JSON arguments against the bundled COLLECT_ACTION_SCHEMA.json, preserve project identity and valid actions, then submit a distinct valid request. A new ZIP was NOT queued."
+					retryAllowed = true
 				}
-				x.AppendEvent("collect_native_failed","requesting_ai",callID,
-					scrubAIContext(nativeErr.Error(),450))
-				data,_:=json.Marshal(map[string]any{"project":identity,
-					"error":map[string]any{"code":code,
-					"message":scrubAIContext(nativeErr.Error(),700),
-					"retry_allowed":retryAllowed,
-					"action":message}})
-				observed=string(data)
+				x.AppendEvent("collect_native_failed", "requesting_ai", callID,
+					scrubAIContext(nativeErr.Error(), 450))
+				data, _ := json.Marshal(map[string]any{"project": identity,
+					"error": map[string]any{"code": code,
+						"message":       scrubAIContext(nativeErr.Error(), 700),
+						"retry_allowed": retryAllowed,
+						"action":        message}})
+				observed = string(data)
+			}
+		}
+		if nativeRead && agentUCEToolEnabled() {
+			var probe struct {
+				ResultZip string `json:"result_zip"`
+				Status    string `json:"status"`
+			}
+			if json.Unmarshal([]byte(observed), &probe) == nil && strings.EqualFold(probe.Status, "PASS") && probe.ResultZip != "" {
+				if catalog, refErr := s.agentProjectUCECollectRefs(x.Owner, x.ID, identity, probe.ResultZip); refErr == nil && catalog != "" {
+					observed += "\n" + catalog
+				}
 			}
 		}
 		guardDecision := legacyCollectionObserved(x, callID, identity, nativeRequest, observed, nativeRead, toolAvailable)
 		requestAdvice := ""
-		if validationErr==nil && nativeRead {
-			requestAdvice=recentReads.Observe(nativeRequest)
+		if validationErr == nil && nativeRead {
+			requestAdvice = recentReads.Observe(nativeRequest)
 		}
-		repairExhausted:=false
-		if code,message,repair:=agentCollectionRepairError(observed);repair {
+		repairExhausted := false
+		if code, message, repair := agentCollectionRepairError(observed); repair {
 			consecutiveRepairs++
-			observed=agentCollectionRepairFeedback(code,message,consecutiveRepairs)
-			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget
-			x.AppendEvent("collect_schema_repair","requesting_ai",callID,fmt.Sprintf("attempt=%d code=%s",consecutiveRepairs,code))
-		}else {consecutiveRepairs=0}
+			observed = agentCollectionRepairFeedback(code, message, consecutiveRepairs)
+			repairExhausted = consecutiveRepairs > agentCollectionRepairBudget
+			x.AppendEvent("collect_schema_repair", "requesting_ai", callID, fmt.Sprintf("attempt=%d code=%s", consecutiveRepairs, code))
+		} else {
+			consecutiveRepairs = 0
+		}
 		var next agentchat.HistoryItem
 		if typed {
 			next = agentchat.HistoryItem{Type: "function_call_output", CallID: callID, Content: observed}
@@ -260,49 +291,55 @@ func (s *Server) agentChatRunCollection(
 			// Stateless fallback for providers that emitted legacy Collection
 			// JSON as text, not as a real function call. Never fabricate a
 			// function_call ID that the provider did not actually return.
-			next = agentchat.HistoryItem{Type: "user", Content:
-				agentchat.NativeCollectionTextObservationPrefix + observed}
+			next = agentchat.HistoryItem{Type: "user", Content: agentchat.NativeCollectionTextObservationPrefix + observed}
 		}
-		if ctx.Err()!=nil {
-			x.History=append(x.History,next)
-			x.PreviousResponseID="";x.ConversationID=""
-			x.AppendEvent("collect_observed",x.Status,next.CallID,"cancelled_before_egress")
-			return result,true,&agentCollectionLocalError{Stage:"cancelled_after_native_collection",Round:round+1,Cause:ctx.Err()}
+		if ctx.Err() != nil {
+			x.History = append(x.History, next)
+			x.PreviousResponseID = ""
+			x.ConversationID = ""
+			x.AppendEvent("collect_observed", x.Status, next.CallID, "cancelled_before_egress")
+			return result, true, &agentCollectionLocalError{Stage: "cancelled_after_native_collection", Round: round + 1, Cause: ctx.Err()}
 		}
 		if repairExhausted {
-			x.History=append(x.History,next)
-			x.PreviousResponseID="";x.ConversationID=""
-			x.AppendEvent("collect_repair_checkpoint","failed",next.CallID,"repair budget exhausted; no new verified evidence")
-			return result,clearProviderRefs,&agentCollectionLocalError{Stage:"repair_budget_exhausted",Round:round+1,Cause:errors.New("Collection repair budget exhausted; resume this conversation with a narrower native action")}
+			x.History = append(x.History, next)
+			x.PreviousResponseID = ""
+			x.ConversationID = ""
+			x.AppendEvent("collect_repair_checkpoint", "failed", next.CallID, "repair budget exhausted; no new verified evidence")
+			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "repair_budget_exhausted", Round: round + 1, Cause: errors.New("Collection repair budget exhausted; resume this conversation with a narrower native action")}
 		}
 		// A verified stall requires the real receipt to be durably committed
 		// before considering recovery. Ordinary reads still use the existing
 		// single observation+PREPARED CAS, with no extra journal transaction.
-		nextCommitted:=false
-		recoveryAdvice:=""
-		if legacyCollectionStallCandidate(*x,callID){
-			x.History=append(x.History,next)
-			x.AppendEvent("collect_observed",x.Status,next.CallID,"")
-			saved,saveErr:=store.Save(*x,x.Revision)
-			if saveErr!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"persist_stall_receipt",Round:round+1,Cause:saveErr}}
-			*x=saved
-			nextCommitted=true
-			decision,err:=assessLegacyCollectionStall(ctx,x,next)
-			if err!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"persist_stall_recovery",Round:round+1,Cause:err}}
-			if string(decision.Kind)=="checkpoint"{
-				x.PreviousResponseID="";x.ConversationID=""
-				return result,true,&agentCollectionLocalError{Stage:"collection_progress_checkpoint",Round:round+1,Cause:fmt.Errorf("Collection paused at a verified receipt: %s; resume the same conversation with a distinct missing scope",decision.Reason)}
+		nextCommitted := false
+		recoveryAdvice := ""
+		if legacyCollectionStallCandidate(*x, callID) {
+			x.History = append(x.History, next)
+			x.AppendEvent("collect_observed", x.Status, next.CallID, "")
+			saved, saveErr := store.Save(*x, x.Revision)
+			if saveErr != nil {
+				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_stall_receipt", Round: round + 1, Cause: saveErr}
 			}
-			if string(decision.Kind)=="replan"{
-				forceStateless=true
-				clearProviderRefs=true
-				recoveryAdvice=collectionReplanAdvice
-			}else if decision.Kind==cp.Continue&&decision.Reason==cp.RecoveryBudgetExhausted{
+			*x = saved
+			nextCommitted = true
+			decision, err := assessLegacyCollectionStall(ctx, x, next)
+			if err != nil {
+				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_stall_recovery", Round: round + 1, Cause: err}
+			}
+			if string(decision.Kind) == "checkpoint" {
+				x.PreviousResponseID = ""
+				x.ConversationID = ""
+				return result, true, &agentCollectionLocalError{Stage: "collection_progress_checkpoint", Round: round + 1, Cause: fmt.Errorf("Collection paused at a verified receipt: %s; resume the same conversation with a distinct missing scope", decision.Reason)}
+			}
+			if string(decision.Kind) == "replan" {
+				forceStateless = true
+				clearProviderRefs = true
+				recoveryAdvice = collectionReplanAdvice
+			} else if decision.Kind == cp.Continue && decision.Reason == cp.RecoveryBudgetExhausted {
 				// Preserve the exact new receipt; use the existing live grant
 				// and PREPARED/SENDING consent checks for this continuation.
-				forceStateless=true
-				clearProviderRefs=true
-				recoveryAdvice=" Collection progress advisory: repeated verified evidence. The bounded replan reservation is spent. The owner allows continued no-plan work. Use the exact current receipt, change strategy or finish when appropriate; no replay or new permission."
+				forceStateless = true
+				clearProviderRefs = true
+				recoveryAdvice = " Collection progress advisory: repeated verified evidence. The bounded replan reservation is spent. The owner allows continued no-plan work. Use the exact current receipt, change strategy or finish when appropriate; no replay or new permission."
 			}
 		}
 		if fallback {
@@ -311,9 +348,9 @@ func (s *Server) agentChatRunCollection(
 		}
 		currentContract := agentInstalledCollectionContract(s.Workspace)
 		mode := x.Mode
-		if agentContextNeedsRebase(*x) || agentHistoricalCollectionPackStale(*x,currentContract) || (mode==agentchat.Conversation && !s.agentConversationCapabilityVerified(x.Owner,provider,model)){
-			forceStateless=true
-			clearProviderRefs=true
+		if agentContextNeedsRebase(*x) || agentHistoricalCollectionPackStale(*x, currentContract) || (mode == agentchat.Conversation && !s.agentConversationCapabilityVerified(x.Owner, provider, model)) {
+			forceStateless = true
+			clearProviderRefs = true
 		}
 		if forceStateless {
 			mode = agentchat.Stateless
@@ -327,92 +364,103 @@ func (s *Server) agentChatRunCollection(
 			x.ConversationID = result.ConversationID
 		}
 		conversationID := x.ConversationID
-		reasoning:=agentProviderReasoningEffort(provider,x.ReasoningEffort,model)
-		latest,settingsErr=store.Get(x.ID,x.Owner)
-		if settingsErr!=nil||latest.Revision!=x.Revision{
-			if settingsErr==nil{settingsErr=agentchat.ErrStaleRevision}
-			if !nextCommitted{x.History=append(x.History,next)}
-			return result,clearProviderRefs,&agentCollectionLocalError{Stage:"refresh_automation",Round:round+1,Cause:settingsErr}
+		reasoning := agentProviderReasoningEffort(provider, x.ReasoningEffort, model)
+		latest, settingsErr = store.Get(x.ID, x.Owner)
+		if settingsErr != nil || latest.Revision != x.Revision {
+			if settingsErr == nil {
+				settingsErr = agentchat.ErrStaleRevision
+			}
+			if !nextCommitted {
+				x.History = append(x.History, next)
+			}
+			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "refresh_automation", Round: round + 1, Cause: settingsErr}
 		}
 		x.RefreshAutomation(latest)
-		if recoveryAdvice!=""&&!legacyCollectionReplanAllowed(*x){
+		if recoveryAdvice != "" && !legacyCollectionReplanAllowed(*x) {
 			// The current receipt is already canonical. The replan has not
 			// been admitted as PREPARED; leave its original budget intact.
-			x.CollectionGuard=latest.CollectionGuard
-			x.AppendEvent("clp_checkpoint",x.Status,next.CallID,"recovery_not_authorized")
-			return result,true,&agentCollectionLocalError{Stage:"collection_progress_checkpoint",Round:round+1,Cause:errors.New("Automatic Collection replan no longer authorized; resume with a new owner message")}
+			x.CollectionGuard = latest.CollectionGuard
+			x.AppendEvent("clp_checkpoint", x.Status, next.CallID, "recovery_not_authorized")
+			return result, true, &agentCollectionLocalError{Stage: "collection_progress_checkpoint", Round: round + 1, Cause: errors.New("Automatic Collection replan no longer authorized; resume with a new owner message")}
 		}
-		limit := agentInitialOutputBudget(model,reasoning,toolAvailable)
+		limit := agentInitialOutputBudget(model, reasoning, toolAvailable)
 		contextModel := model
-		if mode==agentchat.Stateless{contextModel,limit=agentAdaptiveRequestBudget(store,*x,provider,model,key,limit)}
-		instructions,currentInstructions := agentChatInstructionsWithAutomationParts(*x, toolAvailable, identity.Key)
-		currentInstructions += legacyCollectionProgressAdvisory(*x,guardDecision,toolAvailable) + requestAdvice + recoveryAdvice
+		if mode == agentchat.Stateless {
+			contextModel, limit = agentAdaptiveRequestBudget(store, *x, provider, model, key, limit)
+		}
+		instructions, currentInstructions := agentChatInstructionsWithAutomationParts(*x, toolAvailable, identity.Key)
+		currentInstructions += legacyCollectionProgressAdvisory(*x, guardDecision, toolAvailable) + requestAdvice + recoveryAdvice
 		// Retry only previously acknowledged local failures; item-finished can
 		// arrive before native History is durable. A COLLECT continuation is
 		// another chance to reconcile, without rerunning the failed command.
-		currentInstructions += s.agentRetireKnownFailedPatches(ctx,x,identity,"")
-		projection:=*x
-		if nextCommitted{
+		currentInstructions += s.agentRetireKnownFailedPatches(ctx, x, identity, "")
+		projection := *x
+		if nextCommitted {
 			// Next must retain the exact just-saved output once, paired with
 			// its actual pending call in the provider-visible projection.
-			if len(x.History)==0||x.History[len(x.History)-1]!=next{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"stall_receipt_projection",Round:round+1,Cause:errors.New("committed Collection output missing from latest history")}}
-			projection.History=x.History[:len(x.History)-1]
+			if len(x.History) == 0 || x.History[len(x.History)-1] != next {
+				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "stall_receipt_projection", Round: round + 1, Cause: errors.New("committed Collection output missing from latest history")}
+			}
+			projection.History = x.History[:len(x.History)-1]
 		}
-        // Carry the verified predecessor disposition through every fresh
-        // native Collection turn, including reads of Nim receipts. Never
-        // append the diagnostic to canonical history or replay a tool output.
-        beforeFailureProjection:=len(projection.History)
-        projection=s.agentFailureContextProjection(store,projection,"","")
-        if len(projection.History)>beforeFailureProjection&&mode!=agentchat.Stateless{
-            forceStateless=true
-            clearProviderRefs=true
-            mode=agentchat.Stateless
-            x.PreviousResponseID="";x.ConversationID="";conversationID=""
-            contextModel,limit=agentAdaptiveRequestBudget(store,*x,provider,model,key,limit)
-        }
-		payload, err := s.agentBuildCachedContextRequest(store,projection,contextModel,provider,key,agentchat.RequestConfig{
+		// Carry the verified predecessor disposition through every fresh
+		// native Collection turn, including reads of Nim receipts. Never
+		// append the diagnostic to canonical history or replay a tool output.
+		beforeFailureProjection := len(projection.History)
+		projection = s.agentFailureContextProjection(store, projection, "", "")
+		if len(projection.History) > beforeFailureProjection && mode != agentchat.Stateless {
+			forceStateless = true
+			clearProviderRefs = true
+			mode = agentchat.Stateless
+			x.PreviousResponseID = ""
+			x.ConversationID = ""
+			conversationID = ""
+			contextModel, limit = agentAdaptiveRequestBudget(store, *x, provider, model, key, limit)
+		}
+		payload, err := s.agentBuildCachedContextRequest(store, projection, contextModel, provider, key, agentchat.RequestConfig{
 			Model: x.ModelID, Instructions: instructions, CurrentInstructions: currentInstructions,
 			Mode: mode, PreviousResponseID: x.PreviousResponseID, ConversationID: conversationID,
-			Next: []agentchat.HistoryItem{next},
+			Next:            []agentchat.HistoryItem{next},
 			MaxOutputTokens: limit,
 			ReasoningEffort: reasoning,
-			EnablePatchTool: toolAvailable, EnableCollectionTool: toolAvailable,
+			EnablePatchTool: agentLegacyPatchToolEnabled() && toolAvailable, EnableEditTool: agentUCEToolEnabled() && toolAvailable, EnableCollectionTool: toolAvailable,
 			NativeCollectionContract: currentContract,
 		})
 		if err != nil {
-			if !nextCommitted{
-				x.History=append(x.History,next)
-				x.AppendEvent("collect_observed",x.Status,next.CallID,"local_context_build_failed")
+			if !nextCommitted {
+				x.History = append(x.History, next)
+				x.AppendEvent("collect_observed", x.Status, next.CallID, "local_context_build_failed")
 			}
 			// No new provider run has been prepared or sent. Keep the previous
 			// acknowledged run unchanged and preserve the actual observation.
-			x.PreviousResponseID="";x.ConversationID=""
-			x.AppendEvent("collect_context_checkpoint","failed",next.CallID,"local_request_not_prepared")
-			return result,true,&agentCollectionLocalError{Stage: "collection_context_checkpoint", Round: round+1, Cause: err}
+			x.PreviousResponseID = ""
+			x.ConversationID = ""
+			x.AppendEvent("collect_context_checkpoint", "failed", next.CallID, "local_request_not_prepared")
+			return result, true, &agentCollectionLocalError{Stage: "collection_context_checkpoint", Round: round + 1, Cause: err}
 		}
 		x.Status = "requesting_ai"
-		if !nextCommitted{
+		if !nextCommitted {
 			x.History = append(x.History, next)
 			x.AppendEvent("collect_observed", "requesting_ai", next.CallID, "")
 		}
-		if err=prepareAgentProviderRun(store,x,"collection",next.CallID,provider,model,payload);err!=nil{
-			s.agentPreparedFailure(*x,"collection",payload,err)
-			return result,clearProviderRefs,&agentCollectionLocalError{Stage:"persist_prepared",Round:round+1,Cause:err}
+		if err = prepareAgentProviderRun(store, x, "collection", next.CallID, provider, model, payload); err != nil {
+			s.agentPreparedFailure(*x, "collection", payload, err)
+			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_prepared", Round: round + 1, Cause: err}
 		}
-		x.ProviderRun.CollectionReplan=recoveryAdvice!=""
+		x.ProviderRun.CollectionReplan = recoveryAdvice != ""
 		saved, err := store.Save(*x, x.Revision)
 		if err != nil {
-			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "journal_write", Round: round+1, Cause: err}
+			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "journal_write", Round: round + 1, Cause: err}
 		}
-		*x=saved
+		*x = saved
 		if ctx.Err() != nil {
-			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "cancelled_before_provider_request", Round: round+1, Cause: ctx.Err()}
+			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "cancelled_before_provider_request", Round: round + 1, Cause: ctx.Err()}
 		}
-		if err=markAgentProviderSending(store,x);err!=nil{
-			if errors.Is(err,agentchat.ErrCollectionReplanRevoked){
-				return result,true,&agentCollectionLocalError{Stage:"collection_progress_checkpoint",Round:round+1,Cause:err}
+		if err = markAgentProviderSending(store, x); err != nil {
+			if errors.Is(err, agentchat.ErrCollectionReplanRevoked) {
+				return result, true, &agentCollectionLocalError{Stage: "collection_progress_checkpoint", Round: round + 1, Cause: err}
 			}
-			return result,clearProviderRefs,&agentCollectionLocalError{Stage:"persist_sending",Round:round+1,Cause:err}
+			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_sending", Round: round + 1, Cause: err}
 		}
 		// A slow inspection round must not exhaust the next provider request.
 		// The parent is the cancelable, multi-round turn context; each call
@@ -420,19 +468,21 @@ func (s *Server) agentChatRunCollection(
 		var callErr error
 		var traceID string
 		var switched bool
-        result, callErr, traceID, switched = s.agentChatBoundCall(ctx,x,&provider,&model,&key,&toolAvailable,payload)
-        if switched{forceStateless=true;clearProviderRefs=true}
-		lastTraceID=traceID
+		result, callErr, traceID, switched = s.agentChatBoundCall(ctx, x, &provider, &model, &key, &toolAvailable, payload)
+		if switched {
+			forceStateless = true
+			clearProviderRefs = true
+		}
+		lastTraceID = traceID
 		if callErr != nil {
-			markAgentProviderOutcome(x,"unknown")
+			markAgentProviderOutcome(x, "unknown")
 			s.recordAgentDebugEvent(x.Owner, x.ID, next.CallID, "collection", "collection.continuation_failed",
 				"COLLECTION_PROVIDER_FAILED", fmt.Sprintf("Collection round %d provider continuation failed; see trace %s", round+1, traceID))
-			return result, clearProviderRefs, &agentCollectionProviderError{Round: round+1, TraceID: traceID, Cause: callErr}
+			return result, clearProviderRefs, &agentCollectionProviderError{Round: round + 1, TraceID: traceID, Cause: callErr}
 		}
-		markAgentProviderOutcome(x,"acknowledged")
-  recordAgentTokenUsage(x,result)
+		markAgentProviderOutcome(x, "acknowledged")
+		recordAgentTokenUsage(x, result)
 	}
 }
-
 
 const agentCollectionContextCheckpointMessage = "Collection observation saved in the conversation. The next provider request could not be built locally (mandatory context or provider format); it was NOT prepared or sent. Resume the same conversation with a narrower missing scope or review the selected model limits. Existing native evidence remains available; do not rerun an old Patch."

@@ -101,6 +101,8 @@ patch_x.zip
 
 A package with both OPS and Python entrypoint, multiple Python entrypoints, unsafe archive members, or missing root manifest is rejected **before project modification**.
 
+TaskDeck UCE produces a data-only OPS package with `uce_write` and `uce_remove`. Both are hash-guarded: `uce_write` requires the exact current file digest (`sha256`) and exact result digest (`new_sha256`) and refuses an unregistered destination; `uce_remove` requires the exact current digest. Both use the existing backup/rollback, preflight, diagnose mirror and mutation fence. UCE never contains a generated Python entrypoint and never falls back to one.
+
 ## Clear-text PATCH (TaskDeck browser alternate input)
 
 An AI unable to create ZIPs may return **one standalone complete Python 3 program** and the operator can use **Patch Tool → Paste text → PATCH Python**. TaskDeck wraps this source as `entrypoint.py` in a ZIP with `PATCH_TOOL_MANIFEST.json` containing the active workspace's exact `project.key` and `project.id`. Alternatively upload the AI's `.py` file in TaskDeck; it passes through the same conversion. The request is queued first; the existing Python PATCH preflight and user selection remain in control. This is not a direct code execution API.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
@@ -30,9 +31,13 @@ func (s *Server) agentRunCollectionAllowed(owner string, spec agentchat.RunSpec,
 		return false
 	}
 	providers, err := s.agentChatProviders()
-	if err != nil { return false }
+	if err != nil {
+		return false
+	}
 	provider, model, err := providers.GetVersion(owner, spec.ProviderID, spec.ModelID, spec.ProviderConfigVersion)
-	if err != nil || !model.ToolCalling || !s.agentToolCapabilityVerified(owner, provider, model) { return false }
+	if err != nil || !model.ToolCalling || !s.agentToolCapabilityVerified(owner, provider, model) {
+		return false
+	}
 	store, err := s.agentChatStore()
 	if err != nil {
 		return false
@@ -49,7 +54,9 @@ func pendingRunCollection(history []agentchat.HistoryItem) (agentchat.HistoryIte
 	for _, item := range history {
 		switch item.Type {
 		case "function_call":
-			if item.CallID == "" || seen[item.CallID] || outputs[item.CallID] { return agentchat.HistoryItem{}, false }
+			if item.CallID == "" || seen[item.CallID] || outputs[item.CallID] {
+				return agentchat.HistoryItem{}, false
+			}
 			seen[item.CallID] = true
 			pending[item.CallID] = item
 		case "function_call_output":
@@ -85,16 +92,25 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	seen := make(map[string]bool)
 	outputs := make(map[string]bool)
 	for _, item := range run.History {
-		if item.Type == "function_call_output" { outputs[item.CallID] = true; continue }
-		if item.Type != "function_call" { continue }
-		if item.CallID == "" || seen[item.CallID] || outputs[item.CallID] { return nil, "", errors.New("ambiguous tool call history; manual review required") }
+		if item.Type == "function_call_output" {
+			outputs[item.CallID] = true
+			continue
+		}
+		if item.Type != "function_call" {
+			continue
+		}
+		if item.CallID == "" || seen[item.CallID] || outputs[item.CallID] {
+			return nil, "", errors.New("ambiguous tool call history; manual review required")
+		}
 		seen[item.CallID] = true
 	}
 	call, ok := pendingRunCollection(run.History)
 	if !ok {
 		return e.resolveRunDeniedTools(ctx, run) // Native Patch approval remains manual.
 	}
-	if call.OriginRunID != run.Spec.RunID { return nil, "", errors.New("Collection call has no exact run provenance") }
+	if call.OriginRunID != run.Spec.RunID {
+		return nil, "", errors.New("Collection call has no exact run provenance")
+	}
 	s := e.server
 	inputs, err := s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx, e.owner), run.Spec)
 	if err != nil {
@@ -109,16 +125,18 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		return nil, "", errors.New("conversation is busy; native Collection was not started")
 	}
 	defer release()
-	repairCount:=agentRunCollectionRepairCount(run.History,run.Spec.ParentTurnID)
+	repairCount := agentRunCollectionRepairCount(run.History, run.Spec.ParentTurnID)
 	observed := ""
-	nativeRead:=false
+	nativeRead := false
 	request, validationErr := agentNativeCollectionRequest(call.Arguments, identity, false)
 	if !s.agentRunCollectionAllowed(e.owner, run.Spec, inputs) {
 		observed = runCollectionDiagnostic("COLLECTION_NOT_AUTHORIZED", "Native Collection is disabled or outside the approved run scope; no files were read.", false)
 	} else if validationErr != nil {
 		reason := scrubAIContext(validationErr.Error(), 512)
-		code:="INVALID_COLLECTION_REQUEST"
-		if agentCollectionIdentityKind(validationErr)=="foreign"{code="COLLECTION_IDENTITY_REJECTED"}
+		code := "INVALID_COLLECTION_REQUEST"
+		if agentCollectionIdentityKind(validationErr) == "foreign" {
+			code = "COLLECTION_IDENTITY_REJECTED"
+		}
 		observed = runCollectionDiagnostic(code, reason, true)
 	} else {
 		// A repeated request shape is not proof that the source is unchanged.
@@ -126,11 +144,11 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		if s.AgentCollectionCall != nil {
 			// Same test-only seam as the legacy native Collection flow.
 			observed = s.AgentCollectionCall(inputs.ExecutionWorkspacePath, identity, request)
-			nativeRead=true
+			nativeRead = true
 		} else {
 			child := s.agentExecutionServer(inputs.ExecutionWorkspacePath)
 			observed, err = child.agentRunNativeCollection(ctx, e.owner, request, identity)
-			nativeRead=err==nil
+			nativeRead = err == nil
 			if err != nil {
 				var schemaErr *agentNativeCollectValidationError
 				repairable := errors.As(err, &schemaErr)
@@ -142,39 +160,52 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			}
 		}
 	}
-	exhausted:=false
-	if code,message,repair:=agentCollectionRepairError(observed);repair {
-		nativeRead=false
-		observed=agentCollectionRepairFeedback(code,message,repairCount+1)
-		exhausted=repairCount>=agentCollectionRepairBudget
+	exhausted := false
+	if code, message, repair := agentCollectionRepairError(observed); repair {
+		nativeRead = false
+		observed = agentCollectionRepairFeedback(code, message, repairCount+1)
+		exhausted = repairCount >= agentCollectionRepairBudget
 	}
 	if ctx.Err() != nil {
 		return nil, "", ctx.Err()
 	}
 	if len(observed) == 0 || len(observed) > 512<<10 || !json.Valid([]byte(observed)) {
-		nativeRead=false
+		nativeRead = false
 		observed = runCollectionDiagnostic("COLLECTION_RESULT_UNAVAILABLE", "No bounded verified native observation was returned. Inspect native history; do not claim success or replay an ambiguous operation.", false)
 	}
 	result := agentchat.HistoryItem{Type: "function_call_output", CallID: call.CallID, Content: observed,
 		OriginRunID: run.Spec.RunID, ProviderID: run.Spec.ProviderID, ModelID: run.Spec.ModelID, ParentTurnID: run.Spec.ParentTurnID}
 	history := append(append([]agentchat.HistoryItem(nil), run.History...), result)
+	if agentUCEToolEnabled() && nativeRead && strings.EqualFold(observedStatus(observed), "PASS") {
+		var probe struct {
+			ResultZip string `json:"result_zip"`
+		}
+		if json.Unmarshal([]byte(observed), &probe) == nil && probe.ResultZip != "" {
+			if catalog, refErr := s.agentProjectUCECollectRefs(e.owner, run.Spec.ConversationID, identity, probe.ResultZip); refErr == nil && catalog != "" {
+				result.Content += "\n" + catalog
+				history[len(history)-1] = result
+			}
+		}
+	}
 	store, err := s.agentContextSnapshotStore(e.owner)
 	if err != nil {
 		return nil, "", err
 	}
 	// Preserve the original pinned prompt and workspace binding. Do not
 	// silently rebase onto a changed AI Pack after a tool operation.
-	policy:=inputs.Snapshot.Policy
-	if policy!=nil{
-		updated:=*policy
-		updated.CollectionProgress=runCollectionProgressUpdate(e.owner,run,inputs,identity,call,request,observed,nativeRead)
-		policy=&updated
+	policy := inputs.Snapshot.Policy
+	if policy != nil {
+		updated := *policy
+		updated.CollectionProgress = runCollectionProgressUpdate(e.owner, run, inputs, identity, call, request, observed, nativeRead)
+		policy = &updated
 	}
 	snapshot, err := store.CreateWithPolicy(run.Spec.OwnerWorkspaceID, run.Spec.ConversationID, inputs.ProjectID, history, inputs.Snapshot.SourceRefs, policy)
 	if err != nil {
 		return nil, "", err
 	}
-	if exhausted{return []agentchat.HistoryItem{result},snapshot.ID,errors.New("Collection repair budget exhausted; resume from verified conversation evidence; rejected request provided no evidence")}
+	if exhausted {
+		return []agentchat.HistoryItem{result}, snapshot.ID, errors.New("Collection repair budget exhausted; resume from verified conversation evidence; rejected request provided no evidence")
+	}
 	return []agentchat.HistoryItem{result}, snapshot.ID, nil
 }
 
@@ -184,43 +215,67 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, run agentrun.Record) ([]agentchat.HistoryItem, string, error) {
 	pending := make(map[string]agentchat.HistoryItem)
 	for _, item := range run.History {
-		if item.Type == "function_call" { pending[item.CallID] = item }
-		if item.Type == "function_call_output" { delete(pending, item.CallID) }
+		if item.Type == "function_call" {
+			pending[item.CallID] = item
+		}
+		if item.Type == "function_call_output" {
+			delete(pending, item.CallID)
+		}
 	}
-	if len(pending) == 0 { return nil, "", nil }
+	if len(pending) == 0 {
+		return nil, "", nil
+	}
 	if len(pending) == 1 {
 		for _, call := range pending {
-			if call.Name == "taskdeck_submit_patch" { return nil, "", nil }
+			if call.Name == "taskdeck_submit_patch" {
+				return nil, "", nil
+			}
 		}
 	}
 	if agentConsecutiveDenialOutputs(run.History) >= agentMaxConsecutiveDenials {
 		return nil, "", errors.New("repeated unsupported tool requests; no tool was executed; manual review required")
 	}
-	if ctx.Err() != nil { return nil, "", ctx.Err() }
+	if ctx.Err() != nil {
+		return nil, "", ctx.Err()
+	}
 	s := e.server
 	inputs, err := s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx, e.owner), run.Spec)
-	if err != nil { return nil, "", err }
-	if inputs.Snapshot.Policy == nil { return nil, "", errors.New("run policy unavailable") }
+	if err != nil {
+		return nil, "", err
+	}
+	if inputs.Snapshot.Policy == nil {
+		return nil, "", errors.New("run policy unavailable")
+	}
 	code := "UNSUPPORTED_TOOL"
-	if len(pending) > 1 { code = "MULTIPLE_TOOL_CALLS" }
+	if len(pending) > 1 {
+		code = "MULTIPLE_TOOL_CALLS"
+	}
 	results := make([]agentchat.HistoryItem, 0, len(pending))
 	for _, call := range run.History {
-		if call.Type != "function_call" { continue }
-		if _, ok := pending[call.CallID]; !ok { continue }
+		if call.Type != "function_call" {
+			continue
+		}
+		if _, ok := pending[call.CallID]; !ok {
+			continue
+		}
 		if call.OriginRunID != run.Spec.RunID || call.ProviderID != run.Spec.ProviderID ||
 			call.ModelID != run.Spec.ModelID || call.CallID == "" {
 			return nil, "", errors.New("unsupported tool call is not bound to the active run")
 		}
-		results = append(results, agentchat.HistoryItem{Type:"function_call_output",
-			CallID:call.CallID, Content:agentRejectedUnsupportedToolFeedback(call.Name, code),
-			OriginRunID:run.Spec.RunID, ProviderID:run.Spec.ProviderID, ModelID:run.Spec.ModelID,
-			ParentTurnID:run.Spec.ParentTurnID})
-		delete(pending,call.CallID)
+		results = append(results, agentchat.HistoryItem{Type: "function_call_output",
+			CallID: call.CallID, Content: agentRejectedUnsupportedToolFeedback(call.Name, code),
+			OriginRunID: run.Spec.RunID, ProviderID: run.Spec.ProviderID, ModelID: run.Spec.ModelID,
+			ParentTurnID: run.Spec.ParentTurnID})
+		delete(pending, call.CallID)
 	}
-	history := append(append([]agentchat.HistoryItem(nil),run.History...),results...)
-	store,err := s.agentContextSnapshotStore(e.owner)
-	if err != nil { return nil,"",err }
-	snapshot,err := store.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,inputs.Snapshot.SourceRefs,inputs.Snapshot.Policy)
-	if err != nil { return nil,"",err }
-	return results,snapshot.ID,nil
+	history := append(append([]agentchat.HistoryItem(nil), run.History...), results...)
+	store, err := s.agentContextSnapshotStore(e.owner)
+	if err != nil {
+		return nil, "", err
+	}
+	snapshot, err := store.CreateWithPolicy(run.Spec.OwnerWorkspaceID, run.Spec.ConversationID, inputs.ProjectID, history, inputs.Snapshot.SourceRefs, inputs.Snapshot.Policy)
+	if err != nil {
+		return nil, "", err
+	}
+	return results, snapshot.ID, nil
 }
