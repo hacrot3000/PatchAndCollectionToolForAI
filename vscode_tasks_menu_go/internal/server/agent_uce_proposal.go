@@ -52,8 +52,25 @@ func (s *Server) agentExpandUCEProposal(owner, sessionID string, proposal *uce.P
 	// Advisory only: a mixed old/new version cannot be compiled by the
 	// existing original-coordinate resolver. Preserve explicit revision
 	// semantics and require a fresh proposal rather than rewriting it.
-	if candidate, candidateErr := reg.ScopedStaleRevisionCandidate(scope, *proposal.Revision, next); candidateErr == nil && candidate != nil {
-		return nil, &uce.UCError{Code: uce.CodeStaleCandidate, Msg: "mixed snapshot versions; explicit revision required", StaleMapping: candidate}
+	// First compute the pure candidate; only then spend I/O on independent
+	// History evidence. The registry binds the exact parent artifact seen
+	// by this revision expansion, not a concurrent replacement.
+	parentBytes, marshalErr := json.Marshal(stored)
+	if marshalErr == nil {
+		parentSHA := agentchat.ProviderPayloadDigest(parentBytes)
+		if candidate, candidateErr := reg.ScopedStaleRevisionCandidate(scope, *proposal.Revision, next, parentSHA); candidateErr == nil && candidate != nil {
+			if receiptSHA, ok := s.agentVerifyStalePredecessor(owner, sessionID, stored); ok {
+				// Recheck the parent and F artifacts after external History I/O.
+				// No approval or future authority is derived from this receipt.
+				if fresh, e := reg.ScopedStaleRevisionCandidate(scope, *proposal.Revision, next, parentSHA); e == nil && fresh != nil {
+					fresh.ParentID = stored.ID
+					fresh.ParentSHA256 = parentSHA
+					fresh.RevisionSHA256, _ = uce.Digest(proposal)
+					fresh.NativeReceiptSHA256 = receiptSHA
+					return nil, &uce.UCError{Code: uce.CodeStaleCandidate, Msg: "mixed snapshot versions; explicit revision required", StaleMapping: fresh}
+				}
+			}
+		}
 	}
 	return next, nil
 }

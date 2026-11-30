@@ -10,10 +10,12 @@ import (
 // operations reference a newly delivered native COLLECT F for the same path.
 // Return an advisory, never a rewritten program. Other failures stay on
 // the existing resolver/approval path. No new registry entry or pin.
-func(r *Registry) ScopedStaleRevisionCandidate(scope RegistryScope,parent Ref,next *Proposal)(*StaleCandidate,error){
+func(r *Registry) ScopedStaleRevisionCandidate(scope RegistryScope,parent Ref,next *Proposal,expectedParent ...string)(*StaleCandidate,error){
+ if len(expectedParent)>1{return nil,nil}
  if parent.Kind!=RefProposal||next==nil||next.Revision==nil||*next.Revision!=parent||len(next.Ops)>MaxOperations||len(next.Guards)!=0{return nil,nil}
  done,err:=r.begin();if err!=nil{return nil,err};defer done()
  pe,raw,err:=r.lookupLocked(scope,parent);if err!=nil{return nil,err}
+ if len(expectedParent)==1&&digestBytes(raw)!=expectedParent[0]{return nil,nil}
  var stored StoredProposal
  if pe.Kind!="proposal"||json.Unmarshal(raw,&stored)!=nil||stored.ID!=parent.String()||stored.ValidateIdentity()!=nil||!validDigest(stored.PackageDigest)||stored.PackageDigest!=pe.PackageDigest{return nil,nil}
  // A candidate must not bypass unresolved or partially executed predecessor.

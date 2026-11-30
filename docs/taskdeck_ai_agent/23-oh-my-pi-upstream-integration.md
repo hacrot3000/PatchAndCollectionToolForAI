@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-08.2.2/.3 exact predecessor evidence and persisted advisory lineage/concurrency; 07.1.1 production slip evidence, 05.2.2 and 04.2/03.2 remain; milestone-only CI.
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-09 compact result/preview; 08.2.2 general predecessor reconciliation remains open (B40 narrow preflight advisory), 07.1.1, 05.2.2 and 04.2/03.2 remain; milestone-only CI.
 
-**Tiến độ tổng thể: 47/72 subtask = 65,28%** (Lane A 21 + Lane B 26; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 48/72 subtask = 66,67%** (Lane A 21 + Lane B 27; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `a913b0f03f619d040dbc6953e96c13677b0369c3` (B39 scoped mixed-version revision advisory). B32 core lifecycle/plan failure unresolved; B33–B39 milestone verification pending.
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 4 | 12 | 33,33% |
 | Task hoàn tất | 14 | 24 | 58,33% |
-| Subtask đã hoàn tất theo scope | 47 | 72 | 65,28% |
-| Preparation + construction (OMP-00..10) | 47 | 66 | 71,21% |
+| Subtask đã hoàn tất theo scope | 48 | 72 | 66,67% |
+| Preparation + construction (OMP-00..10) | 48 | 66 | 72,73% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -32,14 +32,14 @@
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-08 | Stale snapshot recovery và revision | B | 1/2 | 4/6 | 66,67% | IN_PROGRESS |
+| OMP-08 | Stale snapshot recovery và revision | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 26/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 27/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -378,7 +378,7 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
 - [ ] OMP-08.2 — Revision bridge.
   - [x] 08.2.1 Obtain verified new ref via native COLLECT; bind new raw hash and scope.
   - [ ] 08.2.2 Integrate P predecessor disposition, partial/UNKNOWN reconciliation and reapproval per UCE.
-  - [ ] 08.2.3 Persist candidate/lineage and handle concurrent workspace changes; no hidden policy expansion.
+  - [x] 08.2.3 Persist candidate/lineage and handle concurrent workspace changes; no hidden policy expansion.
 
 ### OMP-09 — Compact result and streaming preview [WAIT_UCE]
 - [ ] OMP-09.1 — Result projection.
@@ -758,3 +758,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `7747ec4b8f4bc37773634a2994fb44c571cfa85f`. Added registry transaction bridge for an explicit mixed-version revision of a bound, terminal FAIL/PREFLIGHT_FAIL, explicitly UNCHANGED P. Require retained immutable parent ops and explicitly supplied newer F of same path from native COLLECT, same owner/session/worktree/project scope, later creation/delivery and exact full raw proof. No discovery of foreign/undelivered refs. Validate retained candidate and complete mapped/explicit combined virtual batch for collisions; never return executable program, mutate proposal or queue. Existing shared revision expansion returns typed UCE_STALE_CANDIDATE and structured rejection with coordinate-only hints. Other cases retain ordinary resolver/approval. Exact independent native predecessor receipt reconciliation, full candidate lineage persistence/concurrency and broader stale recovery remain 08.2.2/.3; no additional mutation authority granted. Added focused registry scope/delivery fixture, not run. 08.2.1 source credited only, 47/72 (65.28%), source 47/66 (71.21%). No manual CI; no verified claim.
 
 - B39 source `a913b0f03f619d040dbc6953e96c13677b0369c3` verified on main; scoped diff 8 paths. No manual CI or full suite. No verification claim.
+
+### Batch B40 — independent preflight evidence and durable advisory lineage (2026-11-30)
+
+- Parent `67a04c2c3d0894ab8556e28bb9f724842c312088`. Narrow optional candidate gate to exact current conversation ledger + native History PREFLIGHT_FAIL/UNCHANGED, same invocation/normalized arguments/package/run and verified archive; no latest-match fallback. Suppress candidate on missing/ambiguous evidence, retired package unavailable to existing History selector, archived call or uncertain mutation. Existing revision/approval path unchanged; general predecessor reconciliation (08.2.2) remains open, not credited. Exact parent artifact hash checked inside registry transaction before and after History read; recompute candidate against immutable F artifacts, never authorize live source; normal native preflight protects later source changes. Store bounded candidate lineage (parent/revision/snapshot/receipt hashes and coordinates) in existing durable structured rejected result, not an executable proposal or pin. Focused tests authored, not run. 08.2.3 source credited, 48/72 (66.67%), source 48/66 (72.73%). Next OMP-09 and open gaps. No manual CI; no verification claim.

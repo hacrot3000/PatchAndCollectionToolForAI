@@ -55,7 +55,7 @@ func agentUCERejectionFeedback(err error) string {
 		if ue.Code == uce.CodeStaleCandidate {
 			hint := uce.StaleCandidateRepairHint(ue.StaleMapping)
 			if hint != "" {
-				return agentRejectedPatchFeedback("UCE_INVALID", uce.RepairDiagnostic(ue)+"; advisory only: "+hint, true)
+				return agentUCEStaleLineageFeedback(ue, hint)
 			}
 		}
 		if ue.Code == uce.CodeNoChange && validUCENoChangeSHA(ue.NoChangeSHA256) {
@@ -129,4 +129,21 @@ func agentUCERejectionFeedbackForHistory(err error, history []agentchat.HistoryI
   }
  }
  return agentUCENoChangeFeedback(e,false)
+}
+
+// The ordinary durable rejected ToolCallRecord stores this bounded advisory
+// lineage in Result with the original call ID/argument hash. No separate
+// registry pin or executable candidate is stored, and no consumer may use
+// this historical JSON as approval. Keep full source and package out.
+func agentUCEStaleLineageFeedback(e *uce.UCError,hint string)string{
+ message:=uce.RepairDiagnostic(e)+"; advisory only: "+hint
+ basic:=agentRejectedPatchFeedback("UCE_INVALID",message,true)
+ c:=e.StaleMapping
+ if c==nil||c.ParentID==""||!ucePostDigest(c.ParentSHA256)||!ucePostDigest(c.RevisionSHA256)||!ucePostDigest(c.NativeReceiptSHA256){return basic}
+ var receipt map[string]json.RawMessage
+ if json.Unmarshal([]byte(basic),&receipt)!=nil{return basic}
+ raw,err:=json.Marshal(c);if err!=nil||len(raw)>8192{return basic}
+ receipt["stale_candidate"]=raw
+ b,err:=json.Marshal(receipt);if err!=nil||len(b)>agentPatchFeedbackLimit{return basic}
+ return string(b)
 }

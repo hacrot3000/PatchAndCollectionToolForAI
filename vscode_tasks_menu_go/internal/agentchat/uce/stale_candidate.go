@@ -27,6 +27,11 @@ type StaleCandidate struct {
  OldSHA256 string `json:"old_sha256"`
  NewSHA256 string `json:"new_sha256"`
  Reason string `json:"reason"`
+ // Server-bound advisory lineage; never used as mutation authority.
+ ParentID string `json:"parent_id,omitempty"`
+ ParentSHA256 string `json:"parent_sha256,omitempty"`
+ RevisionSHA256 string `json:"revision_sha256,omitempty"`
+ NativeReceiptSHA256 string `json:"native_receipt_sha256,omitempty"`
  Edits []StaleCandidateEdit `json:"edits"`
 }
 type StaleCandidateEdit struct {
