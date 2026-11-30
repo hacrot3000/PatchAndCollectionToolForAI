@@ -56,6 +56,12 @@ var aiPackRootDocs = []string{
 	"implementing.md",
 }
 
+// AIPackAuthoritativeDocNames returns the required _patch_lib/docs basenames and
+// patch-runtime-root basenames used by BuildAIPack and Python AI_TOOL_SYNC.
+func AIPackAuthoritativeDocNames() (underPatchLibDocs []string, patchRuntimeRoot []string) {
+	return append([]string(nil), aiPackRequiredDocs...), append([]string(nil), aiPackRootDocs...)
+}
+
 type AIPackResult struct {
 	Path        string `json:"path"`
 	TextPath    string `json:"text_path"`

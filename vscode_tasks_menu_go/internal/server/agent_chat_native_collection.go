@@ -321,7 +321,8 @@ func (s *Server) agentRunNativeCollection(ctx context.Context,owner string,reque
  request, err = agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: agentContextID, ExecWorkspace: s.Workspace})
  if err != nil { return "", err }
  if agentContextID != "" {
-  merged, err := agentMergeCollectAIContext(request, "agent_chat:"+agentContextID, false)
+  requestFullSync := agentCollectRequestFullSync(request)
+  merged, err := agentMergeCollectAIContext(request, "agent_chat:"+agentContextID, requestFullSync)
   if err != nil {
    return "", err
   }
