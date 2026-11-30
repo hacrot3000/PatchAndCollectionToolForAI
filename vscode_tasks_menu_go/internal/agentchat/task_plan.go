@@ -291,10 +291,18 @@ func TaskPlanAutoContinueCandidate(x Session)bool{
  p:=x.TaskPlan
  if p==nil||x.Owner!="local"||x.Archived||p.State!="active"||
   !p.AutoContinue||x.Status!="completed"||TaskPlanNext(p)==nil||
-  HasUnresolvedWork(x){return false}
+  x.PendingUserTurn!=nil||HasUnresolvedWork(x){return false}
+ // A model-reported BLOCKED is advisory, but repeating the ordinary plan
+ // prompt cannot resolve an actual owner decision. Admit only the exact
+ // acknowledged retirement recovery as a one-shot exception.
+ if c:=EffectiveTurnContinuation(x);c!=nil{
+  if c.Disposition==TurnWaitingTool{return false}
+  if c.Disposition==TurnBlocked&&!RetiredPatchBlockerRecheck(x){return false}
+ }
+ if p.NoProgressTurns>=MaxContinuationNoWorkTurns{return false}
  if p.NextRetryAt!=nil&&time.Now().UTC().Before(*p.NextRetryAt){return false}
  if x.ProviderRun!=nil && (x.ProviderRun.Phase=="sending"||
-  x.ProviderRun.Phase=="unknown"||x.ProviderRun.Phase=="prepared"){return false}
+  x.ProviderRun.Phase=="unknown"||x.ProviderRun.Phase=="prepared"||x.ProviderRun.Phase=="blocked"){return false}
  for _,call:=range x.ToolCalls{
   // A final native run that has not yet been sent back to AI still owns the
   // current step. Do not skip it by starting an unrelated model request.
