@@ -5,6 +5,7 @@ import (
  "reflect"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
 )
 
@@ -17,13 +18,24 @@ func runPatchEvidencePair(history []agentchat.HistoryItem,spec agentchat.RunSpec
   if item.OriginRunID!=spec.RunID||item.ProviderID!=spec.ProviderID||item.ModelID!=spec.ModelID||item.ParentTurnID!=spec.ParentTurnID{
    return nil,errors.New("Patch receipt has different run provenance")
   }
-  if len(pair)==0&&item.Type=="function_call"&&item.Name=="taskdeck_submit_patch"||
+  if len(pair)==0&&item.Type=="function_call"&&(item.Name=="taskdeck_submit_patch"||item.Name==uce.ToolName)||
    len(pair)==1&&item.Type=="function_call_output"{
    pair=append(pair,item)
   }else{return nil,errors.New("ambiguous Patch receipt pair")}
  }
  if len(pair)!=2{return nil,errors.New("exact Patch call/output unavailable")}
  return pair,nil
+}
+
+// Retain original wire history for snapshot equality; derive the exact
+// canonical approval-ledger digest using the existing UCE normalizer.
+func runPatchPairArgumentSHA(item agentchat.HistoryItem)string{
+ if item.Type!="function_call"{return ""}
+ if item.Name=="taskdeck_submit_patch"{return agentPatchPayloadSHA256(item.Arguments)}
+ if item.Name!=uce.ToolName{return ""}
+ normalized,_,isUCE,err:=normalizeAgentCall(agentchat.FunctionCall{CallID:item.CallID,Name:item.Name,Arguments:item.Arguments},true)
+ if err!=nil||!isUCE||normalized.Name!="taskdeck_submit_patch"{return ""}
+ return agentPatchPayloadSHA256(normalized.Arguments)
 }
 
 // Require both the durable native ToolCallRecord and the same immutable
@@ -43,7 +55,7 @@ func verifyRunPatchProof(x agentchat.Session,record agentrun.Record,snapshot age
  if err!=nil||!reflect.DeepEqual(pair,pinned){return empty,errors.New("Patch receipt differs from its immutable snapshot")}
  call,err:=canonicalRunToolCall(x.ToolCalls,callID,spec.RunID)
  if err!=nil{return empty,err}
- if call.ArgumentsSHA256!=agentPatchPayloadSHA256(pair[0].Arguments)||call.Result!=pair[1].Content{
+ if digest:=runPatchPairArgumentSHA(pair[0]);digest==""||call.ArgumentsSHA256!=digest||call.Result!=pair[1].Content{
   return empty,errors.New("Patch receipt does not match canonical native execution")
  }
  return agentchat.VerifyRunNativePatchEvidence(spec,call,x.ProjectID)
