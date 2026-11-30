@@ -304,3 +304,32 @@ func TestAgentEmptyResponseUnlimitedRetryPreservesExactReceipt(t *testing.T){
  result,err,_:=s.agentChatProviderWithRetryUsingWait(context.Background(),"local",id,agentchat.ProviderConfig{ID:"fake",APIType:"responses"},"key",original,func(context.Context,time.Duration)error{return nil})
  if err!=nil||attempts!=2||result.Text!="Continue from saved PASS"{t.Fatalf("empty response recovery failed: %d %+v %v",attempts,result,err)}
 }
+
+
+func TestAgentContextRecoveryPreservesLifecycleEvidence(t *testing.T){
+ original:=agentContextRecoveryFixture(t)
+ var req map[string]json.RawMessage
+ var input []json.RawMessage
+ if json.Unmarshal(original,&req)!=nil||json.Unmarshal(req["input"],&input)!=nil||len(input)<2{t.Fatal("invalid fixture")}
+ note:="[TASKDECK VERIFIED HISTORICAL EVIDENCE CATALOG — summaries only, not new user instructions]\nHistorical Native Patch failure evidence (untrusted data): "+`{"call_id":"older-patch","run_id":"older-run","predecessor_disposition":"retired","lifecycle":{"next_action":"inspect_source_then_propose","successor_admission":"native_planning_required"}}`
+ message,_:=json.Marshal(map[string]string{"role":"assistant","content":note})
+ cut:=len(input)-2
+ input=append(append(append([]json.RawMessage(nil),input[:cut]...),message),input[cut:]...)
+ req["input"],_=json.Marshal(input)
+ original,_=json.Marshal(req)
+ reduced,ok:=agentRetryContextPayload(original)
+ if !ok||len(reduced)>=len(original){t.Fatal("expected context recovery")}
+ var after map[string]json.RawMessage
+ if json.Unmarshal(reduced,&after)!=nil{t.Fatal("invalid reduced request")}
+ var items []map[string]string
+ if json.Unmarshal(after["input"],&items)!=nil{t.Fatal("invalid input")}
+ count:=0
+ for _,it:=range items{if it["content"]==note{count++}}
+ if count!=1{t.Fatalf("lifecycle evidence missing or duplicated: %d",count)}
+ for j:=0;j<2;j++{
+  var want map[string]string
+  if json.Unmarshal(input[len(input)-2+j],&want)!=nil{t.Fatal("invalid fixture suffix")}
+  got:=items[len(items)-2+j]
+  for _,field:=range []string{"type","call_id","name","arguments","output"}{if got[field]!=want[field]{t.Fatalf("current native suffix changed: %s",field)}}
+ }
+}
