@@ -4,20 +4,20 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-04.1.3 native source-only preflight; OMP-04.2 persistent receipt-gated register; OMP-03.2 residual terminal binding/retention.
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-04.2 receipt-gated register lifecycle, revision compatibility; OMP-03.2 residual terminal binding/retention.
 
-**Tiến độ tổng thể: 26/72 subtask = 36,11%** (Lane A 21 + Lane B 5; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 27/72 subtask = 37,50%** (Lane A 21 + Lane B 6; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `01fac785d290344b76c186d43becb236bba4aeb4` (B18 named batch-local register; B15–B17 AgentChat core PASS; B18 CI pending).
+**Latest Lane B source checkpoint verified on main:** `cedb75964cfb9d3b13a033fc4f4c50694574d79a` (B20 source preflight; B18–B19 core PASS, B20 CI pending; B21 alias guard and regression in this checkpoint).
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
 | Phase hoàn tất | 3 | 12 | 25% |
-| Task hoàn tất | 8 | 24 | 33,33% |
-| Subtask đã hoàn tất theo scope | 26 | 72 | 36,11% |
-| Preparation + construction (OMP-00..10) | 26 | 66 | 39,39% |
+| Task hoàn tất | 9 | 24 | 37,50% |
+| Subtask đã hoàn tất theo scope | 27 | 72 | 37,50% |
+| Preparation + construction (OMP-00..10) | 27 | 66 | 40,91% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -28,7 +28,7 @@
 | OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 3/6 | 50% | IN_PROGRESS |
-| OMP-04 | Named register, copy/cut/paste/reuse | B | 0/2 | 2/6 | 33,33% | IN_PROGRESS |
+| OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | TODO |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 5/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 6/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -331,10 +331,10 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [ ] 03.2.3 Bind post-state refs to native receipt, restart/hot-switch/compaction; preserve full scope and no independent reader.
 
 ### OMP-04 — Register and code reuse [WAIT_UCE]
-- [ ] OMP-04.1 — Register IR and virtual resolution.
+- [x] OMP-04.1 — Register IR and virtual resolution.
   - [x] 04.1.1 Reuse UCE cp/mv/compose; specify minimal named cut/paste syntax only for missing useful capability.
   - [x] 04.1.2 Implement immutable register content, explicit scope, range validation, order/overlap/empty checks and repeated paste.
-  - [ ] 04.1.3 Compile reuse to native OPS targets/preflight; reject implicit overwrite and ambiguous cut; no extra AI old-code output.
+  - [x] 04.1.3 Compile reuse to native OPS targets/preflight; reject implicit overwrite and ambiguous cut; no extra AI old-code output.
 - [ ] OMP-04.2 — Register lifecycle.
   - [ ] 04.2.1 Stage batch-local changes; publish persistent register state only on authoritative landed evidence.
   - [ ] 04.2.2 Persist scoped state/pins and retention through restart/provider change; handle partial/UNKNOWN safely.
@@ -642,3 +642,8 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B20 — source-only native preflight for reuse (2026-11-30)
 
 - Parent `8c9713824499e648066edfc2b22776ad533c6cba`. Immutable source digests now retained for cp/mv/compose/use/cut; version aliases rejected even when source is not changed. Compiler includes read-only source precondition with exact path/existence/SHA256 and includes it in resolution digest, separate from mutation targets. Native schema/runner preflight reuse existing checks under mutation fence; read_only exception only pure uce-1 write/remove OPS, disjoint from declared and operation targets, exact digest/existence, no aliases or anchors, existing non-link path validation. Other native formats retain previous target promotion. Rollback and native post-state targets remain mutation-only. Older runtime rejects unknown read_only field rather than weakening proof. Updated release checksums verified against original bytes. No new test execution or leaf credit yet; source preflight regression and lifecycle follow. B18/B19 CI pending at last inspection.
+
+### Batch B21 — native preflight physical identity guard and focused regression (2026-11-30)
+
+- Parent `cedb75964cfb9d3b13a033fc4f4c50694574d79a`. B20 read-only native preflight hardened to reject physical aliases (hard links/case-insensitive equivalent path) to mutation/preflight files, and explicit post/failure/manual actions alongside source-only exception. Uses existing native path validator and mutation fence. No new writer or reader; existing validation profile policy unchanged. Native read-only metadata cannot broaden rollback exemption to another kind. Release checksum refreshed. Focused Go-to-native validation regression covers successful disjoint source, drift rejection without writing destination, hardlink alias denial when supported. Not yet executed at checkpoint.
+- B18 [46375780603](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46375780603), B19 [46376124615](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46376124615) AgentChat core both jobs PASS; B19 native History [46376124690](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46376124690) PASS. B20 [46376625723](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46376625723) core and [46376625562](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46376625562) native running at observation. B21 not yet verified. 04.1.3 source coded; OMP-04.1 complete at construction gate, not verification gate. Dashboard 27/72 (37.50%), Lane B 6/45, source 27/66 (40.91%), tasks 9/24, phases 3/12. Persistent registers remain unimplemented, no alias outside a proposal advertised. OMP-03.2 terminal/older retention gaps remain. Existing out-of-band filesystem changes after preflight are not eliminated by advisory mutation lock; native operation SHA gates protect mutation targets, no claim of cross-process filesystem isolation. No force push. SOURCE_COMPLETE not reached.

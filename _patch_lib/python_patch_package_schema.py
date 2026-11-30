@@ -894,6 +894,12 @@ def run_preflight(
     source_issues: list[dict[str, Any]] = []
     specs = pre.get("files", []) if isinstance(pre, dict) else []
     read_only_paths: set[str] = set()
+    # Include legacy preflight-only entries that will be promoted to
+    # mutation targets, before checking physical identity of UCE sources.
+    mutation_candidates = targets | {
+        _safe_rel(spec["path"], label="preflight file")
+        for spec in specs if spec.get("read_only") is not True
+    }
     for spec in specs:
         if spec.get("read_only") is not True:
             continue
@@ -905,13 +911,23 @@ def run_preflight(
                 or ops_data.get("protocol") != "uce-1"
                 or (manifest.get("patch") or {}).get("version") != "uce-1"
                 or not operations or any(not isinstance(op, dict) or op.get("kind") not in ("uce_write", "uce_remove") for op in operations)
-                or rel in targets or rel in read_only_paths
+                or any(manifest.get(field) for field in ("post_patch", "on_failure", "manual_execution"))
+                or rel in mutation_candidates or rel in read_only_paths
                 or spec.get("exists") is not True or not isinstance(spec.get("sha256"), str)
                 or not re.fullmatch(r"[0-9a-fA-F]{64}", spec["sha256"]) or spec.get("anchors")
                 or any(other is not spec and _safe_rel(other["path"], label="preflight file") == rel for other in specs)):
             raise PatchSchemaError("invalid UCE read-only source precondition", kind="uce_read_source_invalid", path=rel)
         # Existing native ancestor/leaf validation, under mutation fence.
         _validate_rollback_baseline_path(root, rel, {"exists": True})
+        # Distinct relative spellings are not necessarily distinct files
+        # (hard links and case-insensitive filesystems). Do not omit a
+        # physical mutation target from the rollback scope.
+        source_path = resolve_project_path(root, rel)
+        for target in sorted(mutation_candidates | read_only_paths):
+            candidate = resolve_project_path(root, target, allow_missing=True)
+            if candidate.exists() and os.path.samefile(source_path, candidate):
+                raise PatchSchemaError("UCE read-only source aliases another preflight path",
+                                       kind="uce_read_source_invalid", path=rel)
         read_only_paths.add(rel)
     if read_only_paths:
         report["read_only_source_paths"] = sorted(read_only_paths)
