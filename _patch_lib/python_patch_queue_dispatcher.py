@@ -6845,7 +6845,8 @@ def _agent_retired_predecessor_for_plan(root: Path, row: dict[str, object], prev
             return False
         entry = matches[0]
         if (entry.get("resolved") is not True or entry.get("resolution") != "agent_retired_failed_queue_item"
-                or not entry.get("last_run_id") or entry["row"].get("status") not in {"FAIL", "PREFLIGHT_FAIL", "INCOMPLETE"}):
+                or not entry.get("last_run_id") or entry["row"].get("status") not in {"FAIL", "PREFLIGHT_FAIL", "INCOMPLETE"}
+                or entry["row"].get("batch_rolled_back") or entry["row"].get("requeued_as")):
             return False
         if isinstance(previous, dict) and row in _failed_recovery_rows(previous) and previous.get("run_id") != entry["last_run_id"]:
             return False
@@ -9933,6 +9934,10 @@ def _retire_failed_agent_package(root: Path, project_key: str, project_id: str,
                 matched_report_run = report.get("run_id")
     if len(matched) != 1:
         raise QueueSafetyError("no unique SHA-bound final failure in native History")
+    # Native batch rollback/requeue must be handled by the transaction
+    # recovery lane, not retired as an ordinary single failed package.
+    if kind == "PATCH" and (matched[0].get("batch_rolled_back") or matched[0].get("requeued_as")):
+        raise QueueSafetyError("batch rollback or requeued predecessor requires native transaction recovery")
     # Protect against previously successful bytes even when normal History has
     # aged out. The archive itself remains completely untouched.
     ledger_path = _artifact_run_root(root) / "PATCH_LEDGER.json"
@@ -9952,7 +9957,10 @@ def _retire_failed_agent_package(root: Path, project_key: str, project_id: str,
         if registry.is_symlink() or not registry.is_file() or registry.stat().st_size > 8 * 1024 * 1024:
             raise QueueSafetyError("unsafe failure registry")
         data = _load_json(registry)
-        if not isinstance(data, dict) or data.get("format") != "python-patch-tool-unresolved-failures" or not isinstance(data.get("entries"), list):
+        if (not isinstance(data, dict) or data.get("format") != "python-patch-tool-unresolved-failures"
+                or data.get("format_version") != 1 or not isinstance(data.get("entries"), list)
+                or any(not isinstance(entry, dict) or not isinstance(entry.get("row"), dict)
+                       for entry in data["entries"])):
             raise QueueSafetyError("invalid failure registry")
 
     # An existing registry entry must refer to this exact native run. A
@@ -9967,6 +9975,8 @@ def _retire_failed_agent_package(root: Path, project_key: str, project_id: str,
         raise QueueSafetyError("ambiguous failure registry identity")
     if entries:
         entry = entries[0]
+        if kind == "PATCH" and (entry["row"].get("batch_rolled_back") or entry["row"].get("requeued_as")):
+            raise QueueSafetyError("registry indicates rollback or requeued predecessor; preserve transaction recovery")
         if entry.get("last_run_id") != matched_report_run:
             raise QueueSafetyError("failure registry belongs to another native run")
         if entry.get("resolved") is True and (entry.get("resolution") != "agent_retired_failed_queue_item" or not source_absent):
@@ -10004,8 +10014,10 @@ def _retire_failed_agent_package(root: Path, project_key: str, project_id: str,
     if registry.exists() or registry.is_symlink():
         if registry.is_symlink() or not registry.is_file():
             raise QueueSafetyError("unsafe failure registry")
+        # Resolve only the identity verified above, never another logical
+        # package that happens to have the same bytes/requeue filename.
         rows = [row for row in _unresolved_failure_rows(root)
-                if _failure_identity(row)[0] == kind and _failure_identity(row)[2] == digest
+                if _failure_identity(row) == _failure_identity(matched[0])
                 and _recovery_row_queue_name(row) == name]
         _resolve_registry_rows(root, rows, "agent_retired_failed_queue_item")
     return {"status": "retired", "name": name, "sha256": digest,
