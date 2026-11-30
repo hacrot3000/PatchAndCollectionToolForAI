@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-08 bounded stale snapshot candidates; 07.1.1 production slip evidence, 05.2.2 and 04.2/03.2 remain; milestone-only CI.
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-08.2 scoped revision bridge and lineage; 07.1.1 production slip evidence, 05.2.2 and 04.2/03.2 remain; milestone-only CI.
 
-**Tiến độ tổng thể: 43/72 subtask = 59,72%** (Lane A 21 + Lane B 22; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 46/72 subtask = 63,89%** (Lane A 21 + Lane B 25; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `ad469532b410b09e3d7bc458084565e16af1326a` (B37 semantic no-change and normalized rejection recovery). B32 core lifecycle/plan failure unresolved; B33–B37 milestone verification pending.
 
@@ -15,9 +15,9 @@
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
 | Phase hoàn tất | 4 | 12 | 33,33% |
-| Task hoàn tất | 13 | 24 | 54,17% |
-| Subtask đã hoàn tất theo scope | 43 | 72 | 59,72% |
-| Preparation + construction (OMP-00..10) | 43 | 66 | 65,15% |
+| Task hoàn tất | 14 | 24 | 58,33% |
+| Subtask đã hoàn tất theo scope | 46 | 72 | 63,89% |
+| Preparation + construction (OMP-00..10) | 46 | 66 | 69,70% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -32,14 +32,14 @@
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-08 | Stale snapshot recovery và revision | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 22/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 25/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -371,10 +371,10 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 07.2.3 Update prompt/repair hooks in both pipelines, preserve original objective and tool-output closure.
 
 ### OMP-08 — Stale snapshot candidate recovery [WAIT_UCE]
-- [ ] OMP-08.1 — Pure remapping.
-  - [ ] 08.1.1 Adapt bounded old/new diff mapping and unique unchanged-context proof.
-  - [ ] 08.1.2 Reject duplicate/ambiguous/changed target or insufficient coverage, syntax and overlap concerns.
-  - [ ] 08.1.3 Return candidate mapping + reason and concise corrective op, no source write or auto-rebase.
+- [x] OMP-08.1 — Pure remapping.
+  - [x] 08.1.1 Adapt bounded old/new diff mapping and unique unchanged-context proof.
+  - [x] 08.1.2 Reject duplicate/ambiguous/changed target or insufficient coverage, syntax and overlap concerns.
+  - [x] 08.1.3 Return candidate mapping + reason and concise corrective op, no source write or auto-rebase.
 - [ ] OMP-08.2 — Revision bridge.
   - [ ] 08.2.1 Obtain verified new ref via native COLLECT; bind new raw hash and scope.
   - [ ] 08.2.2 Integrate P predecessor disposition, partial/UNKNOWN reconciliation and reapproval per UCE.
@@ -746,3 +746,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `5f6e22ca5d8159ae116ea2abffa89d64d7dcfaa9`. Compiler-derived no-change fingerprint binds exact unchanged raw file hashes, read dependencies and project identity after IR validation; independent of opcode/reference alias, call IDs and framing. No mutation ZIP, no saved-register publication, no claim of live source or completion. Structured denial carries hash and repeated_no_change within existing canonical denial repair window. No new retry limit or dropped tool outputs. Existing generic denial guard remains; explicit run/user decisions still deliver their result. Fixed restart rejection recovery to match exact normalized UCE ledger digest against raw provider history, while retaining raw legacy hash and other no-native/provenance fences. Tests authored, not run. 07.2.2 source credited; 07.2 done, 07.1.1 actual production evidence pending. 43/72 (59.72%), source 43/66 (65.15%). Next OMP-08. No manual CI, no verified claim.
 
 - B37 source `ad469532b410b09e3d7bc458084565e16af1326a` verified on main; scoped diff 11 paths. No manual CI or full suite. No verification claim.
+
+### Batch B38 — bounded stale snapshot advisory mapping (2026-11-30)
+
+- Parent `0215f4e4e3b8b82c835aa675629d133494bb788c`. Adapted pinned recovery.rs line-map/context concept as conservative exact raw row KMP unique-window matching rather than upstream fuzzy/recovered application. Full delivered proof both snapshots, same path/BOM, distinct F/raw hash. Require unique target and unchanged adjacent context in both; reject duplicate, changed, missing, unsupported or overlapping operations. Single-file numeric r/d/s only, max 32 ops, 1 MiB/100k rows per snapshot; Go baseline parse and ordinary virtual resolver both versions, no source write or proposal/package creation. Returns coordinates, short advisory header and old/new raw hashes; not executable or approval. Registry scope, current ref delivery, predecessor disposition and persistence still pending 08.2. Fixed B37 substitution regression fixture to use actual @F / s grammar (no parser expansion). Added focused mapping tests; not executed. 08.1.1/.2/.3 source credited, 46/72 (63.89%), source 46/66 (69.70%). No manual CI; no verified claim.
