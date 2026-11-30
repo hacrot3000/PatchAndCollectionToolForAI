@@ -103,6 +103,24 @@ class FailedQueueTests(unittest.TestCase):
             self.retire(run="r1")
         self.assertEqual((self.queue / self.name).read_bytes(), self.body)
 
+    def test_separate_attempts_of_same_bytes_can_each_retire(self):
+        first = self.report()
+        self.assertEqual(self.retire()["status"], "retired")
+        # A separately authorized retry may restore identical bytes. The
+        # old retirement must not retire or clear its new unresolved record.
+        (self.queue / self.name).write_bytes(self.body)
+        second = self.report(run="r2")
+        with self.assertRaises(QueueSafetyError):
+            self.retire(run="r1")
+        self.assertFalse(_agent_retired_predecessor_for_plan(self.root, first["results"][0], {**first, "status": "FAIL"}))
+        self.assertEqual(self.retire(run="r2")["status"], "retired")
+        self.assertEqual(self.retire(run="r2")["status"], "retired")
+        self.assertTrue(_agent_retired_predecessor_for_plan(self.root, second["results"][0], {**second, "status": "FAIL"}))
+        data = json.loads((self.history.parent / "UNRESOLVED_FAILURES.json").read_text())
+        self.assertEqual(len(data["entries"]), 2)
+        self.assertTrue(all(entry["resolved"] for entry in data["entries"]))
+        self.assertEqual(self.source.read_text(), "partially modified")
+
     def test_retirement_refuses_batch_rollback_and_requeue(self):
         for field, value in (("batch_rolled_back", True), ("requeued_as", "RETRY-original.zip")):
             with self.subTest(field=field):
