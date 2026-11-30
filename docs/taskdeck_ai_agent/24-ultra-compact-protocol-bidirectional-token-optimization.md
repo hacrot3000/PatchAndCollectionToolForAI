@@ -7,7 +7,7 @@
 
 **Status:** TECHNICALLY_COMPLETE · **Next:** Owner E2E (UCP-11.2.3) · **Code progress:** 58/66 (87.9%) · **Technical verification:** 5/5 (100% targeted) · **Owner acceptance:** PENDING (not counted in technical progress).
 
-**Evidence:** batch-8 pending; prior `67a04c2c3`; `go test` ucc/ucm/ucr/uct/uce + server UCR/manifest PASS.
+**Evidence:** `bc1867053` on `main`; `go test` ucc/ucm/ucr/uct/uce + server UCR/manifest/catalog PASS.
 
 **Blocker:** none for source. Full repo `./...` matrix and production provider benchmarks deferred to owner workload per HANDOFF policy.
 
@@ -364,5 +364,6 @@ Read latest main version of docs/taskdeck_ai_agent/24-ultra-compact-protocol-bid
 | 2026-11-30 | UCP batch-4 847de99e3 | ucp.ApplyGuards F/H/C, UCE `guard` line, ucm store persist test; uce @F quoted fix; tests PASS. | UCP-03.2.2 |
 | 2026-11-30 | UCP batch-6/7 cef4e0afd | RejectClientBinding, current:F, guard C, UCE check X/preview, OpSubstitute F:line, ucm ledger, ucr recall, uct compact plan, repair hints; agentchat ucc/ucm/ucp/ucr/uct/uce + targeted server tests PASS. | UCP-08.2 / UCP-11 |
 | 2026-11-30 | SOURCE_COMPLETE bafa23ee0 | Dashboard TECHNICALLY_COMPLETE; 04.2.1 binding wired; UCR/PATCH compact projection integrated; targeted verification green. | Owner E2E UCP-11.2.3 |
+| 2026-11-30 | UCP batch-8 bc1867053 | CompactCatalog in prompts; ucm doc_sync ledger; agentUCRRecallFromZip; full_sync/manifest tests; 5-action benchmark. | Owner E2E UCP-11.2.3 |
 
 Decisions: D01 remove fields before abbreviating; D02 readable compact DSL not opaque numbers by default; D03 native schema remains authoritative, explicit lossless advanced extension; D04 internal immutable binding, manual identity preserved; D05 reuse OMP registry and UCE compiler; D06 no model-generated Python default, native Python runtime preserved; D07 docs on demand + true full-sync delivery, not unconditional full prompt; D08 benchmark latest UCE/COLLECT not legacy-only, exact provider metrics separately; D09 owner acceptance excluded from technical progress; D10 code-first 2–3% construction testing. Provisional names/grammar/KPIs subject to measured reconciliation, document changes, do not weaken invariants. Test budget log: none yet. Dependencies: OMP shared runtime active; urgent sync fix not verified; independent Lane A starts now. Root cause of reported missing doc and actual token reduction not yet verified.
