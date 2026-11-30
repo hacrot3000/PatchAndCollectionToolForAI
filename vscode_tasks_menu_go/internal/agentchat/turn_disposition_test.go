@@ -241,6 +241,25 @@ func TestRetiredPatchBlockerRecheckIsOneFreshTurn(t *testing.T){
  }
  x:=fixture()
  if !RetiredPatchBlockerRecheck(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("verified retired failure should get one fresh recovery turn")}
+ // Legacy TaskPlan uses the same exact receipt predicate but independent
+ // owner consent and no-progress policy. It cannot accept the milestone.
+ plan,err:=NewTaskPlan("Repair failed test",[]TaskPlanStep{{ID:"repair",Title:"Repair",Acceptance:"Verified retest"}})
+ if err!=nil{t.Fatal(err)}
+ plan.AutoContinue=true
+ p:=fixture();p.AutoContinueText=false;p.TaskPlan=plan
+ if !TaskPlanAutoContinueCandidate(p)||TaskPlanAllDone(p.TaskPlan){t.Fatal("plan recovery missing or invented acceptance")}
+ p.ProviderRun.Kind="message"
+ if TaskPlanAutoContinueCandidate(p){t.Fatal("repeated blocker after recovery rearmed plan")}
+ p=fixture();p.TaskPlan=plan
+ p.History[len(p.History)-1].Content="Blocked by missing owner credentials."
+ RecordTurnDisposition(&p,p.History[len(p.History)-1].Content)
+ if TaskPlanAutoContinueCandidate(p)||StandaloneAutoContinueCandidate(p){t.Fatal("unrelated blocker triggered continuation")}
+ if !p.TaskPlan.AutoContinue{t.Fatal("blocker revoked owner setting")}
+ p=fixture();p.TaskPlan=plan;p.TaskPlan.NoProgressTurns=MaxContinuationNoWorkTurns
+ if TaskPlanAutoContinueCandidate(p){t.Fatal("plan no-progress brake bypassed")}
+ p.TaskPlan.NoProgressTurns=0;p.TaskPlan.AutoContinue=false
+ if TaskPlanAutoContinueCandidate(p){t.Fatal("revoked plan consent bypassed")}
+
  // Follow-up COLLECT must not erase the exact acknowledged failure.
  y:=fixture()
  y.ProviderRun=&ProviderRun{Kind:"collection",Phase:"completed",CallID:"read"}
@@ -248,6 +267,10 @@ func TestRetiredPatchBlockerRecheckIsOneFreshTurn(t *testing.T){
  y.History=append(y.History,HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"read",Arguments:"{}"},HistoryItem{Type:"function_call_output",CallID:"read",Content:"verified collection"},HistoryItem{Type:"assistant",Content:report})
  RecordTurnDisposition(&y,report)
  if !RetiredPatchBlockerRecheck(y)||!StandaloneAutoContinueCandidate(y){t.Fatal("COLLECT hid exact retired predecessor")}
+ y.History[len(y.History)-1].Content="Blocked by missing predecessor disposition for native-run9."
+ RecordTurnDisposition(&y,y.History[len(y.History)-1].Content)
+ if RetiredPatchBlockerRecheck(y){t.Fatal("run prefix was mistaken for exact reference")}
+
  y.History[len(y.History)-1].Content="Blocked by missing owner credentials."
  RecordTurnDisposition(&y,y.History[len(y.History)-1].Content)
  if StandaloneAutoContinueCandidate(y){t.Fatal("unrelated blocker must not trigger recovery")}
@@ -269,4 +292,14 @@ func TestRetiredPatchBlockerRecheckIsOneFreshTurn(t *testing.T){
  }{
   t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")}})
  }
+}
+
+
+func TestRetiredBlockerTextAndRunReference(t *testing.T){
+ for _,tc:=range []struct{text string;want bool}{
+  {"Missing predecessor disposition",true},{"Chưa rõ trạng thái xử lý PATCH trước",true},{"Blocked by missing credentials",false},{"",false},
+ }{if retiredBlockerText(tc.text)!=tc.want{t.Fatalf("lifecycle text mismatch: %q",tc.text)}}
+ for _,tc:=range []struct{text string;want bool}{
+  {"run native-run.",true},{"run native-run9",false},{"run xnative-run",false},{"run native-run.other",false},{"run `native-run`",true},
+ }{if retiredBlockerRunReference(tc.text,"native-run")!=tc.want{t.Fatalf("run reference mismatch: %q",tc.text)}}
 }
