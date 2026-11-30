@@ -8,6 +8,7 @@ import (
  "strings"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
@@ -29,6 +30,22 @@ func runBoundFailureCall(x agentchat.Session,spec agentchat.RunSpec,history []ag
  return call,true
 }
 
+// UCE sync historically stored the normalized approval shape in the
+// conversation while the independently pinned run kept its original wire
+// call. Accept only that deterministic projection and the byte-exact output.
+// The ledger digest and native receipt are checked separately below.
+func runArchivedPatchPairMatches(archived,pinned []agentchat.HistoryItem)bool{
+ if len(archived)!=2||len(pinned)!=2{return false}
+ if reflect.DeepEqual(archived,pinned){return true}
+ raw:=pinned[0]
+ if raw.Name!=uce.ToolName||!reflect.DeepEqual(archived[1],pinned[1]){return false}
+ normalized,_,isUCE,err:=normalizeAgentCall(agentchat.FunctionCall{CallID:raw.CallID,Name:raw.Name,Arguments:raw.Arguments},true)
+ if err!=nil||!isUCE||normalized.Name!="taskdeck_submit_patch"{return false}
+ expected:=agentchat.HistoryItem{Type:raw.Type,CallID:normalized.CallID,Name:normalized.Name,Arguments:normalized.Arguments,
+  OriginRunID:raw.OriginRunID,ProviderID:raw.ProviderID,ModelID:raw.ModelID,ParentTurnID:raw.ParentTurnID}
+ return reflect.DeepEqual(archived[0],expected)
+}
+
 // Archived entries are observations only. Match the complete archived
 // call/output pair to the independently pinned run input. Do not import
 // archived records into the canonical active ledger or grant retirement.
@@ -42,11 +59,11 @@ func runArchivedFailureMatch(x agentchat.Session,spec agentchat.RunSpec,history 
  var candidate agentchat.ToolCallRecord
  found:=false
  for _,entry:=range entries{
-  if entry.Call.CallID!=callID||entry.Call.AgentRunID!=spec.RunID{continue}
-  if found{return empty,false}
+  if entry.Call.CallID!=callID{continue}
+  if found||entry.Call.AgentRunID!=spec.RunID{return empty,false}
   found=true
   pair,err:=runPatchEvidencePair(entry.History,spec,callID)
-  if err!=nil||!reflect.DeepEqual(pair,pinned){return empty,false}
+  if err!=nil||!runArchivedPatchPairMatches(pair,pinned){return empty,false}
   if !entry.Call.FeedbackSent||entry.Call.FeedbackStatus!="acknowledged"{return empty,false}
   view:=x
   view.ToolCalls=[]agentchat.ToolCallRecord{entry.Call}
@@ -59,7 +76,7 @@ func runArchivedFailureMatch(x agentchat.Session,spec agentchat.RunSpec,history 
 
 func runArchivedFailureAdvisory(store *agentchat.Store,x agentchat.Session,spec agentchat.RunSpec,history []agentchat.HistoryItem,callID string)(agentchat.ToolCallRecord,bool){
  var empty agentchat.ToolCallRecord
- if store==nil||x.PatchArchiveParts==0||x.PatchArchiveParts>agentFailureArchivePartsLimit{return empty,false}
+ if store==nil||x.Archived||x.Owner!="local"||x.PatchArchiveParts==0||x.PatchArchiveParts>agentFailureArchivePartsLimit{return empty,false}
  // Complete bounded scan is required for uniqueness; a missing or
  // corrupt segment never becomes an inferred receipt.
  var entries []agentchat.PatchArchiveEntry
@@ -67,7 +84,7 @@ func runArchivedFailureAdvisory(store *agentchat.Store,x agentchat.Session,spec 
   archived,err:=store.ArchivedPatchHistory(x.ID,x.Owner,part)
   if err!=nil{return empty,false}
   for _,entry:=range archived{
-   if entry.Call.CallID==callID&&entry.Call.AgentRunID==spec.RunID{entries=append(entries,entry)}
+   if entry.Call.CallID==callID{entries=append(entries,entry)}
   }
   if len(entries)>1{return empty,false}
  }
