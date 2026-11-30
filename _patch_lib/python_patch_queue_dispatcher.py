@@ -6841,9 +6841,22 @@ def _agent_retired_predecessor_for_plan(root: Path, row: dict[str, object], prev
         matches = [entry for entry in data["entries"] if isinstance(entry, dict)
                    and isinstance(entry.get("row"), dict)
                    and _failure_identity(entry["row"]) == _failure_identity(row)]
-        if len(matches) != 1:
+        # Several completed attempts can share immutable package bytes.
+        # Only a unique exact run is evidence for this predecessor. Every
+        # other attempt must already have a clean retirement; an unresolved
+        # newer attempt or transaction recovery remains a constraint.
+        previous_run = previous.get("run_id") if isinstance(previous, dict) and row in _failed_recovery_rows(previous) else None
+        exact = [entry for entry in matches if previous_run and entry.get("last_run_id") == previous_run]
+        if len(exact) != 1:
             return False
-        entry = matches[0]
+        entry = exact[0]
+        if any(other is not entry and (
+                other.get("resolved") is not True
+                or other.get("resolution") != "agent_retired_failed_queue_item"
+                or not other.get("last_run_id")
+                or other["row"].get("batch_rolled_back") or other["row"].get("requeued_as"))
+                for other in matches):
+            return False
         if (entry.get("resolved") is not True or entry.get("resolution") != "agent_retired_failed_queue_item"
                 or not entry.get("last_run_id") or entry["row"].get("status") not in {"FAIL", "PREFLIGHT_FAIL", "INCOMPLETE"}
                 or entry["row"].get("batch_rolled_back") or entry["row"].get("requeued_as")):
@@ -9971,10 +9984,18 @@ def _retire_failed_agent_package(root: Path, project_key: str, project_id: str,
     entries = [entry for entry in registry_data.get("entries", [])
                if isinstance(entry, dict) and isinstance(entry.get("row"), dict)
                and _failure_identity(entry["row"]) == _failure_identity(matched[0])]
-    if len(entries) > 1:
-        raise QueueSafetyError("ambiguous failure registry identity")
-    if entries:
-        entry = entries[0]
+    exact_entries = [entry for entry in entries if entry.get("last_run_id") == matched_report_run]
+    if len(exact_entries) > 1 or (entries and not exact_entries):
+        raise QueueSafetyError("ambiguous failure registry identity or another native run")
+    if exact_entries:
+        entry = exact_entries[0]
+        if any(other is not entry and (
+                other.get("resolved") is not True
+                or other.get("resolution") != "agent_retired_failed_queue_item"
+                or not other.get("last_run_id")
+                or other["row"].get("batch_rolled_back") or other["row"].get("requeued_as"))
+                for other in entries):
+            raise QueueSafetyError("another unresolved or transaction-bound attempt protects this package")
         if kind == "PATCH" and (entry["row"].get("batch_rolled_back") or entry["row"].get("requeued_as")):
             raise QueueSafetyError("registry indicates rollback or requeued predecessor; preserve transaction recovery")
         if entry.get("last_run_id") != matched_report_run:
