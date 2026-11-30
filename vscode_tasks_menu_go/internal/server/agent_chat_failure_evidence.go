@@ -92,7 +92,13 @@ func agentFailureStatus(status string) bool {
  return status == "FAIL" || status == "PREFLIGHT_FAIL" || status == "INCOMPLETE"
 }
 func agentFailureCallCandidate(call agentchat.ToolCallRecord) bool {
- return call.Name=="taskdeck_submit_patch" && call.AgentRunID=="" && !agentDuplicateSkipResult(call.Result) &&
+ return call.AgentRunID==""&&agentFailureTerminalCandidate(call)
+}
+
+// Scope/provenance must be verified by the caller before using a terminal
+// native observation. Legacy and Run Manager have separate ledger bindings.
+func agentFailureTerminalCandidate(call agentchat.ToolCallRecord) bool {
+ return call.Name=="taskdeck_submit_patch" && !agentDuplicateSkipResult(call.Result) &&
   call.Status=="error" && call.CallID!="" && agentFailureRunID.MatchString(call.RunID) &&
   len(call.PackageSHA256)==64 && call.PackageSize>0 && call.PackageSize<=2<<20
 }
@@ -288,10 +294,15 @@ func (s *Server) agentResolveFailedPatchObservation(store *agentchat.Store,x age
  bound,ok:=agentFindFailureLedgerCall(store,canonical,call)
  if !ok{return unavailable}
  // Use only the canonical ledger's call and durable retirement metadata.
- call=bound
+ return s.agentObserveBoundNativeFailure(bound,x.ProjectID)
+}
+
+// Shared read-only native resolver. The caller MUST bind the exact receipt
+// to the authenticated ledger and the receiver's verified execution root.
+func(s *Server) agentObserveBoundNativeFailure(call agentchat.ToolCallRecord,projectID string)agentFailureEvidence{
  out:=agentFailureReceipt(call)
  identity,err:=patchtool.ReadProjectIdentity(s.Workspace)
- if err!=nil||identity.ID!=x.ProjectID||!s.agentFailureVerifyPackage(call) {
+ if err!=nil||identity.ID!=projectID||!s.agentFailureVerifyPackage(call) {
   out.Availability="project_or_package_unverified";return out
  }
  out.ProposalKind=s.agentFailurePackageKind(call,identity)
