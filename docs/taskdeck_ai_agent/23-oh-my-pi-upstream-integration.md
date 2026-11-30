@@ -4,16 +4,16 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_CONSTRUCTION · **Next:** OMP-01.1.3 (checkout evidence) / OMP-10.1.1 (maintenance lifecycle)
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_CONSTRUCTION · **Next:** OMP-01.1.3 (checkout evidence) / OMP-10.1.2 (read-only CI)
 
-**Tiến độ tổng thể: 14/72 subtask = 19,44%** (3 research + 11 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 16/72 subtask = 22,22%** (3 research + 13 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
 | Phase hoàn tất | 1 | 12 | 8,33% |
 | Task hoàn tất | 4 | 24 | 16,67% |
-| Subtask đã hoàn tất theo scope | 14 | 72 | 19,44% |
-| Preparation + construction (OMP-00..10) | 14 | 66 | 21,21% |
+| Subtask đã hoàn tất theo scope | 16 | 72 | 22,22% |
+| Preparation + construction (OMP-00..10) | 16 | 66 | 24,24% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -30,12 +30,12 @@
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | WAIT_UCE |
 | OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | WAIT_UCE |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | WAIT_UCE |
-| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 0/2 | 0/6 | 0% | TODO |
+| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 0/2 | 2/6 | 33,33% | IN_PROGRESS |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 14/18 subtask (77,78%), cùng OMP-10.1 (0/3) có thể tiến hành độc lập. **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 14/18 subtask (77,78%), cùng OMP-10.1 (2/3) — tổng độc lập 16/21 (76,19%). **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -388,9 +388,9 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
 
 ### OMP-10 — Maintenance workflow and source integration [TODO]
 - [ ] OMP-10.1 — Repeatable upstream update workflow (independent lane A).
-  - [ ] 10.1.1 Implement candidate triage/report lifecycle, per-module pin/disposition and lock frontier advance rules.
+  - [x] 10.1.1 Implement candidate triage/report lifecycle, per-module pin/disposition and lock frontier advance rules.
   - [ ] 10.1.2 Add optional manual/weekly read-only CI report (no auto merge/execute; issue write only authorized); dedupe and document.
-  - [ ] 10.1.3 Document update, offline, rollback, dependency/license and maintainer workflow; CLI first, UI optional.
+  - [x] 10.1.3 Document update, offline, rollback, dependency/license and maintainer workflow; CLI first, UI optional.
 - [ ] OMP-10.2 — Final source integration (lane B).
   - [ ] 10.2.1 Reconcile all port mappings, remove duplicate/stub paths, verify native boundary and UCE migration.
   - [ ] 10.2.2 Implement benchmark/verification harness hooks and fixture inventory; defer mass testing.
@@ -474,3 +474,9 @@ Construction test budget log: none yet (research only). Record approximate code 
 - 02.1.1–.3 CODED: 29 source mapping records, seven pinned fixture files with exact Git blob identities and MIT notice, external importer and offline integrity verifier, ten authored semantic vectors. Upstream named-only cases are not claimed executable. No fixture or benchmark execution claimed. Source reviewed, integrity execution pending.
 - 02.2.1–.3 remain open: direct manifest dependency inspection recorded in dev/upstream/omp-reference/README.md; full closure/build not verified, fallback interface prepared. 01.1.3 remains blocked by local DNS; no fabricated fetch receipt.
 - Next independent work: OMP-10.1.1–.3 maintenance lifecycle and report; then obtain actual checkout and reference feasibility evidence. Construction tests not run; technical campaign deferred.
+
+### Batch A3 — maintenance lifecycle (2026-11-30)
+
+- A2 commit: 53cbbde678b5c59eb1501a23fd8a6a80fe63ba3b; A3 parent: 53cbbde678b5c59eb1501a23fd8a6a80fe63ba3b.
+- 10.1.1/.3 CODED: stable change IDs, persisted pending ledger, explicit dispositions and evidence fields, offline triage proposal with stale/coverage checks, separate review/integration frontier rules, manual rollback and license workflow. No lock mutation or automatic port. Source reviewed; consolidated tests pending.
+- 10.1.2 pending optional read-only CI. No actual checkout evidence; no Rust build. No UCE changes.

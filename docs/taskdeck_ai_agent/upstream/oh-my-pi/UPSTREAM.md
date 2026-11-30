@@ -14,3 +14,5 @@ Root MIT text is preserved verbatim in LICENSE (upstream blob 09a0c6c926a81c9d56
 
 ## Frontiers
 Research pin is immutable for reproducibility. Fetch receipts identify observed origin/main; review frontier requires explicit triage of relevant changes; integration frontier requires verified dispositions and retained deferred items. Per-module pins remain authoritative. Never advance reviewed or integrated SHA merely because fetch succeeded. Non-ancestor candidates require explicit review, not automatic rebase. Normal TaskDeck usage requires neither upstream checkout nor Rust.
+
+For the update lifecycle and decision schema, see [MAINTENANCE.md](MAINTENANCE.md). The triage command emits a proposal only; it does not rewrite the lock or execute upstream code.

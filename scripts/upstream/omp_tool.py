@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import datetime
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -151,7 +152,8 @@ def inventory(cache, state, lock):
         symbols = sorted({m["symbol"] for m in mappings
                           if any(scoped(p, [m["source_path"]]) for p in names)})
         commits = output(cache, "log", "--format=%H", base + ".." + head, "--", *names).splitlines()
-        changes.append({"status": kind, "paths": names, "mapping_ids": ids,
+        change_id = hashlib.sha256(json.dumps([base, head, kind, names], ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
+        changes.append({"change_id": change_id, "status": kind, "paths": names, "mapping_ids": ids,
                         "candidate_symbols": symbols,
                         "commits": commits,
                         "commit_urls": ["https://github.com/can1357/oh-my-pi/commit/" + c for c in commits],
@@ -163,8 +165,9 @@ def inventory(cache, state, lock):
                         "triage": "unreviewed"})
     return {**state, "compare_url": "https://github.com/can1357/oh-my-pi/compare/" + base + "..." + head,
             "changes": changes,
-            "pending": [{"mapping_id": m["mapping_id"], "changes": m["pending_changes"]}
-                        for m in mappings if m["pending_changes"]]}
+            "pending": json.loads((META / "triage-ledger.json").read_text())["pending"],
+            "module_pending": [{"mapping_id": m["mapping_id"], "changes": m["pending_changes"]}
+                               for m in mappings if m["pending_changes"]]}
 
 def markdown(report):
     lines = ["# Oh My Pi candidate report", "", "Base: " + report["comparison_base"],
@@ -181,7 +184,7 @@ def markdown(report):
                      (" | license/dependency review" if entry["license_or_dependency"] else ""))
         lines.append("  - Candidate symbols: " + (", ".join(entry["candidate_symbols"]) or "unmapped"))
         lines.extend("  - " + url for url in entry["commit_urls"])
-    lines.extend(["", "Pending: " + json.dumps(report["pending"], sort_keys=True), "",
+    lines.extend(["", "Pending: " + json.dumps(report["pending"], sort_keys=True), "Module pending: " + json.dumps(report["module_pending"], sort_keys=True), "",
                   "Advisory only; no lock frontier advanced."])
     return "\n".join(lines)
 
