@@ -18,11 +18,14 @@ def checked(data, entry):
     blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     if blob != require_sha(entry["git_blob_sha"]):
         raise ValueError("fixture blob mismatch: " + entry["filename"])
+    digest = hashlib.sha256(data).hexdigest()
+    if entry.get("sha256") is not None and digest != entry["sha256"]:
+        raise ValueError("fixture SHA-256 mismatch: " + entry["filename"])
     obj = json.loads(data)
     if len(obj["cases"]) != entry["case_count"]:
         raise ValueError("fixture case count mismatch")
     return {"filename": entry["filename"], "git_blob_sha": blob,
-            "sha256": hashlib.sha256(data).hexdigest(), "case_count": len(obj["cases"])}
+            "sha256": digest, "case_count": len(obj["cases"])}
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

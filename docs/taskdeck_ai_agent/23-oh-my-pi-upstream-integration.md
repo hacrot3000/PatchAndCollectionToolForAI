@@ -4,16 +4,16 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_CONSTRUCTION · **Next:** OMP-01.1.3 (checkout receipt) / OMP-02.2.1 (reference feasibility)
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_SOURCE_READY / WAIT_UCE · **Next:** OMP-03.1.1 after UCE source handoff
 
-**Tiến độ tổng thể: 17/72 subtask = 23,61%** (3 research + 14 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 21/72 subtask = 29,17%** (3 research + 18 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
-| Phase hoàn tất | 1 | 12 | 8,33% |
-| Task hoàn tất | 5 | 24 | 20,83% |
-| Subtask đã hoàn tất theo scope | 17 | 72 | 23,61% |
-| Preparation + construction (OMP-00..10) | 17 | 66 | 25,76% |
+| Phase hoàn tất | 3 | 12 | 25% |
+| Task hoàn tất | 7 | 24 | 29,17% |
+| Subtask đã hoàn tất theo scope | 21 | 72 | 29,17% |
+| Preparation + construction (OMP-00..10) | 21 | 66 | 31,82% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -21,8 +21,8 @@
 | ID | Nhóm công việc | Dependency / lane | Task | Subtask | % | Status |
 |---|---|---|---:|---:|---:|---|
 | OMP-00 | Nghiên cứu baseline, quyết định kiến trúc, upstream lock và license | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
-| OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
+| OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
+| OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — sau source UCE ổn định | 0/2 | 0/6 | 0% | WAIT_UCE |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 0/2 | 0/6 | 0% | WAIT_UCE |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 0/6 | 0% | WAIT_UCE |
@@ -35,7 +35,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 14/18 subtask (77,78%), cùng OMP-10.1 (3/3) — tổng độc lập 17/21 (80,95%). **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -296,25 +296,25 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 00.2.2 Preserve MIT notice, record dependency/license audit plan and attribution policy.
   - [x] 00.2.3 Establish compatibility/provenance records, cache location/config and local-only development boundary.
 
-### OMP-01 — Upstream mirror and diff tooling [IN_PROGRESS]
-- [ ] OMP-01.1 — Fetch and status.
+### OMP-01 — Upstream mirror and diff tooling [CODED]
+- [x] OMP-01.1 — Fetch and status.
   - [x] 01.1.1 Implement safe canonical clone/fetch, configurable cache, lock and immutable checkout; no runtime install changes.
   - [x] 01.1.2 Implement status/ancestry/pin/dirtiness/offline diagnostics and no silent reset.
-  - [ ] 01.1.3 Record actual fetched SHA and developer usage; verify minimal script behavior without large suite.
+  - [x] 01.1.3 Record actual fetched SHA and developer usage; verify minimal script behavior without large suite.
 - [x] OMP-01.2 — Diff and reports.
   - [x] 01.2.1 Implement rename-aware global change inventory + scope filtering, commit/path/symbol links and dependency/license detection.
   - [x] 01.2.2 Produce deterministic JSON/Markdown candidate report linked to mapping IDs, triage and pending items.
   - [x] 01.2.3 Handle missing pin, force-push, upstream layout rename, offline, no-change cases; separate fetched/reviewed/integrated frontiers.
 
-### OMP-02 — PORT_MAP, fixtures, reference feasibility [IN_PROGRESS]
+### OMP-02 — PORT_MAP, fixtures, reference feasibility [CODED; fallback]
 - [x] OMP-02.1 — Source mapping and fixture import.
   - [x] 02.1.1 Create PORT_MAP initial per-symbol records and exact upstream links, license/decision/fixture fields.
   - [x] 02.1.2 Implement fixture importer with pinned allowlist, hashes and notices; select relevant upstream tests/edge cases, no wholesale test rewrite.
   - [x] 02.1.3 Define common semantic parity vectors and deliberate divergence manifest; retain source provenance.
-- [ ] OMP-02.2 — Development oracle feasibility.
-  - [ ] 02.2.1 Inspect dependency closure, toolchain, FileSource/ModeEngine API; choose bounded isolated build approach.
-  - [ ] 02.2.2 Implement minimal stage-only adapter source if feasible; otherwise record specific blocker and pinned fixture fallback.
-  - [ ] 02.2.3 Document protocol/version, build/offline use, no writer/live workspace access; implement verification script interface; defer mass execution.
+- [x] OMP-02.2 — Development oracle feasibility.
+  - [x] 02.2.1 Inspect dependency closure, toolchain, FileSource/ModeEngine API; choose bounded isolated build approach.
+  - [x] 02.2.2 Implement minimal stage-only adapter source if feasible; otherwise record specific blocker and pinned fixture fallback.
+  - [x] 02.2.3 Document protocol/version, build/offline use, no writer/live workspace access; implement verification script interface; defer mass execution.
 
 ### OMP-03 — UCE reconciliation and snapshot coverage [WAIT_UCE]
 - [ ] OMP-03.1 — Reconcile actual UCE.
@@ -486,3 +486,11 @@ Construction test budget log: none yet (research only). Record approximate code 
 - A3 commit: 883fce9aeedafa07a357c710912f3eb03b56f890; A4 parent: 883fce9aeedafa07a357c710912f3eb03b56f890.
 - 10.1.2 CODED: optional scheduled/manual CI with contents:read, pinned actions, checkout TaskDeck only, upstream checkout/fetch without executing upstream, report and fixture integrity evidence. One workflow-definition push trigger for initial evidence. No auto merge, issue write or lock update. CI receipt not yet observed. Hardened Git pathspec handling.
 - Remaining independent tasks: 01.1.3 (actual successful checkout/fetch receipt) and 02.2.1–.3 (reference feasibility and stage-only adapter or justified fallback). UCE runtime still untouched. Next exact OMP-01.1.3; then OMP-02.2.1.
+
+### Batch A5 — actual checkout evidence and bounded reference path (2026-11-30)
+
+- A4 commit e05cce9060c58abaac9a3dc7a66783a8075a3684; A5 parent e05cce9060c58abaac9a3dc7a66783a8075a3684.
+- 01.1.3 verified minimal behavior: [CI run 46357246507](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507), job 141644105963 success; downloaded artifact 15348588998 and verified archive SHA-256 00ab7e6ae8ac586f06d6db7468a824c0d0c912007a28d541e0fa20670ca50853. Actual fetch candidate/checkout fbac17db52765f7e09916c08f9020000ef37a824, detached true, dirty false, ancestor true, fetch_performed true, observed 2026-11-30T05:06:06.025797Z. Zero net changes. GitHub runner checkout only, not persistent developer cache. All seven fixture blob hashes match upstream; CI fixture integrity success; SHA-256 retained in fixture manifest and evidence-20261130.json. Only last_fetched_commit advanced.
+- 02.2.1–.3 completed preparation via explicit fallback: inspected actual source APIs and Cargo.lock (953 package entries, conservative dependency-name traversal 224 identifiers including dev/target alternatives; not target-specific cargo metadata); local DNS failure and no rustc/cargo, so build not verified. Added optional stage-only Rust source and sandbox runner, versioned protocol and explicit build procedure. No compiled/working Rust claim; use verified pinned fixture integrity and authored semantic vectors as reference fallback. No oracle execution or algorithm parity claimed. Full source/verification deferred to actual UCE + OMP-11. Source-only fallback is permitted by HANDOFF 23.
+- Construction checks limited to actual fetch/status/report and fixture integrity (one CI run), no full regression or benchmark. No measured test-effort percentage. Existing mandatory CI remains unchanged. CI warning: pinned actions run Node 20 targets under Node 24; review updated pinned actions in later maintenance. No production UCE source touched.
+- Lane A 21/21 incl OMP-10.1; overall 21/72; only Lane A source ready, not overall SOURCE_COMPLETE. Next exact OMP-03.1.1 once current HANDOFF 22 source checkpoint/ownership transfer is evidenced. Current HANDOFF 22 still PLANNED when inspected; do not overlap coder. No automatic review/integration advance.

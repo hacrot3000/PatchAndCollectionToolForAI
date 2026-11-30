@@ -13,7 +13,8 @@
         "MAP-07"
       ],
       "case_count": 15,
-      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+      "classification": "upstream reference; some cases are names only; not executable UCE tests",
+      "sha256": "9a11a3ad151db1b4b467e0d1a6c5a0b9bf0ee4900cf43a1842ac4783eb10093e"
     },
     {
       "source_path": "crates/edit/tests/fixtures/hashline/parity_snapshots.json",
@@ -23,7 +24,8 @@
         "MAP-01"
       ],
       "case_count": 13,
-      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+      "classification": "upstream reference; some cases are names only; not executable UCE tests",
+      "sha256": "390c048d2cbc3dace2f0c5e69973c363bf889aeca444a4c1054f133493225829"
     },
     {
       "source_path": "crates/edit/tests/fixtures/hashline/parity_hashline_loop_guard.json",
@@ -33,7 +35,8 @@
         "MAP-06"
       ],
       "case_count": 5,
-      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+      "classification": "upstream reference; some cases are names only; not executable UCE tests",
+      "sha256": "84262567ff70fe618ce78968450ce9dc5b7527c526ab5dd5a3a4f2c72f8bae03"
     },
     {
       "source_path": "crates/edit/tests/fixtures/hashline/parity_diff_preview.json",
@@ -43,7 +46,8 @@
         "MAP-08"
       ],
       "case_count": 5,
-      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+      "classification": "upstream reference; some cases are names only; not executable UCE tests",
+      "sha256": "e7e2c98a8ab33baa0c78d66dd8f5322de44445fd3e0b376b431eba6a25aa2239"
     },
     {
       "source_path": "crates/edit/tests/fixtures/hashline/parity_block_replace.json",
@@ -53,7 +57,8 @@
         "MAP-03"
       ],
       "case_count": 14,
-      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+      "classification": "upstream reference; some cases are names only; not executable UCE tests",
+      "sha256": "1bdafec3374ada80c0dfcfbef74a2d43698938c6d9180e86774df18e706ad5dd"
     },
     {
       "source_path": "crates/edit/tests/fixtures/hashline/parity_recovery_session_chain.json",
@@ -63,7 +68,8 @@
         "MAP-04"
       ],
       "case_count": 11,
-      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+      "classification": "upstream reference; some cases are names only; not executable UCE tests",
+      "sha256": "35bf32d9e04bf57d44a0f66fd842cc2ddab5161fedfb0a733c2e9736ca8486bf"
     },
     {
       "source_path": "crates/edit/tests/fixtures/hashline/parity_clipboard.json",
@@ -73,7 +79,8 @@
         "MAP-02"
       ],
       "case_count": 24,
-      "classification": "upstream reference; some cases are names only; not executable UCE tests"
+      "classification": "upstream reference; some cases are names only; not executable UCE tests",
+      "sha256": "b203266ec5facce4052eaf800668f8b5dd2e39a1949ea189497054c740bc866c"
     }
   ]
 }
