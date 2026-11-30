@@ -62,11 +62,11 @@ func agentRetryTurnContext(parent context.Context,_ agentchat.RetryMode)(context
 // HTTP 499 ("context canceled") is an exception: gateways frequently emit
 // it after terminating a slow upstream request. Keep retrying only while an
 // expressly enabled mode is active; never replay a Native Patch.
-// Permanent 4xx model/auth errors and invalid local request payloads must not
-// be repeated forever. For transient failure, the user's explicit setting
+// Permanent 4xx auth errors and invalid local request payloads are not
+// transient transport errors. The mode-specific policy separately admits
+// genuine HTTP 403 in Unlimited while gateway permissions may be restored. For transient failure, the user's explicit setting
 // permits replay of the provider request; a remote processing ambiguity may
 // incur duplicate inference, but never automatically reruns native Patch.
-func agentProviderRetryable(err error)bool{return agentchat.ProviderTransportRetryable(err)}
 func agentRetryFailureDetail(err error)string{
  var pe *agentchat.ProviderError
  if errors.As(err,&pe){
@@ -300,7 +300,7 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    replayPayload=reduced
    contextRecoveries++
    s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","context_budget.recovery",agentRetryFailureDetail(err),"Progressive context recovery "+strconv.Itoa(contextRecoveries)+"/"+strconv.Itoa(agentMaxContextRecoveries)+"; exact current tool receipt preserved")
-  }else if !agentProviderRetryable(err){
+  }else if !agentchat.ProviderRetryAllowed(mode,err){
    return result,err,trace
   }
   var pe *agentchat.ProviderError
