@@ -167,3 +167,15 @@ func(s *Server) agentChatBoundCall(ctx context.Context,x *agentchat.Session,p *a
  result,e,trace:=s.agentChatProviderWithRetryUsingWait(ctx,x.Owner,x.ID,*p,*key,payload,waitLegacyProviderRetry,b)
  return result,e,trace,b.switched
 }
+
+
+// Collection can change provider between two requests in the same turn.
+// The final response's local display identifies the actual emitting model.
+func(s *Server) agentResponseToolAvailability(x agentchat.Session,p agentchat.ProviderConfig,m agentchat.ModelConfig,previous bool,result agentchat.ResponsesResult)bool{
+ d:=result.RequestDisplay
+ if d.ProviderID==""||(d.ProviderID==p.ID&&d.ModelID==m.ID){return previous}
+ registry,e:=s.agentChatProviders();if e!=nil{return false}
+ actual,e:=registry.Get(x.Owner,d.ProviderID);if e!=nil{return false}
+ model,ok:=actual.FindModel(d.ModelID)
+ return ok&&model.ToolCalling&&s.agentToolCapabilityVerified(x.Owner,actual,model)
+}
