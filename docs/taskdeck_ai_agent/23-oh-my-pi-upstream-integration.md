@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 49/72 subtask = 68,06%** (Lane A 21 + Lane B 28; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `d19eb584ffb5684ec750fba5ac708bdab5b495f9` (B40 independent preflight evidence and durable stale lineage). B32 core lifecycle/plan failure unresolved; B33–B40 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `3dcab46d87d6ca6006829951d619ec7ef6ce6a2f` (B41 verified compact raw-row delta). B32 core lifecycle/plan failure unresolved; B33–B41 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -768,3 +768,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B41 — verified compact raw-row delta (2026-11-30)
 
 - Parent `214df05704b4211adb11b245c59ddb16929eec1a`. Read pinned diff_string.rs and preview.rs. Select count-only raw-row LCS, common prefix/suffix, interned rows, bounded 1 MiB/100k rows/250k cells per pair and 8 MiB aggregate; no source excerpts or guessed count. Exact History + approved archive post-state gate reused; modify/delete use fully delivered exact scoped base, create uses verified package bytes; missing or over-budget targets explicit unknown. Add aggregate delta before final catalog binding, retain existing native/test/receipt fields, remove full post-state array from provider projection even without a new F catalog (full proof stays in native History), preserve raw fallback when projection exceeds budget. No new active coverage or approval. Added focused count/delivery tests, not run. 09.1.1 source credited only; artifact recall and measurement 09.1.2/.3 pending. 49/72 (68.06%), source 49/66 (74.24%). No manual CI; no verified claim.
+
+- B41 source `3dcab46d87d6ca6006829951d619ec7ef6ce6a2f` verified on main; scoped diff 10 paths. No manual CI or full suite. No verification claim.
