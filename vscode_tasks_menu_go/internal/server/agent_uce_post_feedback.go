@@ -84,9 +84,6 @@ func (s *Server) agentPrepareUCEPostState(owner, sessionID string, call agentcha
 			catalog.WriteByte('\n')
 		}
 	}
-	if len(refs) == 0 {
-		return raw
-	}
 	text := strings.TrimSpace(catalog.String())
 	var result map[string]json.RawMessage
 	if json.Unmarshal([]byte(raw), &result) != nil || result == nil {
@@ -95,14 +92,24 @@ func (s *Server) agentPrepareUCEPostState(owner, sessionID string, call agentcha
 	delete(result,"uce_post_state")
 	result["uce_post_state_local_only"],_=json.Marshal(true)
 	if proposalID,ok:=s.agentUCEProposalRefForPackage(owner,sessionID,call.PackageSHA256);ok{result["uce_proposal"],_=json.Marshal(proposalID)}
-	result["uce_catalog"], _ = json.Marshal(text)
-	result["uce_project_id"], _ = json.Marshal(identity.ID)
-	result["uce_post_state_note"], _ = json.Marshal("Carried historical coverage only. New, changed or shifted lines require targeted native COLLECT. This does not certify active context or unchanged workspace outside declared targets.")
+	if delta := agentUCEVerifiedDelta(reg, scope, proof, ops); delta != "" {
+		result["uce_delta"], _ = json.Marshal(delta)
+	}
+	if len(refs) > 0 {
+		result["uce_catalog"], _ = json.Marshal(text)
+		result["uce_project_id"], _ = json.Marshal(identity.ID)
+		result["uce_post_state_note"], _ = json.Marshal("Historical carry only; COLLECT new, changed or shifted rows. Not active context or whole-workspace proof.")
+	}
 	final, e := json.Marshal(result)
 	// The full exact native proof remains in History. Do not truncate the
 	// catalog or turn an ordinary valid result into a delivery failure.
 	if e != nil || len(final) > agentPatchFeedbackLimit {
 		return raw
+	}
+	if len(refs) == 0 {
+		// No new catalog means no new observation binding. Keep exact proof
+		// locally in History; all other native/test/lifecycle fields survive.
+		return string(final)
 	}
 	if e = reg.BindNativeObservation(scope, receipt, refs, uce.ObservationBinding{ObservationSHA256: uce.DigestString(string(final)), CatalogSHA256: uce.DigestString(text)}); e != nil {
 		return raw

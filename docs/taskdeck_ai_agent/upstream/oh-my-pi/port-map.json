@@ -396,18 +396,18 @@
       "source_blob": "3ce3b6efb46d0786c6e2a14b229c8b2c575e927b",
       "symbol": "diff projection",
       "target_hint": "compile.go / server/agent_uce_feedback.go",
-      "local_path": null,
-      "local_symbol": null,
+      "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/compact_delta.go",
+      "local_symbol": "ExactCompactDelta; DeliveredDeltaBase; agentUCEVerifiedDelta",
       "local_commit": null,
       "license": "MIT root; file/dependency audit pending",
       "strategy": "reference",
       "fixture_ids": [
         "parity_diff_preview.json"
       ],
-      "semantic_difference": "See COMPATIBILITY.md",
-      "state": "reconciled_candidate",
+      "semantic_difference": "Bounded exact raw row LCS counts, no numbered source rows; verified History + archive + delivered scoped base; unknown counts explicit.",
+      "state": "source_partial",
       "pending_changes": [],
-      "next_action": "See UCE_RECONCILIATION.md and HANDOFF 23; actual source port/verification pending"
+      "next_action": "Streaming preview, delta measurement and full feedback verification."
     },
     {
       "mapping_id": "MAP-08",
