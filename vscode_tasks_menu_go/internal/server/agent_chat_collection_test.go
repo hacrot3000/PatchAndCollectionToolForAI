@@ -254,7 +254,7 @@ func TestAgentChatUCEKeepsAskUserTool(t *testing.T) {
   calls++
   var req map[string]any
   if err:=json.Unmarshal(payload,&req);err!=nil{t.Fatal(err)}
-  assertAdvertisedTools(t,req["tools"],"taskdeck_collect_workspace","taskdeck_edit",agentchat.AskUserToolName)
+  assertAdvertisedTools(t,req["tools"],"taskdeck_collect_workspace",agentchat.AIManifestToolName,"taskdeck_edit",agentchat.AskUserToolName)
   return agentchat.ResponsesResult{ResponseID:"uce-question-capability",Text:"Ready."},nil
  }
  w:=invokeAI(t,s.agentChatSessionItemAPI,"POST","/api/agent/sessions/"+id+"/messages",
