@@ -402,6 +402,8 @@ for required in \
     "$SOURCE/internal/dbsqlite/sqlite_helper.py" \
     "$SOURCE_ROOT/python_patch_entry.py" \
     "$SOURCE_ROOT/run_python_patches.sh" \
+    "$SOURCE_ROOT/PYTHON_PATCH_TOOL_FEATURES_VI.md" \
+    "$SOURCE_ROOT/implementing.md" \
     "$SOURCE_ROOT/_patch_lib/python_patch_queue_dispatcher.py"; do
     [[ -f "$required" ]] || die "Source thiếu runtime bắt buộc: $required"
 done
@@ -460,6 +462,8 @@ else
 
     cp "$SOURCE_ROOT/python_patch_entry.py" "$STAGED_RELEASE/patchtool/python_patch_entry.py"
     cp "$SOURCE_ROOT/run_python_patches.sh" "$STAGED_RELEASE/patchtool/run_python_patches.sh"
+    cp "$SOURCE_ROOT/PYTHON_PATCH_TOOL_FEATURES_VI.md" "$STAGED_RELEASE/patchtool/PYTHON_PATCH_TOOL_FEATURES_VI.md"
+    cp "$SOURCE_ROOT/implementing.md" "$STAGED_RELEASE/patchtool/implementing.md"
     [[ ! -f "$SOURCE_ROOT/run_python_patches.ps1" ]] || cp "$SOURCE_ROOT/run_python_patches.ps1" "$STAGED_RELEASE/patchtool/run_python_patches.ps1"
     [[ ! -f "$SOURCE_ROOT/run_python_patches.bat" ]] || cp "$SOURCE_ROOT/run_python_patches.bat" "$STAGED_RELEASE/patchtool/run_python_patches.bat"
     cp -a "$SOURCE_ROOT/_patch_lib" "$STAGED_RELEASE/patchtool/_patch_lib"

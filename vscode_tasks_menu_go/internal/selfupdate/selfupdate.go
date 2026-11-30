@@ -608,25 +608,38 @@ func runPythonEntryTests(ctx context.Context, sourceRoot string) error {
 	return validatePythonEntrySyntax(ctx, sourceRoot)
 }
 
+// Runtime root files must be included in both source transports and the release.
+type patchRuntimeRootFile struct {
+	name string
+	mode os.FileMode
+	optional bool
+}
+
+var patchRuntimeRootFiles = []patchRuntimeRootFile{
+	{"python_patch_entry.py", 0o755, false},
+	{"run_python_patches.sh", 0o755, false},
+	{"run_python_patches.ps1", 0o644, true},
+	{"run_python_patches.bat", 0o644, true},
+	{"PYTHON_PATCH_TOOL_FEATURES_VI.md", 0o644, false},
+	{"implementing.md", 0o644, false},
+}
+
+func isPatchRuntimeRootFile(name string) bool {
+	for _, item := range patchRuntimeRootFiles {
+		if item.name == name { return true }
+	}
+	return false
+}
+
 func copyPatchRuntime(sourceRoot, release string) error {
 	patchRoot := filepath.Join(release, "patchtool")
 	if err := os.MkdirAll(patchRoot, 0o755); err != nil {
 		return err
 	}
-	for _, item := range []struct {
-		name string
-		mode os.FileMode
-	}{
-		{"python_patch_entry.py", 0o755},
-		{"run_python_patches.sh", 0o755},
-		{"run_python_patches.ps1", 0o644},
-		{"run_python_patches.bat", 0o644},
-		{"PYTHON_PATCH_TOOL_FEATURES_VI.md", 0o644},
-		{"implementing.md", 0o644},
-	} {
+	for _, item := range patchRuntimeRootFiles {
 		source := filepath.Join(sourceRoot, item.name)
 		if !regularFile(source) {
-			if item.name == "run_python_patches.ps1" || item.name == "run_python_patches.bat" {
+			if item.optional {
 				continue
 			}
 			return fmt.Errorf("Patch runtime source missing %s", item.name)
@@ -720,7 +733,12 @@ func PrepareGlobalRelease(ctx context.Context, revision string, options PrepareG
 	if !regularFile(filepath.Join(source, "go.mod")) {
 		return "", fmt.Errorf("archive thiếu vscode_tasks_menu_go/go.mod")
 	}
-	if !regularFile(filepath.Join(tmpRoot, "python_patch_entry.py")) || !regularDirectory(filepath.Join(tmpRoot, "_patch_lib")) {
+	for _, item := range patchRuntimeRootFiles {
+		if !item.optional && !regularFile(filepath.Join(tmpRoot, item.name)) {
+			return "", fmt.Errorf("Patch runtime source missing %s", item.name)
+		}
+	}
+	if !regularDirectory(filepath.Join(tmpRoot, "_patch_lib")) {
 		return "", fmt.Errorf("archive thiếu Patch add-on runtime")
 	}
 
@@ -1262,18 +1280,28 @@ func downloadWithGit(ctx context.Context, revision, dst string) error {
 	}{
 		{"vscode_tasks_menu", 0o755},
 		{"install.sh", 0o755},
-		{"python_patch_entry.py", 0o755},
 		{"test_python_patch_entry.py", 0o644},
-		{"run_python_patches.sh", 0o755},
-		{"run_python_patches.ps1", 0o644},
-		{"run_python_patches.bat", 0o644},
 	} {
 		if err := copyRootSupportFile(checkout, dst, item.name, item.mode); err != nil {
 			return fmt.Errorf("git fallback checkout missing %s: %w", item.name, err)
 		}
 	}
+	if err := copyPatchRuntimeRootFiles(checkout, dst); err != nil {
+		return fmt.Errorf("git fallback checkout: %w", err)
+	}
 	if err := copyTreeWithoutBuild(filepath.Join(checkout, "_patch_lib"), filepath.Join(dst, "_patch_lib")); err != nil {
 		return fmt.Errorf("git fallback checkout missing Patch runtime: %w", err)
+	}
+	return nil
+}
+
+func copyPatchRuntimeRootFiles(srcRoot, dstRoot string) error {
+	for _, item := range patchRuntimeRootFiles {
+		err := copyRootSupportFile(srcRoot, dstRoot, item.name, item.mode)
+		if err != nil {
+			if item.optional && os.IsNotExist(err) { continue }
+			return fmt.Errorf("Patch runtime source %s: %w", item.name, err)
+		}
 	}
 	return nil
 }
@@ -1350,7 +1378,10 @@ func downloadAndExtract(ctx context.Context, revision, dst string) error {
 		return err
 	}
 	defer gz.Close()
-	tr := tar.NewReader(gz)
+	return extractSourceArchive(tar.NewReader(gz), dst)
+}
+
+func extractSourceArchive(tr *tar.Reader, dst string) error {
 	var total int64
 	for {
 		hdr, err := tr.Next()
@@ -1367,9 +1398,8 @@ func downloadAndExtract(ctx context.Context, revision, dst string) error {
 		}
 		repoRel := name[rootSlash+1:]
 		var target string
-		switch repoRel {
-		case "vscode_tasks_menu", "install.sh", "python_patch_entry.py", "test_python_patch_entry.py",
-			"run_python_patches.sh", "run_python_patches.ps1", "run_python_patches.bat":
+		switch {
+		case isPatchRuntimeRootFile(repoRel), repoRel == "vscode_tasks_menu", repoRel == "install.sh", repoRel == "test_python_patch_entry.py":
 			target = filepath.Join(dst, repoRel)
 		default:
 			if strings.HasPrefix(repoRel, "_patch_lib/") {

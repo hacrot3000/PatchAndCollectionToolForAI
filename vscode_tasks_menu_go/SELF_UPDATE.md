@@ -43,6 +43,10 @@ rm -rf "$tmpdir"
 
 Installer cài global release theo commit và giữ bản cũ trong `~/.local/lib/taskdeck/releases/`. Lệnh installer thay symlink nhưng không tự thay daemon đang chạy; chỉ restart daemon khi phù hợp với công việc đang chạy. **Không dùng `--restart-daemon` khi còn task/terminal cần giữ**, vì lệnh đó chủ động dừng broker sessions. Sau bootstrap, các lần cập nhật sau dùng `taskdeck --self-update` như thường lệ.
 
+## Khi update báo Patch runtime source missing PYTHON_PATCH_TOOL_FEATURES_VI.md
+
+Một số updater cũ yêu cầu hai tài liệu runtime nhưng bỏ sót chúng khi tải archive hoặc Git fallback. Source Git vẫn có tài liệu; retry cùng binary cũ không sửa được lỗi. Dùng installer mới một lần theo lệnh bootstrap ở trên, sau đó khởi động lại web daemon khi phù hợp (không dùng `--restart-daemon` khi còn task/terminal cần giữ). Installer và updater mới đều đóng gói `PYTHON_PATCH_TOOL_FEATURES_VI.md` và `implementing.md` từ đúng candidate revision, không bỏ qua kiểm tra file bắt buộc.
+
 ## Chọn branch cập nhật
 
 Mặc định TaskDeck cập nhật từ branch `main`:

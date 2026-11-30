@@ -1,6 +1,8 @@
 package selfupdate
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"os"
 	"runtime"
@@ -779,4 +781,41 @@ func TestGoToolEnvironmentDoesNotInheritAnotherProjectsGOROOT(t *testing.T) {
 		}
 	}
 	if count != 1 { t.Fatalf("expected one matching GOROOT, got %#v", got) }
+}
+
+func TestPatchRuntimeRootFilesFromBothSourceTransports(t *testing.T) {
+	// Explicit names prevent a shared manifest omission from making this test pass.
+	files := []string{"python_patch_entry.py", "run_python_patches.sh", "PYTHON_PATCH_TOOL_FEATURES_VI.md", "implementing.md"}
+	checkout := t.TempDir()
+	var data bytes.Buffer
+	tw := tar.NewWriter(&data)
+	for _, name := range append(append([]string{}, files...), "_patch_lib/python_patch_queue_dispatcher.py") {
+		body := []byte("candidate:" + name)
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(checkout, name)), 0o755); err != nil { t.Fatal(err) }
+		if err := os.WriteFile(filepath.Join(checkout, name), body, 0o644); err != nil { t.Fatal(err) }
+		if err := tw.WriteHeader(&tar.Header{Name: "repo/" + name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil { t.Fatal(err) }
+		if _, err := tw.Write(body); err != nil { t.Fatal(err) }
+	}
+	if err := tw.Close(); err != nil { t.Fatal(err) }
+	for _, transport := range []string{"archive", "git"} {
+		t.Run(transport, func(t *testing.T) {
+			src := t.TempDir()
+			if transport == "archive" {
+				if err := extractSourceArchive(tar.NewReader(bytes.NewReader(data.Bytes())), src); err != nil { t.Fatal(err) }
+			} else {
+				if err := copyPatchRuntimeRootFiles(checkout, src); err != nil { t.Fatal(err) }
+				if err := copyTreeWithoutBuild(filepath.Join(checkout, "_patch_lib"), filepath.Join(src, "_patch_lib")); err != nil { t.Fatal(err) }
+			}
+			release := t.TempDir()
+			if err := copyPatchRuntime(src, release); err != nil { t.Fatal(err) }
+			for _, name := range files {
+				got, err := os.ReadFile(filepath.Join(release, "patchtool", name))
+				if err != nil || string(got) != "candidate:" + name { t.Fatalf("%s: %q %v", name, got, err) }
+			}
+		})
+	}
+	if err := os.Remove(filepath.Join(checkout, "implementing.md")); err != nil { t.Fatal(err) }
+	if err := copyPatchRuntimeRootFiles(checkout, t.TempDir()); err == nil || !strings.Contains(err.Error(), "implementing.md") {
+		t.Fatalf("missing required document must fail: %v", err)
+	}
 }
