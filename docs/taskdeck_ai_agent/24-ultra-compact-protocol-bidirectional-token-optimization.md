@@ -5,17 +5,17 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** IN_PROGRESS · **Next:** UCP-03.2.2 / UCP-04.1.2 · **Code progress:** 25/66 (37.9%) · **Technical verification:** 3/5 (60%) · **Owner acceptance:** PENDING (not counted in technical progress).
+**Status:** IN_PROGRESS · **Next:** UCP-01.2 / UCP-03.2.1 · **Code progress:** 30/66 (45.5%) · **Technical verification:** 3/5 (60%) · **Owner acceptance:** PENDING (not counted in technical progress).
 
-**Tiến độ kỹ thuật tổng: 26/71 = 36.6%** (construction leaves CODED; consolidated UCP-11 not started).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
+**Tiến độ kỹ thuật tổng: 31/71 = 43.7%** (construction leaves CODED; consolidated UCP-11 not started).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
 
 | Phase | Nhóm công việc | Lane | Task | Leaf | % | Status |
 |---|---|---|---:|---:|---:|---|
 | UCP-00 | Baseline, wire inventory và ownership | A | 1/2 | 4/6 | 67% | IN_PROGRESS |
 | UCP-01 | Metadata tự sinh và immutable request binding | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
-| UCP-02 | UCC grammar và common collection operations | A | 1/2 | 3/6 | 50% | IN_PROGRESS |
+| UCP-02 | UCC grammar và common collection operations | A | 2/2 | 6/6 | 100% | COMPLETE |
 | UCP-03 | Directory/path/collection references | A/B | 2/2 | 4/6 | 67% | IN_PROGRESS |
-| UCP-04 | Native COLLECT compiler và gateway integration | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
+| UCP-04 | Native COLLECT compiler và gateway integration | A/B | 2/2 | 4/6 | 67% | IN_PROGRESS |
 | UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 1/2 | 1/6 | 17% | IN_PROGRESS |
 | UCP-06 | Dependency guard, post-patch check và command profiles | B | 1/2 | 1/6 | 17% | IN_PROGRESS |
 | UCP-07 | UCR compact result và evidence recall | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
@@ -223,11 +223,11 @@ Proposed targets for representative matched workloads (not measured):
 - [ ] UCP-02.1 — Parser/IR
   - [x] 02.1.1 Implement strict UTF-8 grammar, JSON quoting, newline framing, options, complete call validation và bounded parser; không shell expansion.
   - [x] 02.1.2 Implement read/range/head/tail/pack, overview/ls/tree/directory/find, search/search-r; deterministic defaults và explicit limits.
-  - [ ] 02.1.3 Implement typed diagnostics theo action index, stable code, suggested repair; reject unknown/duplicate options, trailing junk/truncated calls.
+  - [x] 02.1.3 Implement typed diagnostics theo action index, stable code, suggested repair; reject unknown/duplicate options, trailing junk/truncated calls.
 - [ ] UCP-02.2 — Advanced collection coverage
   - [x] 02.2.1 Map symbol/references/callgraph/dependencies/symbol_graph/research, aliases search_files/content/zip sang native action chính xác.
-  - [ ] 02.2.2 Map decompile/ida/ghidra/git/read-only command, profile/transport options và limits; no arbitrary shell/new rights.
-  - [ ] 02.2.3 Implement database_select structured AST extension và general validated native-field extension; cover every installed advertised action/field without silently dropping semantics.
+  - [x] 02.2.2 Map decompile/ida/ghidra/git/read-only command, profile/transport options và limits; no arbitrary shell/new rights.
+  - [x] 02.2.3 Implement database_select structured AST extension và general validated native-field extension; cover every installed advertised action/field without silently dropping semantics.
 
 ### UCP-03 — Directory/path/collection references [TODO]
 - [ ] UCP-03.1 — Path aliases và persistent handles
@@ -242,8 +242,8 @@ Proposed targets for representative matched workloads (not measured):
 ### UCP-04 — Native COLLECT compiler và gateway integration [TODO]
 - [ ] UCP-04.1 — Native lowering
   - [x] 04.1.1 Compile UCC IR to canonical native JSON, generate ids/title/project automatically; native validator remains authority.
-  - [ ] 04.1.2 Preserve exact action options, ordering, limits, completeness, must_find, regex dialect, report coverage and all advanced fields.
-  - [ ] 04.1.3 Maintain native artifact generation, collection progress/recovery/receipt/stop; no direct filesystem/database/Git reader.
+  - [x] 04.1.2 Preserve exact action options, ordering, limits, completeness, must_find, regex dialect, report coverage and all advanced fields.
+  - [x] 04.1.3 Maintain native artifact generation, collection progress/recovery/receipt/stop; no direct filesystem/database/Git reader.
 - [ ] UCP-04.2 — Admission và transport
   - [ ] 04.2.1 Wire compact collect function into Legacy/Unified same native queue, bind original raw provider history and canonical request digest separately.
   - [x] 04.2.2 Support JSON single string, capability-gated freeform and explicitly framed complete text fallback; prevent execution from source/log/partial stream.
@@ -356,6 +356,7 @@ Read latest main version of docs/taskdeck_ai_agent/24-ultra-compact-protocol-bid
 | 2026-11-30 | UCP batch-1 808376154 | Added `internal/agentchat/ucc` parser/compiler/tests; compact COLLECT schema + server `agent_ucp_collect` bridge; ownership map; AI Pack catalog JSON; targeted tests PASS. | UCP-00.2.3 |
 | 2026-11-30 | UCP batch-2 77dff4a5d | ucp.ToolBinding, ucr_compact, dec UCC, benchmark harness; tests PASS. | UCP-03.1.1 |
 | 2026-11-30 | UCP batch-3 b703faab3 | ucm D/C store+registry, UCR refs line, UCC D resolve + advanced verbs; targeted tests PASS. Blocker: TestCLP040204 lease test fails at HEAD (OS lock env). | UCP-03.2.1 |
+| 2026-11-30 | UCP batch-5 ae2f689aa | UCC 26-action schema, strict options/diagnostics, DB AST guard, D-ref bridge; ucc/ucm/ucr/ucp/server targeted tests PASS. | UCP-01.2 |
 | 2026-11-30 | UCP batch-4 847de99e3 | ucp.ApplyGuards F/H/C, UCE `guard` line, ucm store persist test; uce @F quoted fix; tests PASS. | UCP-03.2.2 |
 
 Decisions: D01 remove fields before abbreviating; D02 readable compact DSL not opaque numbers by default; D03 native schema remains authoritative, explicit lossless advanced extension; D04 internal immutable binding, manual identity preserved; D05 reuse OMP registry and UCE compiler; D06 no model-generated Python default, native Python runtime preserved; D07 docs on demand + true full-sync delivery, not unconditional full prompt; D08 benchmark latest UCE/COLLECT not legacy-only, exact provider metrics separately; D09 owner acceptance excluded from technical progress; D10 code-first 2–3% construction testing. Provisional names/grammar/KPIs subject to measured reconciliation, document changes, do not weaken invariants. Test budget log: none yet. Dependencies: OMP shared runtime active; urgent sync fix not verified; independent Lane A starts now. Root cause of reported missing doc and actual token reduction not yet verified.
