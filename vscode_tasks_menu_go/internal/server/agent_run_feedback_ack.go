@@ -34,7 +34,7 @@ func runPatchFeedbackAckIndices(session agentchat.Session,spec agentchat.RunSpec
   if err!=nil{return nil,err}
   pair,err:=runPatchEvidencePair(history,spec,call.CallID)
   if err!=nil{return nil,err}
-  if bound.ArgumentsSHA256!=agentPatchPayloadSHA256(pair[0].Arguments)||bound.Result==""||bound.Result!=pair[1].Content||!bound.FeedbackSent{
+  if digest:=runPatchPairArgumentSHA(pair[0]);digest==""||bound.ArgumentsSHA256!=digest||bound.Result==""||bound.Result!=pair[1].Content||!bound.FeedbackSent{
    return nil,errors.New("run feedback receipt does not match the acknowledged provider input")
   }
   if bound.Status!="done"&&bound.Status!="error"&&bound.Status!="rejected"{return nil,errors.New("run feedback receipt is not final")}
