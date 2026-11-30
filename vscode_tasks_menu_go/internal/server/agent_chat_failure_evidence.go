@@ -47,6 +47,7 @@ type agentFailureEvidence struct {
  Predecessor string `json:"predecessor_disposition"`
  PredecessorSource string `json:"predecessor_source,omitempty"`
  ProposalKind string `json:"proposal_kind,omitempty"`
+ Lifecycle agentFailureLifecycle `json:"lifecycle"`
  Truncated bool `json:"truncated"`
 }
 
@@ -273,6 +274,12 @@ func agentFailureHandoff(root string,row agentFailureHistoryRow,identity patchto
 // Only a call selected from the current authenticated session/verified
 // archive may be passed here. This method is read-only.
 func (s *Server) agentResolveFailedPatchEvidence(store *agentchat.Store,x agentchat.Session, call agentchat.ToolCallRecord) agentFailureEvidence {
+ out:=s.agentResolveFailedPatchObservation(store,x,call)
+ out.Lifecycle=agentFailureLifecycleFor(out)
+ return out
+}
+
+func (s *Server) agentResolveFailedPatchObservation(store *agentchat.Store,x agentchat.Session, call agentchat.ToolCallRecord) agentFailureEvidence {
  unavailable:=agentFailureEvidence{Integrity:"unavailable",Availability:"scope_or_receipt_invalid",MutationState:"UNKNOWN",Predecessor:"unknown"}
  if s==nil||store==nil||x.Owner!="local"||s.Config.SharedServerEnabled||x.Workspace!=s.agentOwnerWorkspace()||
   !agentFailureCallCandidate(call){return unavailable}
@@ -295,6 +302,7 @@ func (s *Server) agentResolveFailedPatchEvidence(store *agentchat.Store,x agentc
   // the confirmed canonical retirement + immutable archive observation;
   // do not reconstruct diagnosis, mutation state, or a native PASS.
   disposition,source:=s.agentFailurePredecessor(call)
+  out.Predecessor=disposition;out.PredecessorSource=source
   if disposition=="retired"&&(source=="durable_native_retirement_and_archive"||source=="native_registry_and_archive"){
    out.Predecessor=disposition;out.PredecessorSource=source
    out.Availability="verified_retirement_history_unavailable"
