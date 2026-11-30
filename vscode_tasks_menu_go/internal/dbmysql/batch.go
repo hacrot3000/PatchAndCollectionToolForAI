@@ -26,8 +26,13 @@ func ValidateBatchStatement(statement string) (string,error) {
 	if err!=nil{return "",err}
 	other,err:=normalizeSingleStatementMode(statement,false)
 	if err!=nil || other!=s {return "",errors.New("ambiguous SQL quoting across SQL modes in block")}
-	if firstSQLKeyword(s)=="USE" {return "",errors.New("select the database in the workbench before running a SQL block")}
-	if firstSQLKeyword(s)=="" {return "",errors.New("SQL block statement has no SQL keyword")}
+	switch firstSQLKeyword(s) {
+	case "USE":
+		return "",errors.New("select the database in the workbench before running a SQL block")
+	case "DELIMITER","CHARSET","SOURCE","SYSTEM","CONNECT","QUIT","EXIT","TEE","NOTEE","PAGER","NOPAGER","":
+		return "",errors.New("SQL block does not support MySQL client directives")
+	}
+	if strings.Contains(strings.ToLower(s), "\\c") {return "",errors.New("SQL block does not support MySQL client charset directives")}
 	return s,nil
 }
 

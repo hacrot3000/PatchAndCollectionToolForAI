@@ -2222,7 +2222,8 @@ function renderResult(view,result,elapsed,{preserveDirty=false}={}){
   syncQuerySelection(view,result);
 }
 
-function splitSQLStatements(script){
+function splitSQLStatements(script,kind='mysql'){
+  const sqlite=String(kind).toLowerCase()==='sqlite';
   const text=String(script||'');
   const statements=[];let start=0;let quote='';let lineComment=false;let blockComment=false;let segmentHasCode=false;
   const push=end=>{
@@ -2241,17 +2242,18 @@ function splitSQLStatements(script){
       continue;
     }
     if(quote){
-      if(ch==='\\'){i++;continue;}
+      if(!sqlite&&quote!=='\x60'&&ch==='\\'){i++;continue;}
       if(ch===quote){
-        if(text[i+1]===quote){i++;continue;}
+        if(quote!==']'&&text[i+1]===quote){i++;continue;}
         quote='';
       }
       continue;
     }
     if(ch==='\''||ch==='"'||ch==='\x60'){quote=ch;segmentHasCode=true;continue;}
-    if(ch==='#'){lineComment=true;continue;}
-    if(ch==='-'&&next==='-'&&(i+2>=text.length||/\s/.test(text[i+2]))){lineComment=true;i++;continue;}
-    if(ch==='/'&&next==='*'){blockComment=true;i++;continue;}
+    if(sqlite&&ch==='['){quote=']';segmentHasCode=true;continue;}
+    if(!sqlite&&ch==='#'){lineComment=true;continue;}
+    if(ch==='-'&&next==='-'&&(sqlite||i+2>=text.length||/\s/.test(text[i+2]))){lineComment=true;i++;continue;}
+    if(ch==='/'&&next==='*'){if(!sqlite&&(text[i+2]==='!'||/^m!/i.test(text.slice(i+2,i+4))))segmentHasCode=true;blockComment=true;i++;continue;}
     if(ch===';'){push(i);continue;}
     if(!/\s/.test(ch))segmentHasCode=true;
   }
@@ -2339,7 +2341,7 @@ function renderQueryCanceled(view,elapsed){
 function explainStatementFor(view,statement,analyze){
   statement=String(statement||'').trim();
   if(!statement)throw new Error('Enter or select one statement to explain');
-  const statements=splitSQLStatements(statement);
+  const statements=splitSQLStatements(statement,view.meta?.adapter_kind);
   if(statements.length!==1)throw new Error('Explain works on exactly one SQL statement at a time');
   statement=statements[0];
   const kind=String(view.meta?.adapter_kind||'').toLowerCase();
@@ -2498,7 +2500,7 @@ async function executeQuery(view,{discardPending=false}={}){
   if(!discardPending&&queryResultHasPendingChanges(owner)&&!confirm('Discard unsaved query result changes and run again?'))return;
   const script=queryEditorExecutionText(owner).trim();
   if(!script)throw new Error('Enter a database statement or select SQL to run');
-  const statements=relationalQueryEditor(owner)?splitSQLStatements(script):[script];
+  const statements=relationalQueryEditor(owner)?splitSQLStatements(script,owner.meta?.adapter_kind):[script];
   if(!statements.length)throw new Error('Enter a database statement first');
   if(owner.lastExecutedStatement&&owner.lastExecutedStatement!==script){owner.queryFilter=null;owner.queryOrder=null;owner.querySelectedRows?.clear?.();}
   owner.lastExecutedStatement=script;

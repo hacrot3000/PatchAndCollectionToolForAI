@@ -1030,7 +1030,7 @@ func TestDatabaseQueryEditorSupportsMultipleStatementsAndResultTabs(t *testing.T
 	}
 	js := string(data)
 	for _, want := range []string{
-		"function splitSQLStatements(script)",
+		"function splitSQLStatements(script,kind=",
 		"segmentHasCode",
 		"if(ch===';'){",
 		"function createQueryResultContext(owner,statement,index)",
@@ -1038,20 +1038,19 @@ func TestDatabaseQueryEditorSupportsMultipleStatementsAndResultTabs(t *testing.T
 		"db-query-result-tab",
 		"tab.textContent='Result '+(index+1)",
 		"function activateQueryResult(owner,index)",
-		"for(let index=0;index<statements.length;index++)",
-		"statement:statements[index]",
-		"renderResult(ctx,result",
-		"renderQueryResultError(ctx,error",
-		"firstError=error",
-		"if(firstError)throw firstError",
+		"const payload={statements,max_rows:maxRows}",
+		"sessionRequest(owner.meta.id,'execute_batch',payload",
+		"renderResult(ctx,item.result",
+		"renderQueryResultError(summary,message",
+		"if(batch.error)throw new Error(historyError)",
 		"function refreshQueryResult(view)",
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("database.js missing multi-statement query behavior %q", want)
 		}
 	}
-	if strings.Contains(js, "statement:script,max_rows") {
-		t.Fatal("multi-query execution must not send the entire SQL script as one execute request")
+	if strings.Contains(js, "statement:statements[index]") {
+		t.Fatal("multi-query execution must not use separate database requests")
 	}
 }
 
