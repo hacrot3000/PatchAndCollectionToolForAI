@@ -72,6 +72,8 @@ type agentFailureHistoryRow struct {
  Diagnosis agentFailureDiagnosis `json:"diagnosis"`
  PatchResult json.RawMessage `json:"patch_result"`
  Handoff string `json:"fail_handoff"`
+ RequeuedAs string `json:"requeued_as"`
+ BatchRolledBack bool `json:"batch_rolled_back"`
  OutputTail string `json:"output_tail"`
 }
 type agentFailureHistoryReport struct {
@@ -308,6 +310,9 @@ func (s *Server) agentResolveFailedPatchEvidence(store *agentchat.Store,x agentc
  }
  out.Integrity="native_history_sha_bound"
  out.Predecessor,out.PredecessorSource=s.agentFailurePredecessor(call)
+ if row.BatchRolledBack||row.RequeuedAs!=""{
+  out.Predecessor="unknown";out.PredecessorSource="native_transaction_recovery_required"
+ }
  out.Availability="native_history_verified_handoff_unavailable"
  out.NativeStatus=row.Status
  out.RC=row.RC
@@ -520,7 +525,7 @@ func (s *Server) agentFailureRegistryDisposition(call agentchat.ToolCallRecord) 
    RunID string `json:"last_run_id"`
    Resolved bool `json:"resolved"`
    Resolution string `json:"resolution"`
-   Row struct {
+   Row *struct {
     Name string `json:"name"`
     Kind string `json:"kind"`
     Status string `json:"status"`
@@ -536,6 +541,7 @@ func (s *Server) agentFailureRegistryDisposition(call agentchat.ToolCallRecord) 
  state:=agentFailureRegistryAbsent
  for _,entry:=range reg.Entries {
   row:=entry.Row
+  if row==nil{return agentFailureRegistryInvalid}
   if row.Kind!="PATCH"||row.Name!=name{continue}
   var patch agentFailurePatchResult
   if json.Unmarshal(row.PatchResult,&patch)!=nil||patch.SHA256==""{
