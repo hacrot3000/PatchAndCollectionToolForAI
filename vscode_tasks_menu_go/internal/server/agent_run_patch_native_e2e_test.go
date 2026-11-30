@@ -290,7 +290,7 @@ func TestAgentRunNativeFailureCorrectionRetest(t *testing.T) {
 			return propose("correct-source","correct source",correction,"")
 		case 3:
 			verify("regression-fail","FAIL");verify("correct-source","PASS")
-			return propose("regression-retest","retest corrected source","",manifest)
+			return propose("regression-retest","retest corrected source","",strings.Replace(manifest,"regression-existing-script","regression-after-correction",1))
 		case 4:
 			verify("regression-fail","FAIL");verify("correct-source","PASS");verify("regression-retest","PASS")
 			return agentchat.ResponsesResult{ResponseID:"done",Text:"Regression passed after correction."},nil
