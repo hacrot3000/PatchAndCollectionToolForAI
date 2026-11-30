@@ -7,6 +7,11 @@ import (
  "os"
  "path/filepath"
  "reflect"
+ "context"
+ "encoding/json"
+ "time"
+ "bletonfc/vscode_tasks_menu/internal/agentrun"
+ "bletonfc/vscode_tasks_menu/internal/patchtool"
  "bletonfc/vscode_tasks_menu/internal/agentchat"
 )
 
@@ -167,4 +172,73 @@ func TestAgentRunArchivedFailureAdvisoryStoreRestart(t *testing.T){
    if _,ok:=runArchivedFailureAdvisory(reopened,fresh,spec,pinned,call.CallID);ok{t.Fatal("incomplete archive scan accepted")}
   })
  }
+}
+
+
+// Real canonical builder + owner-bound snapshot + persisted archive + native
+// History files. Native artifacts are fixtures, not a newly executed PATCH.
+func TestAgentRunArchivedFailureAdvisoryProviderPayload(t *testing.T){
+ s,id,_,spec:=providerToolRunFixture(t,"run-archived-payload")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ identity,err:=patchtool.ReadProjectIdentity(s.Workspace);if err!=nil{t.Fatal(err)}
+ snapshots,err:=s.agentContextSnapshotStore("local");if err!=nil{t.Fatal(err)}
+ initial,err:=snapshots.Get(spec.ContextSnapshotID,spec.OwnerWorkspaceID,id,x.ProjectID);if err!=nil{t.Fatal(err)}
+ pkg:=[]byte("immutable fixture package")
+ digest:=agentFailureSHA(pkg)
+ nativeID:="1795779890654600_1055702"
+ name:="PATCH_CLEAR_TEXT_payload.zip"
+ source:=agentchat.HistoryItem{Type:"function_call",CallID:"failed-payload",Name:"taskdeck_submit_patch",Arguments:`{"name":"fixture"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
+ result:=agentchat.HistoryItem{Type:"function_call_output",CallID:source.CallID,Content:`{"status":"FAIL","run_id":"1795779890654600_1055702","rc":5,"receipt_marker":"exact-current-failure"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
+ call:=agentchat.ToolCallRecord{AgentRunID:spec.RunID,CallID:source.CallID,Name:source.Name,Status:"error",RunID:nativeID,QueuePath:"patchs/"+name,PackageSHA256:digest,PackageSize:int64(len(pkg)),ArgumentsSHA256:agentPatchPayloadSHA256(source.Arguments),Result:result.Content,FeedbackSent:true,FeedbackStatus:"acknowledged"}
+ pinned:=append(append([]agentchat.HistoryItem(nil),initial.History...),source,result)
+ snapshot,err:=snapshots.CreateWithPolicy(spec.OwnerWorkspaceID,id,x.ProjectID,pinned,initial.SourceRefs,initial.Policy);if err!=nil{t.Fatal(err)}
+ spec.ContextSnapshotID=snapshot.ID
+ archivePath:=filepath.Join(s.Workspace,"patchs","ignore","agent-failed-"+digest+".zip")
+ if err=os.MkdirAll(filepath.Dir(archivePath),0700);err!=nil{t.Fatal(err)}
+ if err=os.WriteFile(archivePath,pkg,0600);err!=nil{t.Fatal(err)}
+ patch:=map[string]any{"patch_sha256":digest,"stage":"apply","diagnosis":map[string]any{"kind":"source_drift","message":"verified fixture anchor mismatch"},"partial_modification":map[string]any{"detected":true}}
+ row:=map[string]any{"name":name,"kind":"PATCH","status":"FAIL","rc":5,"patch_result":patch}
+ nativeDir:=filepath.Join(s.Workspace,"artifacts","patch_tool")
+ reportPath:=filepath.Join(nativeDir,"history",nativeID+".json")
+ report:=map[string]any{"format":"python-patch-tool-last-run","format_version":2,"project_identity":identity,"run_id":nativeID,"finished_at":time.Now().UTC().Format(time.RFC3339Nano),"selected":[]string{name},"execution_order":[]string{name},"results":[]any{row}}
+ writeCLP10JSON(t,reportPath,report)
+ writeCLP10JSON(t,filepath.Join(nativeDir,"UNRESOLVED_FAILURES.json"),map[string]any{"format":"python-patch-tool-unresolved-failures","format_version":1,"entries":[]any{map[string]any{"last_run_id":nativeID,"resolved":true,"resolution":"agent_retired_failed_queue_item","row":row}}})
+ x.History=append([]agentchat.HistoryItem(nil),pinned...)
+ x.ToolCalls=[]agentchat.ToolCallRecord{call}
+ for i:=0;i<25;i++{
+  later:=fmt.Sprintf("payload-later-%02d",i)
+  receipt:=`{"status":"PASS","rc":0}`
+  x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",CallID:later,Name:source.Name,Arguments:`{"name":"later"}`},agentchat.HistoryItem{Type:"function_call_output",CallID:later,Content:receipt})
+  x.ToolCalls=append(x.ToolCalls,agentchat.ToolCallRecord{CallID:later,Name:source.Name,Status:"done",Result:receipt,FeedbackSent:true,FeedbackStatus:"acknowledged"})
+ }
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if x.PatchArchiveParts==0{t.Fatal("fixture did not archive")}
+ restarted:=&Server{Workspace:s.Workspace,Config:s.Config,ConnectionSecrets:s.ConnectionSecrets,AgentChatPack:s.AgentChatPack}
+ registry,err:=restarted.agentChatProviders();if err!=nil{t.Fatal(err)}
+ provider,err:=registry.Get("local",spec.ProviderID);if err!=nil{t.Fatal(err)}
+ model,ok:=provider.FindModel(spec.ModelID);if !ok{t.Fatal("model missing")}
+ options:=serverAgentRunPromptOptions{server:restarted,owner:"local"}
+ builder:=agentchat.CanonicalProviderPayloadBuilder{Options:options}
+ body,err:=builder.Build(spec,provider,model,pinned);if err!=nil{t.Fatal(err)}
+ var wire struct{Input []struct{Type,Role,Content,Output string;CallID string `json:"call_id"`} `json:"input"`}
+ if err=json.Unmarshal(body,&wire);err!=nil{t.Fatal(err)}
+ notes,calls,outputs:=0,0,0
+ for _,it:=range wire.Input{
+  if it.Role=="assistant"&&strings.Contains(it.Content,"verified fixture anchor mismatch"){
+   notes++;if !strings.Contains(it.Content,"native_history_sha_bound")||!strings.Contains(it.Content,"retired"){t.Fatalf("unbound native advisory: %s",it.Content)}
+  }
+  if it.Type=="function_call"&&it.CallID==source.CallID{calls++}
+  if it.Type=="function_call_output"&&it.CallID==source.CallID{outputs++;if it.Output!=result.Content{t.Fatal("mandatory receipt changed")}}
+ }
+ if notes!=1||calls!=1||outputs!=1{t.Fatalf("notes=%d calls=%d outputs=%d",notes,calls,outputs)}
+ if len(wire.Input)==0||wire.Input[len(wire.Input)-1].Output!=result.Content{t.Fatal("mandatory suffix displaced")}
+ changed:=append([]agentchat.HistoryItem(nil),pinned...);changed[len(changed)-1].Content="different"
+ if _,err=builder.Build(spec,provider,model,changed);err==nil{t.Fatal("changed snapshot admitted")}
+ reopened,err:=restarted.agentChatStore();if err!=nil{t.Fatal(err)}
+ after,err:=reopened.Get(id,"local");if err!=nil||!reflect.DeepEqual(after,x){t.Fatal("builder mutated canonical journal")}
+ inputs,err:=restarted.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(context.Background(),"local"),spec);if err!=nil||!reflect.DeepEqual(inputs.Snapshot.History,pinned){t.Fatal("builder mutated pinned snapshot")}
+ if err=os.Remove(reportPath);err!=nil{t.Fatal(err)}
+ body,err=builder.Build(spec,provider,model,pinned);if err!=nil{t.Fatal(err)}
+ if strings.Contains(string(body),"verified fixture anchor mismatch")||!strings.Contains(string(body),"exact-current-failure"){t.Fatal("missing History fabricated diagnosis or suppressed mandatory receipt")}
 }
