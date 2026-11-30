@@ -1,0 +1,275 @@
+package ucm
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// Store persists UCM metadata only. Source bytes, full receipts and archives
+// stay in the native TaskDeck artifact store; no model-supplied ref can add,
+// rebind or widen an entry.
+type Store struct {
+	mu      sync.Mutex
+	path    string
+	records map[string]StoredScope
+}
+
+type StoredScope struct {
+	Scope   Scope                       `json:"scope"`
+	Handles []Handle                    `json:"handles"`
+	Files   map[string][]EvidenceFile   `json:"files,omitempty"`
+	Actions map[string][]EvidenceAction `json:"actions,omitempty"`
+}
+
+type storeFile struct {
+	Version int                    `json:"version"`
+	Scopes  map[string]StoredScope `json:"scopes"`
+}
+
+const storeVersion = 1
+
+var openStores sync.Map
+
+// OpenStore reuses one process-local Store per workspace so concurrent Agent
+// Chat and run collectors share the same mutex and high-water metadata.
+func OpenStore(root string) (*Store, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if cached, ok := openStores.Load(abs); ok {
+		return cached.(*Store), nil
+	}
+	s, err := NewStore(abs)
+	if err != nil {
+		return nil, err
+	}
+	actual, _ := openStores.LoadOrStore(abs, s)
+	return actual.(*Store), nil
+}
+
+func NewStore(root string) (*Store, error) {
+	if root == "" {
+		return nil, errors.New("UCM store root is required")
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(abs, "ucm")
+	if err := privateDir(dir); err != nil {
+		return nil, err
+	}
+	s := &Store{path: filepath.Join(dir, "registry.json"), records: map[string]StoredScope{}}
+	if err := s.load(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func privateDir(p string) error {
+	if err := os.Mkdir(p, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("unsafe UCM registry directory")
+	}
+	return nil
+}
+
+func (s *Store) load() error {
+	raw, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var f storeFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return err
+	}
+	if f.Version != storeVersion || f.Scopes == nil {
+		return errors.New("unsupported UCM registry version")
+	}
+	s.records = f.Scopes
+	return nil
+}
+
+func (s *Store) saveLocked() error {
+	f := storeFile{Version: storeVersion, Scopes: s.records}
+	raw, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".registry-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, s.path)
+}
+
+// Publish validates native evidence and stores immutable handles. Existing
+// handles never change; a conflicting identity is rejected instead of rebinding.
+func (s *Store) Publish(scope Scope, e Evidence) ([]Handle, error) {
+	if s == nil {
+		return nil, fmt.Errorf("%w: store unavailable", ErrExpired)
+	}
+	if err := Validate(e, scope); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := ScopeID(scope)
+	rec, ok := s.records[key]
+	if !ok {
+		rec = StoredScope{Scope: scope, Files: map[string][]EvidenceFile{}, Actions: map[string][]EvidenceAction{}}
+	}
+	byRef := map[string]Handle{}
+	for _, h := range rec.Handles {
+		byRef[h.Ref] = h
+	}
+	get := func(ref string) (Handle, bool) {
+		h, ok := byRef[ref]
+		return h, ok && h.Scope == scope
+	}
+	put := func(h Handle) {
+		byRef[h.Ref] = h
+		rec.Handles = append(rec.Handles, h)
+	}
+	cRef := "C" + shortID(e.CollectionID)
+	if h, ok := get(cRef); ok {
+		if h.CollectionID != e.CollectionID || h.SHA256 != e.ReceiptID || h.Scope != scope {
+			return nil, fmt.Errorf("%w: collection handle collision", ErrScope)
+		}
+	} else {
+		put(Handle{Ref: cRef, Kind: RefCollection, CollectionID: e.CollectionID, Status: e.Status, Scope: scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete})
+		rec.Actions[cRef] = e.Actions
+	}
+	dirs := map[string][]EvidenceFile{}
+	for _, f := range e.Files {
+		dir := path.Dir(f.Path)
+		if dir == "" || dir == "." {
+			dir = "/"
+		}
+		dirs[dir] = append(dirs[dir], f)
+	}
+	names := make([]string, 0, len(dirs))
+	for d := range dirs {
+		names = append(names, d)
+	}
+	sort.Strings(names)
+	out := []Handle{byRef[cRef]}
+	for _, dir := range names {
+		ref := "D" + shortID(scope.Workspace+"\x00"+dir)
+		if h, ok := get(ref); ok {
+			if h.Path != dir || h.Scope != scope {
+				return nil, fmt.Errorf("%w: directory handle collision", ErrScope)
+			}
+		} else {
+			sum := sumScopeDir(scope, dir)
+			put(Handle{Ref: ref, Kind: RefDirectory, Path: dir, Scope: scope, SHA256: sum, Verified: true})
+			rec.Files[ref] = dirs[dir]
+			rec.Actions[ref] = e.Actions
+		}
+		out = append(out, byRef[ref])
+	}
+	s.records[key] = rec
+	if err := s.saveLocked(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func sumScopeDir(scope Scope, dir string) string {
+	return sha256Hex(scope.Workspace + "\x00" + scope.ProjectID + "\x00" + dir)
+}
+
+// Project resolves D<id>/<relative> to an exact stored file. A bare D handle
+// never expands a whole directory: each read still needs an exact file path.
+func (s *Store) Project(scope Scope, expr string) ([]string, error) {
+	if s == nil {
+		return nil, fmt.Errorf("%w: store unavailable", ErrExpired)
+	}
+	kind, id, ok := ParseRef(expr)
+	if !ok || kind != RefDirectory {
+		return nil, fmt.Errorf("%w: expression requires D handle", ErrInvalid)
+	}
+	ref := string(kind) + id
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[ScopeID(scope)]
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown registry scope", ErrExpired)
+	}
+	var h Handle
+	found := false
+	for _, item := range rec.Handles {
+		if item.Ref == ref {
+			h, found = item, true
+			break
+		}
+	}
+	if !found || h.Kind != RefDirectory || h.Scope != scope {
+		return nil, fmt.Errorf("%w: unknown or external %s", ErrExpired, ref)
+	}
+	files, ok := rec.Files[ref]
+	if !ok {
+		return nil, fmt.Errorf("%w: no verified files for %s", ErrExpired, ref)
+	}
+	i := strings.IndexByte(expr, '/')
+	if i < 0 {
+		return nil, fmt.Errorf("%w: bare D handle does not expand a subtree", ErrInvalid)
+	}
+	want := pathJoin(h.Path, expr[i+1:])
+	out := []string{}
+	for _, f := range files {
+		if f.Path == want {
+			out = append(out, f.Path)
+		}
+	}
+	return out, nil
+}
+
+// Handles returns visible handles for one exact scope, newest publication
+// first. No bytes or digests of source files are exposed.
+func (s *Store) Handles(scope Scope) []Handle {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[ScopeID(scope)]
+	if !ok {
+		return nil
+	}
+	return append([]Handle(nil), rec.Handles...)
+}

@@ -129,9 +129,12 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	repairCount := agentRunCollectionRepairCount(run.History, run.Spec.ParentTurnID)
 	observed := ""
 	nativeRead := false
-	request, validationErr := agentNativeCollectionRequest(call.Arguments, identity, false)
+	ucmScope := agentUCMScope(inputs.ExecutionWorkspacePath, identity, e.owner, run.Spec.ConversationID, run.Spec.RunID)
+	request, validationErr := agentNativeCollectionRequest(call.Arguments, identity, false, agentUCMPathResolver(inputs.ExecutionWorkspacePath, ucmScope))
 	request, bindErr := agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: run.Spec.ConversationID, CallID: call.CallID, RunID: run.Spec.RunID, AttemptID: run.Spec.AttemptID, OwnerWorkspace: run.Spec.OwnerWorkspaceID, ExecWorkspace: inputs.ExecutionWorkspacePath, Generation: 1})
-	if bindErr != nil { validationErr = bindErr }
+	if bindErr != nil {
+		validationErr = bindErr
+	}
 	if !s.agentRunCollectionAllowed(e.owner, run.Spec, inputs) {
 		observed = runCollectionDiagnostic("COLLECTION_NOT_AUTHORIZED", "Native Collection is disabled or outside the approved run scope; no files were read.", false)
 	} else if validationErr != nil {
@@ -163,7 +166,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			}
 		}
 		if nativeRead && agentUCPCompactCollectEnabled() {
-			observed = agentUCRAugmentObservation(inputs.ExecutionWorkspacePath, identity, observed)
+			observed = agentUCRAugmentObservation(inputs.ExecutionWorkspacePath, identity, observed, string(request))
 		}
 	}
 	exhausted := false
@@ -188,7 +191,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		}
 		if json.Unmarshal([]byte(observed), &probe) == nil && probe.ResultZip != "" {
 			if catalog, refErr := s.agentExecutionServer(inputs.ExecutionWorkspacePath).agentProjectUCECollectRefs(e.owner, run.Spec.ConversationID, identity, probe.ResultZip, observed); refErr == nil && catalog != "" {
-				result.Content = withUCECatalog(result.Content,catalog)
+				result.Content = withUCECatalog(result.Content, catalog)
 				history[len(history)-1] = result
 			}
 		}
@@ -233,16 +236,27 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 	}
 	if len(pending) == 1 {
 		for _, call := range pending {
-			if call.Name=="taskdeck_submit_patch" || call.Name==uce.ToolName {
+			if call.Name == "taskdeck_submit_patch" || call.Name == uce.ToolName {
 				// A single supported mutation must stay waiting for the existing
 				// approval bridge, never be classified as an unsupported tool.
 				// Recheck exact run binding and the live authorized schema.
-				if call.OriginRunID!=run.Spec.RunID||call.ProviderID!=run.Spec.ProviderID||call.ModelID!=run.Spec.ModelID||call.ParentTurnID!=run.Spec.ParentTurnID{return nil,"",errors.New("mutation call provenance mismatch")}
-				if e.server==nil{return nil,"",errors.New("run mutation bridge unavailable")}
-				inputs,err:=e.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,e.owner),run.Spec);if err!=nil{return nil,"",err}
-				if scopeIncludes(inputs.Binding.PermissionScope,"patch.propose")&&scopeIncludes(inputs.Binding.PermissionScope,"patch.execute.approval_required"){
-					if call.Name==uce.ToolName&&agentUCEToolEnabled(){return nil,"",nil}
-					if call.Name=="taskdeck_submit_patch"&&agentLegacyPatchToolEnabled(){return nil,"",nil}
+				if call.OriginRunID != run.Spec.RunID || call.ProviderID != run.Spec.ProviderID || call.ModelID != run.Spec.ModelID || call.ParentTurnID != run.Spec.ParentTurnID {
+					return nil, "", errors.New("mutation call provenance mismatch")
+				}
+				if e.server == nil {
+					return nil, "", errors.New("run mutation bridge unavailable")
+				}
+				inputs, err := e.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx, e.owner), run.Spec)
+				if err != nil {
+					return nil, "", err
+				}
+				if scopeIncludes(inputs.Binding.PermissionScope, "patch.propose") && scopeIncludes(inputs.Binding.PermissionScope, "patch.execute.approval_required") {
+					if call.Name == uce.ToolName && agentUCEToolEnabled() {
+						return nil, "", nil
+					}
+					if call.Name == "taskdeck_submit_patch" && agentLegacyPatchToolEnabled() {
+						return nil, "", nil
+					}
 				}
 			}
 		}

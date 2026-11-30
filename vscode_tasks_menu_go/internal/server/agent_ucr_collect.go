@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"io"
 
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucr"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
-func agentUCRAugmentObservation(root string, identity patchtool.ProjectIdentity, observed string) string {
+func agentUCRAugmentObservation(root string, identity patchtool.ProjectIdentity, observed, requestJSON string) string {
 	if !agentUCPCompactCollectEnabled() || observed == "" {
 		return observed
 	}
@@ -24,7 +26,7 @@ func agentUCRAugmentObservation(root string, identity patchtool.ProjectIdentity,
 	if json.Unmarshal([]byte(observed), &probe) != nil || !probe.Verified || probe.ResultZip == "" {
 		return observed
 	}
-	compact, err := agentUCRCompactFromZip(root, probe.ResultZip, identity)
+	compact, err := agentUCRCompactFromZip(root, probe.ResultZip, identity, agentUCRScopeFromRequest(requestJSON, root, identity))
 	if err != nil || compact == "" {
 		return observed
 	}
@@ -40,7 +42,30 @@ func agentUCRAugmentObservation(root string, identity patchtool.ProjectIdentity,
 	return string(out)
 }
 
-func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdentity) (string, error) {
+// agentUCRScopeFromRequest reads the server-injected immutable binding. The
+// model never supplies this metadata; compact literals still carry full native
+// scope in private storage only.
+func agentUCRScopeFromRequest(requestJSON, root string, identity patchtool.ProjectIdentity) ucm.Scope {
+	scope := ucm.Scope{Workspace: root, ProjectKey: identity.Key, ProjectID: identity.ID}
+	var request struct {
+		AIContext struct {
+			Binding ucp.ToolBinding `json:"ucp_binding"`
+		} `json:"ai_context"`
+	}
+	if json.Unmarshal([]byte(requestJSON), &request) != nil || !request.AIContext.Binding.Valid() {
+		return scope
+	}
+	b := request.AIContext.Binding
+	scope.Owner = b.OwnerWorkspace
+	scope.Workspace = b.ExecWorkspace
+	scope.SessionID = b.ConversationID
+	scope.ProjectKey = b.Project.Key
+	scope.ProjectID = b.Project.ID
+	scope.RunID = b.RunID
+	return scope
+}
+
+func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdentity, scope ucm.Scope) (string, error) {
 	if _, err := agentNativeCollectionManifest(root, zipRel, identity); err != nil {
 		return "", err
 	}
@@ -73,7 +98,11 @@ func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdent
 		if err != nil {
 			return "", err
 		}
-		return ucr.Compact(manifest), nil
+		store, storeErr := ucm.OpenStore(root)
+		if storeErr != nil {
+			return ucr.CompactWithRefs(manifest, scope)
+		}
+		return ucr.CompactWithStore(manifest, scope, store)
 	}
 	return "", io.EOF
 }

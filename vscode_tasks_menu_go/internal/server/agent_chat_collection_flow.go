@@ -149,7 +149,8 @@ func (s *Server) agentChatRunCollection(
 		var validationErr error
 		if len(result.Calls) == 1 && result.Calls[0].Name == "taskdeck_collect_workspace" && toolAvailable {
 			typed = true
-			nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false)
+			scope := agentUCMScope(s.Workspace, identity, x.Owner, x.ID, "")
+			nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false, agentUCMPathResolver(s.Workspace, scope))
 		} else if len(result.Calls) == 0 {
 			// Models sometimes emit native COLLECT as standalone assistant JSON
 			// even when the tool schema was advertised. Do not silently treat
@@ -237,7 +238,7 @@ func (s *Server) agentChatRunCollection(
 			}
 			*x = saved
 			var nativeErr error
-			nativeRequest, bindErr := agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, ExecWorkspace: s.Workspace})
+			nativeRequest, bindErr := agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, OwnerWorkspace: x.Owner, ExecWorkspace: s.Workspace})
 			if bindErr != nil {
 				nativeErr = bindErr
 			} else {
@@ -265,7 +266,7 @@ func (s *Server) agentChatRunCollection(
 			}
 		}
 		if nativeRead && agentUCPCompactCollectEnabled() {
-			observed = agentUCRAugmentObservation(s.Workspace, identity, observed)
+			observed = agentUCRAugmentObservation(s.Workspace, identity, observed, string(nativeRequest))
 		}
 		if nativeRead && agentUCEToolEnabled() {
 			var probe struct {
@@ -274,7 +275,7 @@ func (s *Server) agentChatRunCollection(
 			}
 			if json.Unmarshal([]byte(observed), &probe) == nil && strings.EqualFold(probe.Status, "PASS") && probe.ResultZip != "" {
 				if catalog, refErr := s.agentProjectUCECollectRefs(x.Owner, x.ID, identity, probe.ResultZip, observed); refErr == nil && catalog != "" {
-					observed = withUCECatalog(observed,catalog)
+					observed = withUCECatalog(observed, catalog)
 				}
 			}
 		}

@@ -291,10 +291,7 @@ func Parse(raw string) (*Program, error) {
 			actions = append(actions, map[string]any{"type": "git", "operations": ops})
 			actionCount++
 		case "db", "database_select":
-			if len(tokens) < 2 {
-				return nil, newError(CodeSyntax, lineNo, 0, "db requires JSON AST on next line")
-			}
-			// Structured extension: remainder of line is compact JSON object.
+			// Structured AST only: one inline JSON object or one JSON line.
 			rest := strings.TrimSpace(strings.TrimPrefix(trim, tokens[0]))
 			if rest == "" {
 				return nil, newError(CodeSyntax, lineNo, 0, "db requires inline JSON AST")
@@ -303,7 +300,98 @@ func Parse(raw string) (*Program, error) {
 			if err := parseInlineJSON(rest, &ast); err != nil {
 				return nil, newError(CodeSyntax, lineNo, 0, "invalid database_select AST")
 			}
-			actions = append(actions, map[string]any{"type": "database_select", "query": ast})
+			if ast["profile"] == nil || ast["select"] == nil || ast["from"] == nil {
+				return nil, newError(CodeSyntax, lineNo, 0, "database_select requires profile, select and from")
+			}
+			if ast["sql"] != nil || ast["raw_sql"] != nil || ast["query"] != nil {
+				return nil, newError(CodeUnsupported, lineNo, 0, "raw SQL is not accepted")
+			}
+			ast["type"] = "database_select"
+			actions = append(actions, ast)
+			actionCount++
+		case "research":
+			pathEnd := 1
+			for pathEnd < len(tokens) {
+				tok := tokens[pathEnd]
+				if quoted[pathEnd] || strings.Contains(tok, "=") || isOptionFlag(tok) {
+					break
+				}
+				pathEnd++
+			}
+			var researchPaths []string
+			for j := 1; j < pathEnd; j++ {
+				p, perr := resolvePath(tokens[j], lineNo)
+				if perr != nil {
+					return nil, perr
+				}
+				researchPaths = append(researchPaths, p)
+			}
+			opts, flags, _, err := parseOptions(tokens, quoted, pathEnd)
+			if err != nil {
+				return nil, err
+			}
+			act := map[string]any{"type": "research"}
+			if len(researchPaths) > 0 {
+				act["paths"] = researchPaths
+			}
+			for k, v := range opts {
+				act[k] = v
+			}
+			for k, v := range flags {
+				if v {
+					act[k] = true
+				}
+			}
+			actions = append(actions, act)
+			pendingSearch = len(actions) - 1
+			actionCount++
+		case "callgraph", "cg":
+			if len(tokens) < 2 {
+				return nil, newError(CodeSyntax, lineNo, 0, "callgraph requires symbol")
+			}
+			opts, _, next, err := parseOptions(tokens, quoted, 2)
+			if err != nil {
+				return nil, err
+			}
+			act := map[string]any{"type": "callgraph", "symbol": tokens[1]}
+			var cgPaths []string
+			for j := next; j < len(tokens); j++ {
+				p, perr := resolvePath(tokens[j], lineNo)
+				if perr != nil {
+					return nil, perr
+				}
+				cgPaths = append(cgPaths, p)
+			}
+			if len(cgPaths) > 0 {
+				act["paths"] = cgPaths
+			}
+			for k, v := range opts {
+				switch k {
+				case "callers":
+					act["max_callers"] = v
+				case "callees":
+					act["max_callees"] = v
+				case "hits":
+					act["max_occurrences"] = v
+				case "ctx":
+					act["context_lines"] = v
+				default:
+					act[k] = v
+				}
+			}
+			actions = append(actions, act)
+			actionCount++
+		case "graph":
+			rest := strings.TrimSpace(strings.TrimPrefix(trim, tokens[0]))
+			if rest == "" {
+				return nil, newError(CodeSyntax, lineNo, 0, "graph requires inline JSON AST")
+			}
+			var graph map[string]any
+			if err := parseInlineJSON(rest, &graph); err != nil {
+				return nil, newError(CodeSyntax, lineNo, 0, "invalid symbol_graph AST")
+			}
+			graph["type"] = "symbol_graph"
+			actions = append(actions, graph)
 			actionCount++
 		case "sym", "symbol":
 			if len(tokens) < 3 {
@@ -313,13 +401,32 @@ func Parse(raw string) (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
-			actions = append(actions, map[string]any{"type": "symbol", "path": p, "name": tokens[2]})
+			actions = append(actions, map[string]any{"type": "symbol", "path": p, "symbol": tokens[2]})
 			actionCount++
 		case "refs", "references":
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, 0, "refs requires symbol name")
 			}
-			actions = append(actions, map[string]any{"type": "references", "name": tokens[1]})
+			opts, _, next, err := parseOptions(tokens, quoted, 2)
+			if err != nil {
+				return nil, err
+			}
+			act := map[string]any{"type": "references", "symbol": tokens[1]}
+			var refPaths []string
+			for j := next; j < len(tokens); j++ {
+				p, perr := resolvePath(tokens[j], lineNo)
+				if perr != nil {
+					return nil, perr
+				}
+				refPaths = append(refPaths, p)
+			}
+			if len(refPaths) > 0 {
+				act["paths"] = refPaths
+			}
+			for k, v := range opts {
+				act[k] = v
+			}
+			actions = append(actions, act)
 			actionCount++
 		case "deps", "dependencies":
 			var depPaths []string
@@ -356,7 +463,7 @@ func Parse(raw string) (*Program, error) {
 				return nil, err
 			}
 			native := "decompile"
-		if verb == "ida" {
+			if verb == "ida" {
 				native = "ida"
 			} else if verb == "ghidra" {
 				native = "ghidra"

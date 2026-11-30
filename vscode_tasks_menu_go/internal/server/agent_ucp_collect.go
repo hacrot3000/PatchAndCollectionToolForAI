@@ -13,7 +13,11 @@ func agentUCPCompactCollectEnabled() bool { return agentUCEToolEnabled() }
 
 // agentExpandCollectionToolArguments lowers compact {"c":"..."} tool calls to
 // native COLLECT JSON before the existing Python validator runs.
-func agentExpandCollectionToolArguments(raw string) (string, error) {
+func agentExpandCollectionToolArguments(raw string, resolvers ...ucc.PathResolver) (string, error) {
+	var resolver ucc.PathResolver
+	if len(resolvers) > 0 {
+		resolver = resolvers[0]
+	}
 	if strings.TrimSpace(raw) == "" {
 		return raw, nil
 	}
@@ -43,6 +47,12 @@ func agentExpandCollectionToolArguments(raw string) (string, error) {
 	compiled, err := ucc.CompileRequest(compact)
 	if err != nil {
 		return "", err
+	}
+	if resolver != nil {
+		compiled, err = ucc.ResolveActionPaths(compiled, resolver)
+		if err != nil {
+			return "", err
+		}
 	}
 	var limits map[string]any
 	if lim, present := envelope["limits"]; present && len(lim) > 0 {
