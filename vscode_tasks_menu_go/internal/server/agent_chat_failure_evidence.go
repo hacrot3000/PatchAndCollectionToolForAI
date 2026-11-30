@@ -537,8 +537,7 @@ func (s *Server) agentFailureRegistryDisposition(call agentchat.ToolCallRecord) 
  }
  if json.Unmarshal(raw,&reg)!=nil||reg.Format!="python-patch-tool-unresolved-failures"||reg.Version!=1||reg.Entries==nil||len(reg.Entries)>agentHistoryReconcileMaxEntries{return agentFailureRegistryInvalid}
  name:=filepath.Base(call.QueuePath)
- matched:=0
- state:=agentFailureRegistryAbsent
+ matched,exact:=0,0
  for _,entry:=range reg.Entries {
   row:=entry.Row
   if row==nil{return agentFailureRegistryInvalid}
@@ -551,12 +550,16 @@ func (s *Server) agentFailureRegistryDisposition(call agentchat.ToolCallRecord) 
   }
   if patch.SHA256!=call.PackageSHA256{continue}
   matched++
-  if entry.RunID==call.RunID&&entry.Resolved&&entry.Resolution=="agent_retired_failed_queue_item"&&agentFailureStatus(row.Status)&&row.RequeuedAs==""&&!row.BatchRolledBack{
-   state=agentFailureRegistryRetirement
-  }else{state=agentFailureRegistryConflict}
+  if entry.RunID==""||!entry.Resolved||entry.Resolution!="agent_retired_failed_queue_item"||!agentFailureStatus(row.Status)||row.RequeuedAs!=""||row.BatchRolledBack{
+   return agentFailureRegistryConflict
+  }
+  if entry.RunID==call.RunID{exact++}
  }
- if matched>1{return agentFailureRegistryConflict}
- return state
+ if matched==0{return agentFailureRegistryAbsent}
+ // Older clean retirements may coexist with the exact run; another
+ // unresolved attempt, missing exact run or duplicate exact run cannot.
+ if exact!=1{return agentFailureRegistryConflict}
+ return agentFailureRegistryRetirement
 }
 
 // Current queue state is separate from a past retirement receipt. Absence
