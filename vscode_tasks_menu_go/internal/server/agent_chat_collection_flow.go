@@ -419,7 +419,9 @@ func (s *Server) agentChatRunCollection(
 		// receives an independent timeout (and keeps the same cancel handle).
 		var callErr error
 		var traceID string
-		result, callErr, traceID = s.agentChatCallForOwner(ctx, x.Owner, x.ID, provider, key, payload)
+		var switched bool
+        result, callErr, traceID, switched = s.agentChatBoundCall(ctx,x,&provider,&model,&key,&toolAvailable,payload)
+        if switched{forceStateless=true;clearProviderRefs=true}
 		lastTraceID=traceID
 		if callErr != nil {
 			markAgentProviderOutcome(x,"unknown")
