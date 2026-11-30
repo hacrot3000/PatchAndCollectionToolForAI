@@ -1,0 +1,108 @@
+package dbmysql
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+
+	"bletonfc/vscode_tasks_menu/internal/dbadapter"
+)
+
+var batchClientDirective = regexp.MustCompile("(?im)^[ \\t]*(delimiter|charset|source|system|connect|quit|exit|tee|notee|pager|nopager|\\\\[Cc.!q])([ \\t\\r]|$)")
+
+// ValidateBatchStatement is also used at the browser authorization boundary.
+// Reject ambiguous client syntax rather than let it turn a checked statement
+// into multiple unchecked commands. A separate import path handles delimiters.
+func ValidateBatchStatement(statement string) (string,error) {
+	if strings.ContainsRune(statement,0) || batchClientDirective.MatchString(statement) || containsMySQLExecutableComment(statement) {
+		return "",errors.New("SQL block does not support MySQL client directives or executable comments")
+	}
+	s,err:=normalizeSingleStatement(statement)
+	if err!=nil{return "",err}
+	other,err:=normalizeSingleStatementMode(statement,false)
+	if err!=nil || other!=s {return "",errors.New("ambiguous SQL quoting across SQL modes in block")}
+	if firstSQLKeyword(s)=="USE" {return "",errors.New("select the database in the workbench before running a SQL block")}
+	if firstSQLKeyword(s)=="" {return "",errors.New("SQL block statement has no SQL keyword")}
+	return s,nil
+}
+
+func (h *Handler) executeBatch(ctx context.Context, request dbadapter.Envelope) (interface{}, *dbadapter.ProtocolError) {
+	if e:=h.requireConnected();e!=nil{return nil,e}
+	var p dbadapter.ExecuteBatchPayload
+	if err:=decodePayload(request.Payload,&p);err!=nil{return nil,mysqlProtocolError("INVALID_PAYLOAD",err)}
+	p,err:=dbadapter.NormalizeExecuteBatchPayload(p)
+	if err!=nil{return nil,mysqlProtocolError("INVALID_QUERY",err)}
+	if h.config.CollectLegacyReadOnly {return nil,mysqlProtocolError("READ_ONLY",errors.New("legacy COLLECT accepts individual SELECT statements only"))}
+	config:=h.config
+	if catalog:=firstNonEmpty(p.Catalog,p.Schema);catalog!=""{config.Database=catalog}
+	for i,statement:=range p.Statements {
+		s,err:=ValidateBatchStatement(statement)
+		if err==nil && config.ReadOnly {err=readOnlyStatement(s)}
+		if err!=nil {return nil,mysqlProtocolError("INVALID_QUERY",fmt.Errorf("statement %d: %w",i+1,err))}
+		p.Statements[i]=s
+	}
+	result:=dbadapter.ExecuteBatchResult{Results:[]dbadapter.BatchResultSet{}}
+	if h.transaction!=nil {
+		// Preserve the explicitly opened workbench transaction. Its controls
+		// own the lifetime; the worker uses its existing statement boundaries.
+		for _,s:=range p.Statements {
+			switch firstSQLKeyword(s) {
+			case "BEGIN","START","COMMIT","ROLLBACK","SET","CREATE","ALTER","DROP","TRUNCATE","RENAME","LOCK","UNLOCK":
+				return nil,mysqlProtocolError("TRANSACTION_ACTIVE",errors.New("finish the active workbench transaction before running a block containing transaction/session or DDL commands"))
+			}
+		}
+		for i,s:=range p.Statements {
+			r,err:=h.transaction.Execute(ctx,config,s,p.MaxRows)
+			if err!=nil{
+				if h.transaction.broken { h.transaction.forceClose();h.transaction=nil }
+				result.Error=dbadapter.NormalizeErrorMessage(err.Error());result.ErrorIndex=i+1;break
+			}
+			result.Results=append(result.Results,dbadapter.BatchResultSet{Statement:s,Index:i+1,Result:r})
+		}
+		return result,nil
+	}
+	// One CLI process, one physical DB connection. Do not insert SQL markers
+	// between statements (they alter ROW_COUNT, FOUND_ROWS and warning state).
+	// Noninteractive CLI stops at the first SQL error; no auto-reconnect.
+	var script strings.Builder
+	for _,s:=range p.Statements {script.WriteString(s);script.WriteString("\n;\n")}
+	output,runErr:=runClientReader(ctx,h.client,config,strings.NewReader(script.String()),"--binary-mode","--skip-force","--skip-reconnect")
+	if ctx.Err()!=nil{return nil,mysqlProtocolError("CANCELED",ctx.Err())}
+	sets,parseErr:=parseBatchXML(output.stdout,p.MaxRows)
+	result.Results=sets
+	if runErr!=nil {result.Error=dbadapter.NormalizeErrorMessage(runErr.Error())}
+	if parseErr!=nil {
+		if result.Error!=""{result.Error+="; "}
+		result.Error=dbadapter.NormalizeErrorMessage(result.Error+parseErr.Error())
+	}
+	return result,nil
+}
+
+// The CLI XML resultset attribute supplies the actual query label.
+// DML without resultsets is reported via block status, not fabricated row counts.
+func parseBatchXML(data []byte,maxRows int)([]dbadapter.BatchResultSet,error){
+	data=escapeUnsafeXMLFields(data)
+	decoder:=xml.NewDecoder(bytes.NewReader(data))
+	sets:=[]dbadapter.BatchResultSet{}
+	for {
+		startOffset:=decoder.InputOffset()
+		token,err:=decoder.Token()
+		if errors.Is(err,io.EOF){return sets,nil}
+		if err!=nil{return sets,fmt.Errorf("parse SQL block XML: %w",err)}
+		start,ok:=token.(xml.StartElement)
+		if !ok {continue}
+		if start.Name.Local!="resultset"{return sets,fmt.Errorf("unexpected SQL block XML element %q",start.Name.Local)}
+		if len(sets)>=dbadapter.MaxBatchResults{return sets,errors.New("SQL block produced too many result sets")}
+		query:=""
+		for _,attr:=range start.Attr{if attr.Name.Local=="statement" || attr.Name.Local=="query"{query=attr.Value;break}}
+		if err:=decoder.Skip();err!=nil{return sets,fmt.Errorf("parse SQL block result set: %w",err)}
+		r,err:=parseXMLResult(data[startOffset:decoder.InputOffset()],maxRows)
+		if err!=nil{return sets,err}
+		sets=append(sets,dbadapter.BatchResultSet{Statement:query,Result:r})
+	}
+}

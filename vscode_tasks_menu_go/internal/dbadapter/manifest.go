@@ -15,6 +15,7 @@ type CapabilitySet struct {
 	MutateRows     bool `json:"mutate_rows"`
 	ObjectActions  bool `json:"object_actions"`
 	Execute        bool `json:"execute"`
+	ExecuteBatch   bool `json:"execute_batch,omitempty"`
 	ImportSQL      bool `json:"import_sql"`
 	Cancel         bool `json:"cancel"`
 	Transactions   bool `json:"transactions"`
@@ -85,6 +86,8 @@ func (c CapabilitySet) Supports(operation Operation) bool {
 		return c.ObjectActions
 	case OpExecute:
 		return c.Execute
+	case OpExecuteBatch:
+		return c.ExecuteBatch
 	case OpImportSQL:
 		return c.ImportSQL
 	case OpCancel:

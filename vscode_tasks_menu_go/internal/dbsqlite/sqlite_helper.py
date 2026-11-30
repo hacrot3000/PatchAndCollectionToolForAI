@@ -583,7 +583,7 @@ def operation_import_sql(connection, payload, read_only):
     return {"imported_bytes": imported_bytes, "message": "SQL import completed"}
 
 
-def operation_execute(connection, payload, read_only):
+def operation_execute(connection, payload, read_only, commit=True):
     statement = str(payload.get("statement", "")).strip()
     if not statement:
         raise ValueError("SQLite statement is required")
@@ -609,7 +609,7 @@ def operation_execute(connection, payload, read_only):
         }
 
     affected_rows = cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else 0
-    if not read_only:
+    if not read_only and commit:
         connection.commit()
     return {
         "columns": [],
@@ -617,6 +617,29 @@ def operation_execute(connection, payload, read_only):
         "affected_rows": affected_rows,
         "truncated": False,
     }
+
+
+def operation_execute_batch(connection, payload, read_only):
+    # Autocommit outside explicit BEGIN/COMMIT; do not auto-commit each
+    # statement when a user-owned transaction is open.
+    connection.isolation_level = None
+    results = []
+    statements = payload.get("statements", [])
+    for index, statement in enumerate(statements, 1):
+        try:
+            result = operation_execute(connection, {
+                "statement": statement,
+                "max_rows": payload.get("max_rows", MAX_ROWS),
+            }, read_only, commit=False)
+            results.append({"statement": statement, "index": index, "result": result})
+        except Exception as exc:
+            if connection.in_transaction:
+                connection.rollback()
+            return {"results": results, "error": str(exc)[:4096], "error_index": index}
+    if connection.in_transaction:
+        connection.rollback()
+        return {"results": results, "error": "SQL block ended with an open transaction; uncommitted changes were rolled back"}
+    return {"results": results}
 
 
 def main():
@@ -637,6 +660,8 @@ def main():
             result = operation_mutate_rows(connection, payload, bool(request.get("read_only", False)))
         elif operation == "object_action":
             result = operation_object_action(connection, payload, bool(request.get("read_only", False)))
+        elif operation == "execute_batch":
+            result = operation_execute_batch(connection, payload, bool(request.get("read_only", False)))
         elif operation == "execute":
             result = operation_execute(connection, payload, bool(request.get("read_only", False)))
         elif operation == "import_sql":

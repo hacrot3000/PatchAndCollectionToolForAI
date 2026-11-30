@@ -8,6 +8,10 @@ import (
 )
 
 func normalizeSingleStatement(statement string) (string, error) {
+	return normalizeSingleStatementMode(statement, true)
+}
+
+func normalizeSingleStatementMode(statement string, backslashEscapes bool) (string, error) {
 	statement = strings.TrimSpace(statement)
 	if statement == "" {
 		return "", errors.New("MySQL statement is required")
@@ -46,7 +50,7 @@ func normalizeSingleStatement(statement string) (string, error) {
 				escaped = false
 				continue
 			}
-			if r == '\\' && quote != '`' {
+			if backslashEscapes && r == '\\' && quote != '`' {
 				escaped = true
 				continue
 			}

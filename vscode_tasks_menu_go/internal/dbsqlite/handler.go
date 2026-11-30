@@ -228,6 +228,8 @@ func (h *Handler) Handle(ctx context.Context, request dbadapter.Envelope) (inter
 			return nil, sqliteProtocolError("OBJECT_ACTION_RESULT_FAILED", err)
 		}
 		return result, nil
+	case dbadapter.OpExecuteBatch:
+		return h.executeBatch(ctx, request)
 	case dbadapter.OpExecute:
 		if protocolErr := h.requireConnected(); protocolErr != nil {
 			return nil, protocolErr

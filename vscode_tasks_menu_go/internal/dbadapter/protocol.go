@@ -33,6 +33,7 @@ const (
 	OpMutateRows     Operation = "mutate_rows"
 	OpObjectAction   Operation = "object_action"
 	OpExecute        Operation = "execute"
+	OpExecuteBatch   Operation = "execute_batch"
 	OpImportSQL      Operation = "import_sql"
 	OpCancel         Operation = "cancel"
 	OpBegin          Operation = "begin"
@@ -231,6 +232,10 @@ func ValidateResponsePayload(env Envelope) error {
 		return nil
 	}
 	switch env.Operation {
+	case OpExecuteBatch:
+		var result ExecuteBatchResult
+		if err := json.Unmarshal(env.Payload, &result); err != nil { return err }
+		return ValidateExecuteBatchResult(result)
 	case OpExecute:
 		var result ExecuteResult
 		if err := json.Unmarshal(env.Payload, &result); err != nil {
@@ -379,7 +384,7 @@ func KnownOperation(operation Operation) bool {
 	switch operation {
 	case OpHello, OpCapabilities, OpConnect, OpDisconnect, OpPing,
 		OpListCatalogs, OpListObjects, OpDescribeObject, OpBrowseRows, OpMutateRows,
-		OpObjectAction, OpExecute, OpImportSQL, OpCancel,
+		OpObjectAction, OpExecute, OpExecuteBatch, OpImportSQL, OpCancel,
 		OpBegin, OpCommit, OpRollback:
 		return true
 	default:

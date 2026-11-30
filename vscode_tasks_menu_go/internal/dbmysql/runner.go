@@ -53,7 +53,7 @@ func runClientFile(ctx context.Context, client Client, config Config, path strin
 	return output, info.Size(), err
 }
 
-func runClientReader(ctx context.Context, client Client, config Config, input io.Reader) (commandOutput, error) {
+func runClientReader(ctx context.Context, client Client, config Config, input io.Reader, extraArgs ...string) (commandOutput, error) {
 	if ctx == nil {
 		return commandOutput{}, errors.New("MySQL command context is required")
 	}
@@ -72,7 +72,8 @@ func runClientReader(ctx context.Context, client Client, config Config, input io
 		defer credentials.Close()
 	}
 
-	cmd := exec.CommandContext(ctx, client.Path, clientArgsForClient(client, config, credentials)...)
+	args := append(clientArgsForClient(client, config, credentials), extraArgs...)
+	cmd := exec.CommandContext(ctx, client.Path, args...)
 	cmd.Stdin = input
 
 	stdout, err := cmd.StdoutPipe()

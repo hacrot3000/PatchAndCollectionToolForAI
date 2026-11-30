@@ -2478,6 +2478,7 @@ async function explainQuery(view,analyze=false){
 }
 
 async function refreshQueryResult(view){
+  if(view.batchResult)throw new Error('SQL block results depend on their original session. Run the block explicitly to refresh.');
   if(!view.resultStatement)return executeQuery(view);
   if(queryPendingCount(view)>0&&!confirm('Discard unsaved query result changes and refresh this result?'))return;
   const maxRows=Math.max(1,Math.min(1000,Number(view.maxRows.value)||100));
@@ -2508,7 +2509,7 @@ async function executeQuery(view,{discardPending=false}={}){
   const cancelable=databaseSupports(owner,'cancel');
   owner.run.disabled=!cancelable;owner.run.textContent=cancelable?'Cancel':(statements.length>1?'Running 1/'+statements.length+'…':'Running…');
   owner.explain.disabled=true;owner.explainAnalyze.disabled=true;
-  owner.queryResultTabs=null;owner.queryResultPanels=null;owner.queryResultContexts=[];owner.queryResult=null;
+  owner.queryResultTabs=null;owner.queryResultPanels=null;owner.queryResultContexts=[];owner.queryResult=null;owner.batchResult=false;owner.resultStatement='';
   const historyStarted=performance.now();
   let historyStatus='success',historyError='';
   try{
@@ -2525,35 +2526,41 @@ async function executeQuery(view,{discardPending=false}={}){
     }
     owner.result.classList.add('has-result-tabs');
     owner.result.replaceChildren();
-    let firstError=null;
-    for(let index=0;index<statements.length;index++){
-      if(!cancelable)owner.run.textContent='Running '+(index+1)+'/'+statements.length+'…';
-      const ctx=createQueryResultContext(owner,statements[index],index);
-      const payload={statement:statements[index],max_rows:maxRows};
-      if(owner.catalog.value)payload.catalog=owner.catalog.value;
-      const started=performance.now();
-      try{
-        const result=await sessionRequest(owner.meta.id,'execute',payload,{signal:controller.signal});
-        renderResult(ctx,result,Math.round(performance.now()-started));
-      }catch(error){
-        const elapsed=Math.round(performance.now()-started);
-        if(controller.signal.aborted){
-          historyStatus='canceled';historyError='Query canceled';
-          renderQueryCanceled(ctx,elapsed);
-          activateQueryResult(owner,index);
-          return;
-        }
-        renderQueryResultError(ctx,error,elapsed);
-        activateQueryResult(owner,index);
-        firstError=error;
-        break;
-      }
+    owner.batchResult=true;
+    if(!databaseSupports(owner,'execute_batch'))throw new Error('This adapter does not support same-session SQL blocks; update TaskDeck.');
+    const payload={statements,max_rows:maxRows};
+    if(owner.catalog.value)payload.catalog=owner.catalog.value;
+    const batch=await sessionRequest(owner.meta.id,'execute_batch',payload,{signal:controller.signal});
+    if(!batch||!Array.isArray(batch.results))throw new Error('Invalid SQL block response');
+    const elapsed=Math.round(performance.now()-historyStarted);
+    const summary=createQueryResultContext(owner,script,0);
+    summary.batchResult=true;summary.resultTab.textContent='SQL block';
+    if(batch.error){
+      const message=(batch.error_index?'Statement '+batch.error_index+': ':'')+batch.error;
+      historyStatus='failed';historyError=message;
+      renderQueryResultError(summary,message+' — earlier committed statements may remain applied.',elapsed);
+    }else{
+      const status=document.createElement('div');status.className='db-result-status';
+      status.textContent='SQL block completed · '+statements.length+' statements · '+elapsed+' ms';
+      summary.result.append(status);
+      const note=document.createElement('div');note.className='db-result-status';
+      note.textContent='Statements executed in one database session. Result sets are shown in separate tabs. Transactions left open at session close are not committed.';
+      summary.result.append(note);
     }
-    if(firstError)throw firstError;
+    for(const item of batch.results){
+      const index=owner.queryResultContexts.length;
+      const ctx=createQueryResultContext(owner,item.statement||'',index);
+      ctx.batchResult=true;
+      if(item.index)ctx.resultTab.textContent='Statement '+item.index;
+      renderResult(ctx,item.result,elapsed);
+    }
+    activateQueryResult(owner,batch.error?0:(batch.results.length?1:0));
+    if(batch.error)throw new Error(historyError);
+
   }catch(error){
     if(controller.signal.aborted){
       historyStatus='canceled';historyError='Query canceled';
-      if(statements.length===1)renderQueryCanceled(owner,null);
+      if(statements.length===1||!owner.queryResultContexts.length)renderQueryCanceled(owner,null);
       return;
     }
     historyStatus='failed';historyError=String(error?.message||error);

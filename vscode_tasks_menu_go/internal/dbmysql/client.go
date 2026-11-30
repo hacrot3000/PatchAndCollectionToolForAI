@@ -105,6 +105,7 @@ func BuiltinManifest(taskdeckExecutable string) (dbadapter.Manifest, error) {
 			MutateRows:     true,
 			ObjectActions:  true,
 			Execute:        true,
+			ExecuteBatch:   true,
 			Cancel:         true,
 			Transactions:   true,
 			ImportSQL:      true,

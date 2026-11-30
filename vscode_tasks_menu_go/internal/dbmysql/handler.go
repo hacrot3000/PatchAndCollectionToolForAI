@@ -187,6 +187,8 @@ func (h *Handler) Handle(ctx context.Context, request dbadapter.Envelope) (inter
 			return nil, mysqlProtocolError("INVALID_OBJECT_ACTION", err)
 		}
 		return h.objectAction(ctx, normalized)
+	case dbadapter.OpExecuteBatch:
+		return h.executeBatch(ctx, request)
 	case dbadapter.OpExecute:
 		if protocolErr := h.requireConnected(); protocolErr != nil {
 			return nil, protocolErr

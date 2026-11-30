@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/dbadapter"
+	"bletonfc/vscode_tasks_menu/internal/dbmysql"
 	"bletonfc/vscode_tasks_menu/internal/dbprofile"
 	"bletonfc/vscode_tasks_menu/internal/dbsession"
 	"bletonfc/vscode_tasks_menu/internal/identity"
@@ -277,13 +278,34 @@ func (s *Server) dbSessionItem(w http.ResponseWriter, r *http.Request) {
 	// Use the already ownership-checked session metadata; do not resolve a
 	// second session snapshot after authorization.
 	permission := databaseOperationPermission(sessionMeta, req.Operation, payload)
-	if !s.requireSharedActionPermission(w, r, permission, string(req.Operation), "db_session:"+id) {
+	if batch,ok:=payload.(dbadapter.ExecuteBatchPayload);ok {
+		kind:=strings.ToLower(sessionMeta.AdapterKind)
+		if kind!="mysql" && kind!="sqlite"{http.Error(w,"SQL blocks are supported only for relational databases",http.StatusBadRequest);return}
+		seen:=map[string]bool{}
+		permission=identity.PermissionDBRead
+		for i,statement:=range batch.Statements{
+			if kind=="mysql"{
+				normalized,err:=dbmysql.ValidateBatchStatement(statement)
+				if err!=nil{http.Error(w,fmt.Sprintf("statement %d: %s",i+1,err),http.StatusBadRequest);return}
+				statement=normalized
+			}
+			required:=databaseOperationPermission(sessionMeta,dbadapter.OpExecute,dbadapter.ExecutePayload{Statement:statement})
+			if !seen[required] {
+				if !s.requireSharedActionPermission(w,r,required,string(req.Operation),"db_session:"+id){return}
+				seen[required]=true
+			}
+			if required==identity.PermissionDBSchema || (required==identity.PermissionDBWrite && permission==identity.PermissionDBRead){permission=required}
+		}
+	} else if !s.requireSharedActionPermission(w, r, permission, string(req.Operation), "db_session:"+id) {
 		return
 	}
 	catalog := ""
 	switch value := payload.(type) {
 	case dbadapter.ExecutePayload:
 		catalog = value.Catalog
+	case dbadapter.ExecuteBatchPayload:
+		catalog = value.Catalog
+		if catalog==""{catalog=value.Schema}
 	case dbadapter.MutateRowsPayload:
 		catalog = value.Catalog
 	case dbadapter.ObjectActionPayload:
@@ -307,7 +329,12 @@ func (s *Server) dbSessionItem(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	s.auditConnection(r, ConnectionAuditEvent{Kind: "db_session", Action: string(req.Operation), ProfileID: sessionMeta.ProfileID, SessionID: id, Success: true})
+	success := true
+	if req.Operation == dbadapter.OpExecuteBatch {
+		var batch dbadapter.ExecuteBatchResult
+		if err:=json.Unmarshal(response.Payload,&batch);err!=nil || batch.Error!="" {success=false}
+	}
+	s.auditConnection(r, ConnectionAuditEvent{Kind: "db_session", Action: string(req.Operation), ProfileID: sessionMeta.ProfileID, SessionID: id, Success: success})
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"operation": response.Operation,
 		"result":    response.Payload,
@@ -599,6 +626,10 @@ func normalizeBrowserDBOperation(operation dbadapter.Operation, raw json.RawMess
 			return nil, err
 		}
 		return dbadapter.NormalizeObjectActionPayload(payload)
+	case dbadapter.OpExecuteBatch:
+		var payload dbadapter.ExecuteBatchPayload
+		if err:=decodeDBOperationPayload(raw,&payload);err!=nil{return nil,err}
+		return dbadapter.NormalizeExecuteBatchPayload(payload)
 	case dbadapter.OpExecute:
 		var payload dbadapter.ExecutePayload
 		if err := decodeDBOperationPayload(raw, &payload); err != nil {
