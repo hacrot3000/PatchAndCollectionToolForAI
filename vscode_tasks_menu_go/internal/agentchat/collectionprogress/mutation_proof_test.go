@@ -2,6 +2,7 @@ package collectionprogress
 
 import (
 	"strings"
+	"strconv"
 	"testing"
 )
 
@@ -51,6 +52,8 @@ func TestMutationProofIncompleteOrForeignFallsBack(t *testing.T) {
 		owner, project, run, call, digest string
 	}{
 		"incomplete":      {incomplete, "w", "p", "run-1", "call-1", receipt},
+		"foreign_owner":   {good, "other", "p", "run-1", "call-1", receipt},
+		"foreign_call":    {good, "w", "p", "run-1", "other-call", receipt},
 		"foreign_project": {good, "w", "other", "run-1", "call-1", receipt},
 		"foreign_run":     {good, "w", "p", "other-run", "call-1", receipt},
 		"wrong_receipt":   {good, "w", "p", "run-1", "call-1", strings.Repeat("b", 64)},
@@ -67,6 +70,18 @@ func TestMutationProofIncompleteOrForeignFallsBack(t *testing.T) {
 	if _, err := MutationProofDigest(renameArity); err == nil {
 		t.Fatal("digest accepted a malformed rename set")
 	}
+}
+
+// Matching empty identities are not a valid binding to a native execution.
+func TestMutationProofMissingBindingsFailClosed(t *testing.T) {
+ for _, field := range []string{"owner", "project", "run", "call"} {
+  t.Run(field, func(t *testing.T) {
+   p := signedProof(t, func(p *MutationProof) {
+    switch field { case "owner": p.OwnerWorkspaceID = ""; case "project": p.ProjectID = ""; case "run": p.RunID = ""; case "call": p.CallID = "" }
+   })
+   if _, ok := SelectiveMutationPaths(p, p.OwnerWorkspaceID, p.ProjectID, p.RunID, p.CallID, p.ReceiptDigest); ok { t.Fatal("missing binding enabled selective invalidation") }
+  })
+ }
 }
 
 func TestMutationProofTraversalRejected(t *testing.T) {
@@ -87,6 +102,10 @@ func TestMutationProofCanonicalPathPolicy(t *testing.T) {
 	}{
 		{"src/main.go", true},
 		{"/absolute.go", false},
+		{"C:/absolute.go", false},
+		{"c:relative.go", false},
+		{"src//alias.go", false},
+		{"src/./alias.go", false},
 		{"../escape", false},
 		{"./relative.go", false},
 		{".", false},
@@ -95,6 +114,7 @@ func TestMutationProofCanonicalPathPolicy(t *testing.T) {
 		{"a/../../b", false},
 		{"bad\x00.go", false},
 		{"bad\x01.go", false},
+		{"bad\xff.go", false},
 	} {
 		p := signedProof(t, nil)
 		p.Created = []string{tc.path}
@@ -106,4 +126,34 @@ func TestMutationProofCanonicalPathPolicy(t *testing.T) {
 			t.Fatalf("unsafe path %q accepted", tc.path)
 		}
 	}
+}
+
+// Oversized metadata must fail closed before hashing or selective invalidation.
+func TestMutationProofMetadataByteLimit(t *testing.T) {
+    p := signedProof(t, nil)
+    p.OwnerWorkspaceID = strings.Repeat("w", maxMutationProofMetadataBytes+1)
+    if _, err := MutationProofDigest(p); err == nil { t.Fatal("oversized binding accepted") }
+    if _, ok := SelectiveMutationPaths(p, p.OwnerWorkspaceID, p.ProjectID, p.RunID, p.CallID, p.ReceiptDigest); ok { t.Fatal("oversized proof authorized selective invalidation") }
+    p = signedProof(t, nil)
+    p.Created = nil
+    for i := 0; i < 300; i++ { p.Created = append(p.Created, strings.Repeat("a", 4000)+strconv.Itoa(i)) }
+    if _, err := MutationProofDigest(p); err == nil { t.Fatal("oversized path metadata accepted") }
+    if _, ok := SelectiveMutationPaths(p, p.OwnerWorkspaceID, p.ProjectID, p.RunID, p.CallID, p.ReceiptDigest); ok { t.Fatal("oversized paths authorized selective invalidation") }
+}
+
+// Signing and validating must agree on the exact byte budget boundary.
+func TestMutationProofMetadataBoundaryStableAfterSigning(t *testing.T) {
+    p := signedProof(t, nil)
+    p.IntegrityDigest = ""
+    used := 64 + len(p.ProjectID) + len(p.RunID) + len(p.CallID) + len(p.ReceiptDigest)
+    for _, set := range [][]string{p.Created, p.Deleted, p.Replaced, p.RenamedFrom, p.RenamedTo} {
+        for _, path := range set { used += len(path) }
+    }
+    p.OwnerWorkspaceID = strings.Repeat("w", maxMutationProofMetadataBytes-used)
+    digest, err := MutationProofDigest(p)
+    if err != nil { t.Fatalf("boundary digest rejected: %v", err) }
+    p.IntegrityDigest = digest
+    if err := ValidateMutationProof(p, p.OwnerWorkspaceID, p.ProjectID, p.RunID, p.CallID, p.ReceiptDigest); err != nil { t.Fatalf("signed boundary proof rejected: %v", err) }
+    p.OwnerWorkspaceID += "w"
+    if _, err := MutationProofDigest(p); err == nil { t.Fatal("over-budget proof accepted") }
 }

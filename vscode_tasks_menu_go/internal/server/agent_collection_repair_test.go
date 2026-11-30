@@ -62,6 +62,9 @@ func TestAgentRecoverLegacyCollectionAcknowledgementRequiresExactJournal(t *test
  if !agentRecoverAcknowledgedCollection(&x)||x.ProviderRun.Phase!="acknowledged"||x.Status!="failed"{t.Fatal("confirmed local failure not recovered")}
  if agentRecoverAcknowledgedCollection(&x){t.Fatal("recovery not idempotent")}
  for _,mutate:=range []func(*agentchat.Session){
+  func(x *agentchat.Session){x.Status="cancelled"},
+  func(x *agentchat.Session){x.Archived=true},
+  func(x *agentchat.Session){x.Owner="foreign"},
   func(x *agentchat.Session){x.ProviderRun.UsageRecorded=false},
   func(x *agentchat.Session){x.ProviderRun.ID="r50-e60"},
   func(x *agentchat.Session){x.ProviderRun.CallID="different"},

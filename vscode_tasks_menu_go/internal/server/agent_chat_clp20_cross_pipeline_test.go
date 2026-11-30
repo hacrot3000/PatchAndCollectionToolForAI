@@ -22,6 +22,62 @@ func(i clp20MatrixInvoker)Invoke(ctx context.Context,p agentchat.ProviderConfig,
 type clp20MatrixSink struct{events []agentchat.RunEvent}
 func(s *clp20MatrixSink)Publish(_ context.Context,e agentchat.RunEvent)error{s.events=append(s.events,e);return nil}
 
+
+// Exercise the actual Legacy retry loop with a fake provider. The original
+// native receipt remains immutable; a prior ambiguous attempt is not an ACK.
+func TestAgentFeedbackRetryRevocationAtTransportBoundary(t *testing.T) {
+ for _, automatic := range []bool{true, false} {
+  name := "explicit"; if automatic { name = "automatic" }
+  for _, change := range []struct{name, option string; mode agentchat.RetryMode}{{"feedback", "feedback", ""}, {"retry-off", "retry", agentchat.RetryOff}, {"retry-limited", "retry", agentchat.RetryLimited}} {
+  t.Run(name+"/"+change.name, func(t *testing.T) {
+   s,id:=newAgentConversationFixture(t,"stateless")
+   store,err:=s.agentChatStore(); if err!=nil { t.Fatal(err) }
+   x,err:=store.Get(id,"local"); if err!=nil { t.Fatal(err) }
+   for _,option:=range []string{"feedback","continue"} {
+    x,err=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,option,true,""); if err!=nil { t.Fatal(err) }
+   }
+   x,err=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,"retry",false,agentchat.RetryUnlimited); if err!=nil { t.Fatal(err) }
+   receipt:=`{"status":"PASS","run_id":"native-original"}`
+   history:=[]agentchat.HistoryItem{
+    {Type:"user",Content:"original objective"},
+    {Type:"function_call",CallID:"patch",Name:"taskdeck_submit_patch",Arguments:`{}`},
+    {Type:"function_call_output",CallID:"patch",Content:receipt},
+   }
+   body,err:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"policy",History:history[:2],Next:history[2:],MaxOutputTokens:8192}); if err!=nil { t.Fatal(err) }
+   x.History=history; x.Status="requesting_ai"
+   now:=time.Now().UTC()
+   x.ProviderRun=&agentchat.ProviderRun{ID:"feedback-retry",Kind:"message",Phase:"sending",PayloadSHA256:agentchat.ProviderPayloadDigest(body),ProviderFingerprint:"fixture",CreatedAt:now,UpdatedAt:now,FeedbackAutoResume:automatic}
+   x,err=store.Save(x,x.Revision); if err!=nil { t.Fatal(err) }
+   if automatic && !agentchat.FeedbackAutoResumeAllowed(x) { t.Fatal("automatic retry fixture lacks durable consent") }
+   attempts:=0
+   s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+    attempts++; if !reflect.DeepEqual(payload,body) { t.Fatal("retry changed receipt payload") }
+    if attempts==1 { return agentchat.ResponsesResult{}, &agentchat.ProviderError{Code:"RESPONSE_HEADER_TIMEOUT",Retryable:true,Ambiguous:true} }
+    return agentchat.ResponsesResult{Text:"done"},nil
+   }
+   wait:=func(_ context.Context,_ time.Duration)error{
+    _,e:=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,change.option,false,change.mode); return e
+   }
+   provider:=agentchat.ProviderConfig{ID:"p",APIType:"responses",Models:[]agentchat.ModelConfig{{ID:"m",MaxOutputTokens:8192}}}
+   _,runErr,_:=s.agentChatProviderWithRetryUsingWait(context.Background(),"local",id,provider,"fixture-key",body,wait)
+   if automatic { if !errors.Is(runErr,agentchat.ErrCollectionReplanRevoked)||attempts!=1 { t.Fatalf("automatic attempts=%d err=%v",attempts,runErr) } } else if runErr!=nil||attempts!=2 { t.Fatalf("explicit attempts=%d err=%v",attempts,runErr) }
+   got,err:=store.Get(id,"local"); if err!=nil { t.Fatal(err) }
+   if !reflect.DeepEqual(got.History,history)||got.ProviderRun.Phase!="sending" { t.Fatal("receipt or ambiguous SENDING state changed") }
+   if change.option=="feedback" {
+    if got.AutoFeedback || got.AutoFeedbackPersistent { t.Fatal("feedback revocation was not durable") }
+   } else if got.RetryMode!=change.mode { t.Fatalf("retry policy change not durable: got %q want %q",got.RetryMode,change.mode) }
+   audit,err:=store.ProviderAttempts(id,"local"); if err!=nil||audit==nil||audit.Total!=uint64(attempts) { t.Fatalf("attempt audit mismatch: %v",err) }
+   if len(audit.Attempts)!=attempts { t.Fatal("attempt audit entries missing") }
+   for i,entry:=range audit.Attempts {
+    want:=agentchat.AttemptHeaderTimeout
+    if i>0 { want=agentchat.AttemptResponse }
+    if entry.Outcome!=want||entry.PayloadSHA256!=agentchat.ProviderPayloadDigest(body)||entry.RetryMode!=agentchat.RetryUnlimited { t.Fatalf("attempt %d lost transport identity or outcome: %+v",i+1,entry) }
+   }
+  })
+  }
+ }
+}
+
 func TestAgentCLP20CrossPipelineRetryMatrix(t *testing.T){
  timeout:=&agentchat.ProviderError{Code:"RESPONSE_HEADER_TIMEOUT",Retryable:true,Ambiguous:true}
  gateway:=&agentchat.ProviderError{Code:"PROVIDER_HTTP_499",HTTPStatus:499}

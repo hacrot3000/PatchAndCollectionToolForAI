@@ -86,6 +86,10 @@ func TestAgentProviderRetryRecordsEveryAttemptBeforeProviderIOAndShowsReadOnlyAu
  current,err=store.Save(current,current.Revision);if err!=nil{t.Fatal(err)}
  s.agentReconcilePendingOnStartup(context.Background())
  if calls!=3{t.Fatal("ambiguous provider attempt was replayed after restart")}
+ after,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ beforeHistory,err:=json.Marshal(current.History);if err!=nil{t.Fatal(err)}
+ afterHistory,err:=json.Marshal(after.History);if err!=nil{t.Fatal(err)}
+ if string(beforeHistory)!=string(afterHistory)||after.Revision!=current.Revision||after.ProviderRun==nil||after.ProviderRun.Phase!="unknown"{t.Fatal("restart changed UNKNOWN journal or history")}
  audit,err:=store.ProviderAttempts(id,"local")
  if err!=nil||audit.Total!=3{t.Fatalf("provider support audit lost on restart: %v",err)}
  if r:=agentchat.ProviderEgressReviewForSession(current);r==nil||

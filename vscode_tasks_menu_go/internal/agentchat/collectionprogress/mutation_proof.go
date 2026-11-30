@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"unicode/utf8"
 )
 
 // MutationProof is an authoritative, bounded description of the COMPLETE file
@@ -32,6 +33,8 @@ type MutationProof struct {
 const MutationProofVersion = 1
 const maxMutationPaths = 4096
 const maxMutationPathsTotal = 8192
+// Maximum combined bytes of bindings, digests and paths before canonicalization.
+const maxMutationProofMetadataBytes = 1 << 20
 
 // validMutationProofPath accepts only canonical, project-relative paths. It
 // mirrors collectionprogress.validEvidencePath (rejecting absolute paths,
@@ -40,7 +43,12 @@ const maxMutationPathsTotal = 8192
 // evidence and mutation proofs prevents a proof from naming scopes that the
 // coverage validator itself would refuse.
 func validMutationProofPath(p string) bool {
-	if !validEvidencePath(p) {
+	// JSON replaces invalid UTF-8, so such paths cannot have an exact digest.
+	if !utf8.ValidString(p) || !validEvidencePath(p) {
+		return false
+	}
+	// Reject Windows drive-qualified paths even on Unix hosts.
+	if len(p) >= 2 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' {
 		return false
 	}
 	for i := 0; i < len(p); i++ {
@@ -56,11 +64,23 @@ func validMutationProofPath(p string) bool {
 func mutationProofCanonical(p MutationProof) ([][]string, error) {
 	sets := [][]string{p.Created, p.Deleted, p.Replaced, p.RenamedFrom, p.RenamedTo}
 	out := make([][]string, 0, len(sets))
+	// Reserve the digest width even before it is computed so signing cannot
+	// push an otherwise valid proof over the metadata limit.
+	if len(p.IntegrityDigest) > 64 { return nil, errors.New("mutation proof metadata too large") }
+	metadataBytes := 64
+	for _, field := range []string{p.OwnerWorkspaceID, p.ProjectID, p.RunID, p.CallID, p.ReceiptDigest} {
+		if len(field) > maxMutationProofMetadataBytes-metadataBytes { return nil, errors.New("mutation proof metadata too large") }
+		metadataBytes += len(field)
+	}
 	total := 0
 	for _, set := range sets {
 		total += len(set)
 		if len(set) > maxMutationPaths || total > maxMutationPathsTotal {
 			return nil, errors.New("mutation proof path set too large")
+		}
+		for _, path := range set {
+			if len(path) > maxMutationProofMetadataBytes-metadataBytes { return nil, errors.New("mutation proof metadata too large") }
+			metadataBytes += len(path)
 		}
 		clone := append([]string(nil), set...)
 		sort.Strings(clone)
@@ -122,6 +142,9 @@ func ValidateMutationProof(p MutationProof, ownerWorkspaceID, projectID, runID, 
 	if !p.Complete {
 		return errors.New("mutation proof is not complete")
 	}
+	if ownerWorkspaceID == "" || projectID == "" || runID == "" || callID == "" {
+		return errors.New("mutation proof binding missing")
+	}
 	if p.OwnerWorkspaceID != ownerWorkspaceID || p.ProjectID != projectID ||
 		p.RunID != runID || p.CallID != callID {
 		return errors.New("mutation proof run binding mismatch")
@@ -136,9 +159,10 @@ func ValidateMutationProof(p MutationProof, ownerWorkspaceID, projectID, runID, 
 	return nil
 }
 
-// SelectiveMutationPaths returns the complete affected path set ONLY when the
-// proof validates. Otherwise it returns (nil,false) and the caller MUST use
-// broad invalidation. Rename sources and destinations are both affected scopes.
+// SelectiveMutationPaths extracts affected paths from a structurally valid,
+// bound proof. Validation alone does not authenticate its producer or prove
+// completeness; callers must independently establish trusted native provenance.
+// Otherwise they MUST use broad invalidation. Both rename sides are affected.
 func SelectiveMutationPaths(p MutationProof, ownerWorkspaceID, projectID, runID, callID, receiptDigest string) ([]string, bool) {
 	if err := ValidateMutationProof(p, ownerWorkspaceID, projectID, runID, callID, receiptDigest); err != nil {
 		return nil, false

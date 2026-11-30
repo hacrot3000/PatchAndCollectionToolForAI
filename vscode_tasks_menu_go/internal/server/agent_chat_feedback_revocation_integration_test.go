@@ -23,10 +23,13 @@ func TestFeedbackResumeStopBeforeSendingFencesEgress(t *testing.T) {
 			if err != nil { t.Fatal(err) }
 			x, err := store.Get(id, "local")
 			if err != nil { t.Fatal(err) }
-			x.AutoContinueText = true
-			x.AutoFeedback = true
-			x.AutoFeedbackPersistent = true
-			x.RetryMode = agentchat.RetryUnlimited
+			// Persist the grant first: Store.Save refreshes automation from disk.
+			for _, option := range []string{"continue", "feedback"} {
+				x, err = store.UpdateAutomation(id, "local", x.Workspace, x.Revision, option, true, "")
+				if err != nil { t.Fatal(err) }
+			}
+			x, err = store.UpdateAutomation(id, "local", x.Workspace, x.Revision, "retry", false, agentchat.RetryUnlimited)
+			if err != nil { t.Fatal(err) }
 			x.Status = "requesting_ai"
 			const receipt = `{"status":"PASS","rc":0,"name":"approved.zip"}`
 			x.History = append(x.History,
@@ -39,6 +42,7 @@ func TestFeedbackResumeStopBeforeSendingFencesEgress(t *testing.T) {
 			x.ProviderRun.FeedbackAutoResume = true
 			x, err = store.Save(x, x.Revision)
 			if err != nil { t.Fatal(err) }
+			if !agentchat.FeedbackAutoResumeAllowed(x) { t.Fatal("fixture consent not durable before revocation") }
 			stale := x
 
 			// All revocations commit at the SAME turn revision via UpdateAutomation.
@@ -63,7 +67,7 @@ func TestFeedbackResumeStopBeforeSendingFencesEgress(t *testing.T) {
 			if len(got.History) < 3 || got.History[len(got.History)-1].Content != receipt {
 				t.Fatal("canonical receipt changed")
 			}
-			if _, e = store.PreparedProviderPayload(id, "local"); !errors.Is(e, agentchat.ErrInvalidSession) {
+			if _, _, e = store.PreparedProviderPayload(id, "local"); !errors.Is(e, agentchat.ErrInvalidSession) {
 				t.Fatal("blocked request remained replayable")
 			}
 		})
@@ -76,7 +80,7 @@ func TestFeedbackResumeStopBeforeSendingFencesEgress(t *testing.T) {
 func TestFeedbackResumeRestartRevokedConsentRefused(t *testing.T) {
 	base := agentchat.Session{Owner: "local", Status: "requesting_ai", AutoContinueText: true, AutoFeedback: true,
 		AutoFeedbackPersistent: true, RetryMode: agentchat.RetryUnlimited,
-		ProviderRun: &agentchat.ProviderRun{ID: "r2-e2", Kind: "feedback", Phase: "unknown", CallID: "patch",
+		ProviderRun: &agentchat.ProviderRun{ID: "r2-e2", Kind: "feedback", Phase: "prepared", CallID: "patch",
 			PayloadSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProviderFingerprint: "fp",
 			FeedbackAutoResume: true}}
 	if !agentchat.FeedbackAutoResumeAllowed(base) { t.Fatal("durable consent should be eligible before revocation") }
@@ -140,6 +144,8 @@ func TestFeedbackResumeExplicitOwnerRequestAfterAutomationDisabled(t *testing.T)
 // for an automatic PATCH feedback turn. No provider egress may cross, the
 // canonical receipt stays byte-exact and the turn is acknowledged via UNKNOWN.
 func TestFeedbackResumeRetryPolicyRevocationFencesEgress(t *testing.T) {
+	for _, mode := range []agentchat.RetryMode{agentchat.RetryOff, agentchat.RetryLimited} {
+		t.Run(string(mode), func(t *testing.T) {
 	s, id := newAgentConversationFixture(t, "stateless")
 	store, err := s.agentChatStore()
 	if err != nil {
@@ -149,10 +155,13 @@ func TestFeedbackResumeRetryPolicyRevocationFencesEgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.AutoContinueText = true
-	x.AutoFeedback = true
-	x.AutoFeedbackPersistent = true
-	x.RetryMode = agentchat.RetryUnlimited
+	// Persist the initial grant so the test actually revokes live consent.
+	for _, option := range []string{"continue", "feedback"} {
+		x, err = store.UpdateAutomation(id, "local", x.Workspace, x.Revision, option, true, "")
+		if err != nil { t.Fatal(err) }
+	}
+	x, err = store.UpdateAutomation(id, "local", x.Workspace, x.Revision, "retry", false, agentchat.RetryUnlimited)
+	if err != nil { t.Fatal(err) }
 	x.Status = "requesting_ai"
 	const receipt = `{"status":"PASS","rc":0,"name":"approved.zip"}`
 	x.History = append(x.History,
@@ -169,12 +178,13 @@ func TestFeedbackResumeRetryPolicyRevocationFencesEgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !agentchat.FeedbackAutoResumeAllowed(x) { t.Fatal("fixture consent not durable before retry downgrade") }
 	stale := x
 
 	// Downgrade the durable retry policy at the SAME turn revision. This is a
 	// settings change, not a Stop event; it must still fence the automatic
 	// feedback SENDING CAS because live consent is re-checked there.
-	if _, e := store.UpdateAutomation(id, "local", x.Workspace, x.Revision, "retry", false, agentchat.RetryOff); e != nil {
+	if _, e := store.UpdateAutomation(id, "local", x.Workspace, x.Revision, "retry", false, mode); e != nil {
 		t.Fatal(e)
 	}
 	if err = markAgentProviderSending(store, &stale); !errors.Is(err, agentchat.ErrCollectionReplanRevoked) {
@@ -200,5 +210,7 @@ func TestFeedbackResumeRetryPolicyRevocationFencesEgress(t *testing.T) {
 	}
 	if got.ProviderRun.FeedbackAutoResume != true {
 		t.Fatal("durable automatic-resume marker lost on revocation")
+	}
+		})
 	}
 }

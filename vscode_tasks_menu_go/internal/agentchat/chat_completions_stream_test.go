@@ -60,3 +60,12 @@ func TestChatCompletionsStreamRejectsMissingFinishAndInvalidFragments(t *testing
 		t.Fatal("tool call ID changed between fragments")
 	}
 }
+
+// Partial tool-call deltas are display events, not executable provider results.
+func TestChatStreamPartialPatchNeverReturnsCallableResult(t *testing.T) {
+ a := newChatStreamAccumulator()
+ chunk := `{"id":"c","choices":[{"delta":{"tool_calls":[{"index":0,"id":"partial","type":"function","function":{"name":"taskdeck_submit_patch","arguments":"{}"}}]},"finish_reason":null}]}`
+ if err := a.apply([]byte(chunk)); err != nil { t.Fatal(err) }
+ result, err := a.result()
+ if err == nil || len(result.Calls) != 0 { t.Fatalf("incomplete stream exposed callable result: %+v err=%v", result, err) }
+}

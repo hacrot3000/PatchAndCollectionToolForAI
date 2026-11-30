@@ -41,6 +41,8 @@ func TestAgentCLP20LegacySameDigestTimeoutsAndStop(t *testing.T){
    x.Status="requesting_ai";x.RetryMode=tc.mode
    x.ProviderRun=&agentchat.ProviderRun{ID:"collection-retry",Kind:"collection",Phase:"sending",CallID:"read",PayloadSHA256:digest,ProviderFingerprint:"fixture",CreatedAt:now,UpdatedAt:now}
    x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+   release,ok:=lockAgentTurn(s.Workspace,"local",id);if !ok{t.Fatal("turn lease unavailable")}
+   defer release()
    ctx,cancel:=context.WithCancel(context.Background());defer cancel()
    calls:=0
    s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,key string,payload []byte)(agentchat.ResponsesResult,error){
@@ -48,7 +50,10 @@ func TestAgentCLP20LegacySameDigestTimeoutsAndStop(t *testing.T){
     if key!="private credential"||!reflect.DeepEqual(body,payload){t.Fatal("retry changed provider context")}
     audit,e:=store.ProviderAttempts(id,"local")
     if e!=nil||audit==nil||audit.Total!=uint64(calls)||audit.Attempts[calls-1].Outcome!=""{t.Fatalf("missing pre-egress audit: %+v %v",audit,e)}
-    progress:=agentRetrySnapshot(s.Workspace,"local",id)
+    s.agentReconcileOneStartupSession(context.Background(),store,id)
+     current,reconcileErr:=store.Get(id,"local")
+     if reconcileErr!=nil||current.ProviderRun==nil||current.ProviderRun.Phase!="sending"||current.Revision!=x.Revision||!reflect.DeepEqual(current.History,x.History){t.Fatal("reconcile changed active retry journal or receipt")}
+     progress:=agentRetrySnapshot(s.Workspace,"local",id)
     if progress==nil||progress.SameDigestFailures!=calls-1{t.Fatalf("wrong live stagnation count: %+v",progress)}
     if tc.stop&&calls==3{cancel();return agentchat.ResponsesResult{Text:"late result"},nil}
     if calls<=3{return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"RESPONSE_HEADER_TIMEOUT",Retryable:true,Ambiguous:true}}

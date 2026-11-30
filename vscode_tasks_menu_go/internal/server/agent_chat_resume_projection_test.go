@@ -1,7 +1,10 @@
 package server
 
 import(
+ "context"
  "encoding/json"
+ "fmt"
+ "time"
  "strings"
  "testing"
  "bletonfc/vscode_tasks_menu/internal/agentchat"
@@ -49,7 +52,9 @@ func TestAgentLegacyEmptyPatchFeedbackRecoveryKeepsExactReceipt(t *testing.T){
  for _,mutate:=range []func(*agentchat.Session){
   func(y *agentchat.Session){y.AutoContinueText=false},
   func(y *agentchat.Session){y.AutoFeedback=false},
+  func(y *agentchat.Session){y.AutoFeedbackPersistent=false},
   func(y *agentchat.Session){y.RetryMode=agentchat.RetryOff},
+  func(y *agentchat.Session){y.RetryMode=agentchat.RetryLimited},
   func(y *agentchat.Session){y.Status="cancelled"},
   func(y *agentchat.Session){y.ProviderRun.Phase="sending"},
   func(y *agentchat.Session){y.History[2].Content=`{"status":"PASS","rc":1}`},
@@ -64,4 +69,56 @@ func TestAgentLegacyEmptyPatchFeedbackRecoveryKeepsExactReceipt(t *testing.T){
   mutate(&y)
   if agentPatchFeedbackAutoResumeReady(y){t.Fatal("unsafe legacy recovery admitted")}
  }
+}
+
+// An ambiguous continuation followed by consent revocation must not replay the
+// native Patch or upgrade the old feedback to ACK. Exercise the real caller.
+func TestAgentAutoFeedbackResumeRevokedDuringTransportRetry(t *testing.T) {
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ for _,option:=range []string{"continue","feedback"}{
+  x,err=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,option,true,"");if err!=nil{t.Fatal(err)}
+ }
+ x,err=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,"retry",false,agentchat.RetryUnlimited);if err!=nil{t.Fatal(err)}
+ call:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_submit_patch",CallID:"patch",Arguments:"{}"}
+ receipt:=`{"status":"PASS","rc":0}`
+ x.History=[]agentchat.HistoryItem{{Type:"user",Content:"Original review"},call,{Type:"function_call_output",CallID:"patch",Content:receipt}}
+ x.ToolCalls=[]agentchat.ToolCallRecord{{CallID:"patch",Name:call.Name,Status:"done",FeedbackSent:true,FeedbackStatus:"unknown",Result:receipt,RunID:"native-run",PatchSessionID:"native-session",PromptID:"prompt",SelectedIndex:1,PackageSHA256:strings.Repeat("b",64),PackageSize:100,ArgumentsSHA256:agentPatchPayloadSHA256(call.Arguments)}}
+ x.Status="failed"
+ x.AppendEvent("provider_egress","requesting_ai","patch","feedback")
+ seq:=x.EventSeq
+ x.AppendEvent("feedback_unknown","failed","patch","provider_acknowledgement_unconfirmed: JSON_PARSE_FAILED")
+ now:=time.Now().UTC()
+ x.ProviderRun=&agentchat.ProviderRun{ID:fmt.Sprintf("r11-e%d",seq),Kind:"feedback",Phase:"unknown",CallID:"patch",PayloadSHA256:strings.Repeat("a",64),ProviderFingerprint:"p",CreatedAt:now,UpdatedAt:now}
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if !agentPatchFeedbackAutoResumeReady(x){t.Fatal("fixture not eligible for automatic recovery")}
+ calls:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
+  calls++
+  if calls>1{t.Fatal("revoked automatic feedback sent another provider request")}
+  current,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+  if _,e=store.UpdateAutomation(id,"local",current.Workspace,current.Revision,"feedback",false,"");e!=nil{t.Fatal(e)}
+  return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"RESPONSE_HEADER_TIMEOUT",Retryable:true,Ambiguous:true}
+ }
+ if !s.autoResumePatchFeedbackOne(context.Background(),store,id){t.Fatal("automatic recovery not admitted")}
+ got,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if calls!=1{t.Fatalf("unexpected provider attempts: %d",calls)}
+ if got.ProviderRun==nil||got.ProviderRun.Phase!="unknown"||got.Status!="failed"{t.Fatalf("ambiguous continuation not persisted: %+v",got.ProviderRun)}
+ if got.ProviderRun.ID==x.ProviderRun.ID||got.ProviderRun.Kind!="message"||!got.ProviderRun.FeedbackAutoResume{t.Fatalf("new automatic continuation not durably recorded: %+v",got.ProviderRun)}
+ audit,err:=store.ProviderAttempts(id,"local");if err!=nil{t.Fatal(err)}
+ if audit==nil||audit.RunID!=got.ProviderRun.ID||audit.Total!=1{t.Fatalf("unexpected continuation attempt audit: %+v",audit)}
+ if len(audit.Attempts)!=1||audit.Attempts[0].Outcome!=agentchat.AttemptHeaderTimeout{t.Fatalf("missing ambiguous first-attempt outcome: %+v",audit.Attempts)}
+ if audit.Attempts[0].PayloadSHA256!=got.ProviderRun.PayloadSHA256{t.Fatal("attempt audit did not bind the new continuation payload")}
+ if got.AutoFeedback||got.AutoFeedbackPersistent{t.Fatal("revoked consent was not retained in journal")}
+ if len(got.ToolCalls)!=1||got.ToolCalls[0].FeedbackStatus!="unknown"||got.ToolCalls[0].Result!=receipt{t.Fatal("original receipt or UNKNOWN acknowledgement changed")}
+ if len(got.History)<3||got.History[2].Content!=receipt{t.Fatal("canonical receipt changed")}
+ // A subsequent automatic sweep must not create another continuation after
+ // the grant was revoked and the previous continuation became UNKNOWN.
+ if s.autoResumePatchFeedbackOne(context.Background(),store,id){t.Fatal("revoked feedback recovery admitted again")}
+ again,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if calls!=1||again.ProviderRun==nil||again.ProviderRun.ID!=got.ProviderRun.ID||again.ProviderRun.Phase!="unknown"{t.Fatal("later automatic recovery changed UNKNOWN or sent another request")}
+ if len(again.ToolCalls)!=1||again.ToolCalls[0].Result!=receipt||again.ToolCalls[0].FeedbackStatus!="unknown"{t.Fatal("later recovery altered original feedback receipt")}
+ afterAudit,err:=store.ProviderAttempts(id,"local");if err!=nil{t.Fatal(err)}
+ if afterAudit==nil||afterAudit.RunID!=audit.RunID||afterAudit.Total!=audit.Total||len(afterAudit.Attempts)!=1||afterAudit.Attempts[0].Outcome!=agentchat.AttemptHeaderTimeout||afterAudit.Attempts[0].PayloadSHA256!=got.ProviderRun.PayloadSHA256{t.Fatal("revoked sweep changed provider attempt audit")}
 }

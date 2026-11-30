@@ -232,18 +232,36 @@ func TestQueuedRunRestoresAndExecutesSafeWork(t *testing.T) {
 }
 
 func TestRestartMarksInFlightInterruptedAndRetryKeepsBinding(t *testing.T) {
+ for _, initial := range []Status{Running, WaitingTool} {
+  t.Run(string(initial), func(t *testing.T) {
 	resetRunSlots()
 	dir := filepath.Join(t.TempDir(), "runs")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	spec := testSpec(t, "run-restart")
-	original := Record{Spec: spec, Status: Running, Attempt: 1, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	original := Record{Spec: spec, Status: initial, Attempt: 1, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), History: []agentchat.HistoryItem{{Type:"function_call_output",CallID:"read-1",Content:"native-receipt-marker"}}}
 	seed := &Manager{dir: dir}
 	if err := seed.saveLocked(original); err != nil {
 		t.Fatal(err)
 	}
-	executor := &testExecutor{}
+	// Read-only recovery must expose interruption without changing the journal
+	// or losing the receipt and snapshot binding before manager startup.
+	view, err := ReadRecords(dir)
+	if err != nil { t.Fatal(err) }
+	if len(view) != 1 || view[0].Status != Interrupted || view[0].RetrySafe || view[0].Spec.ContextSnapshotID != spec.ContextSnapshotID || len(view[0].History) != 1 || view[0].History[0] != original.History[0] {
+		t.Fatal("read-only interrupted projection lost receipt or binding")
+	}
+	durable, err := readRunRecords(dir)
+	if err != nil { t.Fatal(err) }
+	if len(durable) != 1 || durable[0].Status != initial || durable[0].Spec.ContextSnapshotID != spec.ContextSnapshotID || len(durable[0].History) != 1 || durable[0].History[0] != original.History[0] {
+		t.Fatal("read-only interrupted projection changed durable journal")
+	}
+	// A queued sentinel synchronizes with the single worker after startup.
+	sentinel := testSpec(t, "run-restart-sentinel")
+	if err := seed.saveLocked(Record{Spec: sentinel, Status: Queued, Attempt: 1, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}); err != nil { t.Fatal(err) }
+	release := make(chan struct{})
+	executor := &testExecutor{started: make(chan string, 2), release: release}
 	manager, err := NewManager(dir, 1, executor)
 	if err != nil {
 		t.Fatal(err)
@@ -253,11 +271,49 @@ func TestRestartMarksInFlightInterruptedAndRetryKeepsBinding(t *testing.T) {
 	if !ok || loaded.Status != Interrupted {
 		t.Fatalf("loaded status=%s, want interrupted", loaded.Status)
 	}
+	if loaded.Spec.ContextSnapshotID != spec.ContextSnapshotID || len(loaded.History)!=1 || loaded.History[0] != original.History[0] || loaded.RetrySafe { t.Fatal("restart lost snapshot/receipt or marked uncertain run retry-safe") }
+	// Verify the interrupted transition and exact receipt were persisted, not
+	// merely updated in the manager's in-memory projection.
+	reopened, err := readRunRecords(dir)
+	if err != nil { t.Fatal(err) }
+	found := 0
+	for _, record := range reopened {
+		if record.Spec.RunID != spec.RunID { continue }
+		found++
+		if record.Status != Interrupted || record.RetrySafe || record.Spec.ContextSnapshotID != spec.ContextSnapshotID || len(record.History) != 1 || record.History[0] != original.History[0] {
+			t.Fatal("persisted interrupted journal lost receipt or safety binding")
+		}
+	}
+	if found != 1 { t.Fatalf("persisted interrupted run count=%d", found) }
+	select {
+	case started := <-executor.started:
+		if started != sentinel.RunID { t.Fatalf("unexpected run reached executor: %s", started) }
+	case <-time.After(2 * time.Second): t.Fatal("queued sentinel did not reach worker")
+	}
+	// The sentinel holds the only worker; startup scheduling has completed.
+	manager.mu.RLock()
+	_, scheduled := manager.scheduled[spec.RunID]
+	manager.mu.RUnlock()
+	if scheduled { t.Fatal("interrupted run was scheduled during startup") }
 	if _, err := manager.Retry(spec.RunID); err == nil {
 		t.Fatal("uncertain interrupted run was retried without review")
 	}
 	if _, err := manager.ResumeAfterReview(spec.RunID, false); err == nil {
 		t.Fatal("uncertain run resumed without explicit side-effect review")
+	}
+	// A late automatic completion from the pre-restart attempt cannot
+	// resurrect an interrupted run, even with a well-formed result.
+	late := []agentchat.HistoryItem{{Type: "function_call_output", CallID: "read-1", Content: "late-result"}}
+	for _, attempt := range []string{spec.AttemptID, "stale-attempt"} {
+		if attempt == "" { t.Fatal("automatic continuation fixture requires a nonempty attempt ID") }
+		if _, err := manager.continueWithToolResults(spec.RunID, late, "late-snapshot", attempt, nil); err == nil {
+			t.Fatalf("automatic continuation resurrected interrupted run for attempt %q", attempt)
+		}
+	}
+	// Refused recovery must leave the interrupted journal and receipt intact.
+	denied, ok := manager.Get(spec.RunID)
+	if !ok || denied.Status != Interrupted || denied.RetrySafe || denied.Attempt != loaded.Attempt || denied.Spec.AttemptID != loaded.Spec.AttemptID || denied.Spec.ContextSnapshotID != loaded.Spec.ContextSnapshotID || len(denied.History) != 1 || denied.History[0] != original.History[0] {
+		t.Fatal("denied retry changed interrupted run or receipt")
 	}
 	retried, err := manager.ResumeAfterReview(spec.RunID, true)
 	if err != nil {
@@ -269,6 +325,15 @@ func TestRestartMarksInFlightInterruptedAndRetryKeepsBinding(t *testing.T) {
 	if retried.Spec.AttemptID == spec.AttemptID || retried.Spec.IdempotencyKey == spec.IdempotencyKey || retried.Attempt != 2 {
 		t.Fatal("retry did not create a new attempt identity")
 	}
+	close(release)
+	select {
+	case started := <-executor.started:
+		if started != spec.RunID { t.Fatalf("reviewed retry started unexpected run: %s", started) }
+	case <-time.After(2 * time.Second):
+		t.Fatal("reviewed retry did not reach worker after sentinel release")
+	}
+  })
+ }
 }
 
 func TestRetryRequiresSafeFailureClassification(t *testing.T) {

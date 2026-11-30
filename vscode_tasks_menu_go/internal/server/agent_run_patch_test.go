@@ -45,6 +45,8 @@ func (e *patchRunExecutor) Execute(ctx context.Context, _ agentchat.RunSpec, his
 func (*patchRunExecutor) Cancel(context.Context, agentchat.RunSpec) error { return nil }
 
 func TestAgentRunPatchApprovalUsesExecutionWorktreeAndContinuesAfterNativeResult(t *testing.T) {
+	for _, feedbackState := range []string{"fresh", "prepared", "unknown"} {
+		t.Run(feedbackState, func(t *testing.T) {
 	s, session, provider := prepareRunAPIServer(t, true)
 	if err := os.WriteFile(filepath.Join(s.Workspace, ".gitignore"), []byte("patchs/\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -165,6 +167,45 @@ func TestAgentRunPatchApprovalUsesExecutionWorktreeAndContinuesAfterNativeResult
 	call := conversation.ToolCalls[0]
 	rc := 7
 	fakeNative.state.Items = []sessionpkg.ProtocolItemState{{Index: call.SelectedIndex, Name: filepath.Base(call.QueuePath), Kind: "PATCH", Status: "FAIL", RunID: "native-run-1", RC: &rc, FailureReason: "controlled test failure"}}
+	if feedbackState != "fresh" {
+		// Reconcile the fake native terminal result first, then simulate the
+		// durable feedback intent left between the session CAS and run queue.
+		child := s.agentExecutionServer(binding.WorktreePath)
+		syncResult := invokeAI(t, func(w http.ResponseWriter, r *http.Request) { child.agentChatSyncAPI(w, r, session.ID) }, http.MethodPost, "/api/agent/sessions/"+session.ID+"/sync", map[string]any{})
+		if syncResult.Code != http.StatusOK { t.Fatalf("native reconciliation: %d %s", syncResult.Code, syncResult.Body) }
+		staged, err := ownerStore.Get(session.ID, "local")
+		if err != nil || len(staged.ToolCalls) != 1 || staged.ToolCalls[0].Status != "error" || staged.ToolCalls[0].Result == "" {
+			t.Fatalf("terminal receipt missing before feedback fixture: %v", err)
+		}
+		receipt := staged.ToolCalls[0].Result
+		staged.ToolCalls[0].FeedbackSent = true
+		staged.ToolCalls[0].FeedbackStatus = feedbackState
+		if _, err := ownerStore.Save(staged, staged.Revision); err != nil { t.Fatalf("save feedback intent: %v", err) }
+		manager.Close()
+		restarted := &Server{Workspace: s.Workspace, OwnerWorkspace: s.OwnerWorkspace, Config: s.Config,
+			Sessions: fakeNative, ConnectionSecrets: s.ConnectionSecrets, AgentRunExecutor: executor, AgentChatPack: s.AgentChatPack}
+		restartedManager, err := restarted.agentRunManager("local")
+		if err != nil { t.Fatal(err) }
+		defer restartedManager.Close()
+		before, ok := restartedManager.Get(runID)
+		if !ok || before.Status != agentrun.Interrupted { t.Fatalf("restart did not preserve interrupted run: %+v", before) }
+		history := append([]agentchat.HistoryItem(nil), before.History...)
+		err = restarted.continueAgentRunFromNativeResults(context.Background(), "local", runID, AgentRunInputs{}, nil)
+		if err == nil || !strings.Contains(err.Error(), "Patch feedback already prepared or delivered") {
+			t.Fatalf("feedback %s was not fenced by receipt guard: %v", feedbackState, err)
+		}
+		after, ok := restartedManager.Get(runID)
+		if !ok || after.Status != agentrun.Interrupted || after.Spec.AttemptID != before.Spec.AttemptID || after.Spec.ContextSnapshotID != before.Spec.ContextSnapshotID || len(after.History) != len(history) {
+			t.Fatal("refused continuation changed interrupted run binding")
+		}
+		for i := range history { if after.History[i] != history[i] { t.Fatal("refused continuation changed run history") } }
+		persisted, err := ownerStore.Get(session.ID, "local")
+		if err != nil || len(persisted.ToolCalls) != 1 || persisted.ToolCalls[0].Result != receipt || !persisted.ToolCalls[0].FeedbackSent || persisted.ToolCalls[0].FeedbackStatus != feedbackState {
+			t.Fatal("refused continuation changed receipt or feedback state")
+		}
+		if fakeNative.started != 1 || executor.calls.Load() != 1 { t.Fatal("refused continuation replayed native Patch or provider") }
+		return
+	}
 	continued := invokeAI(t, func(w http.ResponseWriter, r *http.Request) { s.agentRunToolContinueAPI(w, r, "local", runID) }, http.MethodPost, "/api/agent/runs/"+runID+"/tools/run-patch-call/continue", map[string]any{})
 	if continued.Code != http.StatusAccepted {
 		t.Fatalf("native result continuation: %d %s", continued.Code, continued.Body)
@@ -177,8 +218,28 @@ func TestAgentRunPatchApprovalUsesExecutionWorktreeAndContinuesAfterNativeResult
 	if s.AgentRunExecutor.(*patchRunExecutor).calls.Load() != 2 {
 		t.Fatal("Patch continuation did not invoke exactly one follow-up model request")
 	}
+	// The canonical tool result must remain byte-identical to the reconciled
+	// native ledger, and a repeated continuation must not replay work.
+	finalSession, err := ownerStore.Get(session.ID, "local")
+	if err != nil || len(finalSession.ToolCalls) != 1 {
+		t.Fatalf("final native ledger unavailable: %v", err)
+	}
+	receipt := finalSession.ToolCalls[0].Result
+	if receipt == "" || record.History[len(record.History)-1].Content != receipt {
+		t.Fatal("continuation changed the reconciled native receipt")
+	}
+	again := invokeAI(t, func(w http.ResponseWriter, r *http.Request) { s.agentRunToolContinueAPI(w, r, "local", runID) }, http.MethodPost, "/api/agent/runs/"+runID+"/tools/run-patch-call/continue", map[string]any{})
+	if again.Code != http.StatusConflict || fakeNative.started != 1 || executor.calls.Load() != 2 {
+		t.Fatalf("duplicate continuation admitted or replayed work: HTTP %d starts=%d calls=%d", again.Code, fakeNative.started, executor.calls.Load())
+	}
+	after, err := ownerStore.Get(session.ID, "local")
+	if err != nil || len(after.ToolCalls) != 1 || after.ToolCalls[0].Result != receipt {
+		t.Fatal("duplicate continuation changed the native ledger receipt")
+	}
 	if strings.Contains(string(record.Events[len(record.Events)-1].Payload), "TEST-KEY") {
 		t.Fatal("provider secret leaked into run events")
+	}
+		})
 	}
 }
 

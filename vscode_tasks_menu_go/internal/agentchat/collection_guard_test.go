@@ -63,6 +63,15 @@ func TestCollectionGuardPatchTransitionsShareSessionCASWithoutFalseProgress(t *t
  scope:=cp.ScopeDescriptor{ObjectiveKey:g.Counters.Objective.Key,RequestDigest:strings.Repeat("a",64)}
  proof:=cp.Evidence{Status:cp.EvidenceComplete,ProofDigest:strings.Repeat("b",64)}
  g.Evidence,_=cp.ObserveEvidence(g.Evidence,scope,proof)
+ // Seed two independent coverage scopes; a possible mutation with no trusted
+ // complete manifest must discard both, not just a caller-supplied path.
+ coverage:=cp.NewCoverageIndex(g.Counters.Objective)
+ for _,path:=range []string{"src/a.go","src/b.go"}{
+  key,ok:=cp.NewCoverageKey(g.Counters.Objective,path,strings.Repeat("a",64));if !ok{t.Fatalf("invalid coverage key for %s",path)}
+  coverage,_=cp.ObserveCoverage(coverage,key,cp.LineRange{1,100})
+ }
+ if len(coverage.Entries)!=2{t.Fatal("coverage fixture missing scopes")}
+ g.Coverage=&coverage
  x.AppendEvent("clp_collection_observed","created","old-read","")
  g.Counters,_,_,err=cp.ApplyCounterEvent(g.Policy,g.Counters,cp.CounterEvent{Sequence:x.EventSeq,Identity:guardDigest("old-read"),Kind:cp.CollectionObserved,Novelty:cp.VerifiedNew,NativeRead:true},true)
  if err!=nil||!x.SetCollectionGuard(g){t.Fatal("seed guard")}
@@ -76,6 +85,7 @@ func TestCollectionGuardPatchTransitionsShareSessionCASWithoutFalseProgress(t *t
  x,err=s.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
  g,_=x.ReadCollectionGuard()
  if len(g.Evidence.Entries)!=0||!g.Evidence.Evicted||g.Counters.PatchExecutions!=0{t.Fatal("possible mutation not invalidated or premature execution count")}
+ if g.Coverage==nil||!g.Coverage.Evicted||len(g.Coverage.Entries)!=0{t.Fatal("possible mutation retained unproven coverage scopes")}
  x.ToolCalls[0].Status="done";x.ToolCalls[0].Result=`{"status":"PASS","run_id":"native-run","project_unchanged":false}`
  x,err=s.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
  g,_=x.ReadCollectionGuard()

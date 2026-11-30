@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -88,7 +89,10 @@ func clp20CrashChild() {
 		// W2: native may have run and a receipt is staged, but the canonical
 		// observation is NOT adopted. Reading the sidecar is not a new run.
 		sidecar := filepath.Join(dir, id+".clp20-staged-receipt")
-		_ = os.WriteFile(sidecar, []byte(`{"status":"PASS","adopted":false}`), 0600)
+		if err := os.WriteFile(sidecar, []byte(`{"status":"PASS","adopted":false}`), 0600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		fmt.Fprintln(os.Stdout, clp20CrashMarker)
 		time.Sleep(30 * time.Second)
 		os.Exit(3)
@@ -107,6 +111,7 @@ func clp20CrashChild() {
 		// A committed PREPARED journal must reference exact staged bytes; without
 		// the sidecar Save rejects the candidate before reaching the barrier.
 		payload := []byte(`{"model":"m","input":"prepared"}`)
+		candidate.Status = "requesting_ai"
 		candidate.ProviderRun = clp20ValidRun("prepared")
 		candidate.ProviderRun.PayloadSHA256 = ProviderPayloadDigest(payload)
 		if e := store.StageProviderPayload(candidate, payload); e != nil {
@@ -114,6 +119,7 @@ func clp20CrashChild() {
 			os.Exit(2)
 		}
 	case "postcommit-sending":
+		candidate.Status = "requesting_ai"
 		candidate.ProviderRun = clp20ValidRun("sending")
 	default:
 		fmt.Fprintln(os.Stderr, "unknown crash mode", mode)
@@ -182,7 +188,7 @@ func (b *clp20SyncBuffer) String() string {
 	return b.buf.String()
 }
 
-func clp20SpawnCrashChild(t *testing.T, mode, dir, id string) (*exec.Cmd, context.CancelFunc, *clp20SyncBuffer) {
+func clp20SpawnCrashChild(t *testing.T, mode, dir, id string) (*exec.Cmd, context.Context, *clp20SyncBuffer) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCLP20ObservationCrashWindows$")
@@ -218,15 +224,17 @@ func clp20SpawnCrashChild(t *testing.T, mode, dir, id string) (*exec.Cmd, contex
 	if !seen {
 		t.Fatalf("child never reached barrier (%s): scan=%v stderr=%s", mode, scanner.Err(), stderr.String())
 	}
-	return cmd, cancel, stderr
+	return cmd, ctx, stderr
 }
 
-func clp20KillAndAssert(t *testing.T, cmd *exec.Cmd, stderr *clp20SyncBuffer) {
+func clp20KillAndAssert(t *testing.T, cmd *exec.Cmd, ctx context.Context, stderr *clp20SyncBuffer) {
 	t.Helper()
+	if err := ctx.Err(); err != nil { t.Fatalf("child deadline before intended kill: %v stderr=%s", err, stderr.String()) }
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatalf("cannot kill child at barrier: %v stderr=%s", err, stderr.String())
 	}
 	waitErr := cmd.Wait()
+	if err := ctx.Err(); err != nil { t.Fatalf("child deadline during intended kill: %v stderr=%s", err, stderr.String()) }
 	if waitErr == nil {
 		t.Fatalf("child exited normally; forced kill barrier not exercised stderr=%s", stderr.String())
 	}
@@ -276,8 +284,8 @@ func TestCLP20ObservationCrashW1BeforeNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd, _, stderr := clp20SpawnCrashChild(t, "before-native", dir, x.ID)
-	clp20KillAndAssert(t, cmd, stderr)
+	cmd, ctx, stderr := clp20SpawnCrashChild(t, "before-native", dir, x.ID)
+	clp20KillAndAssert(t, cmd, ctx, stderr)
 	after, err := os.ReadFile(store.file(x.ID))
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("W1 canonical journal changed before any native action: %v", err)
@@ -301,11 +309,15 @@ func TestCLP20ObservationCrashW2StagedNotCommitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd, _, stderr := clp20SpawnCrashChild(t, "staged-uncommitted", dir, x.ID)
-	clp20KillAndAssert(t, cmd, stderr)
+	cmd, ctx, stderr := clp20SpawnCrashChild(t, "staged-uncommitted", dir, x.ID)
+	clp20KillAndAssert(t, cmd, ctx, stderr)
 	staged := filepath.Join(dir, x.ID+".clp20-staged-receipt")
-	if _, err := os.Stat(staged); err != nil {
+	stagedBytes, err := os.ReadFile(staged)
+	if err != nil {
 		t.Fatalf("W2 child never staged the receipt: %v", err)
+	}
+	if string(stagedBytes) != `{"status":"PASS","adopted":false}` {
+		t.Fatal("W2 staged synthetic receipt changed or incomplete")
 	}
 	after, err := os.ReadFile(store.file(x.ID))
 	if err != nil || !bytes.Equal(before, after) {
@@ -330,8 +342,8 @@ func TestCLP20ObservationCrashW3CommittedBeforePrepared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd, _, stderr := clp20SpawnCrashChild(t, "postcommit-observe", dir, x.ID)
-	clp20KillAndAssert(t, cmd, stderr)
+	cmd, ctx, stderr := clp20SpawnCrashChild(t, "postcommit-observe", dir, x.ID)
+	clp20KillAndAssert(t, cmd, ctx, stderr)
 	committed, err := os.ReadFile(store.file(x.ID))
 	if err != nil || bytes.Equal(committed, before) {
 		t.Fatalf("W3 postcommit barrier fired before authoritative commit: %v", err)
@@ -343,6 +355,16 @@ func TestCLP20ObservationCrashW3CommittedBeforePrepared(t *testing.T) {
 	if restarted.ProviderRun != nil {
 		t.Fatal("W3 observation commit fabricated a PREPARED provider run")
 	}
+	if len(restarted.History) < 2 || restarted.History[len(restarted.History)-2] != clp20CallItem() || restarted.History[len(restarted.History)-1] != clp20OutputItem() {
+		t.Fatal("W3 committed call or synthetic observation changed")
+	}
+	again := clp20Reopen(t, dir, x.ID)
+	if again.Revision != restarted.Revision || again.ProviderRun != nil || clp20OutputCount(again) != 1 || len(again.History) != len(restarted.History) {
+		t.Fatal("W3 second reopen changed committed observation state")
+	}
+	for i := range restarted.History {
+		if again.History[i] != restarted.History[i] { t.Fatal("W3 second reopen changed history") }
+	}
 }
 
 // W4: PREPARED survives a crash and is not advanced to SENDING by restart.
@@ -353,11 +375,23 @@ func TestCLP20ObservationCrashW4PreparedBeforeSending(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := clp20BaseSession(t, store)
-	cmd, _, stderr := clp20SpawnCrashChild(t, "postcommit-prepared", dir, x.ID)
-	clp20KillAndAssert(t, cmd, stderr)
+	cmd, ctx, stderr := clp20SpawnCrashChild(t, "postcommit-prepared", dir, x.ID)
+	clp20KillAndAssert(t, cmd, ctx, stderr)
 	restarted := clp20Reopen(t, dir, x.ID)
 	if restarted.ProviderRun == nil || restarted.ProviderRun.Phase != "prepared" {
 		t.Fatalf("W4 PREPARED state lost or auto-advanced: %+v", restarted.ProviderRun)
+	}
+	if restarted.Revision != x.Revision+1 || restarted.ProviderRun.ID != "run-native" ||
+		restarted.ProviderRun.PayloadSHA256 != ProviderPayloadDigest([]byte(`{"model":"m","input":"prepared"}`)) {
+		t.Fatal("W4 committed PREPARED identity or digest changed")
+	}
+	prepared, payload, err := store.PreparedProviderPayload(x.ID, clp20Owner)
+	if err != nil { t.Fatalf("W4 prepared payload unavailable: %v", err) }
+	if prepared.Revision != restarted.Revision || prepared.Status != "requesting_ai" ||
+		prepared.ProviderRun == nil || prepared.ProviderRun.Phase != "prepared" ||
+		prepared.ProviderRun.ID != restarted.ProviderRun.ID ||
+		!bytes.Equal(payload, []byte(`{"model":"m","input":"prepared"}`)) {
+		t.Fatal("W4 prepared payload or journal changed after restart")
 	}
 }
 
@@ -370,14 +404,17 @@ func TestCLP20ObservationCrashW5SendingBeforeAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := clp20BaseSession(t, store)
-	cmd, _, stderr := clp20SpawnCrashChild(t, "postcommit-sending", dir, x.ID)
-	clp20KillAndAssert(t, cmd, stderr)
+	cmd, ctx, stderr := clp20SpawnCrashChild(t, "postcommit-sending", dir, x.ID)
+	clp20KillAndAssert(t, cmd, ctx, stderr)
 	restarted := clp20Reopen(t, dir, x.ID)
-	if restarted.ProviderRun == nil || restarted.ProviderRun.Phase != "sending" {
-		t.Fatalf("W5 UNKNOWN delivery not preserved: %+v", restarted.ProviderRun)
+	if restarted.Status != "requesting_ai" || restarted.ProviderRun == nil || restarted.ProviderRun.Phase != "sending" {
+		t.Fatalf("W5 pre-reconciliation SENDING state not preserved: status=%s run=%+v", restarted.Status, restarted.ProviderRun)
 	}
 	if len(restarted.ToolCalls) != 0 {
 		t.Fatal("W5 fabricated an acknowledgement after crash")
+	}
+	if _, _, err := store.PreparedProviderPayload(x.ID, clp20Owner); !errors.Is(err, ErrInvalidSession) {
+		t.Fatalf("W5 SENDING became replayable as PREPARED: %v", err)
 	}
 }
 
@@ -390,17 +427,21 @@ func TestCLP20ObservationCrashW6RestartAfterAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := clp20BaseSession(t, store)
-	cmd, _, stderr := clp20SpawnCrashChild(t, "postcommit-ack", dir, x.ID)
-	clp20KillAndAssert(t, cmd, stderr)
+	cmd, ctx, stderr := clp20SpawnCrashChild(t, "postcommit-ack", dir, x.ID)
+	clp20KillAndAssert(t, cmd, ctx, stderr)
 	first := clp20Reopen(t, dir, x.ID)
 	if first.ProviderRun == nil || first.ProviderRun.Phase != "acknowledged" || clp20OutputCount(first) != 1 {
 		t.Fatalf("W6 ACK/observation not preserved once: %+v outputs=%d", first.ProviderRun, clp20OutputCount(first))
 	}
+	if len(first.History) < 2 || first.History[len(first.History)-2] != clp20CallItem() || first.History[len(first.History)-1] != clp20OutputItem() {
+		t.Fatal("W6 committed call or receipt changed")
+	}
 	// A second reopen (restart) must not duplicate the observation.
 	second := clp20Reopen(t, dir, x.ID)
-	if second.Revision != first.Revision || clp20OutputCount(second) != 1 {
+	if second.Revision != first.Revision || second.ProviderRun == nil || second.ProviderRun.Phase != "acknowledged" || second.ProviderRun.ID != first.ProviderRun.ID || clp20OutputCount(second) != 1 || len(second.History) != len(first.History) {
 		t.Fatalf("W6 restart duplicated the observation: rev=%d outputs=%d", second.Revision, clp20OutputCount(second))
 	}
+	for i := range first.History { if second.History[i] != first.History[i] { t.Fatal("W6 reopen changed canonical history") } }
 }
 
 // W7: concurrent save/reconcile of one logical observation has one CAS winner

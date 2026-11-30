@@ -112,6 +112,12 @@ func (s *Store) RecordProviderAttempt(
    x.ProviderRun.ID!=runID||x.Status!="requesting_ai"{
    return ErrInvalidSession
   }
+  // This locked journal read is the per-attempt admission boundary. A
+  // revoked automatic feedback grant must win before a later retry is recorded
+  // and sent. Explicit owner requests do not carry this marker.
+  if x.ProviderRun.FeedbackAutoResume && !FeedbackAutoResumeAllowed(x){
+   return ErrCollectionReplanRevoked
+  }
   // Attempt 1 MUST match the exact request bytes that the canonical
   // PREPARED journal staged before the irreversible SENDING boundary.
   // Retries may use a different output cap but remain a new attempt ID.

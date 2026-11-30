@@ -36,3 +36,33 @@ func TestProviderAttemptOutcomeClassification(t *testing.T){
  }{if got:=ClassifyProviderAttemptOutcome(nil,tc.err);got!=tc.want{t.Fatalf("got %q want %q",got,tc.want)}}
  if ClassifyProviderAttemptOutcome(context.Canceled,nil)!=AttemptCancelled{t.Fatal("Stop did not win")}
 }
+
+// Revocation between attempts fences automatic feedback, but not an explicit
+// owner turn. The existing SENDING journal and earlier attempt stay unchanged.
+func TestProviderAttemptFeedbackRevocationBetweenRetries(t *testing.T) {
+ for _, automatic := range []bool{true,false} {
+  t.Run(map[bool]string{true:"automatic",false:"explicit"}[automatic],func(t *testing.T){
+   s,x,payload:=sendingAttemptFixture(t)
+   // Automation is durable metadata: Save refreshes it from the journal.
+   // Grant via the real settings path before persisting the run marker.
+   var err error
+   for _, option := range []string{"continue", "feedback"} {
+    x,err=s.UpdateAutomation(x.ID,x.Owner,x.Workspace,x.Revision,option,true,"");if err!=nil{t.Fatal(err)}
+   }
+   x,err=s.UpdateAutomation(x.ID,x.Owner,x.Workspace,x.Revision,"retry",false,RetryUnlimited);if err!=nil{t.Fatal(err)}
+   x.ProviderRun.FeedbackAutoResume=automatic
+   x,err=s.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+   if automatic && !FeedbackAutoResumeAllowed(x){t.Fatal("automatic attempt fixture lacks durable consent")}
+   if _,err=s.RecordProviderAttempt(x.ID,x.Owner,x.ProviderRun.ID,1,payload,false);err!=nil{t.Fatal(err)}
+   if _,err=s.UpdateAutomation(x.ID,x.Owner,x.Workspace,x.Revision,"feedback",false,"");err!=nil{t.Fatal(err)}
+   _,err=s.RecordProviderAttempt(x.ID,x.Owner,x.ProviderRun.ID,2,payload,false)
+   if automatic && !errors.Is(err,ErrCollectionReplanRevoked){t.Fatalf("automatic retry not fenced: %v",err)}
+   if !automatic && err!=nil{t.Fatalf("explicit retry was blocked: %v",err)}
+   audit,err:=s.ProviderAttempts(x.ID,x.Owner);if err!=nil{t.Fatal(err)}
+   want:=uint64(2);if automatic{want=1}
+   if audit==nil||audit.Total!=want{t.Fatalf("attempt ledger=%+v, want %d",audit,want)}
+   got,err:=s.Get(x.ID,x.Owner);if err!=nil{t.Fatal(err)}
+   if got.ProviderRun.Phase!="sending"||got.ProviderRun.ID!=x.ProviderRun.ID{t.Fatal("admission changed existing egress state")}
+  })
+ }
+}

@@ -24,6 +24,32 @@ func (i scriptedStreamInvoker) InvokeStream(_ context.Context, _ ProviderConfig,
 	return i.result, nil
 }
 
+// Complete JSON in a delta remains uncommitted when the stream fails.
+type r18IncompleteInvoker struct{}
+func (r18IncompleteInvoker) Invoke(context.Context, ProviderConfig, string, []byte) (ResponsesResult, error) {
+ return ResponsesResult{}, &ProviderError{Code:"SSE_INCOMPLETE", Stage:"provider_stream", Ambiguous:true, Retryable:true}
+}
+func (r18IncompleteInvoker) InvokeStream(_ context.Context, _ ProviderConfig, _ string, _ []byte, emit func(StreamEvent) error) (ResponsesResult, error) {
+ if err:=emit(StreamEvent{Type:"tool.call.delta", CallID:"r18-incomplete", CallName:"taskdeck_submit_patch", Arguments:`{"name":"p"}`});err!=nil{return ResponsesResult{},err}
+ return ResponsesResult{}, &ProviderError{Code:"SSE_INCOMPLETE", Stage:"provider_stream", Ambiguous:true, Retryable:true}
+}
+func TestR18ConfiguredAdapterWithholdsCompleteDeltaAfterStreamFailure(t *testing.T) {
+ provider:=ProviderConfig{ID:"gpt", APIType:"chat_completions", Stream:true, Models:[]ModelConfig{{ID:"gpt-model", ToolCalling:true}}}
+ resolver:=&fakeProviderResolver{resolved:ResolvedProvider{Config:provider, ConfigVersion:"cfg-1", Credential:"key", StreamingVerified:true}}
+ adapter:=ConfiguredProviderAdapter{ProviderID:"gpt", Resolver:resolver, Builder:&fakePayloadBuilder{}, Invoker:r18IncompleteInvoker{}}
+ sink:=&fixedProviderSink{}
+ spec:=runSpecFor("gpt","gpt-model","r18-incomplete")
+ spec.ProviderConfigVersion="cfg-1"
+ spec.RetryMode=RetryOff
+ if err:=adapter.Execute(context.Background(),spec,nil,sink);err==nil{t.Fatal("incomplete stream unexpectedly succeeded")}
+ deltas:=0
+ for _,event:=range sink.events {
+  if event.Type==RunEventToolCall {t.Fatal("incomplete stream published executable tool call")}
+  if event.Type==RunEventToolCallDelta {deltas++}
+ }
+ if deltas!=1 {t.Fatalf("expected one partial tool delta, got %d",deltas)}
+}
+
 func TestStreamedResponsesToolCallIsPublishedOnceWhenComplete(t *testing.T) {
 	provider := ProviderConfig{ID: "gpt", APIType: "responses", Stream: true, Models: []ModelConfig{{ID: "gpt-model", ToolCalling: true}}}
 	resolver := &fakeProviderResolver{resolved: ResolvedProvider{Config: provider, ConfigVersion: "cfg-1", Credential: "key", StreamingVerified: true}}

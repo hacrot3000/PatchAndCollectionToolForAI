@@ -178,6 +178,13 @@ func DoChatCompletionsStream(ctx context.Context, p ProviderConfig, key string, 
 // DoChatCompletionsStreamWithEvents emits validated text/tool argument deltas
 // without weakening the complete-result checks used by the regular API.
 func DoChatCompletionsStreamWithEvents(ctx context.Context, p ProviderConfig, key string, canonicalBody []byte, onEvent func(StreamEvent) error) (ResponsesResult, error) {
+	client := newProviderClient(p)
+	defer client.CloseIdleConnections()
+	return doChatCompletionsStreamWithClient(ctx, p, key, canonicalBody, onEvent, client)
+}
+
+// doChatCompletionsStreamWithClient retains provider validation; only package tests inject a transport.
+func doChatCompletionsStreamWithClient(ctx context.Context, p ProviderConfig, key string, canonicalBody []byte, onEvent func(StreamEvent) error, client *http.Client) (ResponsesResult, error) {
 	if p.APIType != "chat_completions" {
 		return ResponsesResult{}, errors.New("provider is not configured for Chat Completions")
 	}
@@ -201,8 +208,6 @@ func DoChatCompletionsStreamWithEvents(ctx context.Context, p ProviderConfig, ke
 	if err != nil || len(body) > maxRequestBytes {
 		return ResponsesResult{}, errors.New("Chat Completions stream request exceeds limit")
 	}
-	client := newProviderClient(p)
-	defer client.CloseIdleConnections()
 	req, err := newProviderRequest(ctx, endpoint, key, body)
 	if err != nil {
 		return ResponsesResult{}, err

@@ -6,6 +6,8 @@ import (
  "errors"
  "fmt"
  "net/http/httptest"
+ "os"
+ "path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,7 +29,9 @@ func TestAgentRunCollectionPendingRequiresSingleUnresolvedExactCall(t *testing.T
 		want bool
 	}{
 		{"single", []agentchat.HistoryItem{collect}, true},
+		{"inherited resolved call", []agentchat.HistoryItem{{Type: "function_call", CallID: "old", Name: "taskdeck_collect_workspace", OriginRunID: "old-run"}, {Type: "function_call_output", CallID: "old", OriginRunID: "old-run"}, collect}, true},
 		{"already reconciled", []agentchat.HistoryItem{collect,output}, false},
+		{"output before call", []agentchat.HistoryItem{output,collect}, false},
 		{"mixed patch", []agentchat.HistoryItem{collect,patch}, false},
 		{"patch only", []agentchat.HistoryItem{patch}, false},
 	}{
@@ -36,6 +40,17 @@ func TestAgentRunCollectionPendingRequiresSingleUnresolvedExactCall(t *testing.T
 			if ok!=tc.want || ok && got.CallID!=collect.CallID {t.Fatalf("unexpected pending call: %+v %v",got,ok)}
 		})
 	}
+}
+
+func TestAgentRunResolveWaitingToolRejectsAmbiguousCallIDs(t *testing.T) {
+ collect := agentchat.HistoryItem{Type:"function_call", CallID:"same", Name:"taskdeck_collect_workspace"}
+ patch := agentchat.HistoryItem{Type:"function_call", CallID:"same", Name:"taskdeck_submit_patch"}
+ empty := collect; empty.CallID = ""
+ output := agentchat.HistoryItem{Type:"function_call_output", CallID:collect.CallID}
+ for _, history := range [][]agentchat.HistoryItem{{collect,collect},{patch,collect},{collect,patch},{empty},{output,collect},{output,patch}} {
+  results, snapshot, err := (ownerBoundAgentRunExecutor{}).ResolveWaitingTool(context.Background(), agentrun.Record{History:history})
+  if err == nil || len(results) != 0 || snapshot != "" { t.Fatal("ambiguous call history reached tool resolution") }
+ }
 }
 
 func enableRunAutomationFixture(t *testing.T, s *Server, spec agentchat.RunSpec, collection, continuation bool) (agentchat.RunSpec, []agentchat.HistoryItem) {
@@ -244,6 +259,26 @@ func TestAgentRunCollectionRepeatedShapeReadsChangedSource(t *testing.T){
  }
  body:=report(reopened)
  if !strings.Contains(body,spec.RunID)||!strings.Contains(body,`"verified_duplicate": 2`)||strings.Contains(body,"read-marker-"){t.Fatal("restart lost or disclosed native evidence")}
+ // Resolve the already committed snapshot without starting a new run.
+ reopenedInputs,e:=reopened.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(context.Background(),"local"),rec.Spec);if e!=nil{t.Fatal(e)}
+ reopenedProgress,valid:=readRunCollectionProgress("local",rec.Spec,reopenedInputs)
+ if !valid||reopenedProgress.Counters!=g.Counters||reopenedProgress.Recovery!=g.Recovery{t.Fatal("reopened snapshot changed Collection counters or recovery")}
+ if len(reopenedInputs.Snapshot.History)!=len(inputs.Snapshot.History){t.Fatal("reopened snapshot changed history length")}
+ for i,item:=range reopenedInputs.Snapshot.History{if item!=inputs.Snapshot.History[i]{t.Fatal("reopened snapshot changed receipt history")}}
+ // Seed an isolated stale WaitingTool journal with the exact existing run
+ // and snapshot; read-only recovery must not start a manager or send work.
+ staleDir:=t.TempDir()
+ staleRecord:=rec;staleRecord.Status=agentrun.WaitingTool;staleRecord.FinishedAt=nil
+ encoded,e:=json.Marshal(staleRecord);if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(filepath.Join(staleDir,rec.Spec.RunID+".json"),encoded,0600);e!=nil{t.Fatal(e)}
+ recovered,e:=agentrun.ReadRecords(staleDir);if e!=nil{t.Fatal(e)}
+ if len(recovered)!=1||recovered[0].Status!=agentrun.Interrupted||recovered[0].RetrySafe||recovered[0].Spec.ContextSnapshotID!=rec.Spec.ContextSnapshotID{t.Fatal("interrupted journal binding lost")}
+ interruptedInputs,e:=reopened.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(context.Background(),"local"),recovered[0].Spec);if e!=nil{t.Fatal(e)}
+ interruptedProgress,valid:=readRunCollectionProgress("local",recovered[0].Spec,interruptedInputs)
+ if !valid||interruptedProgress.Counters!=g.Counters||interruptedProgress.Recovery!=g.Recovery{t.Fatal("interrupted snapshot counters changed")}
+ if len(recovered[0].History)!=len(rec.History){t.Fatal("interrupted receipt history length changed")}
+ for i,item:=range recovered[0].History{if item!=rec.History[i]{t.Fatal("interrupted receipt history changed")}}
+ if len(reopened.agentRunManagers)!=0||reads.Load()!=4||requests.Load()!=5{t.Fatal("read-only interrupted recovery scheduled work")}
  journal,err=reopened.agentChatStore();if err!=nil{t.Fatal(err)}
  sessions,err:=journal.List("local");if err!=nil{t.Fatal(err)}
  foreignRows,err:=reopened.agentDebugUnifiedRuns("foreign",sessions,time.Time{})
@@ -332,6 +367,9 @@ func TestAgentRunCollectionProjectionRequiresExactPendingCallAcrossSnapshots(t *
  wrong=call;wrong.ProviderID="other-provider"
  foreign:=run;foreign.History=append(append([]agentchat.HistoryItem(nil),history...),wrong)
  if got:=runCollectionProgressUpdate("local",foreign,inputs,identity,wrong,request,string(raw),true);len(got)!=0{t.Fatal("foreign provider counted")}
+ duplicate:=run
+ duplicate.History=append(append([]agentchat.HistoryItem(nil),run.History...),call)
+ if got:=runCollectionProgressUpdate("local",duplicate,inputs,identity,call,request,string(raw),true);len(got)!=0{t.Fatal("duplicate call ID counted as a native observation")}
  // First projection is deterministic even if an uncommitted snapshot is
  // staged twice. It is not a second native execution or observation.
  projected:=runCollectionProgressUpdate("local",run,inputs,identity,call,request,string(raw),true)
@@ -355,6 +393,18 @@ func TestAgentRunCollectionProjectionRequiresExactPendingCallAcrossSnapshots(t *
  if got:=runCollectionProgressUpdate("local",run,derived,identity,call,request,string(raw),true);string(got)!=string(projected){t.Fatal("stale observation counted again")}
  got,ok:=readRunCollectionProgress("local",run.Spec,derived)
  if !ok||got.Counters!=g.Counters{t.Fatal("committed counters changed on reopen")}
+ // An intervening Patch without authoritative scope must invalidate old
+ // evidence even if the following Collection requests the identical file.
+ mutationRun:=run
+ mutationRun.History=append([]agentchat.HistoryItem(nil),committed...)
+ mutationRun.History=append(mutationRun.History,agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_submit_patch",CallID:"mutation"},agentchat.HistoryItem{Type:"function_call_output",CallID:"mutation",Content:"unverified"})
+ afterPatch:=call;afterPatch.CallID="after-mutation"
+ mutationRun.History=append(mutationRun.History,afterPatch)
+ mutationProjection:=runCollectionProgressUpdate("local",mutationRun,derived,identity,afterPatch,request,string(raw),true)
+ var mutationState runCollectionProgress
+ if json.Unmarshal(mutationProjection,&mutationState)!=nil||!mutationState.Evidence.Evicted{t.Fatal("unproven mutation retained old Unified evidence")}
+ if mutationState.Coverage!=nil&&!mutationState.Coverage.Evicted{t.Fatal("unproven mutation retained old Unified coverage")}
+ if mutationState.Counters.NativeReads!=g.Counters.NativeReads+1||mutationState.Counters.Observed!=g.Counters.Observed+1||mutationState.Counters.DuplicateEvidence!=g.Counters.DuplicateEvidence{t.Fatal("post-mutation observation not counted conservatively")}
  // Advance two actual immutable projections for the same request, first
  // an exact duplicate with new receipt ID, then a changed source revision.
  session:=agentchat.Session{}
@@ -374,6 +424,58 @@ func TestAgentRunCollectionProjectionRequiresExactPendingCallAcrossSnapshots(t *
   nextPolicy:=*derived.Snapshot.Policy;nextPolicy.CollectionProgress=nextProgress
   nextSnap,err:=snapshots.CreateWithPolicy(spec.OwnerWorkspaceID,spec.ConversationID,inputs.ProjectID,run.History,inputs.Snapshot.SourceRefs,&nextPolicy);if err!=nil{t.Fatal(err)}
   derived.Snapshot=nextSnap;run.Spec.ContextSnapshotID=nextSnap.ID
+  baseline,valid:=readRunCollectionProgress("local",run.Spec,derived)
+  if !valid||baseline.Recovery!=state.Recovery||baseline.Counters!=state.Counters{t.Fatal("committed recovery baseline rejected or altered")}
+  // A committed owner-bound projection must not validate under another owner.
+  if _,valid:=readRunCollectionProgress("foreign",run.Spec,derived);valid{t.Fatal("foreign owner accepted committed collection progress")}
+  // Existing Unified snapshots can expose recovery guidance without creating
+  // a new run or rewriting the committed snapshot policy.
+  reserved:=state
+  reserved.Recovery=cp.RecoveryState{Attempts:1,LastSequence:state.Counters.LastSequence,LastAttemptReads:state.Counters.NativeReads}
+  reservedRaw,e:=json.Marshal(reserved);if e!=nil{t.Fatal(e)}
+  advisoryInputs:=derived;advisoryPolicy:=*derived.Snapshot.Policy
+  advisoryPolicy.CollectionProgress=reservedRaw;advisoryInputs.Snapshot.Policy=&advisoryPolicy
+  recovered,ok:=readRunCollectionProgress("local",run.Spec,advisoryInputs)
+  if !ok||recovered.Recovery!=reserved.Recovery{t.Fatal("valid recovery reservation lost")}
+  if advice:=runCollectionProgressAdvice("local",run.Spec,advisoryInputs);!strings.Contains(advice,strings.TrimSpace(collectionReplanAdvice)){t.Fatal("reserved recovery guidance missing")}
+  if advice:=runCollectionProgressAdvice("foreign",run.Spec,advisoryInputs);advice!=""{t.Fatal("foreign owner received recovery guidance")}
+  // Persist and resolve the reserved snapshot through the production prompt
+  // builder; this is a direct Options call, not a new run or provider egress.
+  reservedSnapshot,e:=snapshots.CreateWithPolicy(spec.OwnerWorkspaceID,spec.ConversationID,inputs.ProjectID,run.History,inputs.Snapshot.SourceRefs,&advisoryPolicy);if e!=nil{t.Fatal(e)}
+  reservedSpec:=run.Spec;reservedSpec.ContextSnapshotID=reservedSnapshot.ID
+  providers,e:=s.agentChatProviders();if e!=nil{t.Fatal(e)}
+  provider,e:=providers.Get("local",spec.ProviderID);if e!=nil{t.Fatal(e)}
+  model,ok:=provider.FindModel(spec.ModelID);if !ok{t.Fatal("model missing")}
+  opts,e:=(serverAgentRunPromptOptions{server:s,owner:"local"}).Options(reservedSpec,provider,model);if e!=nil{t.Fatal(e)}
+  if !strings.Contains(opts.Instructions,strings.TrimSpace(collectionReplanAdvice)){t.Fatal("reopened recovery guidance absent from provider options")}
+  // Reconstruct the server without a manager and resolve the same durable
+  // snapshot. Reading prompt options must not schedule an additional run.
+  restarted:=&Server{Workspace:s.Workspace,Config:s.Config,ConnectionSecrets:s.ConnectionSecrets,AgentChatPack:s.AgentChatPack}
+  restartedOpts,e:=(serverAgentRunPromptOptions{server:restarted,owner:"local"}).Options(reservedSpec,provider,model);if e!=nil{t.Fatal(e)}
+  if !strings.Contains(restartedOpts.Instructions,strings.TrimSpace(collectionReplanAdvice)){t.Fatal("restart lost recovery guidance")}
+  if len(restarted.agentRunManagers)!=0{t.Fatal("reading recovery guidance started a run manager")}
+  // A history suffix after the recorded checkpoint suppresses guidance; the
+  // original committed history must remain unchanged.
+  stale:=advisoryInputs
+  stale.Snapshot.History=append(append([]agentchat.HistoryItem(nil),advisoryInputs.Snapshot.History...),agentchat.HistoryItem{Type:"assistant",Content:"later"})
+  if _,ok:=readRunCollectionProgress("local",run.Spec,stale);!ok{t.Fatal("stale fixture invalid before checkpoint check")}
+  if advice:=runCollectionProgressAdvice("local",run.Spec,stale);advice!=""{t.Fatal("stale checkpoint produced recovery guidance")}
+  if string(derived.Snapshot.Policy.CollectionProgress)!=string(nextProgress){t.Fatal("advisory mutated committed policy")}
+  // Validate recovery metadata through the real projection reader without
+  // modifying the committed snapshot or enabling Unified run creation.
+  for _,bad:=range []cp.RecoveryState{
+   {Attempts:cp.MaxRecoveryAttempts+1},
+   {LastSequence:1},
+   {Attempts:1},
+   {Attempts:1,LastSequence:state.Counters.LastSequence+1,LastAttemptReads:1},
+   {Attempts:1,LastSequence:1,LastAttemptReads:state.Counters.NativeReads+1},
+  }{
+   candidate:=state;candidate.Recovery=bad
+   encoded,e:=json.Marshal(candidate);if e!=nil{t.Fatal(e)}
+   invalid:=derived;policyCopy:=*derived.Snapshot.Policy;policyCopy.CollectionProgress=encoded;invalid.Snapshot.Policy=&policyCopy
+   if _,ok:=readRunCollectionProgress("local",run.Spec,invalid);ok{t.Fatalf("invalid recovery accepted: %+v",bad)}
+   if advice:=runCollectionProgressAdvice("local",run.Spec,invalid);advice!=""{t.Fatalf("invalid recovery generated advice: %+v",bad)}
+  }
   signature:=runContinuationWorkSignature("local",run,derived,session)
   if (signature==firstSignature)!=(i==0){t.Fatalf("outer progress signature changed incorrectly for observation %d",i)}
  }

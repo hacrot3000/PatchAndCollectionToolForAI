@@ -72,6 +72,12 @@ func TestAgentNativeCollectionPartialArtifactSurvivesFailedWrapperRC3(t *testing
   {ItemName:item.Name,ItemKind:"COLLECT",Index:1,ArtifactKind:"collect_result_text",Path:txtRel},
  }}
  if _,found:=agentNativeCollectionFinalItem(state,item.Name,1);!found{t.Fatal("native rc=3 item not considered final")}
+ // A terminal item's artifacts from a different native run cannot be
+ // attributed to this operation even when the package name and index match.
+ foreignState:=state
+ foreignState.Artifacts=append([]session.ProtocolArtifactState(nil),state.Artifacts...)
+ for i:=range foreignState.Artifacts{foreignState.Artifacts[i].RunID="foreign-run"}
+ if z,txt:=agentNativeCollectionArtifacts(foreignState,item);z!=""||txt!=""{t.Fatal("foreign-run artifacts were adopted")}
  gotZip,gotTxt:=agentNativeCollectionArtifacts(state,item)
  if gotZip!=zipRel||gotTxt!=txtRel{t.Fatalf("wrong native artifacts %q %q",gotZip,gotTxt)}
  var observed map[string]any
@@ -87,6 +93,10 @@ func TestAgentNativeCollectionPartialArtifactSurvivesFailedWrapperRC3(t *testing
  _=json.Unmarshal([]byte(agentNativeCollectionObservation(root,other,"native-session",item,gotZip,gotTxt)),&denied)
  if denied["evidence_verified"]==true{t.Fatal("cross-project Collection evidence was trusted")}
  if denied["text_excerpt"]!=nil{t.Fatal("foreign native TXT source was leaked to Agent before identity verification")}
+ otherID:=patchtool.ProjectIdentity{Key:identity.Key,ID:"00000000-0000-4000-8000-000000000001"}
+ var deniedID map[string]any
+ if err:=json.Unmarshal([]byte(agentNativeCollectionObservation(root,otherID,"native-session",item,gotZip,gotTxt)),&deniedID);err!=nil{t.Fatal(err)}
+ if deniedID["evidence_verified"]==true||deniedID["text_excerpt"]!=nil{t.Fatal("foreign UUID accepted or native TXT leaked")}
 }
 
 func TestAgentNativeCollectionArtifactSecurityAnd150MBSparseTXT(t *testing.T){

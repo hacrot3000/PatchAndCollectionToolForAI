@@ -1,6 +1,7 @@
 package server
 
 import (
+ "encoding/json"
  "reflect"
  "strings"
  "testing"
@@ -8,6 +9,7 @@ import (
  "context"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
 func TestAgentCLP20InterruptedCollectionCheckpointProof(t *testing.T){
@@ -37,10 +39,26 @@ func TestAgentCLP20InterruptedCollectionCheckpointProof(t *testing.T){
  }
 }
 
+// An unconfirmed provider response cannot authorize checkpoint closure or ACK.
+func TestAgentCLP20UnknownCollectionCheckpointNotClosed(t *testing.T) {
+ for _, phase := range []string{"prepared", "sending", "unknown"} {
+  t.Run(phase, func(t *testing.T) {
+   x := agentchat.Session{Status:"failed", ProviderRun:&agentchat.ProviderRun{ID:"r1-e1", Kind:"collection", Phase:phase},
+    History:[]agentchat.HistoryItem{{Type:"user",Content:"original objective"},{Type:"function_call",CallID:"read",Name:"taskdeck_collect_workspace",Arguments:`{}`}}}
+   x.AppendEvent("collect_response_checkpoint","requesting_ai","read","r1-e1")
+   beforeHistory := append([]agentchat.HistoryItem(nil), x.History...)
+   beforeEvents := append([]agentchat.SessionEvent(nil), x.Events...)
+   if agentCloseInterruptedCollection(&x) { t.Fatal("unacknowledged checkpoint was closed") }
+   if x.ProviderRun.Phase != phase || !reflect.DeepEqual(x.History,beforeHistory) || !reflect.DeepEqual(x.Events,beforeEvents) { t.Fatal("unacknowledged checkpoint was mutated") }
+  })
+ }
+}
+
 func TestAgentCLP20StartupAcknowledgedCollectionNoReplay(t *testing.T){
  s,id:=newAgentConversationFixture(t,"stateless")
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if !x.BindCollectionGuard("original objective","",false) {t.Fatal("cannot bind Collection guard")}
  x.Status="requesting_ai"
  x.History=[]agentchat.HistoryItem{{Type:"user",Content:"original objective"},{Type:"function_call",CallID:"old-patch",Name:"taskdeck_submit_patch",Arguments:`{}`},{Type:"function_call_output",CallID:"old-patch",Content:"verified old receipt"},{Type:"function_call",CallID:"read",Name:"taskdeck_collect_workspace",Arguments:`{}`}}
  x.ToolCalls=[]agentchat.ToolCallRecord{{CallID:"old-patch",Name:"taskdeck_submit_patch",Status:"done",Result:"verified old receipt",FeedbackSent:true,FeedbackStatus:"acknowledged"}}
@@ -48,13 +66,19 @@ func TestAgentCLP20StartupAcknowledgedCollectionNoReplay(t *testing.T){
  x.ProviderRun=&agentchat.ProviderRun{ID:"ack-run",Kind:"collection",Phase:"acknowledged",PayloadSHA256:agentchat.ProviderPayloadDigest([]byte("old wire")),ProviderFingerprint:"fixture",CreatedAt:now,UpdatedAt:now}
  x.PreviousResponseID="old-response"
  x.AppendEvent("collect_response_checkpoint","requesting_ai","read","ack-run")
+ x.AppendEvent("collect_started","requesting_ai","read","native_patch_tool_collect")
  x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
  calls:=0
  s.AgentChatCall=func(context.Context,agentchat.ProviderConfig,string,[]byte)(agentchat.ResponsesResult,error){calls++;return agentchat.ResponsesResult{},nil}
+ s.AgentCollectionCall=func(string,patchtool.ProjectIdentity,[]byte)string{t.Fatal("startup replayed interrupted native Collection");return ""}
+ beforeGuard,present:=clp20Guard(t,s,id);if !present{t.Fatal("missing initial guard")}
  s.agentReconcilePendingOnStartup(context.Background())
  got,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ afterGuard,present:=clp20Guard(t,s,id);if !present||afterGuard!=beforeGuard{t.Fatal("startup diagnostic changed native observation counters")}
  if got.Status!="failed"||got.ProviderRun.Phase!="acknowledged"||got.PreviousResponseID!=""||!reflect.DeepEqual(got.ToolCalls,x.ToolCalls)||len(got.History)!=len(x.History)+1||!reflect.DeepEqual(got.History[:len(x.History)],x.History){t.Fatal("startup did not preserve acknowledged receipt and close interrupted read")}
- if !strings.Contains(got.History[len(got.History)-1].Content,"COLLECTION_LOCAL_INTERRUPTED"){t.Fatal("local interruption not recorded")}
+ diagnostic:=got.History[len(got.History)-1]
+ var body struct { Status string `json:"status"`; Error struct { Code string `json:"code"`; RetryAllowed *bool `json:"retry_allowed"` } `json:"error"` }
+ if diagnostic.Type!="function_call_output" || diagnostic.CallID!="read" || json.Unmarshal([]byte(diagnostic.Content),&body)!=nil || body.Status!="FAILED" || body.Error.Code!="COLLECTION_LOCAL_INTERRUPTED" || body.Error.RetryAllowed==nil || *body.Error.RetryAllowed { t.Fatal("interruption diagnostic missing, misbound, or retryable") }
  s.agentReconcilePendingOnStartup(context.Background())
  s.processAgentAutoFeedbackSession(context.Background(),store,id)
  after,err:=store.Get(id,"local");if err!=nil||calls!=0||!reflect.DeepEqual(after.History,got.History)||after.ProviderRun.Phase!="acknowledged"{t.Fatal("restart replayed or changed acknowledged run")}

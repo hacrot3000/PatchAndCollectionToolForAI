@@ -64,13 +64,10 @@ func TestStartupReconcileReloadsAuthoritativeJournalInsteadOfStaleSnapshot(t *te
  original,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
  // The startup scanner could have fetched CREATED before another process
  // committed a live provider turn. The reconciler must re-read under lease.
- now:=time.Now().UTC()
  original.Status="requesting_ai"
- original.ProviderRun=&agentchat.ProviderRun{
-  ID:"r-fresh-e1",Kind:"message",Phase:"prepared",
-  PayloadSHA256:agentchat.ProviderPayloadDigest([]byte("exact staged bytes")),
-  CreatedAt:now,UpdatedAt:now,
- }
+ provider:=agentProviderFixture()
+ payload:=[]byte(`{"model":"fixture","input":"exact staged bytes"}`)
+ if err=prepareAgentProviderRun(store,&original,"message","",provider,provider.Models[0],payload);err!=nil{t.Fatal(err)}
  newer,err:=store.Save(original,original.Revision);if err!=nil{t.Fatal(err)}
  s.agentReconcileOneStartupSession(context.Background(),store,id)
  current,err:=store.Get(id,"local")

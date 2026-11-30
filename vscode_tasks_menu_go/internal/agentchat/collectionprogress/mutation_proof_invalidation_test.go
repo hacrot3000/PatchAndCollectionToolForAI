@@ -1,6 +1,7 @@
 package collectionprogress
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -82,9 +83,12 @@ func TestInvalidateForMutationBroadForInvalidProof(t *testing.T) {
 		owner, project, run, call, digest string
 	}{
 		"incomplete": {func() *MutationProof { p := proof; p.Complete = false; return &p }(), "w", "p", "run-1", "call-1", mutationReceipt},
+		"foreign_owner": {&proof, "other-owner", "p", "run-1", "call-1", mutationReceipt},
+		"foreign_project": {&proof, "w", "other-project", "run-1", "call-1", mutationReceipt},
+		"foreign_call": {&proof, "w", "p", "run-1", "other-call", mutationReceipt},
 		"foreign_run": {&proof, "w", "p", "other-run", "call-1", mutationReceipt},
+		"tampered_paths": {func() *MutationProof { p := proof; p.Created = []string{"src/b.go"}; return &p }(), "w", "p", "run-1", "call-1", mutationReceipt},
 		"wrong_receipt": {&proof, "w", "p", "run-1", "call-1", strings.Repeat("b", 64)},
-		"nil_coverage": {&proof, "w", "p", "run-1", "call-1", mutationReceipt},
 	} {
 		t.Run(name, func(t *testing.T) {
 			coverage := mutationCoverageFixture(t)
@@ -94,6 +98,19 @@ func TestInvalidateForMutationBroadForInvalidProof(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Even a structurally valid complete fixture must fall back to broad coverage
+// invalidation when the coverage consumer cannot handle the full affected set.
+func TestInvalidateForMutationOversizedAffectedSetFallsBack(t *testing.T) {
+ b := counterFixture(t).Objective
+ coverage := mutationCoverageFixture(t)
+ paths := make([]string, 1025)
+ for i := range paths { paths[i] = fmt.Sprintf("src/file-%d.go", i) }
+ proof := completeProofFor(t, paths)
+ if _, ok := SelectiveMutationPaths(proof, "w", "p", "run-1", "call-1", mutationReceipt); !ok { t.Fatal("fixture proof unexpectedly invalid") }
+ ev, cov := InvalidateForMutation(NewEvidenceIndex(b), &coverage, &proof, "w", "p", "run-1", "call-1", mutationReceipt)
+ if !ev.Evicted || cov == nil || !cov.Evicted || len(cov.Entries) != 0 { t.Fatal("oversized affected set must invalidate broadly") }
 }
 
 func TestInvalidateForMutationNilCoverage(t *testing.T) {

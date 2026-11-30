@@ -44,11 +44,16 @@ func (s *Server) agentRunCollectionAllowed(owner string, spec agentchat.RunSpec,
 
 func pendingRunCollection(history []agentchat.HistoryItem) (agentchat.HistoryItem, bool) {
 	pending := map[string]agentchat.HistoryItem{}
+	seen := map[string]bool{}
+	outputs := map[string]bool{}
 	for _, item := range history {
 		switch item.Type {
 		case "function_call":
+			if item.CallID == "" || seen[item.CallID] || outputs[item.CallID] { return agentchat.HistoryItem{}, false }
+			seen[item.CallID] = true
 			pending[item.CallID] = item
 		case "function_call_output":
+			outputs[item.CallID] = true
 			delete(pending, item.CallID)
 		}
 	}
@@ -75,6 +80,16 @@ func runCollectionDiagnostic(code, message string, retryAllowed bool) string {
 // and new snapshot before issuing another provider request. Interrupted
 // reads are not automatically replayed. No synthetic success receipt is made.
 func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run agentrun.Record) ([]agentchat.HistoryItem, string, error) {
+	// Map-based pending resolution would otherwise collapse duplicate calls,
+	// possibly dispatching the later call or attributing a denial to the wrong one.
+	seen := make(map[string]bool)
+	outputs := make(map[string]bool)
+	for _, item := range run.History {
+		if item.Type == "function_call_output" { outputs[item.CallID] = true; continue }
+		if item.Type != "function_call" { continue }
+		if item.CallID == "" || seen[item.CallID] || outputs[item.CallID] { return nil, "", errors.New("ambiguous tool call history; manual review required") }
+		seen[item.CallID] = true
+	}
 	call, ok := pendingRunCollection(run.History)
 	if !ok {
 		return e.resolveRunDeniedTools(ctx, run) // Native Patch approval remains manual.
