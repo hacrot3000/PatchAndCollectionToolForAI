@@ -180,3 +180,29 @@ func TestAgentTaskPlanAdmissionBackoffPersistsWithoutProviderEgress(t *testing.T
   t.Fatalf("permanent request error silently finished plan: %+v",blocked.TaskPlan)
  }
 }
+
+
+func TestAgentPlanAdmissionRechecksCurrentMilestoneAndConsent(t *testing.T){
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x.TaskPlan,err=agentchat.NewTaskPlan("Repair and test",[]agentchat.TaskPlanStep{{ID:"repair",Title:"Repair",Acceptance:"Verified native result"}})
+ if err!=nil{t.Fatal(err)}
+ x.Status="completed";x.TaskPlan.AutoContinue=true
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ calls:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
+  calls++;return agentchat.ResponsesResult{ResponseID:"unexpected",Text:"unexpected"},nil
+ }
+ invoke:=func(step string)int{
+  result:=invokeAI(t,func(w http.ResponseWriter,r *http.Request){
+   s.agentChatSessionItemAPI(w,r.WithContext(context.WithValue(r.Context(),planContinuationContextKey{},step)))
+  },http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":"continue","expected_revision":x.Revision,"confirm_external":true,"request_id":"plan-admission-"+step})
+  return result.Code
+ }
+ if code:=invoke("other");code!=409{t.Fatalf("stale milestone: HTTP %d",code)}
+ x.TaskPlan.AutoContinue=false
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if code:=invoke("repair");code!=409{t.Fatalf("revoked consent: HTTP %d",code)}
+ if calls!=0{t.Fatal("stale scheduler admission contacted provider")}
+}
