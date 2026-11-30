@@ -177,6 +177,24 @@ func (s *Server) agentProjectUCECollectRefs(owner,sessionID string,identity patc
 		if catalog.Len()==0{catalog.WriteString("UCE refs (immutable; delivered coverage only):\n")}
 		if e.coverage.Full{fmt.Fprintf(&catalog,"%s %s full lines=%d\n",ref.String(),p,len(uceSourceRows(e.raw)))}else{fmt.Fprintf(&catalog,"%s %s seen=",ref.String(),p);for i,span:=range e.coverage.Ranges{if i>0{catalog.WriteByte(',')};fmt.Fprintf(&catalog,"%d:%d",span.Start,span.End)};catalog.WriteByte('\n')}
 	}
+	// Emit a small number of AST-backed H refs from exactly the same
+	// immutable native snapshot. Never use a symbol name or report alone.
+	// Unsupported or partially seen declarations retain F range fallback.
+	handleBudget:=32
+	for _,p:=range paths{
+		if handleBudget==0{break}
+		e:=sources[p]
+		if !strings.HasSuffix(p,".go"){continue}
+		blocks,blockErr:=uce.VerifiedGoBlocks(p,e.raw,e.coverage,handleBudget)
+		if blockErr!=nil{continue}
+		for _,block:=range blocks{
+			h,allocErr:=reg.AllocateRecord(scope,uce.RefHandle,uce.RegisteredRef{Kind:"symbol",Path:p,FullSHA256:e.coverage.Digest,Origin:"native_collect_symbol",Receipt:resultZip,Language:"go",SymbolName:block.Name,ProfileID:refs[p].String(),Matches:map[string][]uce.Span{p:{block.Span}}})
+			if allocErr!=nil{continue}
+			catalogRefs=append(catalogRefs,h)
+			fmt.Fprintf(&catalog,"%s %s %s %d:%d\n",h.String(),refs[p].String(),block.Name,block.Span.Start,block.Span.End)
+			handleBudget--
+		}
+	}
 	// A search handle requires pinned F backing from this same native receipt.
 	// Legacy Q records without such bindings are deliberately not authoritative.
 	for _,report:=range m.Reports{
