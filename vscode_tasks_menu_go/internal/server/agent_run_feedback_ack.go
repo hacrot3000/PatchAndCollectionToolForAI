@@ -84,11 +84,13 @@ func (s *Server) acknowledgeRunPatchFeedback(ctx context.Context, owner string, 
  // A cancelled stream must not promote a prepared/unknown delivery.
  // The journal CAS remains the commit boundary; do not retry it blindly.
  if err=ctx.Err();err!=nil{return err}
+ // Copy the exact acknowledged rows before Save: archive compaction may
+ // reuse the underlying ToolCalls slice. Release only after a successful CAS.
+ acknowledged:=make([]agentchat.ToolCallRecord,0,len(indices))
+ for _,i:=range indices{acknowledged=append(acknowledged,session.ToolCalls[i])}
  _,err=store.Save(session,session.Revision)
  if err!=nil{return err}
  child:=s.agentExecutionServer(inputs.ExecutionWorkspacePath)
- // Save can archive acknowledged records. The exact committed candidate
- // remains valid even if the returned active slice no longer contains them.
- for _,i:=range indices{child.agentReleaseAcknowledgedUCE(owner,session.ID,session.ToolCalls[i])}
+ for _,call:=range acknowledged{child.agentReleaseAcknowledgedUCE(owner,session.ID,call)}
  return nil
 }
