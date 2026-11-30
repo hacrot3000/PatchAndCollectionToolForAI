@@ -343,6 +343,40 @@ func Parse(raw string) (*Program, error) {
 			}
 			actions = append(actions, act)
 			actionCount++
+		case "dec", "decompile", "ida", "ghidra":
+			if len(tokens) < 2 {
+				return nil, newError(CodeSyntax, lineNo, 0, verb+" requires path")
+			}
+			p, err := resolvePath(tokens[1], lineNo)
+			if err != nil {
+				return nil, err
+			}
+			opts, _, next, err := parseOptions(tokens, quoted, 2)
+			if err != nil {
+				return nil, err
+			}
+			native := "decompile"
+		if verb == "ida" {
+				native = "ida"
+			} else if verb == "ghidra" {
+				native = "ghidra"
+			}
+			act := map[string]any{"type": native, "path": p}
+			for k, v := range opts {
+				switch k {
+				case "source":
+					act["source"] = v
+				case "address", "addr":
+					act["address"] = v
+				default:
+					act[k] = v
+				}
+			}
+			if len(tokens) > next {
+				act["name"] = tokens[next]
+			}
+			actions = append(actions, act)
+			actionCount++
 		default:
 			return nil, newError(CodeUnknown, lineNo, 0, "unknown UCC verb "+tokens[0])
 		}

@@ -130,6 +130,8 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	observed := ""
 	nativeRead := false
 	request, validationErr := agentNativeCollectionRequest(call.Arguments, identity, false)
+	request, bindErr := agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: run.Spec.ConversationID, CallID: call.CallID, RunID: run.Spec.RunID, AttemptID: run.Spec.AttemptID, OwnerWorkspace: run.Spec.OwnerWorkspaceID, ExecWorkspace: inputs.ExecutionWorkspacePath, Generation: 1})
+	if bindErr != nil { validationErr = bindErr }
 	if !s.agentRunCollectionAllowed(e.owner, run.Spec, inputs) {
 		observed = runCollectionDiagnostic("COLLECTION_NOT_AUTHORIZED", "Native Collection is disabled or outside the approved run scope; no files were read.", false)
 	} else if validationErr != nil {
@@ -148,7 +150,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			nativeRead = true
 		} else {
 			child := s.agentExecutionServer(inputs.ExecutionWorkspacePath)
-			observed, err = child.agentRunNativeCollection(ctx, e.owner, request, identity)
+			observed, err = child.agentRunNativeCollection(ctx, e.owner, request, identity, run.Spec.ConversationID)
 			nativeRead = err == nil
 			if err != nil {
 				var schemaErr *agentNativeCollectValidationError
@@ -159,6 +161,9 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 				}
 				observed = runCollectionDiagnostic(code, scrubAIContext(err.Error(), 700), repairable)
 			}
+		}
+		if nativeRead && agentUCPCompactCollectEnabled() {
+			observed = agentUCRAugmentObservation(inputs.ExecutionWorkspacePath, identity, observed)
 		}
 	}
 	exhausted := false

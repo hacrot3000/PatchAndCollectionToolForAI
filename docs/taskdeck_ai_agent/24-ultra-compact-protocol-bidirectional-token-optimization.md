@@ -5,20 +5,20 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** IN_PROGRESS · **Next:** UCP-00.2.3 / UCP-01.1.1 · **Code progress:** 11/66 (16.7%) · **Technical verification:** 2/5 (40%) · **Owner acceptance:** PENDING (not counted in technical progress).
+**Status:** IN_PROGRESS · **Next:** UCP-03.1.1 / UCP-07.1.2 · **Code progress:** 18/66 (27.3%) · **Technical verification:** 3/5 (60%) · **Owner acceptance:** PENDING (not counted in technical progress).
 
-**Tiến độ kỹ thuật tổng: 12/71 = 16.9%** (construction leaves CODED; consolidated UCP-11 not started).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
+**Tiến độ kỹ thuật tổng: 19/71 = 26.8%** (construction leaves CODED; consolidated UCP-11 not started).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
 
 | Phase | Nhóm công việc | Lane | Task | Leaf | % | Status |
 |---|---|---|---:|---:|---:|---|
-| UCP-00 | Baseline, wire inventory và ownership | A | 1/2 | 3/6 | 50% | IN_PROGRESS |
-| UCP-01 | Metadata tự sinh và immutable request binding | A/B | 0/2 | 0/6 | 0% | TODO |
+| UCP-00 | Baseline, wire inventory và ownership | A | 1/2 | 4/6 | 67% | IN_PROGRESS |
+| UCP-01 | Metadata tự sinh và immutable request binding | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
 | UCP-02 | UCC grammar và common collection operations | A | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | UCP-03 | Directory/path/collection references | A/B | 0/2 | 0/6 | 0% | TODO |
 | UCP-04 | Native COLLECT compiler và gateway integration | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
 | UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 1/2 | 1/6 | 17% | IN_PROGRESS |
 | UCP-06 | Dependency guard, post-patch check và command profiles | B | 0/2 | 0/6 | 0% | TODO |
-| UCP-07 | UCR compact result và evidence recall | A/B | 0/2 | 0/6 | 0% | TODO |
+| UCP-07 | UCR compact result và evidence recall | A/B | 1/2 | 1/6 | 17% | IN_PROGRESS |
 | UCP-08 | Compact schema, prompt, docs sync và capability discovery | A/B | 1/2 | 1/6 | 17% | IN_PROGRESS |
 | UCP-09 | Compact task orchestration, progress và repair | A/B | 0/2 | 0/6 | 0% | TODO |
 | UCP-10 | Migration, packaging, observability và source gate | A/B | 0/2 | 0/6 | 0% | TODO |
@@ -207,12 +207,12 @@ Proposed targets for representative matched workloads (not measured):
 - [ ] UCP-00.2 — Định nghĩa protocol và measurement
   - [x] 00.2.1 Freeze UCP version, grammar, reference types, defaults và extension semantics; chọn tên wire sau khi đối chiếu UCE hiện có.
   - [x] 00.2.2 Lập capability matrix toàn bộ 26 native action và field; ghi mapping, default, fallback, policy và unsupported capability có căn cứ.
-  - [ ] 00.2.3 Thiết kế benchmark byte/token/provider usage theo task, quality, retry và cache; baseline chính là latest pre-UCP, không chỉ Python cũ.
+  - [x] 00.2.3 Thiết kế benchmark byte/token/provider usage theo task, quality, retry và cache; baseline chính là latest pre-UCP, không chỉ Python cũ.
 
 ### UCP-01 — Metadata tự sinh và immutable request binding [TODO]
 - [ ] UCP-01.1 — Binding và scope
-  - [ ] 01.1.1 Tạo hoặc reuse immutable request envelope với owner/project key+UUID/workspace/worktree/session/run/call/contract và request generation, lưu nội bộ.
-  - [ ] 01.1.2 Bind server từ request đã phát, không dùng project đang mở lúc response tới; validate permission, workspace fence, provider/tool identity và request version.
+  - [x] 01.1.1 Tạo hoặc reuse immutable request envelope với owner/project key+UUID/workspace/worktree/session/run/call/contract và request generation, lưu nội bộ.
+  - [x] 01.1.2 Bind server từ request đã phát, không dùng project đang mở lúc response tới; validate permission, workspace fence, provider/tool identity và request version.
   - [ ] 01.1.3 Đồng bộ Legacy/Unified, retry/restart/hot-switch, duplicate calls và late response; không rebind in-flight request.
 - [ ] UCP-01.2 — Metadata compiler
   - [ ] 01.2.1 Bỏ id/title/project/agent_id/version/hash/targets khỏi AI compact schema; generate native root/action id và title deterministic, scope-safe.
@@ -225,7 +225,7 @@ Proposed targets for representative matched workloads (not measured):
   - [x] 02.1.2 Implement read/range/head/tail/pack, overview/ls/tree/directory/find, search/search-r; deterministic defaults và explicit limits.
   - [ ] 02.1.3 Implement typed diagnostics theo action index, stable code, suggested repair; reject unknown/duplicate options, trailing junk/truncated calls.
 - [ ] UCP-02.2 — Advanced collection coverage
-  - [ ] 02.2.1 Map symbol/references/callgraph/dependencies/symbol_graph/research, aliases search_files/content/zip sang native action chính xác.
+  - [x] 02.2.1 Map symbol/references/callgraph/dependencies/symbol_graph/research, aliases search_files/content/zip sang native action chính xác.
   - [ ] 02.2.2 Map decompile/ida/ghidra/git/read-only command, profile/transport options và limits; no arbitrary shell/new rights.
   - [ ] 02.2.3 Implement database_select structured AST extension và general validated native-field extension; cover every installed advertised action/field without silently dropping semantics.
 
@@ -271,7 +271,7 @@ Proposed targets for representative matched workloads (not measured):
 
 ### UCP-07 — UCR compact result và evidence recall [TODO]
 - [ ] UCP-07.1 — Model-visible projection
-  - [ ] 07.1.1 Design compact C/P/R/L evidence records with numeric action index, status, completeness, mutation, test and provider acknowledgement distinct.
+  - [x] 07.1.1 Design compact C/P/R/L evidence records with numeric action index, status, completeness, mutation, test and provider acknowledgement distinct.
   - [ ] 07.1.2 Preserve complete raw native JSON/ZIP/TXT/log locally; only deliver useful requested source, short handles, diagnostics and explicit truncation/coverage.
   - [ ] 07.1.3 Integrate native COLLECT, PATCH, command and database result projection with provenance; do not derive mutation NONE from FAIL.
 - [ ] UCP-07.2 — Recall/delta

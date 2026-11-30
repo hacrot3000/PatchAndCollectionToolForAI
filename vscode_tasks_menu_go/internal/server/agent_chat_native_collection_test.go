@@ -122,7 +122,7 @@ func TestAgentNativeCollectionArtifactSecurityAnd150MBSparseTXT(t *testing.T){
 func TestAgentNativeCollectionProductionCannotFallbackToIndependentReader(t *testing.T){
  s:=&Server{Workspace:t.TempDir()}
  identity:=patchtool.ProjectIdentity{Key:"test",ID:"00000000-0000-4000-8000-000000000001"}
- _,err:=s.agentRunNativeCollection(context.Background(),"local",[]byte(`{"actions":[{"type":"ls","path":"."}]}`),identity)
+ _,err:=s.agentRunNativeCollection(context.Background(),"local",[]byte(`{"actions":[{"type":"ls","path":"."}]}`),identity,"")
  if err==nil||!strings.Contains(err.Error(),"native Patch Tool session service unavailable"){
   t.Fatalf("missing native backend must fail closed, not invoke old reader: %v",err)
  }

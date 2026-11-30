@@ -1,6 +1,6 @@
 # UCP file ownership map (UCP-00.1.1)
 
-Baseline SHA: `7679cdfe4` at authoring; always reconcile to current `main` HEAD before edits.
+Baseline SHA: `83a9e93af` at authoring; always reconcile to current `main` HEAD before edits.
 
 | Path / call-site | Owner | Lane | Notes |
 |---|---|---|---|
@@ -16,3 +16,8 @@ Baseline SHA: `7679cdfe4` at authoring; always reconcile to current `main` HEAD 
 | `docs/taskdeck_ai_agent/24-ultra-compact-protocol-bidirectional-token-optimization.md` | HANDOFF 24 | A | Living dashboard |
 
 Independent Lane A may proceed on `ucc/*`, capability catalog, benchmark harness scaffolding, and HANDOFF 24 without blocking on OMP shared runtime edits.
+
+| `vscode_tasks_menu_go/internal/agentchat/ucp/*` | HANDOFF 24 | A | Request binding |
+| `vscode_tasks_menu_go/internal/agentchat/ucr/*` | HANDOFF 24 | A | Compact receipt projection |
+| `vscode_tasks_menu_go/internal/server/agent_ucp_binding.go` | HANDOFF 24 | B | Bind injection |
+| `vscode_tasks_menu_go/internal/server/agent_ucr_collect.go` | HANDOFF 24 | B | Observation augment |

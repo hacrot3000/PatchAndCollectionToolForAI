@@ -24,8 +24,10 @@ func writeAIPackFixture(t *testing.T, root, prompt string) string {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(docsRoot, "CAPABILITY_LEDGER.md"), []byte("internal-only-v1\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, name := range aiPackRootDocs {
+		if err := os.WriteFile(filepath.Join(root, "patchtool", name), []byte("fixture "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	prompts := map[string]any{
 		"version": 1,
@@ -44,6 +46,30 @@ func writeAIPackFixture(t *testing.T, root, prompt string) string {
 	return entry
 }
 
+func TestBuildAIPackContainsAuthoritativeCatalogAndDatabaseDoc(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "workspace")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entry := writeAIPackFixture(t, root, "Prompt version 1")
+	t.Setenv("TASKDECK_PATCH_RUNTIME", entry)
+	got, err := BuildAIPack(workspace, filepath.Join(root, "taskdeck"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Catalog) != len(aiPackRequiredDocs)+len(aiPackRootDocs) {
+		t.Fatalf("catalog len=%d want=%d", len(got.Catalog), len(aiPackRequiredDocs)+len(aiPackRootDocs))
+	}
+	if !strings.Contains(got.ProviderTextContent, "DATABASE_SELECT_ACTIVE_BUILDER.md") {
+		t.Fatal("provider pack missing database_select catalog entry")
+	}
+	doc, err := ReadAIDoc(workspace, filepath.Join(root, "taskdeck"), "DATABASE_SELECT_ACTIVE_BUILDER.md", 1)
+	if err != nil || doc.Status != "delivered_part" || !strings.Contains(doc.Content, "fixture DATABASE_SELECT_ACTIVE_BUILDER.md") {
+		t.Fatalf("ReadAIDoc database_select: %+v %v", doc, err)
+	}
+}
+
 func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
@@ -57,7 +83,8 @@ func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Cached || first.DocCount != len(aiPackRequiredDocs) || !strings.Contains(first.Prompt, "Prompt version 1") || first.ProjectIdentity.ID == "" || !strings.Contains(first.Prompt, first.ProjectIdentity.ID) || first.Fingerprint == "" {
+	wantDocs := len(aiPackRequiredDocs) + len(aiPackRootDocs)
+	if first.Cached || first.DocCount != wantDocs || !strings.Contains(first.Prompt, "Prompt version 1") || first.ProjectIdentity.ID == "" || !strings.Contains(first.Prompt, first.ProjectIdentity.ID) || first.Fingerprint == "" || !strings.Contains(first.ProviderTextContent, "DATABASE_SELECT_ACTIVE_BUILDER.md") {
 		t.Fatalf("unexpected first AI Pack result: %+v", first)
 	}
 	if first.Path != "artifacts/patch_tool/ai_pack/"+aiPackZipName {
@@ -70,8 +97,9 @@ func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer zr.Close()
-	if len(zr.File) != len(aiPackRequiredDocs)+3 {
-		t.Fatalf("AI Pack file count=%d want=%d", len(zr.File), len(aiPackRequiredDocs)+3)
+	wantZip := len(aiPackRequiredDocs) + len(aiPackRootDocs) + 4
+	if len(zr.File) != wantZip {
+		t.Fatalf("AI Pack file count=%d want=%d", len(zr.File), wantZip)
 	}
 	names := map[string]bool{}
 	for _, file := range zr.File {
@@ -97,7 +125,7 @@ func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 
 	for _, forbidden := range []string{
 		"PROMPT_VI.txt", "PROMPT_EN.txt", "PROMPT_RU.txt",
-		"START_HERE.md", "MANIFEST.json", "CAPABILITY_LEDGER.md",
+		"START_HERE.md", "MANIFEST.json",
 	} {
 		if names[forbidden] {
 			t.Fatalf("AI Pack must not include non-essential file %q", forbidden)
@@ -152,8 +180,8 @@ func TestBuildAIPackRebuildsOnlyWhenPackagedDocsChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !third.Cached || third.Fingerprint != second.Fingerprint {
-		t.Fatalf("changed excluded docs must not rebuild AI Pack: second=%+v third=%+v", second, third)
+	if third.Cached || third.Fingerprint == second.Fingerprint {
+		t.Fatalf("changed authoritative docs must rebuild AI Pack: second=%+v third=%+v", second, third)
 	}
 
 	promptPath := filepath.Join(docsRoot, aiPackPromptDocName)

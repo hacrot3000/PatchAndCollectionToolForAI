@@ -1,0 +1,94 @@
+package ucp
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"bletonfc/vscode_tasks_menu/internal/patchtool"
+)
+
+const BindingVersion = "ucp-bind-1"
+
+// ToolBinding is persisted only in native ai_context; it is not part of the
+// model-facing compact wire format.
+type ToolBinding struct {
+	Version        string                    `json:"ucp_version"`
+	ConversationID string                    `json:"conversation_id"`
+	CallID         string                    `json:"call_id,omitempty"`
+	RunID          string                    `json:"run_id,omitempty"`
+	AttemptID      string                    `json:"attempt_id,omitempty"`
+	Project        patchtool.ProjectIdentity `json:"project"`
+	OwnerWorkspace string                    `json:"owner_workspace_id,omitempty"`
+	ExecWorkspace  string                    `json:"execution_workspace_id,omitempty"`
+	Generation     uint64                    `json:"generation"`
+}
+
+func (b ToolBinding) Valid() bool {
+	if b.Version != BindingVersion || b.ConversationID == "" ||
+		len(b.ConversationID) > 256 || strings.ContainsAny(b.ConversationID, "\x00\r\n") {
+		return false
+	}
+	if b.Project.Key == "" || b.Project.ID == "" {
+		return false
+	}
+	if b.CallID != "" && (len(b.CallID) > 256 || strings.ContainsAny(b.CallID, "\x00\r\n")) {
+		return false
+	}
+	return true
+}
+
+func ValidateBinding(b ToolBinding, identity patchtool.ProjectIdentity) error {
+	if !b.Valid() {
+		return errors.New("invalid UCP tool binding")
+	}
+	if b.Project != identity {
+		return errors.New("UCP binding project identity mismatch")
+	}
+	return nil
+}
+
+// MergeAIContext injects ToolBinding under ai_context.ucp_binding.
+func MergeAIContext(body []byte, binding ToolBinding) ([]byte, error) {
+	if !binding.Valid() {
+		return body, nil
+	}
+	var request map[string]json.RawMessage
+	if json.Unmarshal(body, &request) != nil {
+		return body, nil
+	}
+	ctx := map[string]any{"agent_id": "ucp"}
+	if raw, ok := request["ai_context"]; ok && len(raw) > 0 && string(raw) != "null" {
+		var existing map[string]any
+		if json.Unmarshal(raw, &existing) == nil {
+			for k, v := range existing {
+				ctx[k] = v
+			}
+		}
+	}
+	ctx["ucp_binding"] = binding
+	bound, err := json.Marshal(ctx)
+	if err != nil {
+		return body, err
+	}
+	request["ai_context"] = bound
+	return json.Marshal(request)
+}
+
+// EnforceBoundProject rejects native packages whose binding disagrees with the
+// verified workspace identity.
+func EnforceBoundProject(body []byte, identity patchtool.ProjectIdentity) error {
+	var request struct {
+		AIContext json.RawMessage `json:"ai_context"`
+	}
+	if json.Unmarshal(body, &request) != nil || len(request.AIContext) == 0 {
+		return nil
+	}
+	var ctx struct {
+		Binding ToolBinding `json:"ucp_binding"`
+	}
+	if json.Unmarshal(request.AIContext, &ctx) != nil || ctx.Binding.Version == "" {
+		return nil
+	}
+	return ValidateBinding(ctx.Binding, identity)
+}

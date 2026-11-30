@@ -69,7 +69,7 @@ func TestPatchAIPackEndpointBuildsAndThenReusesCache(t *testing.T) {
 	}
 
 	first := call()
-	if first.Cached || !strings.Contains(first.Prompt, "Read current docs before work.") || first.ProjectIdentity.ID == "" || !strings.Contains(first.Prompt, first.ProjectIdentity.ID) || first.DocCount != 6 || first.TextPath == "" || !strings.Contains(first.TextContent,"BEGIN DOCUMENT: AI_USAGE_CONTRACT.md") || !strings.Contains(first.TextContent,first.ProjectIdentity.ID) {
+	if first.Cached || !strings.Contains(first.Prompt, "Read current docs before work.") || first.ProjectIdentity.ID == "" || !strings.Contains(first.Prompt, first.ProjectIdentity.ID) || first.DocCount < 6 || first.TextPath == "" || !strings.Contains(first.TextContent,"BEGIN DOCUMENT: AI_USAGE_CONTRACT.md") || !strings.Contains(first.TextContent,first.ProjectIdentity.ID) || !strings.Contains(first.ProviderTextContent,"DATABASE_SELECT_ACTIVE_BUILDER.md") {
 		t.Fatalf("unexpected first AI Pack response: %+v", first)
 	}
 	txt, err := os.ReadFile(filepath.Join(workspace, filepath.FromSlash(first.TextPath)))

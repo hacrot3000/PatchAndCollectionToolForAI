@@ -18,7 +18,8 @@ import (
  "strings"
  "time"
 
- "bletonfc/vscode_tasks_menu/internal/patchtool"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
+	"bletonfc/vscode_tasks_menu/internal/patchtool"
  "bletonfc/vscode_tasks_menu/internal/session"
  "bletonfc/vscode_tasks_menu/internal/tasks"
 )
@@ -56,7 +57,10 @@ func agentNativeCollectionRequest(raw string, identity patchtool.ProjectIdentity
  }
  bound,_:=json.Marshal(identity)
  request["project"]=bound
- return json.Marshal(request)
+ out, err := json.Marshal(request)
+ if err != nil { return nil, err }
+ if err := ucp.EnforceBoundProject(out, identity); err != nil { return nil, err }
+ return out, nil
 }
 
 // A standalone Collection JSON produced as assistant TEXT is still a pending
@@ -240,6 +244,7 @@ func agentNativeCollectionObservation(root string,identity patchtool.ProjectIden
   if err==nil{
    outcome["text_excerpt"]=excerpt
    outcome["text_excerpt_truncated"]=truncated
+   agentNativeAttachAIToolSync(root,zipPath,outcome,truncated)
    if truncated&&agentUCEToolEnabled(){
     outcome["uce_coverage_status"]="UNSEEN_TRUNCATED"
     outcome["uce_next"]="No new F/H/Q authority from this clipped observation. Use a narrower native COLLECT file/range/head/tail/search action for the required path and lines; do not repeat the same broad request. Full ZIP/TXT stays in native History."
@@ -311,7 +316,17 @@ func(s *Server)agentPrevalidateNativeCollect(ctx context.Context,request []byte)
 // This avoids an interactive queue-selection prompt, which may contain old
 // approved PATCHes or diagnostic-only COLLECT INVALID rows.
 
-func (s *Server) agentRunNativeCollection(ctx context.Context,owner string,request []byte,identity patchtool.ProjectIdentity)(string,error){
+func (s *Server) agentRunNativeCollection(ctx context.Context,owner string,request []byte,identity patchtool.ProjectIdentity,agentContextID string)(string,error){
+ var err error
+ request, err = agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: agentContextID, ExecWorkspace: s.Workspace})
+ if err != nil { return "", err }
+ if agentContextID != "" {
+  merged, err := agentMergeCollectAIContext(request, "agent_chat:"+agentContextID, false)
+  if err != nil {
+   return "", err
+  }
+  request = merged
+ }
  if s.Config.SharedServerEnabled||owner!="local" {
   return "",errors.New("native Agent COLLECT requires an authorized local workspace; shared-server execution is not enabled")
  }

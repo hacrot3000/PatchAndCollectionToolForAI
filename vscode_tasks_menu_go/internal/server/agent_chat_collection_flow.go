@@ -237,7 +237,12 @@ func (s *Server) agentChatRunCollection(
 			}
 			*x = saved
 			var nativeErr error
-			observed, nativeErr = s.agentRunNativeCollection(agentNativeWaitContext(ctx, s.Workspace, x.Owner, x.ID), x.Owner, nativeRequest, identity)
+			nativeRequest, bindErr := agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, ExecWorkspace: s.Workspace})
+			if bindErr != nil {
+				nativeErr = bindErr
+			} else {
+				observed, nativeErr = s.agentRunNativeCollection(agentNativeWaitContext(ctx, s.Workspace, x.Owner, x.ID), x.Owner, nativeRequest, identity, x.ID)
+			}
 			nativeRead = nativeErr == nil
 			if nativeErr != nil {
 				code := "NATIVE_COLLECTION_FAILED"
@@ -258,6 +263,9 @@ func (s *Server) agentChatRunCollection(
 						"action":        message}})
 				observed = string(data)
 			}
+		}
+		if nativeRead && agentUCPCompactCollectEnabled() {
+			observed = agentUCRAugmentObservation(s.Workspace, identity, observed)
 		}
 		if nativeRead && agentUCEToolEnabled() {
 			var probe struct {

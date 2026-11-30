@@ -160,8 +160,8 @@ func collectAIPackDocs(root string) ([]aiPackFile, error) {
 		}
 	}
 	// Python's SYNC_DOCS addresses these from tools/. Resolve them relative to
-	// tools/ so installed and repository layouts carry the same contract.
-	toolsRoot := filepath.Dir(root)
+	// the directory that contains _patch_lib (bundled patchtool/ or tools/).
+	toolsRoot := filepath.Dir(filepath.Dir(root))
 	for _, rel := range aiPackRootDocs {
 		if err := add(rel, filepath.Join(toolsRoot, filepath.FromSlash(rel))); err != nil {
 			return nil, err
