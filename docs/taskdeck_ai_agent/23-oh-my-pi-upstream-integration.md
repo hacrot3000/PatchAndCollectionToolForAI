@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-05 block self-review and shared prompt/capability reconciliation; finish 04.2/03.2 gaps; milestone-only CI.
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-05.2.2 adapter compatibility; finish 04.2/03.2 gaps; proceed OMP-06 boundary/byte guards; milestone-only CI.
 
-**Tiến độ tổng thể: 30/72 subtask = 41,67%** (Lane A 21 + Lane B 9; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 32/72 subtask = 44,44%** (Lane A 21 + Lane B 11; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `2a237c6744f9effb16a63b19912ded83f568ff88` (B30 native saved-register integration fixture and journal repair). B27 all five CLP20 regressions PASS; later server aggregate FAIL, B29/B30 pending.
 
@@ -15,9 +15,9 @@
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
 | Phase hoàn tất | 3 | 12 | 25% |
-| Task hoàn tất | 9 | 24 | 37,50% |
-| Subtask đã hoàn tất theo scope | 30 | 72 | 41,67% |
-| Preparation + construction (OMP-00..10) | 30 | 66 | 45,45% |
+| Task hoàn tất | 10 | 24 | 41,67% |
+| Subtask đã hoàn tất theo scope | 32 | 72 | 44,44% |
+| Preparation + construction (OMP-00..10) | 32 | 66 | 48,48% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -29,7 +29,7 @@
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
-| OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 3/6 | 50% | IN_PROGRESS |
+| OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | TODO |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 9/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 11/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -341,12 +341,12 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [ ] 04.2.3 Add minimal prompt/diagnostic examples and revision compatibility; avoid duplicate registry.
 
 ### OMP-05 — Block anchor and AST [WAIT_UCE]
-- [ ] OMP-05.1 — Block resolution.
+- [x] OMP-05.1 — Block resolution.
   - [x] 05.1.1 Reconcile existing UCE symbol handles and parser; adapt opener-based block resolver on immutable snapshots.
-  - [ ] 05.1.2 Handle decorator/attribute/doc comment, nested blocks, Markdown headings and shared/single-line boundaries.
+  - [x] 05.1.2 Handle decorator/attribute/doc comment, nested blocks, Markdown headings and shared/single-line boundaries.
   - [x] 05.1.3 Reject ambiguous/unsupported/unseen targets, provide explicit range suggestion; no semantic rename inference.
 - [ ] OMP-05.2 — Capability integration.
-  - [ ] 05.2.1 Wire block shorthand into current compact DSL/IR, docs and provider capability schema.
+  - [x] 05.2.1 Wire block shorthand into current compact DSL/IR, docs and provider capability schema.
   - [ ] 05.2.2 Reuse Go AST/appropriate Tree-sitter adapters; advertise only verified language capabilities, Nim fallback numeric range.
   - [x] 05.2.3 Integrate copy/move/delete/body operations and exact byte ranges without auto format.
 
@@ -710,3 +710,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 
 - Parent `6e1a965cae245cbdde552ce21827728bc827caac` (rebased without overlapping paths after concurrent HANDOFF24 commits). Owner requests ~3–5% active construction effort for testing/CI, grouped checks at major feature gates, no manual reruns/polling except essential blockers. Existing mandatory push CI retained. B29 AgentChat core both jobs PASS; B30 core FAIL two CLP20 schema-upgrade tests after concurrent HANDOFF24 UCC changes; coordinate ownership rather than overlap shared modules. No new manual CI/test run this batch; ratio is a target, not measured elapsed time.
 - Ported block resolver concept from pinned upstream block.rs: explicit F opener and after/before gap; Go AST physical declaration/docs and complete nested statements; strict Markdown ATX/fences. Bounded per-resolution index, whole-line source coverage; no shared/single-line/ambiguous fallback or new reader. Lower r/i/a/d, cp/mv/cut/use/paste and restricted Go body to immutable resolver and native approval. Capability catalog/contract updated, no HANDOFF24 shared prompt edit. MAP-03 source partial. Three source leaves credited 05.1.1/.3 and 05.2.3 pending further adapter/prompt work. 04.2/03.2 open. Dashboard 30/72 (41.67%), source 30/66 (45.45%), Lane B 9/45; no SOURCE_COMPLETE or verification claim.
+
+### Batch B32 — block boundary self-review and shared schema (2026-11-30)
+
+- Parent `0d3d1a7ce0223d3acba55c2a6125c2f01cb04a36`. Reviewed B31 immutable Go AST spans, declaration docs, nested whole statements and strict Markdown ATX/fences. Foreign decorators/attributes (including Nim) explicitly require numeric fallback; no new parser authority. Reject HTML comment and tab-indented Markdown ambiguity. Bind resolver errors to request operation ID/line. Shared block guidance in canonical UCE policy and edit schema; no UCC collection changes. Focused regression authored, not run. No manual CI rerun or full suite. 05.1.2 and 05.2.1 source credited after review; 05.2.2 stays open pending adapter compatibility/verification. 32/72 (44.44%), source 32/66 (48.48%). No SOURCE_COMPLETE claim.

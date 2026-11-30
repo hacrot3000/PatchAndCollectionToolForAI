@@ -151,10 +151,10 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
   blocks,ok:=blockIndexes[t.Ref]
   if !ok{
    s,err:=r.snapshot(t.Ref);if err!=nil{return nil,err}
-   blocks,err=VerifiedSyntaxBlocks(s);if err!=nil{return nil,err}
+   blocks,err=VerifiedSyntaxBlocks(s);if err!=nil{return nil,blockOperationError(op,err)}
    blockIndexes[t.Ref]=blocks
   }
-  b,err:=BlockAtOpener(blocks,t.Span.Start);if err!=nil{return nil,err}
+  b,err:=BlockAtOpener(blocks,t.Span.Start);if err!=nil{return nil,blockOperationError(op,err)}
   span:=b.Span
   if body{
    if b.Body.Start<1||b.Body.End<b.Body.Start{return nil,fail(op,CodeUnsupported,"no unambiguous whole-line body; use explicit F range")}

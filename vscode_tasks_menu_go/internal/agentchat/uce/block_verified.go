@@ -166,12 +166,13 @@ func markdownSyntaxBlocks(data []byte,lines []rawLine)([]SyntaxBlock,error){
    if marker==0x60&&strings.ContainsRune(left[run:],0x60){return nil,newError(CodeUnsupported,i+1,"block","ambiguous Markdown fence")}
    fence,fenceLen=marker,run;continue
   }
-  if strings.HasPrefix(trim,"<")||strings.HasPrefix(trim,">")||strings.HasPrefix(raw,"\t")||strings.Contains(trim,strings.Repeat(string(rune(0x60)),3))||strings.Contains(trim,"~~~"){
+  if strings.Contains(raw,"<!--")||strings.Contains(raw,"-->")||strings.HasPrefix(trim,"<")||strings.HasPrefix(trim,">")||strings.HasPrefix(raw,"\t")||strings.Contains(trim,strings.Repeat(string(rune(0x60)),3))||strings.Contains(trim,"~~~"){
    return nil,newError(CodeUnsupported,i+1,"block","unsupported Markdown container or HTML; use explicit F range")
   }
   if (trim!=""&&strings.Trim(trim,"-")=="")||(trim!=""&&strings.Trim(trim,"=")=="")||(i==0&&trim=="+++"){
    return nil,newError(CodeUnsupported,i+1,"block","ambiguous Markdown setext/frontmatter; use explicit F range")
   }
+  if strings.HasPrefix(left,"\t"){return nil,newError(CodeUnsupported,i+1,"block","tab-indented Markdown; use explicit F range")}
   if len(left)==0||left[0]!='#'{continue}
   n:=0;for n<len(left)&&left[n]=='#'{n++}
   if n<1||n>6||(n<len(left)&&left[n]!=' '&&left[n]!='\t'){continue}
@@ -197,4 +198,12 @@ func markdownSyntaxBlocks(data []byte,lines []rawLine)([]SyntaxBlock,error){
   out=append(out,SyntaxBlock{Opener:h.line,Span:Span{Start:h.line,End:end}})
  }
  return out,nil
+}
+
+// Source coordinates are not compact request line numbers.
+func blockOperationError(op Operation, err error) error {
+ if e,ok:=err.(*UCError);ok {
+  return newError(e.Code,op.Line,op.ID,e.Msg)
+ }
+ return err
 }

@@ -60,10 +60,10 @@
         "V03",
         "parity_block_replace.json"
       ],
-      "semantic_difference": "Explicit F opener; strict whole-line verified coverage, no unresolved-to-insert fallback. Go AST physical positions, conservative root ATX Markdown; no general Tree-sitter/decorator support. Go multiline body only. No reader/formatter.",
+      "semantic_difference": "Explicit F opener; strict whole-line verified coverage, no unresolved-to-insert fallback. Go AST physical positions, conservative root ATX Markdown; no general Tree-sitter/decorator support. Go multiline body only. No reader/formatter. HTML comment/tab ambiguity rejected; diagnostics bind compact request operation. Shared provider policy/schema guidance; foreign decorators/attributes use numeric fallback.",
       "state": "source_partial",
       "pending_changes": [],
-      "next_action": "Review decorator support and shared prompt advertisement with HANDOFF24; verify V03 at milestone."
+      "next_action": "Verify Go/Markdown adapter and schema at milestone; additional languages only with verified adapter."
     },
     {
       "mapping_id": "MAP-04",

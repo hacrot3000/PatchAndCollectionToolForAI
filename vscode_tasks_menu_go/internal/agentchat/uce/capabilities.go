@@ -33,6 +33,9 @@ func DefaultCapabilities() Capabilities {
 	}
 }
 
+// BlockGuidance is shared by provider policy and tool schema.
+const BlockGuidance = "Block shorthand: r/d/i/a F1:42:block uses a verified Go or root ATX Markdown opener; body F1:42:block replaces only an existing whole-line Go body with + content. cp/mv/cut/use reuse F:line:block; cp/mv/paste destinations use F:after:line:block or F:before:line:block. Unseen, ambiguous, shared/single-line or unsupported (including Nim) anchors require explicit numeric F ranges; no guessed relocation."
+
 // ValidateRegex pins the dialect and rejects unbounded/dangerous patterns
 // before any bulk operation is compiled.
 func ValidateRegex(pattern string) error {
