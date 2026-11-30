@@ -35,11 +35,12 @@ func(r *Registry) RegisterProposal(scope RegistryScope,stored *StoredProposal,pi
 	if prior,exists:=r.refs[k];exists{
 		if prior.Kind!="proposal"||prior.FullSHA256!=digest{return Ref{},errors.New("UCE proposal identity already bound to a different immutable package")}
 		if _,err=r.readArtifactLocked(digest);err!=nil{return Ref{},err}
+		if prior.TerminalReceipt!="" {return Ref{},errors.New("UCE proposal already terminal")}
 		if pin&&!prior.Pinned{prior.Pinned=true;r.refs[k]=prior;if err=r.saveLocked();err!=nil{return Ref{},err}}
 		return ref,nil
 	}
 	now:=time.Now().UTC()
-	entry:=RegisteredRef{Ref:ref,Scope:scope,Kind:"proposal",FullSHA256:digest,Bytes:len(b),Coverage:Coverage{Full:true,Digest:stored.Digest},Origin:"uce_proposal",CreatedAt:now,ExpiresAt:now.Add(r.ttl),Pinned:pin,TouchedAt:now,Dependencies:proposalDependencies(&stored.Proposal)}
+	entry:=RegisteredRef{Ref:ref,Scope:scope,Kind:"proposal",FullSHA256:digest,Bytes:len(b),Coverage:Coverage{Full:true,Digest:stored.Digest},Origin:"uce_proposal",CreatedAt:now,ExpiresAt:now.Add(r.ttl),Pinned:pin,TouchedAt:now,Dependencies:proposalDependencies(&stored.Proposal),PackageDigest:stored.PackageDigest}
 	if !r.makeRoomLocked(digest,len(b),r.dependencies(entry)){return Ref{},errors.New("UCE registry capacity exhausted by pinned references")}
 	if err=r.storeArtifactLocked(b,digest);err!=nil{return Ref{},err}
 	r.refs[k]=entry
@@ -54,5 +55,45 @@ func(r *Registry) LoadProposal(scope RegistryScope,ref Ref)(*StoredProposal,erro
 	var stored StoredProposal
 	if json.Unmarshal(b,&stored)!=nil{return nil,newError(CodeBadReference,0,ref.String(),"proposal artifact corrupt")}
 	if stored.ID!=ref.String(){return nil,newError(CodeDrift,0,ref.String(),"proposal id mismatch")}
+	if entry.TerminalReceipt!=""{stored.Terminal=true;stored.MutationState="COMPLETE"}
 	return &stored,nil
+}
+
+
+// ReleaseSuccessfulProposal records a terminal outcome separately from the
+// immutable P artifact. Only a server caller that has committed the exact
+// native success and provider acknowledgement may invoke it. No native
+// mutation, retry or provider acknowledgement is performed here.
+func(r *Registry) ReleaseSuccessfulProposal(scope RegistryScope,packageDigest,runID,receiptDigest string)error{
+ if !validDigest(packageDigest)||!validDigest(receiptDigest)||runID==""||len(runID)>128{return errors.New("invalid UCE terminal receipt binding")}
+ done,err:=r.begin();if err!=nil{return err};defer done()
+ var key registryKey
+ found:=false
+ for k,e:=range r.refs{
+  if e.Kind!="proposal"||!sameScope(e.Scope,scope){continue}
+  if e.PackageDigest!=""&&e.PackageDigest!=packageDigest{continue}
+  // Older proposal records do not have a package index; inspect only the
+  // verified immutable proposal artifact. Never infer from P ID alone.
+  raw,err:=r.readArtifactLocked(e.FullSHA256);if err!=nil{continue}
+  var stored StoredProposal
+  if json.Unmarshal(raw,&stored)!=nil||stored.ID!=e.Ref.String()||stored.PackageDigest!=packageDigest{continue}
+  if found{return errors.New("ambiguous UCE terminal package binding")}
+  key=k;found=true
+ }
+ if !found{return nil}
+ e:=r.refs[key]
+ if e.TerminalReceipt!=""{
+  if e.TerminalReceipt==receiptDigest&&e.TerminalRunID==runID{return nil}
+  return errors.New("conflicting UCE terminal receipt")
+ }
+ e.PackageDigest=packageDigest
+ e.TerminalReceipt=receiptDigest
+ e.TerminalRunID=runID
+ e.Pinned=false
+ // Dependencies are protected by the closure of any other still-pinned P.
+ // Do not clear independent explicit pins left by previous versions.
+ e.TouchedAt=time.Now().UTC()
+ e.ExpiresAt=e.TouchedAt.Add(r.ttl)
+ r.refs[key]=e
+ return r.saveLocked()
 }

@@ -503,6 +503,9 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	if err != nil {
 		return agentDeliverResult{}, agentContinueError{409, "Provider responded; local response save failed (" + agentchat.ProviderResponseSaveErrorCode(err) + "). Recovery will inspect the checkpoint; do not resend tool feedback."}
 	}
+	for _, completedCall := range x.ToolCalls {
+		if completedCall.CallID == call.CallID { s.agentReleaseAcknowledgedUCE(owner,x.ID,completedCall) }
+	}
 	s.recordAgentDebugEvent(owner, x.ID, call.CallID, "feedback", "feedback.acknowledged", "", "Provider response was persisted after tool-result continuation")
 	return agentDeliverResult{Session: x, Result: result}, nil
 }

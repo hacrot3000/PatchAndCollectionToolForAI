@@ -84,6 +84,11 @@ func (s *Server) acknowledgeRunPatchFeedback(ctx context.Context, owner string, 
  // A cancelled stream must not promote a prepared/unknown delivery.
  // The journal CAS remains the commit boundary; do not retry it blindly.
  if err=ctx.Err();err!=nil{return err}
- _,err=store.Save(session,session.Revision)
- return err
+ saved,err:=store.Save(session,session.Revision)
+ if err!=nil{return err}
+ child:=s.agentExecutionServer(inputs.ExecutionWorkspacePath)
+ for _,i:=range indices{
+  for _,call:=range saved.ToolCalls{if call.CallID==session.ToolCalls[i].CallID&&call.AgentRunID==spec.RunID{child.agentReleaseAcknowledgedUCE(owner,saved.ID,call)}}
+ }
+ return nil
 }

@@ -53,6 +53,9 @@ type RegisteredRef struct {
 	Matches       map[string][]Span `json:"matches,omitempty"`
 	SourceRefs map[string]Ref `json:"source_refs,omitempty"`
 	Dependencies []Ref `json:"dependencies,omitempty"`
+	PackageDigest string `json:"package_digest,omitempty"`
+	TerminalReceipt string `json:"terminal_receipt,omitempty"`
+	TerminalRunID string `json:"terminal_run_id,omitempty"`
 	TouchedAt time.Time `json:"touched_at,omitempty"`
 	Complete      bool              `json:"complete,omitempty"`
 	ProfileID     string            `json:"profile_id,omitempty"`
@@ -413,6 +416,7 @@ func(r *Registry) Pin(scope RegistryScope,ref Ref,pinned bool)error{
 	done,err:=r.begin();if err!=nil{return err};defer done()
 	k:=keyFor(scope,ref);entry,ok:=r.refs[k]
 	if !ok{return errors.New("unknown or out-of-scope UCE reference")}
+	if pinned&&entry.TerminalReceipt!=""{return errors.New("cannot pin terminal UCE proposal")}
 	if pinned&&!time.Now().Before(entry.ExpiresAt)&&!r.protectedLocked(nil)[k]{return newError(CodeRefExpired,0,ref.String(),"cannot pin expired reference")}
 	entry.Pinned=pinned;r.refs[k]=entry
 	if err=r.saveLocked();err!=nil{return err};return nil
