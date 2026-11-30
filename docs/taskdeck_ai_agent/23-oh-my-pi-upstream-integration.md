@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 35/72 subtask = 48,61%** (Lane A 21 + Lane B 14; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `9c487e01951c3cdf1d0344f4308f4a48709ad353` (B32 block boundary self-review and shared schema). B29 core both jobs PASS; B30 core FAIL two CLP20 schema-upgrade tests after concurrent UCC changes; B31/B32 verification deferred to milestone.
+**Latest Lane B source checkpoint verified on main:** `c6086a44ee3798f1053584741a7747ff8276b889` (B33 bounded syntax regression and exact native package integrity). B32 native History PASS; core lifecycle/plan stage FAIL, later suite skipped; B33 technical verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -720,3 +720,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B33 — bounded Go syntax and raw native package consistency (2026-11-30)
 
 - Parent `4cb49260e533c51b6cb19c75f7d49d5bb560a6fb`. Adapted pinned apply.rs parse regression concept: only complete delivered proof, originally parseable Go, bounded 1 MiB inputs; reject newly invalid final virtual syntax, operation attribution only for one staged edit. No auto relocation or formatting. Unsupported/partially seen/pre-existing invalid sources retain explicit ranges. Compiler verifies unique exact resolved path set, raw old/new digests and create/delete/modify/no-op classification before generating any native package; native preflight remains authoritative. Updated compatibility and MAP-05. Authored focused regressions; not run. B32 existing mandatory CI native History 46385955516 PASS, core 46385955599 failed autonomous lifecycle/plan stage (failed-queue PASS); subsequent package suite skipped, no adapter verification credit. No manual CI reruns. 06.1.3, 06.2.2/.3 credited as source/documentation only; 35/72 (48.61%), source 35/66 (53.03%). 05.2.2 pending. No SOURCE_COMPLETE.
+
+- Verified B33 remote main `c6086a44ee3798f1053584741a7747ff8276b889` and exact eight-path scoped diff. No manual rerun or full test suite.
