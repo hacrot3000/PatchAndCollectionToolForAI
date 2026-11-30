@@ -300,6 +300,9 @@ func RetiredPatchBlockerRecheck(x Session)bool{
  c:=EffectiveTurnContinuation(x)
  if c==nil||c.Disposition!=TurnBlocked||
   (c.Reason!="model_progress_metadata_unverified"&&c.Reason!="model_blocker_unverified"){return false}
+ if len(x.History)==0{return false}
+ lastText:=x.History[len(x.History)-1].Content
+ if !retiredBlockerText(lastText){return false}
  if exactPatchCorrectionFeedback(x,true){return true}
  // The model may ask COLLECT to inspect a failure and then declare BLOCKED.
  // Require the exact final Collection pair and a specific earlier retired
@@ -313,10 +316,29 @@ func RetiredPatchBlockerRecheck(x Session)bool{
   output.Type!="function_call_output"||output.CallID!=r.CallID||output.OriginRunID!=""||output.Content==""{return false}
  count:=0
  for _,call:=range x.ToolCalls{
-  if len(call.RunID)<8||!strings.Contains(last.Content,call.RunID)||!exactRetiredFailureRecord(call){continue}
+  if len(call.RunID)<8||!retiredBlockerRunReference(last.Content,call.RunID)||!exactRetiredFailureRecord(call){continue}
   if exactRetiredFailureHistory(x,call){count++}
  }
  return count==1
+}
+
+// A status-only recovery should address a lifecycle blocker rather than
+// any arbitrary owner decision in the first response after failed feedback.
+func retiredBlockerText(text string)bool{
+ lower:=strings.ToLower(text)
+ for _,term:=range []string{"predecessor","retirement","retired","disposition","patch trước","gói trước","trạng thái xử lý"}{
+  if strings.Contains(lower,term){return true}
+ }
+ return false
+}
+
+var retiredBlockerRunToken=regexp.MustCompile(`[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*`)
+
+func retiredBlockerRunReference(text,run string)bool{
+ for _,token:=range retiredBlockerRunToken.FindAllString(text,-1){
+  if token==run{return true}
+ }
+ return false
 }
 
 func exactRetiredFailureRecord(call ToolCallRecord)bool{
