@@ -35,16 +35,16 @@ var (
 type ErrorCode string
 
 const (
-	CodeSyntax        ErrorCode = "UCE_SYNTAX"
-	CodeUnknownOp     ErrorCode = "UCE_UNKNOWN_OP"
-	CodeLimit         ErrorCode = "UCE_LIMIT"
-	CodeBadReference  ErrorCode = "UCE_BAD_REF"
-	CodeScope         ErrorCode = "UCE_SCOPE"
-	CodeDrift         ErrorCode = "UCE_DRIFT"
-	CodeUnsupported   ErrorCode = "UCE_UNSUPPORTED"
-	CodeConflict      ErrorCode = "UCE_CONFLICT"
-	CodeRefExpired    ErrorCode = "UCE_REF_EXPIRED"
-	CodeCommandDenied ErrorCode = "UCE_COMMAND_DENIED"
+	CodeSyntax           ErrorCode = "UCE_SYNTAX"
+	CodeUnknownOp        ErrorCode = "UCE_UNKNOWN_OP"
+	CodeLimit            ErrorCode = "UCE_LIMIT"
+	CodeBadReference     ErrorCode = "UCE_BAD_REF"
+	CodeScope            ErrorCode = "UCE_SCOPE"
+	CodeDrift            ErrorCode = "UCE_DRIFT"
+	CodeUnsupported      ErrorCode = "UCE_UNSUPPORTED"
+	CodeConflict         ErrorCode = "UCE_CONFLICT"
+	CodeRefExpired       ErrorCode = "UCE_REF_EXPIRED"
+	CodeCommandDenied    ErrorCode = "UCE_COMMAND_DENIED"
 	CodeSyntaxRegression ErrorCode = "UCE_SYNTAX_REGRESSION"
 	CodeBoundaryEcho ErrorCode = "UCE_BOUNDARY_ECHO"
 )
@@ -194,6 +194,7 @@ type Proposal struct {
 	Version  string      `json:"version"`
 	Original string      `json:"original,omitempty"`
 	Ops      []Operation `json:"ops"`
+	Guards   []string    `json:"guards,omitempty"`
 	Revision *Ref        `json:"revision,omitempty"`
 	Command  *Operation  `json:"command,omitempty"`
 }

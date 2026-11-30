@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -143,7 +145,7 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 	if err != nil {
 		return nil, err
 	}
-	resolver := &uce.Resolver{Files: map[uce.Ref]*uce.Snapshot{}, Searches: map[uce.Ref]*uce.SearchResult{}, Handles: map[uce.Ref]uce.Target{}, PublishedRegisters:map[uce.Ref]map[string]uce.SavedRegister{}}
+	resolver := &uce.Resolver{Files: map[uce.Ref]*uce.Snapshot{}, Searches: map[uce.Ref]*uce.SearchResult{}, Handles: map[uce.Ref]uce.Target{}, PublishedRegisters: map[uce.Ref]map[string]uce.SavedRegister{}}
 	for _, ref := range proposalRefs(proposal) {
 		entry, data, err := reg.Lookup(lookupScope, ref)
 		if err != nil {
@@ -153,9 +155,12 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 		case uce.RefProposal:
 			// A revision parent can be pending/failed; only explicit paste P
 			// requires published register access.
-			if uceUsesSavedRegister(proposal,ref){
-				published,e:=reg.LoadPublishedRegisters(lookupScope,ref);if e!=nil{return nil,e}
-				resolver.PublishedRegisters[ref]=published
+			if uceUsesSavedRegister(proposal, ref) {
+				published, e := reg.LoadPublishedRegisters(lookupScope, ref)
+				if e != nil {
+					return nil, e
+				}
+				resolver.PublishedRegisters[ref] = published
 			}
 		case uce.RefFile:
 			if entry.Coverage.ProofVersion != 1 || !entry.HasHistoricalDelivery() {
@@ -200,17 +205,36 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 			if lookupErr != nil {
 				return nil, lookupErr
 			}
-			spans:=entry.Matches[entry.Path]
-			if len(entry.Matches)!=1||len(spans)!=1{return nil,fmt.Errorf("invalid H span for %s",ref.String())}
-			span:=spans[0]
-			if targetEntry.Coverage.ProofVersion != 1 || !targetEntry.HasHistoricalDelivery() || !entry.HasHistoricalDelivery() || targetEntry.Path != entry.Path || targetEntry.FullSHA256 != entry.FullSHA256 || targetEntry.Receipt!=entry.Receipt || span.Start < 1 || span.End < span.Start {
+			spans := entry.Matches[entry.Path]
+			if len(entry.Matches) != 1 || len(spans) != 1 {
+				return nil, fmt.Errorf("invalid H span for %s", ref.String())
+			}
+			span := spans[0]
+			if targetEntry.Coverage.ProofVersion != 1 || !targetEntry.HasHistoricalDelivery() || !entry.HasHistoricalDelivery() || targetEntry.Path != entry.Path || targetEntry.FullSHA256 != entry.FullSHA256 || targetEntry.Receipt != entry.Receipt || span.Start < 1 || span.End < span.Start {
 				return nil, fmt.Errorf("H reference provenance mismatch for %s", ref.String())
 			}
 			resolver.Files[targetRef] = &uce.Snapshot{Ref: targetRef, Path: targetEntry.Path, Bytes: targetData, SHA256: targetEntry.FullSHA256, Coverage: targetEntry.Coverage, EOL: "\n", Trailing: strings.HasSuffix(string(targetData), "\n")}
 			resolver.Handles[ref] = uce.Target{Ref: targetRef, Span: span}
 		}
 	}
-	return resolver.Resolve(proposal)
+	res, err := resolver.Resolve(proposal)
+	if err != nil {
+		return nil, err
+	}
+	if len(proposal.Guards) > 0 {
+		store, storeErr := ucm.OpenStore(lookupScope.Workspace)
+		if storeErr != nil {
+			return nil, storeErr
+		}
+		ucmScope := ucm.Scope{
+			Owner: lookupScope.Owner, Workspace: lookupScope.Workspace, SessionID: lookupScope.SessionID,
+			ProjectKey: lookupScope.ProjectKey, ProjectID: lookupScope.ProjectID, RunID: lookupScope.RunID,
+		}
+		if err := ucp.ApplyGuards(res, reg, lookupScope, store, ucmScope, proposal.Guards); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
 }
 
 func spanFromFirst(matches map[string][]uce.Span) uce.Span {
@@ -321,16 +345,25 @@ func agentUCEAllowed(owner string) bool {
 	return agentUCEToolEnabled()
 }
 
-
-func uceUsesSavedRegister(p *uce.Proposal,ref uce.Ref)bool{
- if p==nil{return false}
- var walk func([]uce.Operation)bool
- walk=func(ops []uce.Operation)bool{
-  for _,op:=range ops{
-   if op.Kind==uce.OpPaste{for _,r:=range op.Refs{if r==ref{return true}}}
-   if walk(op.Ops){return true}
-  }
-  return false
- }
- return walk(p.Ops)
+func uceUsesSavedRegister(p *uce.Proposal, ref uce.Ref) bool {
+	if p == nil {
+		return false
+	}
+	var walk func([]uce.Operation) bool
+	walk = func(ops []uce.Operation) bool {
+		for _, op := range ops {
+			if op.Kind == uce.OpPaste {
+				for _, r := range op.Refs {
+					if r == ref {
+						return true
+					}
+				}
+			}
+			if walk(op.Ops) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(p.Ops)
 }

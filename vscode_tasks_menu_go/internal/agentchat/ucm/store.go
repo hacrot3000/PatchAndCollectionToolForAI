@@ -173,6 +173,7 @@ func (s *Store) Publish(scope Scope, e Evidence) ([]Handle, error) {
 	} else {
 		put(Handle{Ref: cRef, Kind: RefCollection, CollectionID: e.CollectionID, Status: e.Status, Scope: scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete})
 		rec.Actions[cRef] = e.Actions
+		rec.Files[cRef] = append([]EvidenceFile(nil), e.Files...)
 	}
 	dirs := map[string][]EvidenceFile{}
 	for _, f := range e.Files {
@@ -257,6 +258,39 @@ func (s *Store) Project(scope Scope, expr string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// CollectionFiles returns exact files bound to one C receipt. Partial or
+// unknown collections fail closed so guard cannot imply full verification.
+func (s *Store) CollectionFiles(scope Scope, ref string) ([]EvidenceFile, bool, error) {
+	if s == nil {
+		return nil, false, fmt.Errorf("%w: store unavailable", ErrExpired)
+	}
+	kind, _, ok := ParseRef(ref)
+	if !ok || kind != RefCollection {
+		return nil, false, fmt.Errorf("%w: guard requires a C collection handle", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[ScopeID(scope)]
+	if !ok {
+		return nil, false, fmt.Errorf("%w: unknown registry scope", ErrExpired)
+	}
+	var handle Handle
+	for _, h := range rec.Handles {
+		if h.Ref == ref {
+			handle = h
+			break
+		}
+	}
+	if handle.Ref == "" || handle.Kind != RefCollection || handle.Scope != scope {
+		return nil, false, fmt.Errorf("%w: unknown collection handle %s", ErrExpired, ref)
+	}
+	files := append([]EvidenceFile(nil), rec.Files[ref]...)
+	if len(files) == 0 {
+		return nil, false, fmt.Errorf("%w: collection handle has no verified files", ErrInvalid)
+	}
+	return files, handle.Complete, nil
 }
 
 // Handles returns visible handles for one exact scope, newest publication
