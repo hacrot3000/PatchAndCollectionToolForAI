@@ -1,6 +1,6 @@
 # HANDOFF 21 — Autonomous lifecycle recovery + task plan
 
-Status: IN_PROGRESS / external verification pending
+Status: IMPLEMENTATION_COMPLETE / EXTERNAL_VERIFICATION_PENDING (not FULL_HANDOFF_COMPLETE)
 Baseline: fbcd887080bd7402c1fbc36ce68e58dc7c771536 (2026-11-27)
 Working branch: main
 Goal: TaskDeck owns execution lifecycle and recovery; AI owns analysis, source changes and tests. A normal failed test or missing internal metadata must not require the owner to manage the native queue.
@@ -9,33 +9,57 @@ Goal: TaskDeck owns execution lifecycle and recovery; AI owns analysis, source c
 
 Read this file before each implementation turn; reconcile current main, choose the first feasible unfinished item, implement and test, then update this same file with exact commits, evidence, remaining work and blockers. Do not create a separate handoff for each turn. Never mark runtime verification done based only on authored tests. Do not re-run ambiguous native executions or replay unknown provider egress; preserve user approval and verified acceptance. No unattended destructive queue cleanup. Source repair and queue retirement are distinct.
 
+## Progress summary — Turn 14
+
+Owner reporting rule (2026-11-30): implementation workload counts source changes, authored automated regression and implementation documentation. Actual execution-only validation, live environment tests, rollout and external acceptance are tracked independently and excluded from implementation workload. A discovered implementation defect reopens its affected implementation item. This is a scoped completion report, not a guarantee of bug-free production.
+
+| Milestone | Implementation workload | Repository verification | External verification |
+|---|---:|---|---|
+| P1 Authoritative lifecycle | 100% | PASS at 8c971382 | Pending original environment |
+| P2 Autonomous continuation | 100% | PASS at 8c971382 | Pending live Agent Chat/provider |
+| P3 Recovery visibility and handoff | 100% | PASS at 8c971382 | Pending live Firefox/self-update |
+| P4 Automated regression and rollout preparation | 100% | PASS at 8c971382 | Pending actual rollout and original Nim scenario |
+| Total scoped implementation | 100% | Both CI jobs SUCCESS | EXTERNAL_VERIFICATION_PENDING |
+
+No known outstanding source or automated-regression authoring task within HANDOFF 21 at this checkpoint. The newest concurrent main revision is not certified by an older CI result. External execution checklist remains open; do not close full acceptance merely because workload is complete.
+
 ## Task plan (three levels)
 
-- [ ] P1. Authoritative lifecycle state
-  - [ ] P1.1 Reconcile terminal outcomes from durable native History, archive, registry and exact owner/session/project/run/package binding.
-    - [x] P1.1.a Recover archive/unlink interruption; exclude proven retired LAST_RUN predecessor from native planning (baseline fbcd8870, source authored).
-    - [ ] P1.1.b Cover aged History, multiple attempts, requeued bytes, archived calls and malformed registry; run native regression matrix. SOURCE_IMPLEMENTED / TEST_AUTHORED through turn 4 for exact-run selection, multiple attempts, bounded archive diagnostics and targeted acknowledged archived-call retirement. Isolated selector tests 7/7 PASS; full Go/Python/native/archive integration VERIFY_PENDING.
-  - [ ] P1.2 Make failed test vs source-changing failure explicit.
-    - [x] P1.2.a SHA-bound strict manifest classification and transient evidence projection (baseline).
-    - [ ] P1.2.b Consolidate decision/diagnosis into typed lifecycle projection and verify native planner refusal reasons. Turn 3: SOURCE_IMPLEMENTED for local historical evidence lifecycle advisory and single-item planner refusal SHA binding; isolated Go decision tests 10/10 PASS. Native planner regression and complete server integration VERIFY_PENDING.
-- [ ] P2. Autonomous continuation
-  - [ ] P2.1 Recover a model-only BLOCKED or UNKNOWN response after exact acknowledged terminal PATCH evidence.
-    - [x] P2.1.a Bounded fresh recheck, exact canonical source/output and retirement evidence; never retry old native command. SOURCE_IMPLEMENTED (1c9eac36, 03080c07).
-    - [x] P2.1.b Preserve explicit Auto continue preference. SOURCE_IMPLEMENTED (ee5fb42e and subsequent owner updates); no-progress count is diagnostic only for explicit IN_PROGRESS/NEEDS_CONTINUATION in no-plan mode. Retain actual unresolved work and bounded status-only rechecks.
-    - [ ] P2.1.c Test scheduler admission, owner revocation, restart, repeated blocker and genuine user question. TEST_AUTHORED for consent/ambiguity/no-progress, immediate failure and post-COLLECT, unrelated blocker, and retained preference (a36523e6, 6dbff386, 4fbaaf67); execution and restart integration pending.
-  - [ ] P2.2 Carry lifecycle evidence across provider requests, context compaction, COLLECT, Ask User, and Run Manager.
-    - [x] P2.2.a Local legacy COLLECT/Ask User evidence continuity (baseline).
-    - [ ] P2.2.b Audit all provider request modes, prepared payload immutability, archive compaction and Run Manager parity. Turn 7: SOURCE_IMPLEMENTED for Legacy TaskPlan one-shot retirement recovery and admission-time milestone/consent recheck, in addition to turn 6 run-owned observation and continuation. Turn 8: SOURCE_IMPLEMENTED for exact run-owned verified COLLECT-chain one-shot recovery and read-only archived run receipt advisory; isolated selector harness 12/12 PASS. Turn 9: SOURCE_IMPLEMENTED for strict provider ACK input/ledger binding, cancellation checks and restored TaskPlan admission; explicit focused CI enabled. Turn 10: focused real repository CI race tests 6/6 top-level PASS (workflow 46366681345), agentchat/agentrun package race suites PASS at that revision. Turn 11: Turn 10 broad Go tests and race suites PASS at c31db83c; real archived Store restart tests authored, latest CI pending. Turn 12: full Agent Chat core CI SUCCESS at 4a059983 (46370733407), including real archive Store restart; added native History/provider payload and manager ACK/Stop/restart tests, latest results pending. Turn 13: provider payload and ACK/Stop/restart integration PASS at 3292e3e0; native FAIL→correct→retest E2E authored, execution and rollout remain VERIFY_PENDING.
-- [ ] P3. Recovery visibility and handoff
-  - [ ] P3.1 Extend existing journal-derived per-session handoff, including TaskPlan.
-    - [x] P3.1.a Record native run, feedback, retirement and actual vs advisory blocker; don't expose raw source or secrets. SOURCE_IMPLEMENTED (4adef771, 8094d23b); existing handoff now exposes lifecycle candidate and journal retirement, not source rollback.
-    - [ ] P3.1.b Verify automatic refresh per committed revision and restart regeneration. Turn 7: SOURCE_IMPLEMENTED for owner-scoped derivative repair under journal lock on Handoff read; TEST_AUTHORED for stale/missing/unwritable derivative after reopening, unchanged revision, and delete/owner isolation. Full Store integration VERIFY_PENDING.
-  - [ ] P3.2 Expose precise lifecycle status in UI/debug (automatic recovery vs needs owner, not misleading BLOCKED).
-    - [x] P3.2.a Add diagnostic and UI presentation, no new authorization controls. SOURCE_IMPLEMENTED (e579f803, f90c2d16); JavaScript syntax check PASS (V8), actual Firefox pending.
-- [ ] P4. Verification and rollout
-  - [ ] P4.1 Go/Python regressions including interrupted retirement, stale LAST_RUN, failed Nim test → source correction → retest, no-progress loop and ambiguous native/provider execution.
-  - [ ] P4.2 Real local Agent Chat, old and new sessions, provider modes and independent Run Manager; test reported run 1795779890654600_1055702 if still available.
-  - [ ] P4.3 Confirm clean self-update, report CI/real execution evidence and close only verified milestones.
+Checkboxes P1–P3 and P4.1 below denote implementation completion with configured repository regression evidence, not external acceptance. Earlier detailed implementation decisions are retained in the progress journal.
+
+- [x] P1. Authoritative lifecycle state
+  - [x] P1.1 Reconcile terminal outcomes from durable native History, archive, registry and exact owner/session/project/run/package binding.
+    - [x] P1.1.a Recover archive/unlink interruption; exclude proven retired LAST_RUN predecessor from native planning (baseline fbcd8870).
+    - [x] P1.1.b Cover aged History, multiple attempts, requeued bytes, archived calls and malformed registry. SOURCE_IMPLEMENTED / TEST_EXECUTED_PASS: configured Go suites and 16 native failed-queue Python tests at 8c971382.
+  - [x] P1.2 Make failed test vs source-changing failure explicit.
+    - [x] P1.2.a SHA-bound strict manifest classification and transient evidence projection.
+    - [x] P1.2.b Typed lifecycle decision/diagnosis and native planner refusal evidence. SOURCE_IMPLEMENTED / TEST_EXECUTED_PASS: configured server suite and native planner tests at 8c971382.
+- [x] P2. Autonomous continuation
+  - [x] P2.1 Recover a model-only BLOCKED or UNKNOWN response after exact acknowledged terminal PATCH evidence.
+    - [x] P2.1.a Bounded fresh recheck, exact canonical source/output and retirement evidence; never retry old native command.
+    - [x] P2.1.b Preserve explicit Auto continue preference; no turn-count/no-work stop for explicit unfinished no-plan turns.
+    - [x] P2.1.c Authored scheduler admission, consent, ambiguity, restart, repeated blocker and user-question regressions. Configured Go/race suites PASS, including actual manager ACK/Stop/restart tests at 8c971382.
+  - [x] P2.2 Carry lifecycle evidence across provider requests, context compaction, COLLECT, Ask User and Run Manager.
+    - [x] P2.2.a Local legacy COLLECT/Ask User evidence continuity.
+    - [x] P2.2.b Request modes, immutable prepared payload, archive compaction, TaskPlan admission and Run Manager parity. Configured CI PASS at 8c971382, including exact archived Store restart (legacy/UCE), owner-bound provider advisory and ACK/restart. Live provider modes still external.
+- [x] P3. Recovery visibility and handoff
+  - [x] P3.1 Extend existing journal-derived per-session handoff, including TaskPlan.
+    - [x] P3.1.a Record native run, feedback, retirement and actual vs advisory blocker; no raw source or secrets.
+    - [x] P3.1.b Derivative refresh and restart regeneration; authored Store regression for stale/missing/unwritable derivative, unchanged revision, delete/owner isolation. Configured agentchat suite PASS at 8c971382.
+  - [x] P3.2 Expose precise lifecycle status in UI/debug.
+    - [x] P3.2.a Diagnostics and UI presentation; no new authorization controls. Bootstrap and JS suite PASS; actual Firefox remains external.
+- [ ] P4. Verification and rollout (overall acceptance remains open; external-only tasks excluded from workload)
+  - [x] P4.1 Repository Go/Python/JS regressions and actual native test FAIL → correction → retest with scripted provider. TEST_EXECUTED_PASS at 8c971382. This uses a tracked shell regression script, not the original Nim environment; actual Nim reproduction remains P4.2.
+  - [ ] P4.2 EXTERNAL_VERIFICATION_PENDING: real local Agent Chat, old/new sessions, live provider modes, independent existing Run Manager, reported Nim run 1795779890654600_1055702 if retained; actual UI monitor reconciliation timing and current default UCE integration on user's environment.
+  - [ ] P4.3 EXTERNAL_VERIFICATION_PENDING: confirm clean self-update and report actual runtime acceptance. Reopen code work if a concrete defect is found; no speculative new code or replay of ambiguous execution.
+
+## External acceptance procedure (excluded from implementation workload)
+
+1. Update TaskDeck by its normal self-update path; preserve conversations, canonical receipts and Auto continue preference. Record installed revision, runtime and selected provider/model/effort. Do not start a new Run Manager run through disabled production creation.
+2. On a disposable project or existing authorized run, reproduce a safe command-only regression failure; verify exact native run ID, package SHA and predecessor disposition in UI/handoff and actual native registry/archive. Verify retirement did not alter source. Preserve normal approval for the corrective PATCH and retest.
+3. Confirm provider receives failure receipt and actionable lifecycle guidance without a manual queue action, then proposes a fresh correction and retest. Check each native execution and delivery once, final result and source/test evidence, no forced switch of provider or Auto continue setting.
+4. Check a real old conversation, a new conversation and supported live provider modes, including COLLECT and user-question paths as applicable. Stop or revoke consent during a request; confirm no ambiguous replay. Restart/reload and verify handoff and native status remain coherent.
+5. For original Nim run, use existing retained receipt/History/registry if available; do not rerun the old package simply to reproduce. If missing, record unavailable and use a new safe failing regression instead. Report exact run IDs, statuses, revision and redacted logs. Never expose credentials or raw proprietary source in the handoff.
 
 ## Invariants and acceptance
 
@@ -176,3 +200,11 @@ Read this file before each implementation turn; reconcile current main, choose t
 - `7d8ca3eb`, `13361fac`, `045c24f3`: authored TestAgentRunNativeFailureCorrectionRetest using real Python Patch Tool, actual native session manager, owner-bound provider executor, verified capability fixture, actual execution worktree, tracked regression script and existing native command-only manifest. Script first fails against original source; provider transport is scripted to consume exact FAIL and retirement advisory, propose a new source correction, then a separately identified command-only retest of the same script, and return completion. Test uses existing test-only run creation and explicit per-PATCH approval (also checks no approval bypass); invokes the same result reconciliation API used by the UI monitor, never manual queue retirement, never manual predecessor disposition, never manual source correction. Checks exact receipt once per request, unique native run IDs, ACKs, failed package no longer runnable, expected worktree bytes, unchanged owner workspace, exactly four provider requests. This tests native execution/lifecycle, not live model intelligence or the user's real Nim environment; UI monitor timing is not exercised. Default mutation remains UCE; test explicitly selects legacy because it validates existing command-only PATCH lane. Retest uses same command argv with distinct manifest ID.
 - Verification: first native regression commit had inherited fake executor from fixture; explicitly switched to real owner-bound executor and seeded tool capability before run snapshot. New CI result pending; do not claim native failure/correction/retest PASS until logs confirm. Latest local checkout not available (prior DNS blocker); no new local test execution. Original Nim run 1795779890654600_1055702 still requires external actual environment evidence.
 - Next Turn 14: inspect CI for 045c24f3 or newer, repair exact E2E failure if any. If native retirement or command manifest requires different behavior, diagnose actual native receipts; do not bypass approval or weaken assertions to force green. Distinguish real native regression PASS from original incident and live AI rollout. Complete remaining acceptance matrix, check current main, and stop coding only once remaining work is either accepted or explicitly external verification pending.
+
+
+### Turn 14 — 2026-11-30: implementation complete; native recovery verified; external acceptance separate
+- Starting HEAD `cedb75964cfb9d3b13a033fc4f4c50694574d79a`, eight commits ahead of Turn 13 HANDOFF, zero behind; concurrent UCE/Oh My Pi changes preserved. Latest observed CI for that starting HEAD (46376625723) in progress; no claim of latest HEAD certification.
+- Actual repository CI 46376124615 at `8c9713824499e648066edfc2b22776ad533c6cba`: both jobs SUCCESS (141703942153, 141703942493), all configured Go/race, vet, JS bootstrap, Python COLLECT preflight and macOS cross-compilation steps green. Native failed queue Python suite 16/16 PASS (0.371s), including actual planner refusal/retired predecessor, archive/unlink interruption, stale LAST_RUN, newer/malformed registry, rollback/requeue, same bytes separate attempts and PASS protection.
+- Core job log explicitly shows TestAgentRunNativeFailureCorrectionRetest PASS (1.80s); prior Turn 13 revision 045c24f3 workflow 46373776195 also SUCCESS. This closes the authored repository native regression: real Python runtime and execution worktree, scripted AI response and explicit approval, failure retirement, correction and retest. It is not proof of live AI quality, actual Nim execution, automatic UI monitor timing or rollout.
+- Same core log explicitly shows TestAgentRunArchivedFailureAdvisoryStoreRestart (legacy/UCE), TestAgentRunArchivedFailureAdvisoryProviderPayload, TestAgentRunPatchFeedbackAckManagerRestart (complete/cancel), TestAgentRunRetiredFailureAfterCollectionChain, TestAgentPlanAdmissionRechecksCurrentMilestoneAndConsent, TestAgentRunContinuationBeyondNoWorkThreshold, TestAgentRunAutomaticContinuationRevokedAtTransportAdmission and TestAgentContextRecoveryPreservesLifecycleEvidence PASS.
+- Owner requested exclusion of execution-only actual-environment tests from workload percentage. Reconciled stale checklist and added separate external acceptance procedure. P1–P3 and authored automated regression P4.1 complete for scoped implementation; overall implementation workload 100%, acceptance remains EXTERNAL_VERIFICATION_PENDING. P4.2/P4.3 remain open and are not counted in workload. No production code change in Turn 14; no known remaining implementation task from this handoff. Do not invent further work solely to continue; reopen relevant item on concrete regression. Original Nim incident and self-update not verified here.
