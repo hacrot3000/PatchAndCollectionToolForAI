@@ -99,21 +99,67 @@ func(s *Server) reconcileRunFailedPredecessors(ctx context.Context,x *agentchat.
  }
 }
 
-// A status-only recovery is deliberately one fresh turn after the current
-// failure feedback. Once a new user message is in the pinned suffix this
-// predicate cannot rearm, even if the model repeats its old blocker.
-// An actual owner decision or unrelated blocker must remain visible.
+// A successful, native Collection result can carry an exact failed PATCH
+// into the next provider turn. A denial, partial read, or model narration
+// cannot establish this bridge. Provider completion acknowledges the
+// pinned input; Collection does not create a second PATCH ledger ACK.
+func runVerifiedCollectionBridge(history []agentchat.HistoryItem, spec agentchat.RunSpec) (int, bool) {
+ if len(history)<2{return 0,false}
+ last:=history[len(history)-1]
+ if last.Type!="function_call_output"||last.CallID==""{return 0,false}
+ pair,err:=runCollectionEvidencePair(history,spec,last.CallID)
+ if err!=nil{return 0,false}
+ var receipt struct{
+  Status string `json:"status"`
+  NativeStatus string `json:"native_status"`
+  NativeSessionID string `json:"native_session_id"`
+  RunID string `json:"run_id"`
+  Verified bool `json:"evidence_verified"`
+  RC *int `json:"rc"`
+ }
+ if json.Unmarshal([]byte(pair[1].Content),&receipt)!=nil||
+  receipt.Status!="PASS"||receipt.NativeStatus!="PASS"||!receipt.Verified||
+  receipt.NativeSessionID==""||receipt.RunID==""||receipt.RC==nil||*receipt.RC!=0{return 0,false}
+ // The final read must be one adjacent call/output, with no intervening
+ // user turn, parallel tool, or ambiguous result.
+ if !reflect.DeepEqual(history[len(history)-2],pair[0])||!reflect.DeepEqual(last,pair[1]){return 0,false}
+ return len(history)-2,true
+}
+
+// A status-only recovery is one fresh turn after exact acknowledged
+// PATCH feedback, optionally followed by one or more verified native
+// Collections in the same uninterrupted tool chain. Never cross a user
+// message (including a previous automatic recovery) or another tool.
 func runRetiredBlockerReceipt(x agentchat.Session,spec agentchat.RunSpec,history []agentchat.HistoryItem,text string)(agentchat.ToolCallRecord,bool){
  var empty agentchat.ToolCallRecord
  if len(history)==0{return empty,false}
- last:=history[len(history)-1]
- if last.Type!="function_call_output"{return empty,false}
- call,ok:=runBoundFailureCall(x,spec,history,last.CallID)
- if !ok||!call.FeedbackSent||call.FeedbackStatus!="acknowledged"{return empty,false}
  lower:=strings.ToLower(text)
- if !agentFailureReferenceSet(text)[call.RunID]||
-  !(strings.Contains(lower,"predecessor")||strings.Contains(lower,"retirement")||strings.Contains(lower,"disposition")){return empty,false}
- return call,true
+ lifecycle:=false
+ for _,term:=range []string{"predecessor","retirement","retired","disposition","patch trước","gói trước","trạng thái xử lý"}{
+  if strings.Contains(lower,term){lifecycle=true;break}
+ }
+ if !lifecycle{return empty,false}
+ end:=len(history)
+ for end>0{
+  last:=history[end-1]
+  if last.Type!="function_call_output"{return empty,false}
+  call,ok:=runBoundFailureCall(x,spec,history,last.CallID)
+  if ok{
+   if !call.FeedbackSent||call.FeedbackStatus!="acknowledged"||!agentFailureReferenceSet(text)[call.RunID]{return empty,false}
+   return call,true
+  }
+  before,ok:=runVerifiedCollectionBridge(history[:end],spec)
+  if !ok{return empty,false}
+  end=before
+  // Model-only narration may precede a read, but never cross a user
+  // message, a different run, or a tool call.
+  for end>0&&history[end-1].Type=="assistant"{
+   item:=history[end-1]
+   if item.OriginRunID!=spec.RunID||item.ProviderID!=spec.ProviderID||item.ModelID!=spec.ModelID||item.ParentTurnID!=spec.ParentTurnID{return empty,false}
+   end--
+  }
+ }
+ return empty,false
 }
 
 func(s *Server) runRetiredFailureRecheck(x agentchat.Session,run agentrun.Record,inputs AgentRunInputs,text string)bool{
@@ -121,6 +167,10 @@ func(s *Server) runRetiredFailureRecheck(x agentchat.Session,run agentrun.Record
   x.Workspace!=inputs.OwnerWorkspacePath||verifyAgentRunSnapshotBinding(run.Spec,inputs.Snapshot)!=nil{return false}
  call,ok:=runRetiredBlockerReceipt(x,run.Spec,inputs.Snapshot.History,text)
  if !ok{return false}
+ // The journal and pinned input must agree on the entire tool chain,
+ // including the absence of a user turn after the failed PATCH. No live
+ // Legacy history or archived foreign receipt can fill a missing pair.
+ if !reflect.DeepEqual(run.History,inputs.Snapshot.History){return false}
  pair,err:=runPatchEvidencePair(run.History,run.Spec,call.CallID)
  pinned,pinnedErr:=runPatchEvidencePair(inputs.Snapshot.History,run.Spec,call.CallID)
  if err!=nil||pinnedErr!=nil||!reflect.DeepEqual(pair,pinned){return false}
