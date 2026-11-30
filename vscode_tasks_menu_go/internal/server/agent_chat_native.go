@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/patchtool"
 
 	"bletonfc/vscode_tasks_menu/internal/session"
 )
@@ -369,6 +370,20 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
   }
  }
  if !complete {status,result,runID,complete=s.agentFinalResultFromHistory(x.Record)}
+ // Live protocol excerpts have no per-file proof. Prefer same-run History
+ // only when an independently verified UCE archive and proof are available.
+ if complete && status=="done" {
+  if identity,e:=patchtool.ReadProjectIdentity(s.Workspace);e==nil {
+   if _,ok:=s.readUCEPostPackage(x.Record,identity);ok {
+    candidate:=x.Record;candidate.RunID=runID
+    hs,hr,hid,found:=s.agentFinalResultFromHistory(candidate)
+    if found&&hs=="done"&&hid==runID{
+     var v struct{Verified bool `json:"uce_post_state_verified"`}
+     if json.Unmarshal([]byte(hr),&v)==nil&&v.Verified{result=hr}
+    }
+   }
+  }
+ }
  if !complete {
   if (missingSession||terminalSession) && x.Record.Status!="unknown" {
    x.Record.Status="unknown"

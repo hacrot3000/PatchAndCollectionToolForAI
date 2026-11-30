@@ -134,7 +134,7 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
   Diagnosis struct {Kind string `json:"kind"`;Message string `json:"message"`} `json:"diagnosis"`
   OutputTail string `json:"output_tail"`
   IgnorePath string `json:"ignore_path"`
-  PatchResult struct {SHA256 string `json:"patch_sha256"`} `json:"patch_result"`
+  PatchResult uceNativeResult `json:"patch_result"`
  }
  type match struct{status,result,run string; finished time.Time}
  matches:=make([]match,0,2)
@@ -244,6 +244,9 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
     evidence["receipt_verified"]="approved_package_sha256_and_project_identity"
    }
    if item.RC!=nil { evidence["rc"]=*item.RC }
+   if status=="PASS" && executed==1 && item.RC!=nil && *item.RC==0 {
+    s.agentAttachUCEPostState(evidence,item.PatchResult,call,identity)
+   }
    if status=="PREFLIGHT_FAIL" { evidence["mutation_state"]="UNCHANGED" }
    b,fit:=agentBoundPatchFeedback(evidence)
    if !fit { return "","","",false }
