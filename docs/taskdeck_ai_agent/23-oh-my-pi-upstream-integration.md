@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 43/72 subtask = 59,72%** (Lane A 21 + Lane B 22; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `ff24f632a6a54f9a21032e1569a37a8e5974366c` (B36 shared typed denial delivery and repair window). B32 core lifecycle/plan failure unresolved; B33–B36 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `ad469532b410b09e3d7bc458084565e16af1326a` (B37 semantic no-change and normalized rejection recovery). B32 core lifecycle/plan failure unresolved; B33–B37 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -744,3 +744,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B37 — semantic no-change signal and normalized journal recovery (2026-11-30)
 
 - Parent `5f6e22ca5d8159ae116ea2abffa89d64d7dcfaa9`. Compiler-derived no-change fingerprint binds exact unchanged raw file hashes, read dependencies and project identity after IR validation; independent of opcode/reference alias, call IDs and framing. No mutation ZIP, no saved-register publication, no claim of live source or completion. Structured denial carries hash and repeated_no_change within existing canonical denial repair window. No new retry limit or dropped tool outputs. Existing generic denial guard remains; explicit run/user decisions still deliver their result. Fixed restart rejection recovery to match exact normalized UCE ledger digest against raw provider history, while retaining raw legacy hash and other no-native/provenance fences. Tests authored, not run. 07.2.2 source credited; 07.2 done, 07.1.1 actual production evidence pending. 43/72 (59.72%), source 43/66 (65.15%). Next OMP-08. No manual CI, no verified claim.
+
+- B37 source `ad469532b410b09e3d7bc458084565e16af1326a` verified on main; scoped diff 11 paths. No manual CI or full suite. No verification claim.
