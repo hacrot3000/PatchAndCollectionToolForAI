@@ -1,6 +1,7 @@
 package agentchat
 
 import (
+	"context"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -128,4 +129,29 @@ func buildUCEWireProjection(x Session,runID string,attempt uint64,digest string,
 	for _,proof:=range out{p.Receipts=append(p.Receipts,proof)}
 	sort.Slice(p.Receipts,func(i,j int)bool{return p.Receipts[i].CallID<p.Receipts[j].CallID})
 	p.SHA256=uceWireDigest(*p);return p
+}
+
+
+// ProjectUCEWire is a read-only projection of exact canonical tool outputs
+// present in a payload. It is not a proof that the provider returned.
+func ProjectUCEWire(projectID string, history []HistoryItem,runID string,attempt uint64,payload []byte)*UCEWireProjection{
+ return buildUCEWireProjection(Session{ProjectID:projectID,History:history},runID,attempt,ProviderPayloadDigest(payload),payload)
+}
+
+type uceWireObserverKey struct{}
+type uceWireObserver struct{
+ projectID string
+ observe func(*UCEWireProjection)
+}
+
+// WithUCEWireObserver is an internal diagnostic seam for Unified runs. The
+// callback receives no wire bytes, prompt, credentials or output text.
+func WithUCEWireObserver(ctx context.Context,projectID string,observe func(*UCEWireProjection))context.Context{
+ return context.WithValue(ctx,uceWireObserverKey{},uceWireObserver{projectID,observe})
+}
+
+func observeUCEWireResponse(ctx context.Context,spec RunSpec,history []HistoryItem,attempt int,payload []byte){
+ v,ok:=ctx.Value(uceWireObserverKey{}).(uceWireObserver)
+ if !ok||v.observe==nil||ctx.Err()!=nil{return}
+ v.observe(ProjectUCEWire(v.projectID,history,spec.RunID,uint64(attempt),payload))
 }

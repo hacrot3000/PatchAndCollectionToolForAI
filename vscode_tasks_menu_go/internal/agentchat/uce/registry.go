@@ -56,6 +56,8 @@ type RegisteredRef struct {
 	PackageDigest string `json:"package_digest,omitempty"`
 	TerminalReceipt string `json:"terminal_receipt,omitempty"`
 	TerminalRunID string `json:"terminal_run_id,omitempty"`
+	ObservationBindings []ObservationBinding `json:"observation_bindings,omitempty"`
+	Delivery *DeliveryEvidence `json:"delivery,omitempty"`
 	TouchedAt time.Time `json:"touched_at,omitempty"`
 	Complete      bool              `json:"complete,omitempty"`
 	ProfileID     string            `json:"profile_id,omitempty"`

@@ -29,7 +29,16 @@ func (e ownerBoundAgentRunExecutor) Execute(ctx context.Context, spec agentchat.
 	if err != nil {
 		return err
 	}
+	var projection *agentchat.UCEWireProjection
+	var executionServer *Server
+	if agentUCEToolEnabled(){
+		if inputs,resolveErr:=e.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,e.owner),spec);resolveErr==nil{
+			executionServer=e.server.agentExecutionServer(inputs.ExecutionWorkspacePath)
+			ctx=agentchat.WithUCEWireObserver(ctx,inputs.ProjectID,func(p *agentchat.UCEWireProjection){projection=p})
+		}
+	}
 	if err := router.Execute(agentrun.WithPrincipalOwner(ctx, e.owner), spec, history, sink); err != nil { return err }
+	if executionServer!=nil && ctx.Err()==nil{executionServer.agentRecordUCEWireDelivery(e.owner,spec.ConversationID,projection)}
 	// A successful complete provider response, not the native PASS alone,
 	// acknowledges the exact run-owned output sent in this request.
 	return e.server.acknowledgeRunPatchFeedback(ctx, e.owner, spec, history)

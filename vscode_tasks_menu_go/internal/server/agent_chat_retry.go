@@ -290,6 +290,12 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   // reports a generic provider error after the context was cancelled.
   if ctx.Err()!=nil{return agentchat.ResponsesResult{},ctx.Err(),trace}
   if err==nil{
+   if attemptStore!=nil && agentUCEToolEnabled(){
+    if current,e:=attemptStore.Get(sessionID,owner);e==nil && current.ProviderRun!=nil && current.ProviderRun.ID==runID{
+     projection:=agentchat.ProjectUCEWire(current.ProjectID,current.History,runID,runAttempt,replayPayload)
+     s.agentRecordUCEWireDelivery(owner,sessionID,projection)
+    }
+   }
    if contextRecoveries>0{
     if hints,e:=s.agentChatStore();e==nil{
      if x,e:=hints.Get(sessionID,owner);e==nil&&agentLearnContextRecovery(hints,x,p,key,contextRejectedPayload,replayPayload){

@@ -168,10 +168,12 @@ func (s *Server) agentProjectUCECollectRefs(owner,sessionID string,identity patc
 	paths:=make([]string,0,len(sources));for p:=range sources{paths=append(paths,p)};sort.Strings(paths)
 	var catalog strings.Builder
 	refs:=map[string]uce.Ref{}
+	var catalogRefs []uce.Ref
 	for _,p:=range paths{
 		e:=sources[p]
 		ref,err:=reg.Register(scope,uce.RefFile,p,e.raw,e.coverage,"native_collect",resultZip,false);if err!=nil{return "",err}
 		refs[p]=ref
+		catalogRefs=append(catalogRefs,ref)
 		if catalog.Len()==0{catalog.WriteString("UCE refs (immutable; delivered coverage only):\n")}
 		if e.coverage.Full{fmt.Fprintf(&catalog,"%s %s full lines=%d\n",ref.String(),p,len(uceSourceRows(e.raw)))}else{fmt.Fprintf(&catalog,"%s %s seen=",ref.String(),p);for i,span:=range e.coverage.Ranges{if i>0{catalog.WriteByte(',')};fmt.Fprintf(&catalog,"%d:%d",span.Start,span.End)};catalog.WriteByte('\n')}
 	}
@@ -194,7 +196,13 @@ func (s *Server) agentProjectUCECollectRefs(owner,sessionID string,identity patc
 		}
 		if !safe{continue}
 		q,err:=reg.AllocateRecord(scope,uce.RefSearch,uce.RegisteredRef{Kind:"search",FullSHA256:digest,Origin:"native_collect_search",Receipt:resultZip,SearchLiteral:query,SearchPattern:pattern,SearchRegex:regexMode,Matches:spans,SourceRefs:bindings,Complete:true});if err!=nil{return "",err}
+		catalogRefs=append(catalogRefs,q)
 		fmt.Fprintf(&catalog,"%s search files=%d\n",q.String(),len(bindings))
 	}
-	return strings.TrimSpace(catalog.String()),nil
+	text:=strings.TrimSpace(catalog.String())
+	if text==""{return "",nil}
+	final:=withUCECatalog(observed,text)
+	if len(final)>512<<10{return "",nil}
+	if err=reg.BindNativeObservation(scope,resultZip,catalogRefs,uce.ObservationBinding{ObservationSHA256:uce.DigestString(final),CatalogSHA256:uce.DigestString(text)});err!=nil{return "",err}
+	return text,nil
 }

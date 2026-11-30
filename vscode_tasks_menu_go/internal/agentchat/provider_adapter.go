@@ -185,7 +185,7 @@ func (a ConfiguredProviderAdapter) Execute(ctx context.Context, spec RunSpec, hi
 			if m,e:=MeasureProviderPayload(resolved.Config.APIType,candidate);e==nil&&(model.MaxInputTokens<=0||m.WireBytes<=model.MaxInputTokens){payload=candidate}
 		}
 	}
-	result, streamedText, publishedCalls, err := a.invokeWithRetry(ctx, spec, resolved, payload, sink)
+	result, streamedText, publishedCalls, err := a.invokeWithRetry(ctx, spec, resolved, payload, sink, history)
 	if err != nil {
 		err = safeRunProviderError(err)
 		if sink != nil && ctx.Err() == nil {
@@ -227,7 +227,7 @@ func (a ConfiguredProviderAdapter) Execute(ctx context.Context, spec RunSpec, hi
 	return publishRunEvent(ctx, sink, RunEventUsage, usage)
 }
 
-func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec RunSpec, resolved ResolvedProvider, payload []byte, sink EventSink) (ResponsesResult, bool, map[string]bool, error) {
+func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec RunSpec, resolved ResolvedProvider, payload []byte, sink EventSink, history []HistoryItem) (ResponsesResult, bool, map[string]bool, error) {
 	attempt := 1
 	// Transport retries keep the exact canonical bytes. Only a structured
 	// context rejection or explicit output exhaustion may adapt the request.
@@ -331,6 +331,7 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 				hints.RememberOutputBudgetHint(ctx,spec,resolved,measurement.OutputBudget)
 			}
 		}
+		if err==nil{observeUCEWireResponse(ctx,spec,history,attempt,payload)}
 		if err == nil || errors.Is(err,context.Canceled) || (spec.RetryMode!=RetryLimited && spec.RetryMode!=RetryUnlimited) || (spec.RetryMode==RetryLimited && attempt>=6) {
 			return result, streamedText, publishedCalls, err
 		}
