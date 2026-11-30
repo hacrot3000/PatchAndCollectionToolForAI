@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 32/72 subtask = 44,44%** (Lane A 21 + Lane B 11; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `2a237c6744f9effb16a63b19912ded83f568ff88` (B30 native saved-register integration fixture and journal repair). B27 all five CLP20 regressions PASS; later server aggregate FAIL, B29/B30 pending.
+**Latest Lane B source checkpoint verified on main:** `9c487e01951c3cdf1d0344f4308f4a48709ad353` (B32 block boundary self-review and shared schema). B29 core both jobs PASS; B30 core FAIL two CLP20 schema-upgrade tests after concurrent UCC changes; B31/B32 verification deferred to milestone.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -714,3 +714,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B32 — block boundary self-review and shared schema (2026-11-30)
 
 - Parent `0d3d1a7ce0223d3acba55c2a6125c2f01cb04a36`. Reviewed B31 immutable Go AST spans, declaration docs, nested whole statements and strict Markdown ATX/fences. Foreign decorators/attributes (including Nim) explicitly require numeric fallback; no new parser authority. Reject HTML comment and tab-indented Markdown ambiguity. Bind resolver errors to request operation ID/line. Shared block guidance in canonical UCE policy and edit schema; no UCC collection changes. Focused regression authored, not run. No manual CI rerun or full suite. 05.1.2 and 05.2.1 source credited after review; 05.2.2 stays open pending adapter compatibility/verification. 32/72 (44.44%), source 32/66 (48.48%). No SOURCE_COMPLETE claim.
+
+- B32 source checkpoint `9c487e01951c3cdf1d0344f4308f4a48709ad353` confirmed on remote main; exact diff contains eight intended paths only. No manual CI polling/rerun; no test PASS claim.
