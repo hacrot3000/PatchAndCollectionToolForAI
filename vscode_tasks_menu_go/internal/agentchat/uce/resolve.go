@@ -50,6 +50,7 @@ type Resolver struct {
 	Files    map[Ref]*Snapshot
 	Searches map[Ref]*SearchResult
 	Handles  map[Ref]Target
+	PublishedRegisters map[Ref]map[string]SavedRegister
 }
 
 // VirtualFile is a deterministic, in-memory edit result used for preview and
@@ -70,6 +71,8 @@ type Resolution struct {
 	Files   map[string]*VirtualFile
 	// ReadSources binds exact immutable reuse inputs, including unmodified files.
 	ReadSources map[string]string
+	// RegisterExports are staged bytes, inaccessible until exact native success.
+	RegisterExports map[string]SavedRegister
 	Changes []FileChange
 	Ops     []ResolvedOp
 }

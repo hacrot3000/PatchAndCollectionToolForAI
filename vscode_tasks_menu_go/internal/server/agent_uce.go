@@ -143,13 +143,20 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 	if err != nil {
 		return nil, err
 	}
-	resolver := &uce.Resolver{Files: map[uce.Ref]*uce.Snapshot{}, Searches: map[uce.Ref]*uce.SearchResult{}, Handles: map[uce.Ref]uce.Target{}}
+	resolver := &uce.Resolver{Files: map[uce.Ref]*uce.Snapshot{}, Searches: map[uce.Ref]*uce.SearchResult{}, Handles: map[uce.Ref]uce.Target{}, PublishedRegisters:map[uce.Ref]map[string]uce.SavedRegister{}}
 	for _, ref := range proposalRefs(proposal) {
 		entry, data, err := reg.Lookup(lookupScope, ref)
 		if err != nil {
 			return nil, err
 		}
 		switch ref.Kind {
+		case uce.RefProposal:
+			// A revision parent can be pending/failed; only explicit paste P
+			// requires published register access.
+			if uceUsesSavedRegister(proposal,ref){
+				published,e:=reg.LoadPublishedRegisters(lookupScope,ref);if e!=nil{return nil,e}
+				resolver.PublishedRegisters[ref]=published
+			}
 		case uce.RefFile:
 			if entry.Coverage.ProofVersion != 1 || !entry.HasHistoricalDelivery() {
 				return nil, fmt.Errorf("UCE_UNSEEN: F reference %s lacks confirmed historical delivery; targeted native COLLECT required", ref.String())
@@ -312,4 +319,18 @@ func shortUCE(s string) string {
 func agentUCEAllowed(owner string) bool {
 	_ = owner
 	return agentUCEToolEnabled()
+}
+
+
+func uceUsesSavedRegister(p *uce.Proposal,ref uce.Ref)bool{
+ if p==nil{return false}
+ var walk func([]uce.Operation)bool
+ walk=func(ops []uce.Operation)bool{
+  for _,op:=range ops{
+   if op.Kind==uce.OpPaste{for _,r:=range op.Refs{if r==ref{return true}}}
+   if walk(op.Ops){return true}
+  }
+  return false
+ }
+ return walk(p.Ops)
 }

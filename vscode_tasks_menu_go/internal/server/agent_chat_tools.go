@@ -587,7 +587,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			http.Error(w, "UCE queue receipt/package mismatch; call marked UNKNOWN", 502)
 			return
 		}
-		if _, persistErr := s.agentPersistBoundUCEProposal(owner, sessionID, proposal, receipt.SHA256, callID, rawArgumentsSHA, agentPatchPayloadSHA256(uceExec.Call.Arguments)); persistErr != nil {
+		if _, persistErr := s.agentPersistBoundUCEProposal(owner, sessionID, proposal, receipt.SHA256, callID, rawArgumentsSHA, agentPatchPayloadSHA256(uceExec.Call.Arguments),uceResult.Resolution); persistErr != nil {
 			x.AppendEvent("uce_proposal_persist_failed", "waiting_tool", callID, persistErr.Error())
 		}
 	} else {

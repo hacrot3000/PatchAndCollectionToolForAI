@@ -80,6 +80,7 @@ const (
 	OpMove       OpKind = "mv"
 	OpCut        OpKind = "cut"
 	OpPaste      OpKind = "paste"
+	OpKeep       OpKind = "keep"
 	OpUse        OpKind = "use"
 	OpEnd        OpKind = "end"
 	OpCompose    OpKind = "compose"

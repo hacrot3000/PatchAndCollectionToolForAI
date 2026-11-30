@@ -169,10 +169,22 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 			ls:=rawLines(s.Bytes)
 			if err=stage(v,op,ls[span.Start-1].start,ls[span.End-1].end,nil);err!=nil{return nil,err}
 			out.Ops=append(out.Ops,ResolvedOp{ID:op.ID,Kind:op.Kind,Path:s.Path,State:"resolved"})
+		case OpKeep:
+			active=nil
+			if len(op.Strings)!=1{return nil,fail(op,CodeSyntax,"invalid keep register")}
+			if err:=registers.keep(op,op.Strings[0]);err!=nil{return nil,err}
 		case OpPaste:
 			active=nil
 			if len(op.Strings)!=1{return nil,fail(op,CodeSyntax,"invalid paste register")}
-			data,err:=registers.paste(op,op.Strings[0]);if err!=nil{return nil,err}
+			var data []byte
+			var err error
+			var published Ref
+			for _,ref:=range op.Refs{if ref.Kind==RefProposal{if published.ID!=""{return nil,fail(op,CodeSyntax,"ambiguous saved register")};published=ref}}
+			if published.ID!=""{
+				saved,ok:=r.PublishedRegisters[published][op.Strings[0]]
+				if !ok||!saved.valid(){return nil,fail(op,CodeRefExpired,"saved register unavailable or not landed; use verified source COLLECT")}
+				data=saved.Data
+			}else{data,err=registers.paste(op,op.Strings[0]);if err!=nil{return nil,err}}
 			if op.Path!=""{
 				if _,err=create(op,op.Path,data);err!=nil{return nil,err}
 				out.Ops=append(out.Ops,ResolvedOp{ID:op.ID,Kind:op.Kind,Path:op.Path,State:"created"})
@@ -291,6 +303,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 		}
 	}
 	if err:=registers.validateComplete();err!=nil{return nil,err}
+	out.RegisterExports=registers.exports()
 	paths:=make([]string,0,len(plans));for path:=range plans{paths=append(paths,path)};sort.Strings(paths)
 	for _,path:=range paths{
 		v:=plans[path];f:=v.file;action:="modify"

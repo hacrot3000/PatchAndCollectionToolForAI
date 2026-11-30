@@ -375,8 +375,16 @@ func parseCommand(op *Operation, tokens []string, quoted []bool, selected *Ref, 
 		op.Source=&Target{Ref:ref,Span:span,Whole:whole}
 		op.Refs=[]Ref{ref}
 		op.Strings=[]string{args[1]}
+	case OpKeep:
+		if err:=needArgs(tokens,1,1,lineNo,"keep");err!=nil{return err}
+		if q[0]||!validRegisterName(args[0]){return newError(CodeSyntax,lineNo,"keep","requires named @register from earlier cut")}
+		op.Strings=[]string{args[0]}
 	case OpPaste:
-		if err:=needArgs(tokens,2,2,lineNo,"paste");err!=nil{return err}
+		if err:=needArgs(tokens,2,3,lineNo,"paste");err!=nil{return err}
+		if len(args)==3{
+			ref,ok:=parseRef(args[0]);if !ok||ref.Kind!=RefProposal||q[0]{return newError(CodeSyntax,lineNo,"paste","persistent paste requires P reference, @name and destination")}
+			op.Refs=[]Ref{ref};args=args[1:];q=q[1:]
+		}
 		if q[0]||!validRegisterName(args[0]){return newError(CodeSyntax,lineNo,"paste","requires named @register")}
 		op.Strings=[]string{args[0]}
 		if q[1]{
@@ -386,7 +394,7 @@ func parseCommand(op *Operation, tokens []string, quoted []bool, selected *Ref, 
 			if err!=nil||whole||ref.Kind!=RefFile{return newError(CodeSyntax,lineNo,"paste","requires explicit F:before:N, F:after:N, F:end or quoted new path")}
 			op.Target=&Target{Ref:ref,Span:span,After:strings.Contains(args[1],":after:"),Before:strings.Contains(args[1],":before:"),End:strings.HasSuffix(args[1],":end")}
 			if !op.Target.After&&!op.Target.Before&&!op.Target.End{return newError(CodeSyntax,lineNo,"paste","explicit destination placement required")}
-			op.Refs=[]Ref{ref}
+			op.Refs=append(op.Refs,ref)
 		}
 	case OpCompose:
 		if err := needArgs(tokens, 1, 1, lineNo, "compose"); err != nil {

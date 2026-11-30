@@ -148,7 +148,7 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	// Admission recompiles the same immutable intent before native queue.
 	// Bind deterministic ZIP bytes to that invocation; random comments and
 	// map iteration would invalidate every approved package SHA on replay.
-	invocation:=DigestString(opts.Identity.Key+"\x00"+opts.Identity.ID+"\x00"+opts.PatchID+"\x00"+opts.ProposalID+"\x00"+opts.CallID)
+	invocation:=DigestString(opts.Identity.Key+"\x00"+opts.Identity.ID+"\x00"+opts.PatchID+"\x00"+opts.ProposalID+"\x00"+opts.CallID+"\x00"+opts.Resolved.Digest())
 	if err=zw.SetComment("taskdeck-uce:"+invocation);err!=nil{return nil,err}
 	for _,name:=range []string{"PATCH_TOOL_MANIFEST.json","PATCH_TOOL_OPS.json"}{
 		body:=manifestBytes
@@ -206,6 +206,8 @@ func (res *Resolution) Digest() string {
 	}
 	sources:=make([]string,0,len(res.ReadSources));for p:=range res.ReadSources{sources=append(sources,p)};sort.Strings(sources)
 	for _,p:=range sources{fmt.Fprintf(&b,"read:%s:%s\n",p,res.ReadSources[p])}
+	registers,_:=json.Marshal(res.RegisterExports)
+	fmt.Fprintf(&b,"registers:%s\n",digestBytes(registers))
 	return digestBytes(b.Bytes())
 }
 

@@ -33,6 +33,7 @@ type batchRegister struct{
  data []byte
  cut Operation
  uses int
+ saved bool
 }
 type batchRegisters struct{
  values map[string]*batchRegister
@@ -62,4 +63,43 @@ func(b *batchRegisters) validateComplete()error{
   if v.uses==0{return newError(CodeConflict,v.cut.Line,v.cut.ID,"unused cut; paste it in this proposal or use explicit d")}
  }
  return nil
+}
+
+
+// SavedRegister is a frozen, detached historical snippet. Its identity is
+// the owning immutable P plus a name, never a mutable session-global alias.
+// It is staged with the proposal, not published by Resolve.
+type SavedRegister struct {
+ Source Ref `json:"source"`
+ Path string `json:"path"`
+ SourceSHA256 string `json:"source_sha256"`
+ Span Span `json:"span"`
+ SHA256 string `json:"sha256"`
+ Data []byte `json:"data"`
+}
+func(v SavedRegister) valid()bool{
+ _,err:=validateRelativePath(v.Path,0)
+ return err==nil&&v.Source.Kind==RefFile&&v.Source.ID!=""&&validDigest(v.SourceSHA256)&&v.Span.Start>0&&v.Span.End>=v.Span.Start&&len(v.Data)>0&&len(v.Data)<=maxRegisterBytes&&utf8Valid(v.Data)&&bomOffset(v.Data)==0&&digestBytes(v.Data)==v.SHA256
+}
+func(b *batchRegisters) keep(op Operation,name string)error{
+ v:=b.values[name]
+ if !validRegisterName(name)||v==nil{return newError(CodeBadReference,op.Line,op.ID,"keep requires an earlier named cut")}
+ if v.saved{return newError(CodeConflict,op.Line,op.ID,"register already marked keep")}
+ v.saved=true
+ return nil
+}
+func(b *batchRegisters) exports()map[string]SavedRegister{
+ var out map[string]SavedRegister
+ for _,name:=range b.order{
+  v:=b.values[name];if !v.saved{continue}
+  if out==nil{out=map[string]SavedRegister{}}
+  out[name]=SavedRegister{Source:v.source,Path:v.path,SourceSHA256:v.sourceSHA256,Span:v.span,SHA256:v.digest,Data:append([]byte(nil),v.data...)}
+ }
+ return out
+}
+func validateSavedRegisters(values map[string]SavedRegister)bool{
+ if len(values)>maxBatchRegisters{return false}
+ total:=0
+ for name,v:=range values{if !validRegisterName(name)||!v.valid(){return false};total+=len(v.Data);if total>maxBatchRegisterBytes{return false}}
+ return true
 }

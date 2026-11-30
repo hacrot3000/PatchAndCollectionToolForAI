@@ -48,6 +48,7 @@ func (r *Registry) RegisterProposal(scope RegistryScope, stored *StoredProposal,
 	if stored == nil || scope.Contract != ContractVersion {
 		return Ref{}, errors.New("invalid UCE proposal registration")
 	}
+	if !validateSavedRegisters(stored.Registers){return Ref{},errors.New("invalid staged UCE registers")}
 	if err := stored.ValidateIdentity(); err != nil {
 		return Ref{}, err
 	}
@@ -111,7 +112,7 @@ func (r *Registry) ReplaceProposalLocked(scope RegistryScope, ref Ref, previous,
 	if previous == nil || updated == nil || previous.ID != ref.String() || updated.ID != ref.String() ||
 		previous.Digest != updated.Digest || previous.Canonical != updated.Canonical ||
 		previous.PackageDigest != updated.PackageDigest || previous.InvocationID != updated.InvocationID ||
-		previous.ArgumentsSHA256 != updated.ArgumentsSHA256 {
+		previous.ArgumentsSHA256 != updated.ArgumentsSHA256 || digestMustJSON(previous.Registers)!=digestMustJSON(updated.Registers) {
 		return errors.New("UCE proposal identity changed during lifecycle update")
 	}
 	k := keyFor(scope, ref)
@@ -240,4 +241,19 @@ func(r *Registry) PendingProposalPackages(scope RegistryScope)(map[string]bool,e
   if validDigest(digest){out[digest]=true}
  }
  return out,nil
+}
+
+
+// LoadPublishedRegisters accepts only the exact receipt-gated private P
+// metadata. A pending, rejected, partial or merely terminal projection has
+// no authority. Register bytes expire with the bounded P artifact, and are
+// retained transitively by any new pending proposal that references this P.
+func(r *Registry) LoadPublishedRegisters(scope RegistryScope,ref Ref)(map[string]SavedRegister,error){
+ if ref.Kind!=RefProposal{return nil,newError(CodeBadReference,0,ref.String(),"saved register requires P reference")}
+ done,err:=r.begin();if err!=nil{return nil,err};defer done()
+ entry,raw,err:=r.lookupLocked(scope,ref);if err!=nil{return nil,err}
+ if entry.Kind!="proposal"||!validDigest(entry.TerminalReceipt)||entry.TerminalRunID==""{return nil,newError(CodeScope,0,ref.String(),"saved registers not confirmed by native success and acknowledgement")}
+ var stored StoredProposal
+ if json.Unmarshal(raw,&stored)!=nil||stored.ID!=ref.String()||stored.ValidateIdentity()!=nil||stored.PackageDigest!=entry.PackageDigest||!validateSavedRegisters(stored.Registers){return nil,newError(CodeDrift,0,ref.String(),"saved register artifact invalid")}
+ return stored.Registers,nil
 }

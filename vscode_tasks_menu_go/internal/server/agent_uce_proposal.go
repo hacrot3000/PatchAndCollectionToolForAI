@@ -58,7 +58,7 @@ func (s *Server) agentPersistUCEProposal(owner, sessionID string, proposal *uce.
 
 // agentPersistBoundUCEProposal stores a new immutable P handle only when the
 // exact provider call, raw argument bytes and compiled package are bound.
-func (s *Server) agentPersistBoundUCEProposal(owner, sessionID string, proposal *uce.Proposal, packageDigest, invocationID, rawArgsSHA, normalizedArgsSHA string) (string, error) {
+func (s *Server) agentPersistBoundUCEProposal(owner, sessionID string, proposal *uce.Proposal, packageDigest, invocationID, rawArgsSHA, normalizedArgsSHA string, resolution ...*uce.Resolution) (string, error) {
 	if proposal == nil {
 		return "", fmt.Errorf("missing proposal")
 	}
@@ -73,6 +73,8 @@ func (s *Server) agentPersistBoundUCEProposal(owner, sessionID string, proposal 
 		}
 		stored = bound
 	}
+	if len(resolution)>1{return "",fmt.Errorf("ambiguous UCE register staging")}
+	if len(resolution)==1&&resolution[0]!=nil{stored.Registers=resolution[0].RegisterExports}
 	reg, scope, err := s.agentUCERegistry(owner, sessionID)
 	if err != nil {
 		return "", err

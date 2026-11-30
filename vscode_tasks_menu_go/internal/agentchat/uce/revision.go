@@ -33,6 +33,7 @@ type StoredProposal struct {
 	Terminal               bool     `json:"terminal"`
 	MutationState          string   `json:"mutation_state,omitempty"`
 	EvidenceVerified       bool     `json:"evidence_verified,omitempty"`
+	Registers map[string]SavedRegister `json:"registers,omitempty"`
 }
 
 // ProposalOutcome is the authoritative lifecycle projection used before a
