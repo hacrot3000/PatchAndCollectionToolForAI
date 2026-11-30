@@ -150,7 +150,7 @@ func (s *Server) agentChatRunCollection(
 		if len(result.Calls) == 1 && result.Calls[0].Name == "taskdeck_collect_workspace" && toolAvailable {
 			typed = true
 			scope := agentUCMScope(s.Workspace, identity, x.Owner, x.ID, "")
-			nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false, agentUCMPathResolver(s.Workspace, scope))
+			nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false, agentUCMPathResolver(s.Workspace, scope), s.agentUCCurrentResolver(x.Owner, x.ID))
 		} else if len(result.Calls) == 0 {
 			// Models sometimes emit native COLLECT as standalone assistant JSON
 			// even when the tool schema was advertised. Do not silently treat

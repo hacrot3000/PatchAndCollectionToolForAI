@@ -75,6 +75,26 @@ func MergeAIContext(body []byte, binding ToolBinding) ([]byte, error) {
 	return json.Marshal(request)
 }
 
+// RejectClientBinding prevents a model/tool payload from supplying its own
+// ucp_binding. The binding is server-only metadata and is injected after this
+// check; client-supplied project identity remains validated by native code.
+func RejectClientBinding(body []byte) error {
+	var request struct {
+		AIContext json.RawMessage `json:"ai_context"`
+	}
+	if json.Unmarshal(body, &request) != nil || len(request.AIContext) == 0 {
+		return nil
+	}
+	var ctx map[string]json.RawMessage
+	if json.Unmarshal(request.AIContext, &ctx) != nil {
+		return nil
+	}
+	if raw, ok := ctx["ucp_binding"]; ok && len(raw) > 0 && string(raw) != "null" {
+		return errors.New("ucp_binding is server-generated and must not be supplied by the model")
+	}
+	return nil
+}
+
 // EnforceBoundProject rejects native packages whose binding disagrees with the
 // verified workspace identity.
 func EnforceBoundProject(body []byte, identity patchtool.ProjectIdentity) error {

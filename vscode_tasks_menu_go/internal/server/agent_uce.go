@@ -71,7 +71,11 @@ func (s *Server) agentValidateUCEAdmission(owner, sessionID, callID string, prop
 	if err != nil {
 		return "", err
 	}
-	pkg, err := uce.Compile(uce.CompileOptions{Identity: identity, PatchID: "uce-" + shortUCE(digest), ProposalID: digest, CallID: callID, Resolved: res})
+	checkSpec, err := s.agentResolveUCECheck(owner, sessionID, proposal, identity)
+	if err != nil {
+		return "", err
+	}
+	pkg, err := uce.Compile(uce.CompileOptions{Identity: identity, PatchID: "uce-" + shortUCE(digest), ProposalID: digest, CallID: callID, Resolved: res, CheckCommand: checkSpec})
 	if err != nil {
 		return "", err
 	}
@@ -258,11 +262,14 @@ func proposalRefs(p *uce.Proposal) []uce.Ref {
 	if p.Revision != nil {
 		add(*p.Revision)
 	}
-	if p.Command != nil {
-		for _, ref := range p.Command.Refs {
+	for _, command := range []*uce.Operation{p.Command, p.Check} {
+		if command == nil {
+			continue
+		}
+		for _, ref := range command.Refs {
 			add(ref)
 		}
-		if ref, ok := uce.ParseRef(p.Command.Profile); ok {
+		if ref, ok := uce.ParseRef(command.Profile); ok {
 			add(ref)
 		}
 	}
@@ -296,8 +303,12 @@ func (s *Server) agentQueueUCE(owner, sessionID, callID, name string, proposal *
 		return agentUCEResult{}, err
 	}
 	patchID := "uce-" + shortUCE(digest)
+	checkSpec, err := s.agentResolveUCECheck(owner, sessionID, proposal, identity)
+	if err != nil {
+		return agentUCEResult{}, err
+	}
 	pkg, err := uce.Compile(uce.CompileOptions{
-		Identity: identity, PatchID: patchID, ProposalID: digest, CallID: callID, Resolved: res,
+		Identity: identity, PatchID: patchID, ProposalID: digest, CallID: callID, Resolved: res, CheckCommand: checkSpec,
 	})
 	if err != nil {
 		return agentUCEResult{}, err

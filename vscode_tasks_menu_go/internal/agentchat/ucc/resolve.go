@@ -15,12 +15,34 @@ var pathFields = map[string]bool{
 	"path": true, "paths": true, "anchor_paths": true, "expected_files": true,
 }
 
-// ResolveActionPaths replaces D handles inside compiled native action paths.
-// Non-D paths are preserved byte-for-byte. Unknown/expired handles and bare
-// directory handles fail closed instead of guessing a subtree path.
+type ResolveOptions struct {
+	Dir     PathResolver
+	Current PathResolver
+}
+
+// ResolveActionPaths replaces D handles and explicit current:F locators inside
+// compiled native action paths. Non-handle paths are preserved byte-for-byte.
 func ResolveActionPaths(compiled []byte, resolve PathResolver) ([]byte, error) {
-	if resolve == nil {
+	return ResolveActionPathsWithOptions(compiled, ResolveOptions{Dir: resolve})
+}
+
+// ResolveActionPathsWithOptions is the full UCM/UCE-backed resolver. Recall is
+// never lowered to a current native file read.
+func ResolveActionPathsWithOptions(compiled []byte, opts ResolveOptions) ([]byte, error) {
+	if opts.Dir == nil && opts.Current == nil {
 		return compiled, nil
+	}
+	resolve := func(expr string) (string, error) {
+		if strings.HasPrefix(expr, "current:") {
+			if opts.Current == nil {
+				return "", fmt.Errorf("current F reference requires UCE registry")
+			}
+			return opts.Current(strings.TrimPrefix(expr, "current:"))
+		}
+		if opts.Dir == nil {
+			return "", fmt.Errorf("D reference requires UCM registry")
+		}
+		return opts.Dir(expr)
 	}
 	var root map[string]any
 	if err := json.Unmarshal(compiled, &root); err != nil {
@@ -95,7 +117,8 @@ func resolveField(value any, resolve PathResolver, action int) (any, error) {
 }
 
 func resolveExpr(expr string, resolve PathResolver, action int) (string, error) {
-	if expr == "" || expr[0] != 'D' || !strings.Contains(expr, "/") {
+	isCurrent := strings.HasPrefix(expr, "current:")
+	if expr == "" || (!isCurrent && (expr[0] != 'D' || !strings.Contains(expr, "/"))) {
 		return expr, nil
 	}
 	resolved, err := resolve(expr)

@@ -173,6 +173,11 @@ func Parse(raw string) (*Proposal, error) {
 				return nil, newError(CodeSyntax, lineNo, tokens[0], "run must be a separate proposal")
 			}
 			p.Command = &op
+		} else if kind == OpCheck {
+			if p.Check != nil || p.Command != nil || len(p.Ops) == 0 {
+				return nil, newError(CodeSyntax, lineNo, tokens[0], "check requires an edit proposal and one X profile")
+			}
+			p.Check = &op
 		} else if kind != OpSelect {
 			if p.Command != nil {
 				return nil, newError(CodeSyntax, lineNo, tokens[0], "run must be a separate proposal")
@@ -427,9 +432,22 @@ func parseCommandBase(op *Operation, tokens []string, quoted []bool, selected *R
 		if err := needArgs(tokens, 3, 3, lineNo, "s"); err != nil {
 			return err
 		}
-		span, whole, err := parseSpanTokenWithWhole(args[0], lineNo)
-		if err != nil || whole {
+		ref, span, whole, err := parseTargetToken(args[0], lineNo)
+		if err != nil {
+			ref = *selected
+			if ref.ID == "" {
+				return newError(CodeBadReference, lineNo, "s", "no active @F/@H selection")
+			}
+			span, whole, err = parseSpanTokenWithWhole(args[0], lineNo)
+			if err != nil {
+				return err
+			}
+		}
+		if whole {
 			return newError(CodeSyntax, lineNo, "s", "s requires a line range")
+		}
+		if ref.Kind != RefFile && ref.Kind != RefHandle {
+			return newError(CodeBadReference, lineNo, "s", "requires F/H reference")
 		}
 		if err := requireQuoted(q, 1, lineNo, "s"); err != nil {
 			return err
@@ -437,12 +455,9 @@ func parseCommandBase(op *Operation, tokens []string, quoted []bool, selected *R
 		if err := requireQuoted(q, 2, lineNo, "s"); err != nil {
 			return err
 		}
-		if *selected == (Ref{}) {
-			return newError(CodeBadReference, lineNo, "s", "no active @F/@H selection")
-		}
-		op.Target = &Target{Ref: *selected, Span: span}
+		op.Target = &Target{Ref: ref, Span: span}
 		op.Strings = []string{args[1], args[2]}
-		op.Refs = []Ref{*selected}
+		op.Refs = []Ref{ref}
 	case OpCreate:
 		if err := needArgs(tokens, 1, 1, lineNo, "c"); err != nil {
 			return err
@@ -671,17 +686,18 @@ func parseCommandBase(op *Operation, tokens []string, quoted []bool, selected *R
 		}
 		op.Strings = []string{ref.String()}
 		op.Refs = []Ref{ref}
-	case OpRun:
-		if err := needArgs(tokens, 1, 65, lineNo, "run"); err != nil {
+	case OpRun, OpCheck:
+		label := string(op.Kind)
+		if err := needArgs(tokens, 1, 65, lineNo, label); err != nil {
 			return err
 		}
 		ref, ok := parseRef(args[0])
 		if !ok || ref.Kind != RefCommand {
-			return newError(CodeBadReference, lineNo, "run", "requires an X profile reference")
+			return newError(CodeBadReference, lineNo, label, "requires an X profile reference")
 		}
 		for _, arg := range args[1:] {
 			if !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) || len(arg) > MaxStringBytes {
-				return newError(CodeLimit, lineNo, "run", "invalid argument")
+				return newError(CodeLimit, lineNo, label, "invalid argument")
 			}
 		}
 		op.Profile = ref.String()
@@ -820,6 +836,12 @@ func Validate(p *Proposal) error {
 	}
 	if err := walk(p.Ops); err != nil {
 		return err
+	}
+	if p.Command != nil && p.Check != nil {
+		return newError(CodeConflict, p.Check.Line, "check", "run and check cannot share one proposal")
+	}
+	if p.Check != nil && len(p.Ops) == 0 {
+		return newError(CodeSyntax, p.Check.Line, "check", "check requires an edit proposal")
 	}
 	// Snapshot aliases, original coordinates and insertion gaps are checked
 	// in Resolve, after H references have been mapped to their actual F source.

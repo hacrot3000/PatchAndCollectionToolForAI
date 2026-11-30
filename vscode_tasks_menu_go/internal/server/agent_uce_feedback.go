@@ -61,7 +61,11 @@ func agentUCERejectionFeedback(err error) string {
 		if ue.Code == uce.CodeNoChange && validUCENoChangeSHA(ue.NoChangeSHA256) {
 			return agentUCENoChangeFeedback(ue, false)
 		}
-		return agentRejectedPatchFeedback("UCE_INVALID", uce.RepairDiagnostic(ue), true)
+		message := uce.RepairDiagnostic(ue)
+		if advice := uce.UnsupportedAdvice(ue); advice != "" && !strings.Contains(message, advice) {
+			message += " " + advice
+		}
+		return agentRejectedPatchFeedback("UCE_INVALID", message, true)
 	}
 	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; no file was changed. Use a verified short reference or a fresh targeted COLLECT.", true)
 }

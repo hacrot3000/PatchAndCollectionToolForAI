@@ -38,11 +38,7 @@ const agentNativeCollectionTextBudget = 96 << 10
 // text requests must explicitly include BOTH values.
 func agentNativeCollectionRequest(raw string, identity patchtool.ProjectIdentity, requireIdentity bool, resolvers ...ucc.PathResolver) ([]byte, error) {
 	var err error
-	var resolver ucc.PathResolver
-	if len(resolvers) > 0 {
-		resolver = resolvers[0]
-	}
-	raw, err = agentExpandCollectionToolArguments(raw, resolver)
+	raw, err = agentExpandCollectionToolArguments(raw, resolvers...)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +65,9 @@ func agentNativeCollectionRequest(raw string, identity patchtool.ProjectIdentity
 		}
 	}
 	if err := agentCollectionIdentity(request["project"], identity, requireIdentity); err != nil {
+		return nil, err
+	}
+	if err := ucp.RejectClientBinding([]byte(raw)); err != nil {
 		return nil, err
 	}
 	var actions []json.RawMessage

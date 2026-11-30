@@ -472,6 +472,18 @@ func Parse(raw string) (*Program, error) {
 			}
 			actions = append(actions, map[string]any{"type": "dependencies", "paths": depPaths})
 			actionCount++
+		case "current":
+			if len(tokens) != 2 {
+				return nil, newError(CodeSyntax, lineNo, 0, "current requires one F reference")
+			}
+			ref := strings.ToUpper(tokens[1])
+			if len(ref) < 2 || ref[0] != 'F' {
+				return nil, newError(CodeBadRef, lineNo, 0, "current requires an F reference")
+			}
+			actions = append(actions, map[string]any{"type": "file", "path": "current:" + ref})
+			actionCount++
+		case "recall":
+			return nil, newError(CodeUnsupported, lineNo, 0, "recall is an immutable UCE snapshot read, not a current COLLECT path; use taskdeck_edit or targeted COLLECT")
 		case "ext":
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, 0, "ext requires native action JSON")

@@ -297,6 +297,36 @@ func (s *Store) CollectionFiles(scope Scope, ref string) ([]EvidenceFile, bool, 
 	return files, handle.Complete, nil
 }
 
+// CollectionActions returns the exact native action set bound to a C handle.
+// A partial/incomplete receipt is returned with its flag intact and must never
+// be interpreted as full verification.
+func (s *Store) CollectionActions(scope Scope, ref string) ([]EvidenceAction, bool, error) {
+	if s == nil {
+		return nil, false, fmt.Errorf("%w: store unavailable", ErrExpired)
+	}
+	kind, _, ok := ParseRef(ref)
+	if !ok || kind != RefCollection {
+		return nil, false, fmt.Errorf("%w: action lookup requires a C handle", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[ScopeID(scope)]
+	if !ok {
+		return nil, false, fmt.Errorf("%w: unknown registry scope", ErrExpired)
+	}
+	var handle Handle
+	for _, h := range rec.Handles {
+		if h.Ref == ref {
+			handle = h
+			break
+		}
+	}
+	if handle.Ref == "" || handle.Kind != RefCollection || handle.Scope != scope {
+		return nil, false, fmt.Errorf("%w: unknown collection handle %s", ErrExpired, ref)
+	}
+	return append([]EvidenceAction(nil), rec.Actions[ref]...), handle.Complete, nil
+}
+
 // Handles returns visible handles for one exact scope, newest publication
 // first. No bytes or digests of source files are exposed.
 func (s *Store) Handles(scope Scope) []Handle {

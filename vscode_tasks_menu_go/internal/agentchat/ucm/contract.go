@@ -63,13 +63,14 @@ type EvidenceFile struct {
 }
 
 type EvidenceAction struct {
-	Index        int    `json:"index"`
-	Type         string `json:"type"`
-	Title        string `json:"title,omitempty"`
-	ArchivePath  string `json:"archive_path,omitempty"`
-	Truncated    bool   `json:"truncated,omitempty"`
-	LineProof    bool   `json:"line_proof,omitempty"`
-	UCELocalOnly bool   `json:"uce_local_only,omitempty"`
+	Index        int      `json:"index"`
+	Type         string   `json:"type"`
+	Title        string   `json:"title,omitempty"`
+	ArchivePath  string   `json:"archive_path,omitempty"`
+	Truncated    bool     `json:"truncated,omitempty"`
+	LineProof    bool     `json:"line_proof,omitempty"`
+	UCELocalOnly bool     `json:"uce_local_only,omitempty"`
+	Lineage      []string `json:"lineage,omitempty"`
 }
 
 // Handle is a short lookup key. Full identity, digest and scope stay in the

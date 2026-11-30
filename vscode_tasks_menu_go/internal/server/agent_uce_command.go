@@ -119,3 +119,49 @@ func (s *Server) agentQueueUCECommand(owner, sessionID, callID, name string, pro
 		SessionID: sessionID,
 	}, nil
 }
+
+// agentResolveUCECheck binds a compact check X to the exact owner-approved
+// profile and typed arguments. It never accepts raw shell text and never
+// creates a script in the same call. The native executor owns execution and
+// rollback semantics.
+func (s *Server) agentResolveUCECheck(owner, sessionID string, proposal *uce.Proposal, identity patchtool.ProjectIdentity) (*uce.CommandSpec, error) {
+	if proposal == nil || proposal.Check == nil {
+		return nil, nil
+	}
+	ref, ok := uce.ParseRef(proposal.Check.Profile)
+	if !ok || ref.Kind != uce.RefCommand {
+		return nil, fmt.Errorf("check requires an X profile reference")
+	}
+	cr, _, err := s.agentUCECommandRegistry(owner, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	profile, err := cr.Get(ref)
+	if err != nil {
+		return nil, err
+	}
+	reg, regScope, err := s.agentUCERegistry(owner, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	entry, _, err := reg.Lookup(regScope, ref)
+	if err != nil || entry.Kind != "command" {
+		return nil, fmt.Errorf("invalid X command profile for %s", ref.String())
+	}
+	argv := append(append([]string(nil), profile.Argv...), proposal.Check.Argv...)
+	if err := uce.ValidateCommandArgv(argv); err != nil {
+		return nil, err
+	}
+	if err := s.validateAgentNimGatewayProposal(agentPatchArguments{PatchManifest: mustCommandManifest(profile, argv, identity)}, identity.ID); err != nil {
+		return nil, err
+	}
+	return &uce.CommandSpec{Argv: argv, Cwd: ".", Timeout: profile.Timeout, Fingerprint: entry.FullSHA256}, nil
+}
+
+func mustCommandManifest(profile uce.CommandProfile, argv []string, identity patchtool.ProjectIdentity) string {
+	manifest, err := uce.CommandManifestJSON(identity.Key, identity.ID, "uce-check", argv, profile.Timeout, "TaskDeck UCE check profile fingerprint binding.")
+	if err != nil {
+		return ""
+	}
+	return manifest
+}

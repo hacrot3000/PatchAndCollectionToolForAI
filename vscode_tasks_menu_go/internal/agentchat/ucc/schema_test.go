@@ -1,6 +1,9 @@
 package ucc
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateAllNativeActionTypes(t *testing.T) {
 	actions := []map[string]any{
@@ -52,5 +55,27 @@ func TestUCCStrictOptionsAndNativeFidelity(t *testing.T) {
 	}
 	if err := ValidateNativeLimits(map[string]any{"unknown": 1}); err == nil {
 		t.Fatal("unknown limit accepted")
+	}
+}
+
+func TestUCCCurrentAndRecallSemantics(t *testing.T) {
+	compiled, err := CompileRequest("current F7\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := ResolveActionPathsWithOptions(compiled, ResolveOptions{Current: func(ref string) (string, error) {
+		if ref != "F7" {
+			t.Fatalf("unexpected ref %q", ref)
+		}
+		return "src/a.go", nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(resolved), "src/a.go") || strings.Contains(string(resolved), "current:") {
+		t.Fatalf("current F not resolved: %s", resolved)
+	}
+	if _, err := CompileRequest("recall F7\n"); err == nil {
+		t.Fatal("recall lowered to a current native read")
 	}
 }

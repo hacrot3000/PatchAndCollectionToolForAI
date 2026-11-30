@@ -2,6 +2,7 @@ package server
 
 import (
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uct"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"encoding/json"
 	"fmt"
@@ -157,6 +158,11 @@ func agentChatLongTaskBaseInstructions() string {
 func agentChatTaskPlanInstructions(x agentchat.Session) string {
 	instructions := ""
 	if x.TaskPlan != nil {
+		if agentUCEToolEnabled() {
+			if line := uct.Compact(x.TaskPlan); line != "" {
+				instructions += " UCP_TASK: " + line + "."
+			}
+		}
 		plan := x.TaskPlan
 		done, total := agentchat.TaskPlanProgress(plan)
 		instructions += fmt.Sprintf(" TaskDeck USER-OWNED DURABLE TASK PLAN: goal=%q; state=%s; verified-or-attested milestones=%d/%d. A finished model response is NOT a completed plan. Follow outstanding acceptance criteria in order, use Collection/Patch evidence, and report honest gaps; only the user-owned plan API can mark steps done.", strings.TrimSpace(plan.Goal), plan.State, done, total)

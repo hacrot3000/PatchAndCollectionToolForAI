@@ -114,6 +114,7 @@ func (m Manifest) Evidence() ucm.Evidence {
 			Truncated:    r.Truncated,
 			LineProof:    hasObject(r.LineProof),
 			UCELocalOnly: hasObject(r.UCESnapshot),
+			Lineage:      reportLineage(r),
 		})
 	}
 	return e
@@ -121,6 +122,41 @@ func (m Manifest) Evidence() ucm.Evidence {
 
 func hasObject(raw json.RawMessage) bool {
 	return len(raw) > 0 && string(raw) != "null" && string(raw) != "false" && string(raw) != "0"
+}
+
+// reportLineage keeps only exact, local-only evidence pointers. A short digest
+// prefix is a lookup hint, not an integrity claim; full bytes stay in the
+// native receipt ZIP and UCE registry.
+func reportLineage(r ReportSummary) []string {
+	out := []string{}
+	if r.ArchivePath != "" {
+		out = append(out, "report:"+r.ArchivePath)
+	}
+	if digest := nestedString(r.LineProof, "source_revision_sha256"); digest != "" {
+		out = append(out, "F:"+shortID(digest))
+	}
+	if digest := nestedString(r.LineProof, "report_sha256"); digest != "" {
+		out = append(out, "R:"+shortID(digest))
+	}
+	if path := nestedString(r.UCESnapshot, "archive_path"); path != "" {
+		out = append(out, "local:"+path)
+	}
+	return out
+}
+
+func nestedString(raw json.RawMessage, key string) string {
+	if !hasObject(raw) {
+		return ""
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return ""
+	}
+	var value string
+	if json.Unmarshal(obj[key], &value) != nil {
+		return ""
+	}
+	return value
 }
 
 // CompactWithRefs publishes D/C handles from the verified manifest and adds a
@@ -148,5 +184,24 @@ func CompactWithStore(m Manifest, scope ucm.Scope, store *ucm.Store) (string, er
 	if err != nil {
 		return "", err
 	}
-	return out + "\nrefs " + ucm.Compact(handles), nil
+	out += "\nrefs " + ucm.Compact(handles)
+	if lineage := compactLineage(m); lineage != "" {
+		out += "\n" + lineage
+	}
+	return out, nil
+}
+
+func compactLineage(m Manifest) string {
+	parts := []string{}
+	for _, r := range m.Reports {
+		for _, item := range reportLineage(r) {
+			if strings.HasPrefix(item, "F:") || strings.HasPrefix(item, "R:") {
+				parts = append(parts, fmt.Sprintf("%d%s", r.Action, item))
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "lineage " + strings.Join(parts, " ")
 }

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"encoding/json"
 	"io"
+	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
@@ -98,6 +99,7 @@ func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdent
 		if err != nil {
 			return "", err
 		}
+		agentUCRRecordManifestLedger(root, scope, manifest)
 		store, storeErr := ucm.OpenStore(root)
 		if storeErr != nil {
 			return ucr.CompactWithRefs(manifest, scope)
@@ -105,4 +107,17 @@ func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdent
 		return ucr.CompactWithStore(manifest, scope, store)
 	}
 	return "", io.EOF
+}
+
+func agentUCRRecordManifestLedger(root string, scope ucm.Scope, manifest ucr.Manifest) {
+	ledger, err := ucm.OpenLedger(root)
+	if err != nil {
+		return
+	}
+	for _, f := range manifest.Files {
+		if f.Path == "" || f.SHA256 == "" {
+			continue
+		}
+		_ = ledger.NoteDelivered(scope, f.Path, strings.ToLower(f.SHA256))
+	}
 }

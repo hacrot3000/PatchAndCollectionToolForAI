@@ -130,7 +130,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	observed := ""
 	nativeRead := false
 	ucmScope := agentUCMScope(inputs.ExecutionWorkspacePath, identity, e.owner, run.Spec.ConversationID, run.Spec.RunID)
-	request, validationErr := agentNativeCollectionRequest(call.Arguments, identity, false, agentUCMPathResolver(inputs.ExecutionWorkspacePath, ucmScope))
+	request, validationErr := agentNativeCollectionRequest(call.Arguments, identity, false, agentUCMPathResolver(inputs.ExecutionWorkspacePath, ucmScope), s.agentUCCurrentResolver(e.owner, run.Spec.ConversationID))
 	request, bindErr := agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: run.Spec.ConversationID, CallID: call.CallID, RunID: run.Spec.RunID, AttemptID: run.Spec.AttemptID, OwnerWorkspace: run.Spec.OwnerWorkspaceID, ExecWorkspace: inputs.ExecutionWorkspacePath, Generation: 1})
 	if bindErr != nil {
 		validationErr = bindErr

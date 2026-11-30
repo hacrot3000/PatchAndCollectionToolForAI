@@ -109,6 +109,7 @@ const (
 	OpSet        OpKind = "set"
 	OpAdd        OpKind = "add"
 	OpRun        OpKind = "run"
+	OpCheck      OpKind = "check"
 )
 
 // RefKind distinguishes immutable snapshot (F), verified symbol/range (H),
@@ -202,4 +203,15 @@ type Proposal struct {
 	Guards   []string    `json:"guards,omitempty"`
 	Revision *Ref        `json:"revision,omitempty"`
 	Command  *Operation  `json:"command,omitempty"`
+	Check    *Operation  `json:"check,omitempty"`
+}
+
+// CommandSpec is the server-resolved, owner-approved profile used for a native
+// post_patch command. The fingerprint binds the exact profile+argv at compile
+// time; the native executor still owns execution and failure semantics.
+type CommandSpec struct {
+	Argv      []string `json:"argv"`
+	Cwd       string   `json:"cwd"`
+	Timeout   int      `json:"timeout_seconds"`
+	Fingerprint string `json:"fingerprint"`
 }

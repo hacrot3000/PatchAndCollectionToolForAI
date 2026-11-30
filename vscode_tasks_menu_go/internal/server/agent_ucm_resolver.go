@@ -3,8 +3,11 @@ package server
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
@@ -41,5 +44,30 @@ func agentUCMPathResolver(root string, scope ucm.Scope) ucc.PathResolver {
 			return "", errors.New("invalid UCM resolved path")
 		}
 		return paths[0], nil
+	}
+}
+
+// agentUCCurrentResolver resolves explicit current:F read requests to the
+// verified path in the UCE registry. It never reads a file, follows a
+// symlink, or rebinds an immutable snapshot; native COLLECT remains the reader.
+func (s *Server) agentUCCurrentResolver(owner, sessionID string) ucc.PathResolver {
+	return func(ref string) (string, error) {
+		reg, scope, err := s.agentUCERegistry(owner, sessionID)
+		if err != nil {
+			return "", err
+		}
+		parsed, ok := uce.ParseRef(ref)
+		if !ok || parsed.Kind != uce.RefFile {
+			return "", fmt.Errorf("%w: current requires F reference", ucm.ErrInvalid)
+		}
+		entry, _, err := reg.Lookup(scope, parsed)
+		if err != nil {
+			return "", err
+		}
+		p := entry.Path
+		if p == "" || filepath.IsAbs(p) || strings.Contains(p, "..") || strings.Contains(p, "\\") {
+			return "", fmt.Errorf("%w: verified path is not project-relative", ucm.ErrScope)
+		}
+		return p, nil
 	}
 }

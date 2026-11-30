@@ -26,11 +26,12 @@ type NativePackage struct {
 }
 
 type CompileOptions struct {
-	Identity   patchtool.ProjectIdentity
-	PatchID    string
-	ProposalID string
-	CallID     string
-	Resolved   *Resolution
+	Identity     patchtool.ProjectIdentity
+	PatchID      string
+	ProposalID   string
+	CallID       string
+	Resolved     *Resolution
+	CheckCommand *CommandSpec
 }
 
 // Compile maps resolved operations to OPS kinds supported by the native
@@ -49,8 +50,13 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	targets := []string{}
 	seenTargets := map[string]bool{}
 	for _, change := range opts.Resolved.Changes {
-		if change.Action == "unchanged" { continue }
-		if !seenTargets[change.Path] { seenTargets[change.Path]=true; targets=append(targets,change.Path) }
+		if change.Action == "unchanged" {
+			continue
+		}
+		if !seenTargets[change.Path] {
+			seenTargets[change.Path] = true
+			targets = append(targets, change.Path)
+		}
 	}
 	sort.Strings(targets)
 	if len(targets) == 0 {
@@ -69,7 +75,9 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 			ops = append(ops, map[string]any{"id": "delete:" + change.Path, "kind": "uce_remove", "file": change.Path, "sha256": f.SHA256})
 		case "create", "modify":
 			oldSHA := f.SHA256
-			if change.Action == "create" { oldSHA = "" }
+			if change.Action == "create" {
+				oldSHA = ""
+			}
 			ops = append(ops, map[string]any{
 				"id":         "write:" + change.Path,
 				"kind":       "uce_write",
@@ -88,7 +96,9 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	}
 	preflight := []map[string]any{}
 	for _, change := range opts.Resolved.Changes {
-		if change.Action == "unchanged" { continue }
+		if change.Action == "unchanged" {
+			continue
+		}
 		f := opts.Resolved.Files[change.Path]
 		if f == nil {
 			return nil, errors.New("missing preflight source")
@@ -101,25 +111,55 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	}
 	// A reuse source that is not mutated is an explicit preflight-only file.
 	// Never include it in native mutation targets or rollback snapshots.
-	readPaths:=make([]string,0,len(opts.Resolved.ReadSources))
-	for source,digest:=range opts.Resolved.ReadSources{
-		if _,err:=validateRelativePath(source,0);err!=nil{return nil,err}
-		if !validDigest(digest){return nil,errors.New("invalid UCE reuse source digest")}
-		if seenTargets[source]{
-			f:=opts.Resolved.Files[source]
-			if f==nil||f.Local||f.SHA256!=digest{return nil,errors.New("UCE reuse baseline conflicts with mutation target")}
+	readPaths := make([]string, 0, len(opts.Resolved.ReadSources))
+	for source, digest := range opts.Resolved.ReadSources {
+		if _, err := validateRelativePath(source, 0); err != nil {
+			return nil, err
+		}
+		if !validDigest(digest) {
+			return nil, errors.New("invalid UCE reuse source digest")
+		}
+		if seenTargets[source] {
+			f := opts.Resolved.Files[source]
+			if f == nil || f.Local || f.SHA256 != digest {
+				return nil, errors.New("UCE reuse baseline conflicts with mutation target")
+			}
 			continue
 		}
-		readPaths=append(readPaths,source)
+		readPaths = append(readPaths, source)
 	}
 	sort.Strings(readPaths)
-	for _,source:=range readPaths{preflight=append(preflight,map[string]any{"path":source,"exists":true,"sha256":opts.Resolved.ReadSources[source],"read_only":true})}
+	for _, source := range readPaths {
+		preflight = append(preflight, map[string]any{"path": source, "exists": true, "sha256": opts.Resolved.ReadSources[source], "read_only": true})
+	}
+	var postPatch map[string]any
+	if opts.CheckCommand != nil {
+		if err := ValidateCommandArgv(opts.CheckCommand.Argv); err != nil {
+			return nil, err
+		}
+		if opts.CheckCommand.Fingerprint == "" || len(opts.CheckCommand.Fingerprint) != 64 {
+			return nil, errors.New("missing post-patch command profile fingerprint")
+		}
+		if opts.CheckCommand.Timeout < 1 || opts.CheckCommand.Timeout > 1800 {
+			return nil, errors.New("post-patch command timeout outside native bounds")
+		}
+		postPatch = map[string]any{
+			"commands":            []map[string]any{{"name": "uce-check", "argv": opts.CheckCommand.Argv, "cwd": ".", "timeout_seconds": opts.CheckCommand.Timeout}},
+			"run_when_no_changes": true,
+			"no_change_reason":    "TaskDeck UCE check profile: native post-patch verification is separate from mutation success.",
+			"safety_profile":      "legacy_strict",
+		}
+	}
 	summary := "TaskDeck UCE data-only edit"
 	if opts.ProposalID != "" {
 		summary += " proposal=" + shortUCEForGo(opts.ProposalID)
 	}
 	if opts.CallID != "" {
 		summary += " call=" + shortUCEForGo(opts.CallID)
+	}
+	rollbackStages := []string{"payload_failure"}
+	if postPatch != nil {
+		rollbackStages = append(rollbackStages, "post_patch_failure")
 	}
 	manifest := map[string]any{
 		"schema_version": 1,
@@ -134,8 +174,11 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 		"targets":       targets,
 		"preflight":     map[string]any{"files": preflight},
 		"recovery": map[string]any{
-			"rollback": map[string]any{"targets": targets, "on": []string{"payload_failure"}, "max_total_bytes": 1 << 26},
+			"rollback": map[string]any{"targets": targets, "on": rollbackStages, "max_total_bytes": 1 << 26},
 		},
+	}
+	if postPatch != nil {
+		manifest["post_patch"] = postPatch
 	}
 	opsDoc := map[string]any{"protocol": ContractVersion, "ops": ops}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
@@ -151,12 +194,16 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	// Admission recompiles the same immutable intent before native queue.
 	// Bind deterministic ZIP bytes to that invocation; random comments and
 	// map iteration would invalidate every approved package SHA on replay.
-	invocation:=DigestString(opts.Identity.Key+"\x00"+opts.Identity.ID+"\x00"+opts.PatchID+"\x00"+opts.ProposalID+"\x00"+opts.CallID+"\x00"+opts.Resolved.Digest())
-	if err=zw.SetComment("taskdeck-uce:"+invocation);err!=nil{return nil,err}
-	for _,name:=range []string{"PATCH_TOOL_MANIFEST.json","PATCH_TOOL_OPS.json"}{
-		body:=manifestBytes
-		if name=="PATCH_TOOL_OPS.json"{body=opsBytes}
-		body=append(body,'\n')
+	invocation := DigestString(opts.Identity.Key + "\x00" + opts.Identity.ID + "\x00" + opts.PatchID + "\x00" + opts.ProposalID + "\x00" + opts.CallID + "\x00" + opts.Resolved.Digest())
+	if err = zw.SetComment("taskdeck-uce:" + invocation); err != nil {
+		return nil, err
+	}
+	for _, name := range []string{"PATCH_TOOL_MANIFEST.json", "PATCH_TOOL_OPS.json"} {
+		body := manifestBytes
+		if name == "PATCH_TOOL_OPS.json" {
+			body = opsBytes
+		}
+		body = append(body, '\n')
 		entry, err := zw.Create(name)
 		if err != nil {
 			return nil, err
@@ -207,10 +254,16 @@ func (res *Resolution) Digest() string {
 	for _, p := range paths {
 		fmt.Fprintf(&b, "%s:%s:%s\n", p, res.Files[p].SHA256, res.Files[p].NewSHA)
 	}
-	sources:=make([]string,0,len(res.ReadSources));for p:=range res.ReadSources{sources=append(sources,p)};sort.Strings(sources)
-	for _,p:=range sources{fmt.Fprintf(&b,"read:%s:%s\n",p,res.ReadSources[p])}
-	registers,_:=json.Marshal(res.RegisterExports)
-	fmt.Fprintf(&b,"registers:%s\n",digestBytes(registers))
+	sources := make([]string, 0, len(res.ReadSources))
+	for p := range res.ReadSources {
+		sources = append(sources, p)
+	}
+	sort.Strings(sources)
+	for _, p := range sources {
+		fmt.Fprintf(&b, "read:%s:%s\n", p, res.ReadSources[p])
+	}
+	registers, _ := json.Marshal(res.RegisterExports)
+	fmt.Fprintf(&b, "registers:%s\n", digestBytes(registers))
 	return digestBytes(b.Bytes())
 }
 
