@@ -1,0 +1,63 @@
+name: TaskDeck Oh My Pi upstream report
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * 1'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/taskdeck_omp_upstream_report.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: taskdeck-omp-upstream-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout TaskDeck only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch pinned reference without executing upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/omp-report"
+          bash scripts/upstream/omp-fetch.sh --cache "$RUNNER_TEMP/omp-checkout" > "$RUNNER_TEMP/omp-report/fetch.json"
+      - name: Report and verify reference fixture integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/upstream/omp-report.sh --cache "$RUNNER_TEMP/omp-checkout" --offline > "$RUNNER_TEMP/omp-report/report.json"
+          bash scripts/upstream/omp-report.sh --cache "$RUNNER_TEMP/omp-checkout" --offline --format markdown > "$RUNNER_TEMP/omp-report/report.md"
+          bash scripts/upstream/omp-verify.sh > "$RUNNER_TEMP/omp-report/fixture-integrity.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "omp-report"
+          data = json.loads((root / "report.json").read_text())
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("# Oh My Pi candidate report\n\n")
+              for field in ("research_commit", "comparison_base", "candidate_commit", "ancestor", "pinned_checkout"):
+                  f.write(f"- {field}: {data[field]}\n")
+              f.write(f"- Tracked changed entries: {len(data['changes'])}\n")
+              f.write(f"- Pending triage: {len(data['pending'])}\n")
+              f.write("\nDeduplication key: comparison base + candidate SHA. No lock advance, merge or issue write.\n")
+          PY
+      - name: Preserve report evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omp-upstream-report
+          path: |
+            ${{ runner.temp }}/omp-report/*.json
+            ${{ runner.temp }}/omp-report/*.md
+          if-no-files-found: ignore
+          retention-days: 14

@@ -9,3 +9,5 @@
 7. For a later oracle build, inspect exact dependency closure and licenses, use pinned Cargo.lock and isolated build, no workspace mounts, no network at execution. Fixture integrity does not establish algorithm parity.
 
 CI: optional read-only candidate report, no issue writes or automatic merge. No normal TaskDeck installer changes. If CI is unavailable, run the exact CLI manually; preserve the stdout receipt and SHA. Review only on a deliberate maintenance change.
+
+The GitHub Actions workflow `taskdeck_omp_upstream_report.yml` runs Monday 02:17 UTC, on manual dispatch, and when its own definition changes. It uses read-only repository permissions, no persisted checkout credentials, no upstream execution, no issue writes; report and integrity receipts are uploaded as an artifact. Compare the base/candidate pair to avoid repeated triage; no notification/issue is emitted for each repeat.

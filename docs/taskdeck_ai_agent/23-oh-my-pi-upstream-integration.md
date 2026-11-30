@@ -4,16 +4,16 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_CONSTRUCTION · **Next:** OMP-01.1.3 (checkout evidence) / OMP-10.1.2 (read-only CI)
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_A_CONSTRUCTION · **Next:** OMP-01.1.3 (checkout receipt) / OMP-02.2.1 (reference feasibility)
 
-**Tiến độ tổng thể: 16/72 subtask = 22,22%** (3 research + 13 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 17/72 subtask = 23,61%** (3 research + 14 preparation; no UCE runtime port). **Source implementation: 0% · Technical verification: 0% · User acceptance: pending.**
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
 | Phase hoàn tất | 1 | 12 | 8,33% |
-| Task hoàn tất | 4 | 24 | 16,67% |
-| Subtask đã hoàn tất theo scope | 16 | 72 | 22,22% |
-| Preparation + construction (OMP-00..10) | 16 | 66 | 24,24% |
+| Task hoàn tất | 5 | 24 | 20,83% |
+| Subtask đã hoàn tất theo scope | 17 | 72 | 23,61% |
+| Preparation + construction (OMP-00..10) | 17 | 66 | 25,76% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -30,12 +30,12 @@
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | WAIT_UCE |
 | OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | WAIT_UCE |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | WAIT_UCE |
-| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 0/2 | 2/6 | 33,33% | IN_PROGRESS |
+| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | WAIT_UCE |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 14/18 subtask (77,78%), cùng OMP-10.1 (2/3) — tổng độc lập 16/21 (76,19%). **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 14/18 subtask (77,78%), cùng OMP-10.1 (3/3) — tổng độc lập 17/21 (80,95%). **Lane B:** chưa bắt đầu; không phải blocker cho lane A. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -387,9 +387,9 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [ ] 09.2.3 Keep complete-call admission, exact package approval and restart recovery; no interim register/receipt mutation.
 
 ### OMP-10 — Maintenance workflow and source integration [TODO]
-- [ ] OMP-10.1 — Repeatable upstream update workflow (independent lane A).
+- [x] OMP-10.1 — Repeatable upstream update workflow (independent lane A).
   - [x] 10.1.1 Implement candidate triage/report lifecycle, per-module pin/disposition and lock frontier advance rules.
-  - [ ] 10.1.2 Add optional manual/weekly read-only CI report (no auto merge/execute; issue write only authorized); dedupe and document.
+  - [x] 10.1.2 Add optional manual/weekly read-only CI report (no auto merge/execute; issue write only authorized); dedupe and document.
   - [x] 10.1.3 Document update, offline, rollback, dependency/license and maintainer workflow; CLI first, UI optional.
 - [ ] OMP-10.2 — Final source integration (lane B).
   - [ ] 10.2.1 Reconcile all port mappings, remove duplicate/stub paths, verify native boundary and UCE migration.
@@ -480,3 +480,9 @@ Construction test budget log: none yet (research only). Record approximate code 
 - A2 commit: 53cbbde678b5c59eb1501a23fd8a6a80fe63ba3b; A3 parent: 53cbbde678b5c59eb1501a23fd8a6a80fe63ba3b.
 - 10.1.1/.3 CODED: stable change IDs, persisted pending ledger, explicit dispositions and evidence fields, offline triage proposal with stale/coverage checks, separate review/integration frontier rules, manual rollback and license workflow. No lock mutation or automatic port. Source reviewed; consolidated tests pending.
 - 10.1.2 pending optional read-only CI. No actual checkout evidence; no Rust build. No UCE changes.
+
+### Batch A4 — read-only upstream report CI (2026-11-30)
+
+- A3 commit: 883fce9aeedafa07a357c710912f3eb03b56f890; A4 parent: 883fce9aeedafa07a357c710912f3eb03b56f890.
+- 10.1.2 CODED: optional scheduled/manual CI with contents:read, pinned actions, checkout TaskDeck only, upstream checkout/fetch without executing upstream, report and fixture integrity evidence. One workflow-definition push trigger for initial evidence. No auto merge, issue write or lock update. CI receipt not yet observed. Hardened Git pathspec handling.
+- Remaining independent tasks: 01.1.3 (actual successful checkout/fetch receipt) and 02.2.1–.3 (reference feasibility and stage-only adapter or justified fallback). UCE runtime still untouched. Next exact OMP-01.1.3; then OMP-02.2.1.

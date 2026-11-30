@@ -42,7 +42,7 @@ def git(cache, *args, offline=False, check=True):
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1",
                GIT_ALLOW_PROTOCOL="" if offline else "https")
-    command = ["git", "-c", "core.hooksPath=" + os.devnull,
+    command = ["git", "--literal-pathspecs", "-c", "core.hooksPath=" + os.devnull,
                "-c", "credential.helper=", "-c", "core.fsmonitor=false",
                "-c", "protocol.file.allow=never"]
     if cache is not None:
