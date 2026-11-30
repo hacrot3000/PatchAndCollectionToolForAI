@@ -25,6 +25,7 @@ func Parse(raw string) (*Program, error) {
 	paths := []string{}
 	actions := []map[string]any{}
 	packOpen := false
+	packType := "pack"
 	pendingSearch := -1
 	lines := strings.Split(raw, "\n")
 	actionCount := 0
@@ -60,9 +61,9 @@ func Parse(raw string) (*Program, error) {
 			return nil
 		}
 		if len(paths) == 0 {
-			return newError(CodeSyntax, lineNo, actionCount, "pack block has no paths")
+			return newError(CodeSyntax, lineNo, actionCount, packType+" block has no paths")
 		}
-		actions = append(actions, map[string]any{"type": "pack", "paths": append([]string(nil), paths...)})
+		actions = append(actions, map[string]any{"type": packType, "paths": append([]string(nil), paths...)})
 		actionCount++
 		paths = nil
 		packOpen = false
@@ -130,6 +131,7 @@ func Parse(raw string) (*Program, error) {
 			if err := flushPack(lineNo); err != nil {
 				return nil, err
 			}
+			packType = verb
 			packOpen = true
 		case "end":
 			return nil, newError(CodeSyntax, lineNo, 0, "end without open pack block")
@@ -166,7 +168,7 @@ func Parse(raw string) (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
-			opts, flags, next, err := parseOptions(tokens, quoted, 2)
+			opts, flags, next, err := parseOptions(tokens, quoted, 2, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -180,6 +182,15 @@ func Parse(raw string) (*Program, error) {
 					act[k] = true
 				}
 			}
+			if verb == "overview" {
+				if v, ok := act["max_depth"]; ok {
+					act["tree_depth"] = v
+					delete(act, "max_depth")
+				}
+			}
+			if err := validateCompactAction(act, lineNo); err != nil {
+				return nil, err
+			}
 			actions = append(actions, act)
 			actionCount++
 		case "find":
@@ -190,7 +201,7 @@ func Parse(raw string) (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
-			opts, flags, next, err := parseOptions(tokens, quoted, 2)
+			opts, flags, next, err := parseOptions(tokens, quoted, 2, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -198,15 +209,22 @@ func Parse(raw string) (*Program, error) {
 			for j := next; j < len(tokens); j++ {
 				patterns = append(patterns, tokens[j])
 			}
-			act := map[string]any{"type": "find", "path": p}
+			act := map[string]any{"type": "find", "paths": []string{p}}
 			if len(patterns) > 0 {
 				act["patterns"] = patterns
 			}
 			for k, v := range opts {
-				act[k] = v
+				if k == "max_matches" {
+					act["max_results"] = v
+				} else {
+					act[k] = v
+				}
 			}
 			if flags["collect"] {
-				act["collect_matches"] = true
+				act["collect"] = true
+			}
+			if err := validateCompactAction(act, lineNo); err != nil {
+				return nil, err
 			}
 			actions = append(actions, act)
 			actionCount++
@@ -227,7 +245,7 @@ func Parse(raw string) (*Program, error) {
 				}
 				searchPaths = append(searchPaths, p)
 			}
-			opts, flags, _, err := parseOptions(tokens, quoted, pathEnd)
+			opts, flags, _, err := parseOptions(tokens, quoted, pathEnd, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -251,11 +269,14 @@ func Parse(raw string) (*Program, error) {
 			if flags["must"] || flags["must_find"] {
 				act["must_find"] = true
 			}
+			if err := validateCompactActionPendingQuery(act, lineNo); err != nil {
+				return nil, err
+			}
 			actions = append(actions, act)
 			pendingSearch = len(actions) - 1
 			actionCount++
 		case "cmd", "command":
-			opts, _, next, err := parseOptions(tokens, quoted, 1)
+			opts, _, next, err := parseOptions(tokens, quoted, 1, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -272,14 +293,10 @@ func Parse(raw string) (*Program, error) {
 			}
 			act := map[string]any{"type": "command", "argv": argv}
 			for k, v := range opts {
-				switch k {
-				case "timeout":
-					act["timeout_seconds"] = v
-				case "bytes":
-					act["max_output_bytes"] = v
-				default:
-					act[k] = v
-				}
+				act[k] = v
+			}
+			if err := validateCompactAction(act, lineNo); err != nil {
+				return nil, err
 			}
 			actions = append(actions, act)
 			actionCount++
@@ -287,7 +304,14 @@ func Parse(raw string) (*Program, error) {
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, 0, "git requires operation")
 			}
-			ops := []map[string]any{{"op": tokens[1]}}
+			ops := make([]map[string]any, 0, len(tokens)-1)
+			for _, rawOp := range tokens[1:] {
+				op := strings.ToLower(rawOp)
+				if !allowedGitOperation(op) {
+					return nil, newError(CodeUnsupported, lineNo, 0, "git operation "+rawOp+" is not read-only allowlisted")
+				}
+				ops = append(ops, map[string]any{"op": op})
+			}
 			actions = append(actions, map[string]any{"type": "git", "operations": ops})
 			actionCount++
 		case "db", "database_select":
@@ -326,7 +350,7 @@ func Parse(raw string) (*Program, error) {
 				}
 				researchPaths = append(researchPaths, p)
 			}
-			opts, flags, _, err := parseOptions(tokens, quoted, pathEnd)
+			opts, flags, _, err := parseOptions(tokens, quoted, pathEnd, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -342,6 +366,9 @@ func Parse(raw string) (*Program, error) {
 					act[k] = true
 				}
 			}
+			if err := validateCompactActionPendingQuery(act, lineNo); err != nil {
+				return nil, err
+			}
 			actions = append(actions, act)
 			pendingSearch = len(actions) - 1
 			actionCount++
@@ -349,7 +376,7 @@ func Parse(raw string) (*Program, error) {
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, 0, "callgraph requires symbol")
 			}
-			opts, _, next, err := parseOptions(tokens, quoted, 2)
+			opts, _, next, err := parseOptions(tokens, quoted, 2, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -366,18 +393,10 @@ func Parse(raw string) (*Program, error) {
 				act["paths"] = cgPaths
 			}
 			for k, v := range opts {
-				switch k {
-				case "callers":
-					act["max_callers"] = v
-				case "callees":
-					act["max_callees"] = v
-				case "hits":
-					act["max_occurrences"] = v
-				case "ctx":
-					act["context_lines"] = v
-				default:
-					act[k] = v
-				}
+				act[k] = v
+			}
+			if err := validateCompactAction(act, lineNo); err != nil {
+				return nil, err
 			}
 			actions = append(actions, act)
 			actionCount++
@@ -401,13 +420,24 @@ func Parse(raw string) (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
-			actions = append(actions, map[string]any{"type": "symbol", "path": p, "symbol": tokens[2]})
+			opts, _, _, err := parseOptions(tokens, quoted, 3, lineNo)
+			if err != nil {
+				return nil, err
+			}
+			act := map[string]any{"type": "symbol", "path": p, "symbol": tokens[2]}
+			for k, v := range opts {
+				act[k] = v
+			}
+			if err := validateCompactAction(act, lineNo); err != nil {
+				return nil, err
+			}
+			actions = append(actions, act)
 			actionCount++
 		case "refs", "references":
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, 0, "refs requires symbol name")
 			}
-			opts, _, next, err := parseOptions(tokens, quoted, 2)
+			opts, _, next, err := parseOptions(tokens, quoted, 2, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -425,6 +455,9 @@ func Parse(raw string) (*Program, error) {
 			}
 			for k, v := range opts {
 				act[k] = v
+			}
+			if err := validateCompactAction(act, lineNo); err != nil {
+				return nil, err
 			}
 			actions = append(actions, act)
 			actionCount++
@@ -458,7 +491,7 @@ func Parse(raw string) (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
-			opts, _, next, err := parseOptions(tokens, quoted, 2)
+			opts, _, next, err := parseOptions(tokens, quoted, 2, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -470,17 +503,13 @@ func Parse(raw string) (*Program, error) {
 			}
 			act := map[string]any{"type": native, "path": p}
 			for k, v := range opts {
-				switch k {
-				case "source":
-					act["source"] = v
-				case "address", "addr":
-					act["address"] = v
-				default:
-					act[k] = v
-				}
+				act[k] = v
 			}
 			if len(tokens) > next {
 				act["name"] = tokens[next]
+			}
+			if err := validateCompactAction(act, lineNo); err != nil {
+				return nil, err
 			}
 			actions = append(actions, act)
 			actionCount++

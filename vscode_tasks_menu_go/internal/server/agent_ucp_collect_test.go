@@ -2,7 +2,10 @@ package server
 
 import (
 	"encoding/json"
-		"testing"
+	"testing"
+
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
+	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
 func TestAgentExpandUCCCollectionArguments(t *testing.T) {
@@ -26,5 +29,52 @@ func TestAgentExpandUCCCollectionArguments(t *testing.T) {
 	first := actions[0].(map[string]any)
 	if first["type"] != "ls" || first["path"] != "." {
 		t.Fatalf("unexpected ls action: %#v", first)
+	}
+}
+
+func TestAgentExpandUCCResolvesVerifiedDHandle(t *testing.T) {
+	t.Setenv("TASKDECK_EDIT_MODE", "uce")
+	root := t.TempDir()
+	identity := patchtool.ProjectIdentity{Key: "K", ID: "4fb18d97-cbc2-433b-8234-538b32ed0189"}
+	scope := agentUCMScope(root, identity, "local", "session-1", "")
+	store, err := ucm.OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handles, err := store.Publish(scope, ucm.Evidence{
+		CollectionID: "col-1", ReceiptID: "receipt-1", Status: "PASS",
+		Files: []ucm.EvidenceFile{{Path: "src/a.go", SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", SourceAction: 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dRef string
+	for _, h := range handles {
+		if h.Kind == ucm.RefDirectory && h.Path == "src" {
+			dRef = h.Ref
+		}
+	}
+	if dRef == "" {
+		t.Fatal("missing D handle")
+	}
+	raw, _ := json.Marshal(map[string]string{"c": "read " + dRef + "/a.go\n"})
+	expanded, err := agentExpandCollectionToolArguments(string(raw), agentUCMPathResolver(root, scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Actions []struct {
+			Type string `json:"type"`
+			Path string `json:"path"`
+		} `json:"actions"`
+	}
+	if err := json.Unmarshal([]byte(expanded), &body); err != nil || len(body.Actions) != 1 {
+		t.Fatalf("expanded=%s err=%v", expanded, err)
+	}
+	if body.Actions[0].Path != "src/a.go" {
+		t.Fatalf("D handle not resolved: %+v", body.Actions[0])
+	}
+	if _, err := agentExpandCollectionToolArguments(`{"c":"db {\"profile\":\"p\",\"select\":[\"id\"],\"from\":\"t\",\"raw_sql\":\"SELECT 1\"}"}`); err == nil {
+		t.Fatal("raw SQL AST accepted")
 	}
 }

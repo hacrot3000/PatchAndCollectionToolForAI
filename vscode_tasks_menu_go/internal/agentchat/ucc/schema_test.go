@@ -1,0 +1,56 @@
+package ucc
+
+import "testing"
+
+func TestValidateAllNativeActionTypes(t *testing.T) {
+	actions := []map[string]any{
+		{"type": "pack", "paths": []string{"a"}}, {"type": "zip", "paths": []string{"a"}},
+		{"type": "overview", "path": "."}, {"type": "ls", "path": "."}, {"type": "tree", "path": "."},
+		{"type": "find", "patterns": []string{"*.go"}}, {"type": "search", "query": "x"},
+		{"type": "search_files", "query": "x"}, {"type": "content", "query": "x"}, {"type": "research", "query": "x"},
+		{"type": "file", "path": "a"}, {"type": "range", "path": "a", "start_line": 1, "end_line": 2},
+		{"type": "head", "path": "a"}, {"type": "tail", "path": "a"}, {"type": "symbol", "path": "a", "symbol": "S"},
+		{"type": "references", "symbol": "S"}, {"type": "callgraph", "symbol": "S"},
+		{"type": "dependencies", "paths": []string{"a"}}, {"type": "directory", "path": "."},
+		{"type": "symbol_graph", "symbols": []string{"S"}}, {"type": "decompile", "path": "a"},
+		{"type": "ida", "path": "a"}, {"type": "ghidra", "path": "a"},
+		{"type": "database_select", "profile": "p", "select": []string{"id"}, "from": map[string]any{"table": "t"}},
+		{"type": "git", "operations": []map[string]any{{"op": "status"}}}, {"type": "command", "argv": []string{"pwd"}},
+	}
+	if len(actions) != len(NativeActionFields) {
+		t.Fatalf("fixture %d actions, schema %d types", len(actions), len(NativeActionFields))
+	}
+	if err := ValidateNativeActions(actions); err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]map[string]any(nil), actions...)
+	bad[0] = map[string]any{"type": "pack", "paths": []string{"a"}, "query": "unknown"}
+	if err := ValidateNativeActions(bad); err == nil {
+		t.Fatal("unknown native field accepted")
+	}
+	bad[0] = map[string]any{"type": "database_select", "profile": "p", "select": []string{"id"}, "from": "t", "raw_sql": "SELECT 1"}
+	if err := ValidateNativeActions(bad); err == nil {
+		t.Fatal("raw SQL accepted")
+	}
+}
+
+func TestUCCStrictOptionsAndNativeFidelity(t *testing.T) {
+	if _, err := Parse("find . max=1 max=2 collect \"*.go\"\n"); err == nil {
+		t.Fatal("duplicate option accepted")
+	}
+	if _, err := Parse("ls . unsafe=yes\n"); err == nil {
+		t.Fatal("unknown option accepted")
+	}
+	if _, err := Parse("git push\n"); err == nil {
+		t.Fatal("mutating git operation accepted")
+	}
+	if _, err := CompileRequest("find . max=40 collect \"*.go\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateNativeLimits(map[string]any{"max_files": 20001}); err == nil {
+		t.Fatal("native hard maximum accepted")
+	}
+	if err := ValidateNativeLimits(map[string]any{"unknown": 1}); err == nil {
+		t.Fatal("unknown limit accepted")
+	}
+}

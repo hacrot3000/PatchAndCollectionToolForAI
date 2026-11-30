@@ -38,7 +38,34 @@ func splitCommand(line string, lineNo int) ([]string, []bool, error) {
 	return tokens, quoted, nil
 }
 
-func parseOptions(tokens []string, quoted []bool, start int) (map[string]any, map[string]bool, int, error) {
+// canonicalOptions maps short UCC spellings to authoritative native fields.
+var canonicalOptions = map[string]string{
+	"ctx": "context_lines", "context": "context_lines", "max": "max_matches",
+	"entries": "max_entries", "depth": "max_depth", "lines": "lines",
+	"timeout": "timeout_seconds", "bytes": "max_output_bytes",
+	"addr": "address", "callers": "max_callers", "callees": "max_callees", "hits": "max_occurrences",
+}
+
+var integerOptions = map[string]bool{
+	"context_lines": true, "max_matches": true, "max_entries": true, "max_depth": true,
+	"max_results": true, "lines": true, "timeout_seconds": true, "max_output_bytes": true,
+	"tree_depth": true, "max_callers": true, "max_callees": true, "max_occurrences": true,
+	"max_blocks": true, "dependency_depth": true, "neighbors_before": true, "neighbors_after": true,
+	"max_reference_hits": true, "reference_context_lines": true,
+}
+
+var booleanOptions = map[string]bool{
+	"collect": true, "must": true, "coverage": true, "report_coverage": true,
+	"must_find": true, "regex": true, "respect_gitignore": true, "follow_symlinks": true,
+	"diagnose_on_zero": true, "fallback_search": true, "verify_nonzero_with_fallback": true,
+	"report_skipped_dirs": true, "module_discovery": true, "case_sensitive": true,
+	"include_references": true, "include_callers": true, "include_callees": true,
+	"include_dependencies": true, "distinct": true, "must_return_rows": true,
+}
+
+// parseOptions accepts only canonical/canonicalized allowlisted options and
+// rejects duplicates, unknown names and invalid typed values before lowering.
+func parseOptions(tokens []string, quoted []bool, start, line int) (map[string]any, map[string]bool, int, error) {
 	flags := map[string]bool{}
 	opts := map[string]any{}
 	i := start
@@ -48,29 +75,87 @@ func parseOptions(tokens []string, quoted []bool, start int) (map[string]any, ma
 			break
 		}
 		if !strings.Contains(tok, "=") {
-			switch tok {
-			case "coverage", "must", "collect", "report_coverage", "must_find", "respect_gitignore", "follow_symlinks":
-				flags[tok] = true
-				i++
-				continue
+			key, ok := canonicalFlag(tok)
+			if !ok {
+				break
 			}
-			break
+			if flags[key] {
+				return nil, nil, 0, newError(CodeSyntax, line, 0, "duplicate option "+key)
+			}
+			flags[key] = true
+			i++
+			continue
 		}
 		parts := strings.SplitN(tok, "=", 2)
-		key, val := parts[0], parts[1]
-		switch key {
-		case "ctx", "context_lines", "max", "max_matches", "max_entries", "depth", "lines", "timeout", "bytes", "max_search_file_bytes":
-			n, err := strconv.ParseInt(val, 10, 64)
-			if err != nil || n < 0 {
-				return nil, nil, 0, newError(CodeSyntax, 0, 0, "invalid integer option "+key)
-			}
-			opts[key] = n
-		default:
-			opts[key] = val
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return nil, nil, 0, newError(CodeSyntax, line, 0, "malformed key=value option")
 		}
+		key := canonicalOption(parts[0])
+		if key == "" {
+			return nil, nil, 0, newError(CodeUnsupported, line, 0, "unknown option "+parts[0])
+		}
+		if _, dup := opts[key]; dup || flags[key] {
+			return nil, nil, 0, newError(CodeSyntax, line, 0, "duplicate option "+key)
+		}
+		value, err := parseOptionValue(key, parts[1])
+		if err != nil {
+			if ue, ok := err.(*UCError); ok {
+				ue.Line = line
+			}
+			return nil, nil, 0, err
+		}
+		opts[key] = value
 		i++
 	}
 	return opts, flags, i, nil
+}
+
+func canonicalOption(key string) string {
+	if canonical, ok := canonicalOptions[key]; ok {
+		return canonical
+	}
+	if integerOptions[key] || booleanOptions[key] || knownStringOption(key) {
+		return key
+	}
+	return ""
+}
+
+func canonicalFlag(key string) (string, bool) {
+	if canonical, ok := canonicalOptions[key]; ok && booleanOptions[canonical] {
+		return canonical, true
+	}
+	if booleanOptions[key] {
+		return key, true
+	}
+	return "", false
+}
+
+func knownStringOption(key string) bool {
+	switch key {
+	case "backend", "source_scope", "filesystem", "profile_name", "source", "format",
+		"include", "exclude", "transport", "match", "reference_term", "symbol", "address", "repo":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseOptionValue(key, raw string) (any, error) {
+	if booleanOptions[key] {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, newError(CodeSyntax, 0, 0, "option "+key+" requires boolean")
+		}
+		return v, nil
+	}
+	if integerOptions[key] {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 0 {
+			return nil, newError(CodeSyntax, 0, 0, "option "+key+" requires nonnegative integer")
+		}
+		return n, nil
+	}
+	return raw, nil
 }
 
 func atoiLineRange(part string) (int, int, bool) {
@@ -86,12 +171,7 @@ func atoiLineRange(part string) (int, int, bool) {
 	return start, end, true
 }
 
-
 func isOptionFlag(tok string) bool {
-	switch tok {
-	case "coverage", "must", "collect", "report_coverage", "must_find", "respect_gitignore", "follow_symlinks":
-		return true
-	default:
-		return false
-	}
+	_, ok := canonicalFlag(tok)
+	return ok
 }

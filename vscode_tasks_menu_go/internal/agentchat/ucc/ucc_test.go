@@ -32,7 +32,7 @@ cmd timeout=30 bytes=4096 wc -c D/battle.nim
 	}
 	actions := root["actions"].([]any)
 	if len(actions) != 4 {
-			t.Fatalf("expected 4 actions, got %d", len(actions))
+		t.Fatalf("expected 4 actions, got %d", len(actions))
 	}
 	pack := actions[0].(map[string]any)
 	if pack["type"] != "pack" {

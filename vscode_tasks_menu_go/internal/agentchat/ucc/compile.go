@@ -15,6 +15,12 @@ func CompileRequest(raw string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ValidateNativeActions(prog.Actions); err != nil {
+		return nil, err
+	}
+	if err := ValidateNativeLimits(prog.Limits); err != nil {
+		return nil, err
+	}
 	root := map[string]any{
 		"id":      deterministicID(prog.Digest),
 		"title":   "ucc:" + prog.Digest[:12],
@@ -30,6 +36,9 @@ func CompileRequest(raw string) ([]byte, error) {
 func MergeLimits(compiled []byte, limits map[string]any) ([]byte, error) {
 	if len(limits) == 0 {
 		return compiled, nil
+	}
+	if err := ValidateNativeLimits(limits); err != nil {
+		return nil, err
 	}
 	var root map[string]any
 	if err := json.Unmarshal(compiled, &root); err != nil {
@@ -85,4 +94,3 @@ func FormatRepairHint(err error) string {
 	}
 	return err.Error()
 }
-

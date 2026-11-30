@@ -220,7 +220,11 @@ func (s *Store) Project(scope Scope, expr string) ([]string, error) {
 	if s == nil {
 		return nil, fmt.Errorf("%w: store unavailable", ErrExpired)
 	}
-	kind, id, ok := ParseRef(expr)
+	refExpr := expr
+	if slash := strings.IndexByte(expr, '/'); slash >= 0 {
+		refExpr = expr[:slash]
+	}
+	kind, id, ok := ParseRef(refExpr)
 	if !ok || kind != RefDirectory {
 		return nil, fmt.Errorf("%w: expression requires D handle", ErrInvalid)
 	}
