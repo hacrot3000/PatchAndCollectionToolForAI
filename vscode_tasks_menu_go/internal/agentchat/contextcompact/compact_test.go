@@ -1,6 +1,7 @@
 package contextcompact
 
 import (
+ "encoding/json"
  "strings"
  "fmt"
  "testing"
@@ -224,5 +225,46 @@ func TestChangingEvidenceCatalogDoesNotSplitStablePrefixOrCurrentReceipt(t *test
   if len(got)<4||got[0]!=goal||got[1]!=stable||got[len(got)-1]!=pending{t.Fatalf("prefix or pending pair changed: %+v",got)}
   body,err:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"m",Instructions:"stable instructions",Mode:agentchat.Stateless,History:got,Next:[]agentchat.HistoryItem{next}})
   if err!=nil||!strings.Contains(string(body),"exact current receipt"){t.Fatalf("invalid current tool pair: %v",err)}
+ }
+}
+
+
+func TestLifecycleCatalogSurvivesMinimalAndFullHistory(t *testing.T){
+ old:=lifecycleEvidencePrefix+`{"call_id":"failed","run_id":"native-1","predecessor_disposition":"unknown"}`
+ current:=lifecycleEvidencePrefix+`{"call_id":"failed","run_id":"native-1","predecessor_disposition":"retired","lifecycle":{"next_action":"inspect_source_then_propose","successor_admission":"native_planning_required"}}`
+ another:=lifecycleEvidencePrefix+`{"call_id":"other","run_id":"native-2","predecessor_disposition":"retained"}`
+ pending:=agentchat.HistoryItem{Type:"function_call",CallID:"read-now",Name:"taskdeck_collect_workspace",Arguments:`{"actions":[]}`}
+ output:=agentchat.HistoryItem{Type:"function_call_output",CallID:pending.CallID,Content:`{"status":"PASS","exact":"new receipt"}`}
+ history:=[]agentchat.HistoryItem{{Type:"user",Content:"Fix and retest"},
+  {Type:"assistant",Content:lifecycleCatalogHeader+old},
+  {Type:"assistant",Content:strings.Repeat("old optional narration ",2000)},
+  pending,{Type:"assistant",Content:lifecycleCatalogHeader+current+"\n"+another}}
+ original:=fmt.Sprint(history)
+ policy:=Policy{MaxInputTokens:4096,Minimal:true,Next:[]agentchat.HistoryItem{output},ArchivedItems:30,ArchivedParts:1}
+ compacted,_:=Build(history,policy)
+ for _,visible:=range [][]agentchat.HistoryItem{compacted,FullHistory(history,policy)}{
+  if len(visible)==0||fmt.Sprint(visible[len(visible)-1])!=fmt.Sprint(pending){t.Fatal("pending call must directly precede current receipt")}
+  all:=fmt.Sprint(visible)
+  if strings.Count(all,current)!=1||strings.Count(all,another)!=1||strings.Contains(all,old){
+   t.Fatalf("missing, stale or duplicated lifecycle evidence: %s",all)
+  }
+  for _,it:=range visible{if it.Type=="function_call_output"{t.Fatal("current receipt replayed")}}
+ }
+ if fmt.Sprint(history)!=original||fmt.Sprint(policy.Next[0])!=fmt.Sprint(output){t.Fatal("canonical history or next receipt modified")}
+}
+
+func TestLifecycleCatalogIsBoundedAndJSONIsNotTruncated(t *testing.T){
+ history:=[]agentchat.HistoryItem{{Type:"user",Content:"Continue"}}
+ for i:=0;i<5;i++{
+  line:=fmt.Sprintf("%s{\"call_id\":\"c%d\",\"run_id\":\"r%d\",\"predecessor_disposition\":\"retired\"}",lifecycleEvidencePrefix,i,i)
+  history=append(history,agentchat.HistoryItem{Type:"assistant",Content:lifecycleCatalogHeader+line})
+ }
+ history=append(history,agentchat.HistoryItem{Type:"assistant",Content:lifecycleCatalogHeader+lifecycleSelectionPrefix+"archive_scan_incomplete"})
+ _,note:=splitLifecycleCatalog(history)
+ if strings.Count(note.Content,lifecycleEvidencePrefix)!=3||strings.Count(note.Content,lifecycleSelectionPrefix)!=1||strings.Contains(note.Content,"\"run_id\":\"r0\""){
+  t.Fatalf("unbounded or incorrectly selected catalog: %s",note.Content)
+ }
+ for _,line:=range strings.Split(note.Content,"\n"){
+  if strings.HasPrefix(line,lifecycleEvidencePrefix)&&!json.Valid([]byte(strings.TrimPrefix(line,lifecycleEvidencePrefix))){t.Fatal("JSON evidence truncated")}
  }
 }
