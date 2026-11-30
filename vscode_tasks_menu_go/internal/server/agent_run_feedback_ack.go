@@ -6,6 +6,7 @@ import (
  "reflect"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
 )
 
@@ -51,10 +52,13 @@ func runPatchFeedbackAckIndices(session agentchat.Session,spec agentchat.RunSpec
 // history. It cannot create a native receipt or accept a task milestone.
 func (s *Server) acknowledgeRunPatchFeedback(ctx context.Context, owner string, spec agentchat.RunSpec, history []agentchat.HistoryItem) error {
  if err:=ctx.Err();err!=nil{return err}
- // No tool output means there is no receipt to acknowledge.
- hasOutput:=false
- for _,item:=range history{if item.Type=="function_call_output"&&item.OriginRunID==spec.RunID{hasOutput=true;break}}
- if !hasOutput{return nil}
+ // Collection-only requests do not need to acquire the Patch ledger lock.
+ // A present Patch call with missing or foreign output still reaches exact validation.
+ hasPatch:=false
+ for _,item:=range history{
+  if item.Type=="function_call"&&item.OriginRunID==spec.RunID&&(item.Name=="taskdeck_submit_patch"||item.Name==uce.ToolName){hasPatch=true;break}
+ }
+ if !hasPatch{return nil}
  inputs,err:=s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,owner),spec)
  if err!=nil{return err}
  if err=verifyAgentRunSnapshotBinding(spec,inputs.Snapshot);err!=nil{return err}
