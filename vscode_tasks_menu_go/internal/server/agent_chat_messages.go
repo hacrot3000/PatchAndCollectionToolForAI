@@ -344,6 +344,16 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Agent Run history unavailable; cannot build conversation context", http.StatusServiceUnavailable)
 		return
 	}
+	// Recheck internal plan admission under the current session lease and
+	// revision. The UCE migration must not bypass Stop/OFF or a changed step.
+	if stepID, ok := r.Context().Value(planContinuationContextKey{}).(string); ok {
+		step := agentchat.TaskPlanNext(session.TaskPlan)
+		if s.Config.SharedServerEnabled || owner != "local" || len(runRecords) != 0 ||
+			!agentchat.TaskPlanAutoContinueCandidate(session) || step == nil || step.ID != stepID {
+			http.Error(w, "automatic plan continuation no longer authorized or eligible", http.StatusConflict)
+			return
+		}
+	}
 	manualReceiptResend := req.ResendReceipt != nil
 	resendWireText := ""
 	if manualReceiptResend {
