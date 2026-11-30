@@ -1,8 +1,11 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
+
+	"bletonfc/vscode_tasks_menu/internal/agentchat"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 )
@@ -49,6 +52,9 @@ func agentUCERejectionFeedback(err error) string {
 	// bounded inside message, never copied from arbitrary model tokens.
 	var ue *uce.UCError
 	if asUCError(err, &ue) {
+		if ue.Code == uce.CodeNoChange && validUCENoChangeSHA(ue.NoChangeSHA256) {
+			return agentUCENoChangeFeedback(ue, false)
+		}
 		return agentRejectedPatchFeedback("UCE_INVALID", uce.RepairDiagnostic(ue), true)
 	}
 	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; no file was changed. Use a verified short reference or a fresh targeted COLLECT.", true)
@@ -68,4 +74,49 @@ func asUCError(err error, target **uce.UCError) bool {
 		err = u.Unwrap()
 	}
 	return false
+}
+
+// No-change receipts are server-produced, source-free, and keep the existing
+// denial reason and zero-side-effect fields. Repetition is advisory; never
+// suppress the outstanding call output or invent a native success receipt.
+type agentUCENoChangeReceipt struct {
+ Status string `json:"status"`
+ ReasonCode string `json:"reason_code"`
+ Message string `json:"message"`
+ PatchQueued bool `json:"patch_queued"`
+ PatchExecuted bool `json:"patch_executed"`
+ RetryableByAI bool `json:"retryable_by_ai"`
+ NoChangeSHA256 string `json:"no_change_sha256"`
+ Repeated bool `json:"repeated_no_change,omitempty"`
+}
+
+func validUCENoChangeSHA(s string) bool {
+ if len(s)!=64{return false}
+ for _,c:=range s {if !(c>='0'&&c<='9'||c>='a'&&c<='f'){return false}}
+ return true
+}
+
+func agentUCENoChangeFeedback(e *uce.UCError, repeated bool) string {
+ msg:=uce.RepairDiagnostic(e)
+ if repeated {msg+="; repeated identical virtual outcome in current repair window; choose a different corrective edit or verify remaining work with native COLLECT"}
+ raw,_:=json.Marshal(agentUCENoChangeReceipt{Status:"REJECTED",ReasonCode:"UCE_INVALID",Message:msg,RetryableByAI:true,NoChangeSHA256:e.NoChangeSHA256,Repeated:repeated})
+ return string(raw)
+}
+
+func agentUCERejectionFeedbackForHistory(err error, history []agentchat.HistoryItem) string {
+ var e *uce.UCError
+ if !asUCError(err,&e)||e.Code!=uce.CodeNoChange||!validUCENoChangeSHA(e.NoChangeSHA256){return agentUCERejectionFeedback(err)}
+ // Same repair-window boundaries as the existing consecutive-denial
+ // guard. Only canonical function outputs count, not assistant text.
+ for i:=len(history)-1;i>=0;i-- {
+  item:=history[i]
+  if item.Type=="user"{break}
+  if item.Type!="function_call_output"{continue}
+  if !agentRepairableDenialOutput(item.Content){break}
+  var prev agentUCENoChangeReceipt
+  if item.CallID!=""&&json.Unmarshal([]byte(item.Content),&prev)==nil&&prev.ReasonCode=="UCE_INVALID"&&prev.NoChangeSHA256==e.NoChangeSHA256{
+   return agentUCENoChangeFeedback(e,true)
+  }
+ }
+ return agentUCENoChangeFeedback(e,false)
 }

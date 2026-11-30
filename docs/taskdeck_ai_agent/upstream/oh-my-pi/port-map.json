@@ -122,10 +122,10 @@
         "V06",
         "parity_hashline_loop_guard.json"
       ],
-      "semantic_difference": "Only explicit transport BOM and existing CRLF framing accepted; raw e retained; no inferred body, cut, overlap repair or foreign syntax. Source-free diagnostic and typed no-op.",
+      "semantic_difference": "Only explicit transport BOM and existing CRLF framing accepted; raw e retained; no inferred body, cut, overlap repair or foreign syntax. Source-free diagnostic and typed no-op. Project-bound semantic no-change fingerprint, current repair-window repeat advisory, no native success inference.",
       "state": "source_partial",
       "pending_changes": [],
-      "next_action": "Complete unified denial path and no-op progress guard; milestone verification."
+      "next_action": "Milestone denial, normalization, no-change verification; production slip evidence pending."
     },
     {
       "mapping_id": "MAP-07",

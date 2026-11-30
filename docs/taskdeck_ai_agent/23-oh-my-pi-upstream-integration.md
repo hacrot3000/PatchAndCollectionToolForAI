@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-07.2.2 exact no-op fingerprint/dedupe, 07.1.1 production slip evidence, then OMP-08; 05.2.2 and 04.2/03.2 remain; milestone-only CI.
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-08 bounded stale snapshot candidates; 07.1.1 production slip evidence, 05.2.2 and 04.2/03.2 remain; milestone-only CI.
 
-**Tiến độ tổng thể: 42/72 subtask = 58,33%** (Lane A 21 + Lane B 21; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 43/72 subtask = 59,72%** (Lane A 21 + Lane B 22; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `ff24f632a6a54f9a21032e1569a37a8e5974366c` (B36 shared typed denial delivery and repair window). B32 core lifecycle/plan failure unresolved; B33–B36 milestone verification pending.
 
@@ -15,9 +15,9 @@
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
 | Phase hoàn tất | 4 | 12 | 33,33% |
-| Task hoàn tất | 12 | 24 | 50% |
-| Subtask đã hoàn tất theo scope | 42 | 72 | 58,33% |
-| Preparation + construction (OMP-00..10) | 42 | 66 | 63,64% |
+| Task hoàn tất | 13 | 24 | 54,17% |
+| Subtask đã hoàn tất theo scope | 43 | 72 | 59,72% |
+| Preparation + construction (OMP-00..10) | 43 | 66 | 65,15% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -31,7 +31,7 @@
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
-| OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 4/6 | 66,67% | IN_PROGRESS |
+| OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 21/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 22/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -365,9 +365,9 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [ ] 07.1.1 Inventory actual model slips and upstream recovery rules; categorize safe vs ambiguous.
   - [x] 07.1.2 Implement allowlisted semantics-preserving normalization with original/raw digest and warning.
   - [x] 07.1.3 Reject truncated, missing destructive body, conflicting ranges or foreign syntax; no execution on incomplete stream.
-- [ ] OMP-07.2 — Compact repair/no-op.
+- [x] OMP-07.2 — Compact repair/no-op.
   - [x] 07.2.1 Map stable error code and op ID to compact actionable feedback, UCE revision support.
-  - [ ] 07.2.2 Implement proven no-op dedupe/loop signal using existing progress guard, not transport retry cap.
+  - [x] 07.2.2 Implement proven no-op dedupe/loop signal using existing progress guard, not transport retry cap.
   - [x] 07.2.3 Update prompt/repair hooks in both pipelines, preserve original objective and tool-output closure.
 
 ### OMP-08 — Stale snapshot candidate recovery [WAIT_UCE]
@@ -740,3 +740,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `497bca24d3a5ec564aa896f1a9e2ea1e3519a196`. UCE_INVALID now recognized by the existing consented denial repair window, including typed UCE_NO_CHANGE; no transport retry cap change. Legacy malformed UCE retains actual typed parse diagnostic rather than generic text. Unified single advertised UCE call is parsed before allowing waiting approval; malformed complete call receives original-call-ID structured denial under existing pinned run/permission checks, valid call still waits for approval. Shared decision bridge persists typed definite UCE refusal under turn lock before QUEUING, both manual/run and automatic, only pending and no native attempt; existing run continuation consumes rejected status. No new authority, no changes to post-marker uncertain execution or owner refusal. Canonical UCE prompt instructs fresh repair and revision only under existing lifecycle. Added focused denial/window regression, not executed. 07.2.1/.3 source credited; 07.2.2 exact semantic no-op dedupe remains open (generic consecutive-denial window wired), 07.1.1 production evidence open. 42/72 (58.33%), source 42/66 (63.64%). No manual CI; no verification claim.
 
 - B36 source `ff24f632a6a54f9a21032e1569a37a8e5974366c` verified on main; scoped diff 8 paths. No manual CI or full suite. No verification claim.
+
+### Batch B37 — semantic no-change signal and normalized journal recovery (2026-11-30)
+
+- Parent `5f6e22ca5d8159ae116ea2abffa89d64d7dcfaa9`. Compiler-derived no-change fingerprint binds exact unchanged raw file hashes, read dependencies and project identity after IR validation; independent of opcode/reference alias, call IDs and framing. No mutation ZIP, no saved-register publication, no claim of live source or completion. Structured denial carries hash and repeated_no_change within existing canonical denial repair window. No new retry limit or dropped tool outputs. Existing generic denial guard remains; explicit run/user decisions still deliver their result. Fixed restart rejection recovery to match exact normalized UCE ledger digest against raw provider history, while retaining raw legacy hash and other no-native/provenance fences. Tests authored, not run. 07.2.2 source credited; 07.2 done, 07.1.1 actual production evidence pending. 43/72 (59.72%), source 43/66 (65.15%). Next OMP-08. No manual CI, no verified claim.

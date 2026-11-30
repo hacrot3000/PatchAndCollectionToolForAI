@@ -1,6 +1,9 @@
 package server
 
-import "bletonfc/vscode_tasks_menu/internal/agentchat"
+import (
+ "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
+)
 
 // Recover a persisted, never-delivered machine rejection after a session
 // status mismatch. The last provider tool batch, not an old card in the UI,
@@ -56,8 +59,7 @@ func agentRecoverableRejection(x agentchat.Session, requestedID string) (string,
 		}
 		if seen[call.CallID] || call.AgentRunID != "" || call.TextFallback ||
 			!agentRepairableToolDenial(call) || !agentPatchHasNoNativeAttempt(call) ||
-			call.Name != item.Name || call.ArgumentsSHA256 == "" ||
-			agentPatchPayloadSHA256(item.Arguments) != call.ArgumentsSHA256 {
+			!agentRejectedCallMatchesWire(call, item) {
 			return "", false
 		}
 		seen[call.CallID] = true
@@ -89,4 +91,15 @@ func agentRestoreRejectedSession(x *agentchat.Session, requestedID string) bool 
 	x.Status = "tool_rejected"
 	x.AppendEvent("tool_rejection_recovered", x.Status, callID, "pending_rejection_after_state_mismatch")
 	return true
+}
+
+// Raw UCE remains in canonical history; accepted UCE records have a
+// normalized patch ledger. Recompute that exact binding, never infer it
+// from the reason code. Legacy/raw denials keep the original hash rule.
+func agentRejectedCallMatchesWire(call agentchat.ToolCallRecord,item agentchat.HistoryItem)bool{
+ if call.ArgumentsSHA256==""{return false}
+ if call.Name==item.Name{return agentPatchPayloadSHA256(item.Arguments)==call.ArgumentsSHA256}
+ if item.Name!=uce.ToolName||call.Name!="taskdeck_submit_patch"{return false}
+ normalized,_,isUCE,err:=normalizeAgentCall(agentchat.FunctionCall{CallID:item.CallID,Name:item.Name,Arguments:item.Arguments},true)
+ return err==nil&&isUCE&&normalized.Name==call.Name&&agentPatchPayloadSHA256(normalized.Arguments)==call.ArgumentsSHA256
 }

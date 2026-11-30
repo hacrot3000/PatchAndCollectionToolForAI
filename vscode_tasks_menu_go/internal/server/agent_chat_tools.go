@@ -287,7 +287,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			return false
 		}
 		x.ToolCalls[idx].Status = "rejected"
-		x.ToolCalls[idx].Result = agentUCERejectionFeedback(cause)
+		x.ToolCalls[idx].Result = agentUCERejectionFeedbackForHistory(cause, x.History)
 		x.ToolCalls[idx].AutoRunOnce = false
 		x.ToolCalls[idx].SendAfterRetry = false
 		x.Status = "tool_rejected"

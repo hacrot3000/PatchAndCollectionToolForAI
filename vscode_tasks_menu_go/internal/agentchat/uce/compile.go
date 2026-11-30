@@ -54,7 +54,7 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	}
 	sort.Strings(targets)
 	if len(targets) == 0 {
-		return nil, newError(CodeNoChange, 0, "", "virtual result equals original; no mutation package created")
+		return nil, provenNoChange(opts)
 	}
 
 	for _, change := range opts.Resolved.Changes {

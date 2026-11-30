@@ -57,6 +57,8 @@ type UCError struct {
 	Line int       `json:"line,omitempty"`
 	Op   string    `json:"op,omitempty"`
 	Msg  string    `json:"msg"`
+	// NoChangeSHA256 is a compiler-derived semantic identity, never a native receipt.
+	NoChangeSHA256 string `json:"no_change_sha256,omitempty"`
 }
 
 func (e *UCError) Error() string { return string(e.Code) + ": " + e.Msg }
