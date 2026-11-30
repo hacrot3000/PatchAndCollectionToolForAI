@@ -23,3 +23,9 @@ These are requirements, not claims of implemented or verified parity. Lane B mus
 - For fully delivered, bounded, originally parseable Go files, a newly invalid virtual parse is rejected before package creation; pre-existing invalid, unsupported or partially seen source retains numeric edit semantics. No parser error text containing source is exposed. No inferred relocation.
 - Compiler rejects duplicate/missing target records, mismatched path/raw old/new digests and false no-op classifications. This is a pure consistency gate; native live-byte preflight, scope/fence, approval and exact mutation/rollback targets remain authoritative. Native rollback may fail or be partial; FAIL/UNKNOWN are not proof of unchanged source. No automatic replay.
 - Source reviewed; milestone verification pending. Boundary echo and landing classification are still open.
+
+### B34 conservative echo, landing and text semantics
+
+- Single authored line edit with full delivered proof: reject exact adjacent echoes of at least two distinct substantive rows (bounded eight-row scan). Explicit reuse, single-row coincidences and compound edits are not classified. Intentional repetition can be expressed with cp or a replacement whose selected range includes the repeated context. No auto trimming. This is deliberately narrower than upstream replacement-group classification.
+- A newly invalid bounded Go parse may include one indentation-compatible, nearby standalone closer candidate for a single authored insert; max four probes, only unique parseable alternative, no application and no semantic guarantee.
+- Equal-row-count replacement/whole rewrite preserves each original LF/CRLF delimiter; changed row count uses local EOL and retains original terminal delimiter. Compose rejects accidental unterminated fragment joins rather than silently adding/removing bytes. Exact reuse is otherwise retained.

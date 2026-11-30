@@ -94,17 +94,17 @@
       "symbol": "boundary_fix_rejection, landing_rejection",
       "target_hint": "resolve_original.go / compile.go",
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/boundary_guard.go",
-      "local_symbol": "guardGoSyntax; resolveOriginal; validateResolvedChanges",
+      "local_symbol": "guardGoSyntax; guardBoundaryEcho; goLandingHint; resolveOriginal; validateResolvedChanges",
       "local_commit": null,
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
         "V05"
       ],
-      "semantic_difference": "Bounded complete-proof originally-valid Go syntax regression rejection; no range rewrite, no source text in diagnostic. Native package consistency and raw SHA gate, no compiler writes. Echo/landing guards pending.",
+      "semantic_difference": "Full delivered proof; narrow isolated authored echo and unique parseable nearby closer hint, never rewrite/relocate; Go syntax regression and exact package consistency. No compound echo classification.",
       "state": "source_partial",
       "pending_changes": [],
-      "next_action": "Implement bounded echo and indentation/closer landing guards; milestone verification."
+      "next_action": "Milestone verification; consider compound echo guard only with unambiguous intent."
     },
     {
       "mapping_id": "MAP-06",
@@ -176,18 +176,18 @@
       "source_blob": "c6490bb8dd6a2687f6d6d128dd817cf495640892",
       "symbol": "strip_bom, detect_line_ending, restore_line_endings",
       "target_hint": "resolve_original.go",
-      "local_path": null,
-      "local_symbol": null,
+      "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/boundary_text.go",
+      "local_symbol": "replacementRows; rawLines; preferredEOL; resolveOriginal",
       "local_commit": null,
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
         "V09"
       ],
-      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
-      "state": "reconciled_candidate",
+      "semantic_difference": "Preserve BOM, mixed original row delimiters when count equal, exact terminal delimiter and untouched bytes. Reject ambiguous unterminated compose joins; no automatic normalization.",
+      "state": "source_partial",
       "pending_changes": [],
-      "next_action": "See UCE_RECONCILIATION.md and HANDOFF 23; actual source port/verification pending"
+      "next_action": "Milestone mixed EOL/native byte verification."
     },
     {
       "mapping_id": "MAP-10",

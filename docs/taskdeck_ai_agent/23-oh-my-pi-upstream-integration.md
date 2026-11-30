@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-06.1.1/.2 echo and landing checks, 06.2.1 mixed EOL/compose audit; 05.2.2 adapter verification and 04.2/03.2 gaps remain; milestone-only CI.
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-07 parser normalization and repair diagnostics; 05.2.2 adapter verification and 04.2/03.2 gaps remain; milestone-only CI.
 
-**Tiến độ tổng thể: 35/72 subtask = 48,61%** (Lane A 21 + Lane B 14; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 38/72 subtask = 52,78%** (Lane A 21 + Lane B 17; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `c6086a44ee3798f1053584741a7747ff8276b889` (B33 bounded syntax regression and exact native package integrity). B32 native History PASS; core lifecycle/plan stage FAIL, later suite skipped; B33 technical verification pending.
 
@@ -14,10 +14,10 @@
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
-| Phase hoàn tất | 3 | 12 | 25% |
-| Task hoàn tất | 10 | 24 | 41,67% |
-| Subtask đã hoàn tất theo scope | 35 | 72 | 48,61% |
-| Preparation + construction (OMP-00..10) | 35 | 66 | 53,03% |
+| Phase hoàn tất | 4 | 12 | 33,33% |
+| Task hoàn tất | 12 | 24 | 50% |
+| Subtask đã hoàn tất theo scope | 38 | 72 | 52,78% |
+| Preparation + construction (OMP-00..10) | 38 | 66 | 57,58% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -30,7 +30,7 @@
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 3/6 | 50% | IN_PROGRESS |
+| OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-08 | Stale snapshot recovery và revision | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 0/6 | 0% | TODO |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 14/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 17/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -351,12 +351,12 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 05.2.3 Integrate copy/move/delete/body operations and exact byte ranges without auto format.
 
 ### OMP-06 — Boundary guard and byte integrity [WAIT_UCE]
-- [ ] OMP-06.1 — Structural checks.
-  - [ ] 06.1.1 Adapt bounds/overlap/ordering, replacement group and duplicate boundary echo guards.
-  - [ ] 06.1.2 Adapt indentation/structural closer/landing checks; report suggestions, never rewrite target.
+- [x] OMP-06.1 — Structural checks.
+  - [x] 06.1.1 Adapt bounds/overlap/ordering, replacement group and duplicate boundary echo guards.
+  - [x] 06.1.2 Adapt indentation/structural closer/landing checks; report suggestions, never rewrite target.
   - [x] 06.1.3 Compare syntax regression before/after where parser supported; policy-controlled warning/reject.
-- [ ] OMP-06.2 — Exact byte semantics.
-  - [ ] 06.2.1 Preserve BOM/UTF-8/mixed EOL/final newline and untouched regions; explicit normalization only.
+- [x] OMP-06.2 — Exact byte semantics.
+  - [x] 06.2.1 Preserve BOM/UTF-8/mixed EOL/final newline and untouched regions; explicit normalization only.
   - [x] 06.2.2 Ensure native preflight raw hashes, exact target set, no-op correctness and no writes from compiler.
   - [x] 06.2.3 Document divergent upstream normalization/overwrite behavior, native rollback/partial semantics.
 
@@ -722,3 +722,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `4cb49260e533c51b6cb19c75f7d49d5bb560a6fb`. Adapted pinned apply.rs parse regression concept: only complete delivered proof, originally parseable Go, bounded 1 MiB inputs; reject newly invalid final virtual syntax, operation attribution only for one staged edit. No auto relocation or formatting. Unsupported/partially seen/pre-existing invalid sources retain explicit ranges. Compiler verifies unique exact resolved path set, raw old/new digests and create/delete/modify/no-op classification before generating any native package; native preflight remains authoritative. Updated compatibility and MAP-05. Authored focused regressions; not run. B32 existing mandatory CI native History 46385955516 PASS, core 46385955599 failed autonomous lifecycle/plan stage (failed-queue PASS); subsequent package suite skipped, no adapter verification credit. No manual CI reruns. 06.1.3, 06.2.2/.3 credited as source/documentation only; 35/72 (48.61%), source 35/66 (53.03%). 05.2.2 pending. No SOURCE_COMPLETE.
 
 - Verified B33 remote main `c6086a44ee3798f1053584741a7747ff8276b889` and exact nine-path scoped diff. No manual rerun or full test suite.
+
+### Batch B34 — conservative boundary echo, closer hints, exact text rows (2026-11-30)
+
+- Parent `10f274148d9ad3045f7a0a6208713859786dabb3`. Existing original-coordinate overlap/bounds gate retained. Added narrow single-authored-edit exact adjacent echo detection (at least two distinct substantive rows, up to eight); explicit reuse and compound edits not classified, no auto-trimming. On already rejected single Go insert, bounded indentation/standalone-closer probes may offer one syntax-only parseable gap; never relocate. Equal-count replacement/whole write preserves mixed LF/CRLF per row, variable count preserves terminal delimiter and untouched bytes. Compose rejects ambiguous unterminated joins. Updated AI contract, compatibility, MAP-05/MAP-09. Focused tests authored, not run; no manual CI. OMP-06.1.1/.2 and 06.2.1 source credited with conservative scope; OMP-06 CODED not VERIFIED; 38/72 (52.78%), source 38/66 (57.58%). Next OMP-07 and open 03/04/05 verification gaps.

@@ -25,5 +25,9 @@ func guardGoSyntax(f *VirtualFile, edits []originalEdit) error {
  line,id:=0,""
  // Only name a responsible operation when attribution is unambiguous.
  if len(edits)==1 {line,id=edits[0].line,edits[0].id}
- return newError(CodeSyntaxRegression,line,id,"previously valid Go source would no longer parse; check selected range, indentation and structural closers; revise explicit edits")
+ msg:="previously valid Go source would no longer parse; check selected range, indentation and structural closers; revise explicit edits"
+ if len(edits)==1 {
+  if hint:=goLandingHint(f,edits[0],parse);hint!=""{msg+="; "+hint}
+ }
+ return newError(CodeSyntaxRegression,line,id,msg)
 }

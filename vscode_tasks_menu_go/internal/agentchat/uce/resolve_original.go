@@ -51,7 +51,7 @@ func preferredEOL(data []byte, lines []rawLine, at int) string {
 	return "\n"
 }
 
-type originalEdit struct{start,end int; data []byte; id string; line int}
+type originalEdit struct{start,end int; data []byte; id string; line int; kind OpKind}
 type originalPlan struct {
 	file *VirtualFile
 	edits []originalEdit
@@ -98,7 +98,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 			}
 		}
 		if err:=addBytes(len(data));err!=nil{return err}
-		v.edits=append(v.edits,originalEdit{start,end,append([]byte(nil),data...),op.ID,op.Line});return nil
+		v.edits=append(v.edits,originalEdit{start,end,append([]byte(nil),data...),op.ID,op.Line,op.Kind});return nil
 	}
 	selectSource:=func(t *Target,op Operation)(*Snapshot,Span,bool,[]byte,error){
 		_,span,whole,s,err:=r.resolveTarget(t,op.Line,op.Kind)
@@ -182,6 +182,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 			if active==nil{return nil,fail(op,CodeSyntax,"use requires active create/compose")}
 			_,_,_,data,err:=selectSource(op.Target,op);if err!=nil{return nil,err}
 			if len(active.file.Bytes)>0&&bomOffset(data)>0{return nil,fail(op,CodeUnsupported,"cannot embed BOM")}
+			if len(active.file.Bytes)>bomOffset(active.file.Bytes)&&len(data)>0&&!bytes.HasSuffix(active.file.Bytes,[]byte("\n")){return nil,fail(op,CodeConflict,"compose would join unterminated source rows; use an explicit authored replacement or a newline-terminated fragment")}
 			if err=addBytes(len(data));err!=nil{return nil,err}
 			active.file.Bytes=append(active.file.Bytes,data...)
 			out.Ops=append(out.Ops,ResolvedOp{ID:op.ID,Kind:op.Kind,Path:active.file.Path,State:"resolved"})
@@ -242,9 +243,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 				err=remove(v,op)
 			}else if op.Kind==OpWrite{
 				if !whole{return nil,fail(op,CodeScope,"write requires whole F")}
-				eol:=preferredEOL(s.Bytes,ls,0)
-				body:=[]byte(strings.ReplaceAll(op.Content,"\n",eol))
-				if bytes.HasSuffix(s.Bytes,[]byte("\n")){body=append(body,[]byte(eol)...)}
+				body:=replacementRows(s.Bytes,ls,0,len(ls),op.Content)
 				err=stage(v,op,bomOffset(s.Bytes),len(s.Bytes),body)
 			}else{
 				if len(ls)==0{return nil,fail(op,CodeScope,"no line anchor; use whole-file write")}
@@ -253,8 +252,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 				switch op.Kind{
 				case OpDelete:err=stage(v,op,start,end,nil)
 				case OpReplace:
-					body:=[]byte(strings.ReplaceAll(op.Content,"\n",eol))
-					body=append(body,s.Bytes[ls[span.End-1].bodyEnd:end]...)
+					body:=replacementRows(s.Bytes,ls,span.Start-1,span.End,op.Content)
 					err=stage(v,op,start,end,body)
 				case OpInsert,OpAfter:
 					pos:=start
@@ -345,6 +343,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 		}
 		if !utf8Valid(f.Bytes){return nil,newError(CodeUnsupported,0,"","invalid UTF-8 result")}
 		if action=="modify"&&v.fullProof {
+			if err:=guardBoundaryEcho(f,v.edits);err!=nil{return nil,err}
 			if err:=guardGoSyntax(f,v.edits);err!=nil{return nil,err}
 		}
 		if action=="delete"{f.NewSHA=""}else{f.NewSHA=digestBytes(f.Bytes)}
