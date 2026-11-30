@@ -2784,7 +2784,8 @@ async function sendAgentMessage(resumeCollectionRunID=""){
  if(typeof resumeCollectionRunID!=="string")resumeCollectionRunID="";
  if(!agentActive)throw new Error('Create a session first.');
  const sessionID=agentActive;
- await agentSelectionWrites.get(sessionID);
+ const pendingSelectionWrite=agentSelectionWrites.get(sessionID);
+ if(pendingSelectionWrite)await pendingSelectionWrite;
  const attachments=(agentAttachments||[]).map(a=>({...a}));
  const msg=agentMessageWithPastedAttachments(prompt.value,attachments);
  if(attachmentByteLength(msg)>agentMessageTextLimit)throw new Error('Message exceeds 16 KiB. Shorten the draft or attach a smaller excerpt; your text is preserved.');
