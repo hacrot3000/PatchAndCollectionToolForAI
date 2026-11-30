@@ -35,6 +35,9 @@ func (s *Server) autoContinueTaskPlanOne(ctx context.Context,store *agentchat.St
    "a specific read-only Collection if feasible; otherwise state a "+
    "precise blocker, not another general progress report."
  }
+ if agentchat.RetiredPatchBlockerRecheck(original){
+  proposed+=" TaskDeck has journal evidence of an acknowledged native retirement. Revalidate current predecessor state using the supplied lifecycle catalog, inspect source and submit an eligible fresh correction to native planning. Retirement is not rollback or plan acceptance. Do not replay the failed PATCH or require separate human confirmation of planning. If there is a genuine owner decision, report it precisely."
+ }
  requestID:=fmt.Sprintf("plan-%s-r%d",step.ID,original.Revision)
  message:=fmt.Sprintf(
   "TaskDeck user-authorized automatic continuation of the ORIGINAL task plan. "+
@@ -50,7 +53,7 @@ func (s *Server) autoContinueTaskPlanOne(ctx context.Context,store *agentchat.St
  })
  if err!=nil{return}
  req:=httptest.NewRequest(http.MethodPost,
-  "/api/agent/sessions/"+id+"/messages",bytes.NewReader(body)).WithContext(collectionContinuationContext(ctx))
+  "/api/agent/sessions/"+id+"/messages",bytes.NewReader(body)).WithContext(context.WithValue(collectionContinuationContext(ctx),planContinuationContextKey{},step.ID))
  req.Header.Set("Content-Type","application/json")
  w:=httptest.NewRecorder()
  // No session lock here: agentChatMessageAPI owns it and performs a
@@ -101,6 +104,8 @@ func (s *Server) autoContinueTaskPlanOne(ctx context.Context,store *agentchat.St
  p.UpdatedAt=time.Now().UTC()
  _,_=store.Save(current,current.Revision)
 }
+
+type planContinuationContextKey struct{}
 
 // Admission failures occur before the model provider is contacted. Retry
 // them with a durable exponential delay instead of hitting the scheduler
