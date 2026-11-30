@@ -135,8 +135,41 @@ func regularAIPackFile(path string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0
 }
 
-func collectAIPackDocs(root string) ([]aiPackFile, error) {
-	info, err := os.Lstat(root)
+func aiPackRootDocCandidates(toolsRoot, workspace, rel string) []string {
+	seen := map[string]struct{}{}
+	add := func(path string) []string {
+		path = filepath.Clean(path)
+		if path == "" || path == "." {
+			return nil
+		}
+		if _, ok := seen[path]; ok {
+			return nil
+		}
+		seen[path] = struct{}{}
+		return []string{path}
+	}
+	var out []string
+	for _, p := range []string{
+		filepath.Join(toolsRoot, rel),
+		filepath.Join(workspace, "tools", rel),
+		filepath.Join(workspace, rel),
+	} {
+		out = append(out, add(p)...)
+	}
+	return out
+}
+
+func resolveAIPackRootDoc(toolsRoot, workspace, rel string) (string, error) {
+	for _, path := range aiPackRootDocCandidates(toolsRoot, workspace, rel) {
+		if regularAIPackFile(path) {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("required AI Pack document is missing or unsafe: %s", rel)
+}
+
+func collectAIPackDocs(docsRoot, workspace string) ([]aiPackFile, error) {
+	info, err := os.Lstat(docsRoot)
 	if err != nil {
 		return nil, fmt.Errorf("Patch Tool docs unavailable: %w", err)
 	}
@@ -161,15 +194,18 @@ func collectAIPackDocs(root string) ([]aiPackFile, error) {
 		return nil
 	}
 	for _, rel := range aiPackRequiredDocs {
-		if err := add(rel, filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+		if err := add(rel, filepath.Join(docsRoot, filepath.FromSlash(rel))); err != nil {
 			return nil, err
 		}
 	}
-	// Python's SYNC_DOCS addresses these from tools/. Resolve them relative to
-	// the directory that contains _patch_lib (bundled patchtool/ or tools/).
-	toolsRoot := filepath.Dir(filepath.Dir(root))
+	// Python SYNC_DOCS stores these at tools/<name> relative to project root.
+	toolsRoot := filepath.Dir(filepath.Dir(docsRoot))
 	for _, rel := range aiPackRootDocs {
-		if err := add(rel, filepath.Join(toolsRoot, filepath.FromSlash(rel))); err != nil {
+		path, err := resolveAIPackRootDoc(toolsRoot, workspace, rel)
+		if err != nil {
+			return nil, err
+		}
+		if err := add(rel, path); err != nil {
 			return nil, err
 		}
 	}
@@ -228,7 +264,7 @@ func ReadAIDoc(workspace, executable, name string, part int) (AIPackDocResponse,
 		return AIPackDocResponse{}, err
 	}
 	docsRoot := filepath.Join(filepath.Dir(runtimeSpec.Path), "_patch_lib", "docs")
-	docs, err := collectAIPackDocs(docsRoot)
+	docs, err := collectAIPackDocs(docsRoot, workspace)
 	if err != nil {
 		return AIPackDocResponse{}, err
 	}
@@ -561,7 +597,7 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 	}
 	sourceRoot := filepath.Dir(runtimeSpec.Path)
 	docsRoot := filepath.Join(sourceRoot, "_patch_lib", "docs")
-	docs, err := collectAIPackDocs(docsRoot)
+	docs, err := collectAIPackDocs(docsRoot, workspace)
 	if err != nil {
 		return AIPackResult{}, err
 	}

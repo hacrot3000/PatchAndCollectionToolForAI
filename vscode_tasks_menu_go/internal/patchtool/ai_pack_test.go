@@ -46,6 +46,48 @@ func writeAIPackFixture(t *testing.T, root, prompt string) string {
 	return entry
 }
 
+func TestBuildAIPackResolvesRootDocsFromWorkspaceWhenBundledRuntimeOmitsThem(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "workspace")
+	bundle := filepath.Join(root, "patchtool")
+	docsRoot := filepath.Join(bundle, "_patch_lib", "docs")
+	if err := os.MkdirAll(docsRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(bundle, "python_patch_entry.py")
+	if err := os.WriteFile(entry, []byte("# bundled\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range aiPackRequiredDocs {
+		if err := os.WriteFile(filepath.Join(docsRoot, name), []byte("bundled "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prompts, err := json.MarshalIndent(map[string]any{"version": 1, "vi": "vi", "en": "en", "ru": "ru"}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docsRoot, aiPackPromptDocName), append(prompts, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range aiPackRootDocs {
+		if err := os.WriteFile(filepath.Join(workspace, name), []byte("workspace "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TASKDECK_PATCH_RUNTIME", entry)
+	got, err := BuildAIPack(workspace, filepath.Join(root, "taskdeck"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.TextContent, "workspace PYTHON_PATCH_TOOL_FEATURES_VI.md") {
+		t.Fatalf("root doc not resolved from workspace: %+v", got)
+	}
+}
+
 func TestBuildAIPackContainsAuthoritativeCatalogAndDatabaseDoc(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")

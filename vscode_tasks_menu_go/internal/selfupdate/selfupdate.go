@@ -621,6 +621,8 @@ func copyPatchRuntime(sourceRoot, release string) error {
 		{"run_python_patches.sh", 0o755},
 		{"run_python_patches.ps1", 0o644},
 		{"run_python_patches.bat", 0o644},
+		{"PYTHON_PATCH_TOOL_FEATURES_VI.md", 0o644},
+		{"implementing.md", 0o644},
 	} {
 		source := filepath.Join(sourceRoot, item.name)
 		if !regularFile(source) {
