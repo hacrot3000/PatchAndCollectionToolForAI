@@ -22,6 +22,8 @@ type RegistryScope struct {
 	Owner      string `json:"owner"`
 	SessionID  string `json:"session_id"`
 	Workspace  string `json:"workspace"`
+	ProjectKey string `json:"project_key,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
 	RunID      string `json:"run_id,omitempty"`
 	ProviderID string `json:"provider_id,omitempty"`
 	Contract   string `json:"contract"`
@@ -69,11 +71,11 @@ const maxRegistryBytes = 256 << 20
 
 type registryKey struct {
 	Ref Ref
-	Owner, SessionID, Workspace, Contract string
+	Owner, SessionID, Workspace, ProjectKey, ProjectID, Contract string
 }
 
 func keyFor(scope RegistryScope, ref Ref) registryKey {
-	return registryKey{ref,scope.Owner,scope.SessionID,scope.Workspace,scope.Contract}
+	return registryKey{ref,scope.Owner,scope.SessionID,scope.Workspace,scope.ProjectKey,scope.ProjectID,scope.Contract}
 }
 
 type Registry struct {
@@ -282,6 +284,8 @@ func registryKeyLess(a,b registryKey)bool{
 	if a.Owner!=b.Owner{return a.Owner<b.Owner}
 	if a.SessionID!=b.SessionID{return a.SessionID<b.SessionID}
 	if a.Workspace!=b.Workspace{return a.Workspace<b.Workspace}
+	if a.ProjectKey!=b.ProjectKey{return a.ProjectKey<b.ProjectKey}
+	if a.ProjectID!=b.ProjectID{return a.ProjectID<b.ProjectID}
 	return a.Contract<b.Contract
 }
 

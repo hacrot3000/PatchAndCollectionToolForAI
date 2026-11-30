@@ -181,7 +181,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			ResultZip string `json:"result_zip"`
 		}
 		if json.Unmarshal([]byte(observed), &probe) == nil && probe.ResultZip != "" {
-			if catalog, refErr := s.agentProjectUCECollectRefs(e.owner, run.Spec.ConversationID, identity, probe.ResultZip, observed); refErr == nil && catalog != "" {
+			if catalog, refErr := s.agentExecutionServer(inputs.ExecutionWorkspacePath).agentProjectUCECollectRefs(e.owner, run.Spec.ConversationID, identity, probe.ResultZip, observed); refErr == nil && catalog != "" {
 				result.Content = withUCECatalog(result.Content,catalog)
 				history[len(history)-1] = result
 			}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +37,8 @@ var sharedUCERegistryInit sync.Mutex
 
 func (s *Server) agentUCERegistry(owner, sessionID string) (*uce.Registry, uce.RegistryScope, error) {
 	root := s.agentOwnerWorkspace()
-	scope := s.agentUCERegistryLookupScope(owner, sessionID)
+	scope, err := s.agentUCERegistryLookupScope(owner, sessionID)
+	if err != nil {return nil, uce.RegistryScope{}, err}
 	if cached,ok:=sharedUCERegistries.Load(root);ok{return cached.(*uce.Registry),scope,nil}
 	sharedUCERegistryInit.Lock()
 	defer sharedUCERegistryInit.Unlock()
@@ -49,19 +51,22 @@ func (s *Server) agentUCERegistry(owner, sessionID string) (*uce.Registry, uce.R
 // Shared context, provider hot-switch and Legacy/Unified runs must reuse the
 // same verified snapshot. RunID/ProviderID are provenance, not permission
 // boundaries for an already owner/session/workspace-bound F handle.
-func (s *Server) agentUCERegistryLookupScope(owner, sessionID string) uce.RegistryScope {
-	return uce.RegistryScope{Owner: owner, SessionID: sessionID, Workspace: s.Workspace, Contract: uce.ContractVersion}
+func (s *Server) agentUCERegistryLookupScope(owner, sessionID string) (uce.RegistryScope,error) {
+	identity,err:=patchtool.ReadProjectIdentity(s.Workspace)
+	if err!=nil{return uce.RegistryScope{},err}
+	abs,err:=filepath.Abs(s.Workspace);if err!=nil{return uce.RegistryScope{},err}
+	root,err:=filepath.EvalSymlinks(abs);if err!=nil{return uce.RegistryScope{},err}
+	return uce.RegistryScope{Owner:owner,SessionID:sessionID,Workspace:root,ProjectKey:identity.Key,ProjectID:identity.ID,Contract:uce.ContractVersion},nil
 }
 
 func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.Proposal) (*uce.Resolution, error) {
 	if proposal == nil {
 		return nil, errors.New("missing UCE proposal")
 	}
-	reg, _, err := s.agentUCERegistry(owner, sessionID)
+	reg, lookupScope, err := s.agentUCERegistry(owner, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	lookupScope := s.agentUCERegistryLookupScope(owner, sessionID)
 	resolver := &uce.Resolver{Files: map[uce.Ref]*uce.Snapshot{}, Searches: map[uce.Ref]*uce.SearchResult{}, Handles: map[uce.Ref]uce.Target{}}
 	for _, ref := range proposalRefs(proposal) {
 		entry, data, err := reg.Lookup(lookupScope, ref)
