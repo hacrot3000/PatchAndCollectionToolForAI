@@ -2,6 +2,7 @@ package agentchat
 
 import (
  "strings"
+ "os"
 )
 
 // ProviderSelection is the owner's durable choice for future request admission.
@@ -13,6 +14,30 @@ type ProviderSelection struct {
  ReasoningEffort string `json:"reasoning_effort"`
  ConfigVersion string `json:"config_version"`
  CredentialFingerprint string `json:"credential_fingerprint"`
+}
+
+// Retain bounded audit evidence for the superseded request. Its phase is
+// not changed to ACK; this is correlation, not delivery proof.
+type ProviderSelectionCheckpoint struct {
+ Previous ProviderRun `json:"previous"`
+ NextRunID string `json:"next_run_id"`
+ SelectionRevision uint64 `json:"selection_revision"`
+ Attempts *ProviderAttemptAudit `json:"attempts,omitempty"`
+}
+const maxProviderSelectionCheckpoints=4
+
+func(s *Store) retainProviderSelectionCheckpoint(next *Session,old Session)error{
+ checkpoint:=ProviderSelectionCheckpoint{Previous:*old.ProviderRun,NextRunID:next.ProviderRun.ID,SelectionRevision:old.NextSelection.Revision}
+ a,e:=s.readProviderAttemptsLocked(old.ID)
+ if e!=nil&&!os.IsNotExist(e){return e}
+ if e==nil&&a.RunID==old.ProviderRun.ID{
+  checkpoint.Attempts=&ProviderAttemptAudit{RunID:a.RunID,Total:a.Total,Truncated:a.Total>uint64(len(a.Attempts)),Attempts:append([]ProviderAttempt(nil),a.Attempts...)}
+ }
+ next.ProviderSelectionHistory=append(append([]ProviderSelectionCheckpoint(nil),old.ProviderSelectionHistory...),checkpoint)
+ if len(next.ProviderSelectionHistory)>maxProviderSelectionCheckpoints{
+  next.ProviderSelectionHistory=append([]ProviderSelectionCheckpoint(nil),next.ProviderSelectionHistory[len(next.ProviderSelectionHistory)-maxProviderSelectionCheckpoints:]...)
+ }
+ return nil
 }
 
 func validProviderSelection(v *ProviderSelection) bool {
@@ -71,7 +96,7 @@ func validSelectedProviderAdmission(old,next Session)bool{
   b.ProviderConfigVersion!=v.ConfigVersion||b.CredentialFingerprint!=v.CredentialFingerprint||
   b.ContextMode!=Stateless||b.TurnID!=r.ID||b.AttemptID!=r.ID||b.PayloadDigest!=r.PayloadSHA256||
   next.PreviousResponseID!=""||next.ConversationID!=""||old.ProviderRun==nil||
-  old.ProviderRun.ID==r.ID{return false}
+  old.ProviderRun.ID==r.ID||old.ProviderRun.Kind!=r.Kind||old.ProviderRun.CallID!=r.CallID{return false}
  switch old.ProviderRun.Phase{
  case "sending","acknowledged","completed":
   return true
