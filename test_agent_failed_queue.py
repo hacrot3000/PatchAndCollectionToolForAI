@@ -4,12 +4,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "_patch_lib"))
 from python_patch_project_state import ensure_project_identity
-from python_patch_queue_dispatcher import _retire_failed_agent_package, _update_unresolved_registry, QueueSafetyError, _agent_retired_predecessor_for_plan
+from python_patch_queue_dispatcher import _retire_failed_agent_package, _update_unresolved_registry, QueueSafetyError, _agent_retired_predecessor_for_plan, _build_batch_plan, _bind_single_planner_failure, QueueItem
+from python_patch_batch import BatchPlanError
 
 class FailedQueueTests(unittest.TestCase):
     def setUp(self):
@@ -74,6 +76,44 @@ class FailedQueueTests(unittest.TestCase):
         archive = self.root / receipt["archive"]
         archive.write_bytes(b"wrong digest")
         self.assertFalse(_agent_retired_predecessor_for_plan(self.root, row, report))
+
+    def test_actual_planner_refusal_and_retired_predecessor(self):
+        report = self.report()
+        report["status"] = "FAIL"
+        report["results"][0]["patch_result"]["preflight"] = {"target_paths": ["source.txt"]}
+        (self.history / "r1.json").write_text(json.dumps(report))
+        _update_unresolved_registry(self.root, report)
+        successor = QueueItem("PATCH_CLEAR_TEXT_successor.zip", "PATCH")
+        package = self.queue / successor.name
+        with zipfile.ZipFile(package, "w") as z:
+            z.writestr("PATCH_TOOL_MANIFEST.json", json.dumps({
+                "schema_version": 1, "patch": {"id": "successor"}, "targets": ["source.txt"]
+            }))
+            z.writestr("entrypoint.py", 'raise AssertionError("planner must not execute")')
+        observed = {}
+        with self.assertRaises(BatchPlanError) as caught:
+            _build_batch_plan(self.root, [successor], [successor, QueueItem(self.name, "PATCH")], report, observed_meta=observed)
+        self.assertEqual(caught.exception.kind, "previous_failure_action_required")
+        row = {"name": successor.name, "kind": "PATCH", "status": "PREFLIGHT_FAIL", "rc": 2,
+               "diagnosis": {"kind": caught.exception.kind, "message": str(caught.exception)}}
+        _bind_single_planner_failure(self.root, [successor], [row], observed)
+        result = row["patch_result"]
+        self.assertEqual(result["patch_sha256"], hashlib.sha256(package.read_bytes()).hexdigest())
+        self.assertEqual(result["manifest_patch"]["id"], "successor")
+        self.assertEqual(result["preflight"]["target_paths"], ["source.txt"])
+        self.assertEqual(result["stage"], "batch_plan")
+        self.assertFalse(result["partial_modification"]["detected"])
+        self.assertEqual(self.retire()["status"], "retired")
+        planned, metas, action = _build_batch_plan(self.root, [successor], [successor], report)
+        self.assertEqual(planned, [successor])
+        self.assertIn(successor.name, metas)
+        self.assertIsNone(action)
+        self.assertEqual(self.source.read_text(), "partially modified")
+        # A replacement at the same name cannot inherit the observed SHA.
+        package.write_bytes(b"replacement")
+        replacement_row = {k: v for k, v in row.items() if k != "patch_result"}
+        _bind_single_planner_failure(self.root, [successor], [replacement_row], observed)
+        self.assertNotIn("patch_result", replacement_row)
 
     def test_retirement_recovers_archive_unlink_registry_crash(self):
         report = self.report()
