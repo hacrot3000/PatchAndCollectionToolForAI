@@ -114,7 +114,7 @@ func verifyUCECollectMatches(raw, query string, regexMode bool, snapshots map[st
 		data, ok := snapshots[p]
 		if !ok { return nil, false }
 		if _, ok := rows[p]; !ok { rows[p] = uceSourceRows(data); seen[p] = map[int]bool{} }
-		if n > len(rows[p]) || seen[p][n] || !matches(rows[p][n]) { return nil, false }
+		if n > len(rows[p]) || seen[p][n] || !matches(rows[p][n-1]) { return nil, false }
 		i++
 		if i >= len(lines) || lines[i] != "```text" { return nil, false }
 		i++

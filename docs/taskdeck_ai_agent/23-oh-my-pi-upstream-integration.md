@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 24/72 subtask = 33,33%** (Lane A 21 + Lane B reconciliation 3; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source parent:** `ef60a3d107fc96c0c0cbc51ca785e8271f2d2071` (concurrent lifecycle commits preserved; B4 Q proof and release checksums in this commit). Mandatory CI evidence recorded below. No additional leaf subtasks credited. 
+**Latest Lane B source checkpoint:** `8644a38d30f944e270398a501a7a1dd7bbd7eecb` (B4, followed by final-row bounds fix in this commit). Mandatory CI evidence recorded below. No additional leaf subtasks credited.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -528,3 +528,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - B3 commit: `44f025c71fa5ce9a261704eec1ab34809c817e77`. CI [46366080942](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46366080942): syntax/whitelist COLLECT PASS; durable command History PASS; release manifest FAIL (8 stale checksums). Repaired all 8 entries from actual runner CHECKSUM_REPAIR evidence at that exact SHA; compare shows no changed native source in intervening commits. [46366080992](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46366080992): bounded coverage PASS, native queue retirement PASS, live owner provider selection Go PASS, Agent bootstrap JS FAIL; core aggregate pending at observation.
 - Q issuance checks both native execution and coverage statuses, declared count, match headings and fenced context rows, each hit line against same-receipt fully delivered F snapshot, duplicate hits, and matching-line completeness within each pinned file. Reject missing/ambiguous/mismatched or incompatible evidence instead of fabricating authority. Conservative projection, not proof of atomic workspace-wide search. No additional live source read or edit path. Remaining active delivery/compaction, H block projection, retention and post-state work unchanged; 03.2 still open. New CI not yet observed.
 - Concurrent lifecycle commits through `ef60a3d107fc96c0c0cbc51ca785e8271f2d2071` preserved; no overlapping source overwritten.
+
+### Batch B5 — final-row bound correction (2026-11-30)
+
+- B4 pushed `8644a38d30f944e270398a501a7a1dd7bbd7eecb`; self-review caught one-based native row used as zero-based slice index. Corrected before further integration; added one essential focused regression for last-row hit, stale content and omitted hit. No claim of execution or PASS yet. Current next OMP-03.2.1 active delivery/compaction proof, 03.2.2 durable retention/carry-forward, then 03.2.3 post-state binding. No new leaf credit (24/72). Concurrent main commits preserved.
