@@ -1394,6 +1394,97 @@ def _snapshot_declared_paths(root: Path, paths: list[str]) -> dict[str, dict[str
     return snap
 
 
+def _uce_exact_target_state(root: Path, rel: str) -> dict[str, object]:
+    """Bounded native target evidence; never follow a symlink parent."""
+    path = resolve_project_path(root, rel, allow_missing=True)
+    for part in (path, *path.parents):
+        if part == root:
+            break
+        if path_is_link_or_reparse(part):
+            raise ValueError("unsafe UCE evidence path")
+    if not path.exists():
+        return {"kind": "missing"}
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_size > 8 * 1024 * 1024:
+        raise ValueError("unsupported UCE evidence file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        data = stream.read(8 * 1024 * 1024 + 1)
+        after = os.fstat(stream.fileno())
+    named = path.lstat()
+    def stamp(st):
+        return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    if len(data) != before.st_size or not (stamp(before) == stamp(opened) == stamp(after) == stamp(named)):
+        raise ValueError("UCE evidence target changed while reading")
+    return {"kind": "file", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def _uce_post_state(root: Path, manifest: dict, ops_data: object,
+                    before_targets: dict, target_paths: list[str], package_sha: str) -> dict | None:
+    """Evidence only for complete pure UCE OPS, not a whole-worktree mutation claim.
+
+    Called under the existing native mutation fence after all successful stages.
+    The package content defines expected bytes; native final reads prove them.
+    A missing/mismatched proof is not permission to mint a new reference.
+    """
+    try:
+        if (not isinstance(ops_data, dict) or ops_data.get("protocol") != "uce-1"
+                or (manifest.get("patch") or {}).get("version") != "uce-1"
+                or not re.fullmatch(r"[0-9a-f]{64}", package_sha or "")):
+            return None
+        ops = ops_data.get("ops")
+        if not isinstance(ops, list) or not 1 <= len(ops) <= 64:
+            return None
+        if len(target_paths) != len(ops) or len(set(target_paths)) != len(ops):
+            return None
+        rows = []
+        seen = set()
+        for op in ops:
+            rel = op["file"]
+            kind = op["kind"]
+            if (not isinstance(rel, str) or not rel or len(rel.encode("utf-8")) > 512
+                    or rel in seen or rel not in target_paths or kind not in ("uce_write", "uce_remove")):
+                return None
+            seen.add(rel)
+            before = before_targets.get(rel)
+            if not isinstance(before, dict):
+                return None
+            old = op.get("sha256")
+            create = op.get("create", False)
+            if not isinstance(create, bool):
+                return None
+            if kind == "uce_write" and create:
+                if before != {"kind": "missing"} or old not in ("", hashlib.sha256(b"").hexdigest()):
+                    return None
+                action = "create"
+            else:
+                if (before.get("kind") != "file" or before.get("sha256") != old
+                        or not isinstance(old, str) or not re.fullmatch(r"[0-9a-f]{64}", old)
+                        or not isinstance(before.get("size"), int) or not 0 <= before["size"] <= 8 * 1024 * 1024):
+                    return None
+                action = "delete" if kind == "uce_remove" else "modify"
+            after = _uce_exact_target_state(root, rel)
+            if action == "delete":
+                if create or after != {"kind": "missing"}:
+                    return None
+            else:
+                content = op.get("content")
+                if not isinstance(content, str):
+                    return None
+                data = content.encode("utf-8")
+                expected = hashlib.sha256(data).hexdigest()
+                if (op.get("new_sha256") != expected or
+                        after != {"kind": "file", "size": len(data), "sha256": expected}):
+                    return None
+            rows.append({"path": rel, "action": action, "before": before, "after": after})
+        return {"version": 1, "package_sha256": package_sha, "scope": "declared_uce_targets",
+                "files": sorted(rows, key=lambda row: row["path"])}
+    except (OSError, ValueError, TypeError, KeyError, PatchSchemaError):
+        return None
+
+
 def _snapshot_changes(before: dict[str, dict[str, object]], after: dict[str, dict[str, object]]) -> list[str]:
     return sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 
@@ -2672,6 +2763,10 @@ def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> 
             if profiles_executed or has_followups else payload_delta
         )
         result["project_delta"] = project_delta
+        if kind == "ops" and not profiles_executed and not has_followups:
+            proof = _uce_post_state(root, manifest, ops_data, before_targets, target_paths, input_sha)
+            if proof is not None:
+                result["uce_post_state"] = proof
         record_timing("final_source_state")
         return _finish_result(
             result, status="PASS", rc=0, stage="complete",

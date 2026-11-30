@@ -67,11 +67,13 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 		case "delete":
 			ops = append(ops, map[string]any{"id": "delete:" + change.Path, "kind": "uce_remove", "file": change.Path, "sha256": f.SHA256})
 		case "create", "modify":
+			oldSHA := f.SHA256
+			if change.Action == "create" { oldSHA = "" }
 			ops = append(ops, map[string]any{
 				"id":         "write:" + change.Path,
 				"kind":       "uce_write",
 				"file":       change.Path,
-				"sha256":     f.SHA256,
+				"sha256":     oldSHA,
 				"new_sha256": f.NewSHA,
 				"content":    string(f.Bytes),
 				"create":     change.Action == "create",

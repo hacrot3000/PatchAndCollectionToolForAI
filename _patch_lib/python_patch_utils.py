@@ -131,13 +131,13 @@ def _backup_file(state: PatchRunState, rel_path: str) -> Path | None:
     return backup
 
 
-def _write_text(state: PatchRunState, rel_path: str, content: str, *, create: bool = True) -> bool:
+def _write_text(state: PatchRunState, rel_path: str, content: str, *, create: bool = True, exact_bytes: bool = False) -> bool:
     path = resolve_project_path(state.project_root, rel_path, may_create=create)
     existed = path.exists()
     old_mode: int | None = None
     if existed:
-        old = path.read_text(encoding="utf-8")
-        if old == content:
+        old = path.read_bytes() if exact_bytes else path.read_text(encoding="utf-8")
+        if old == (content.encode("utf-8") if exact_bytes else content):
             state.stats.unchanged += 1
             print(f"unchanged/check: {rel_path}")
             return False
@@ -370,20 +370,21 @@ def op_write(state: PatchRunState, op: dict[str, Any]) -> bool:
 
 
 def op_uce_write(state: PatchRunState, op: dict[str, Any]) -> bool:
-    """Hash-guarded data-only UCE write: exact old bytes, exact new bytes.
-
-    Never overwrites an unregistered destination and never accepts a stale
-    source snapshot. The native preflight and dry-run mirror apply the same
-    executor before the real project is allowed to mutate.
-    """
+    """Exact raw-byte UCE write; create is distinct from replace."""
     rel = op["file"]
     text = str(op.get("content", ""))
     expected_old = str(op.get("sha256", "")).lower()
     expected_new = str(op.get("new_sha256", "")).lower()
-    if hashlib.sha256(text.encode("utf-8")).hexdigest() != expected_new:
+    create = op.get("create", False)
+    if not isinstance(create, bool):
+        raise PatchFailure(rel, "UCE create flag must be boolean")
+    data = text.encode("utf-8")
+    if hashlib.sha256(data).hexdigest() != expected_new:
         raise PatchFailure(rel, "UCE operation new content digest mismatch")
-    path = resolve_project_path(state.project_root, rel, may_create=True)
+    path = resolve_project_path(state.project_root, rel, may_create=create)
     if path.exists():
+        if create:
+            raise PatchFailure(rel, "UCE create destination already exists")
         if path.is_symlink() or not path.is_file():
             raise PatchFailure(rel, "UCE write refuses symlink/non-regular target")
         current = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -393,9 +394,13 @@ def op_uce_write(state: PatchRunState, op: dict[str, Any]) -> bool:
             state.stats.unchanged += 1
             print(f"unchanged/check: {rel}")
             return False
-    elif expected_old:
+    elif not create or expected_old not in ("", hashlib.sha256(b"").hexdigest()):
         raise PatchFailure(rel, "UCE operation expected an existing file")
-    return _write_text(state, rel, text, create=True)
+    # Legacy text equality normalizes CRLF. UCE requires exact bytes.
+    changed = _write_text(state, rel, text, create=create, exact_bytes=True)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected_new:
+        raise PatchFailure(rel, "UCE post-write digest mismatch", expected=expected_new)
+    return changed
 
 
 def op_uce_remove(state: PatchRunState, op: dict[str, Any]) -> bool:
