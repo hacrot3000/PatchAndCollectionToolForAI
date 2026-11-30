@@ -3,8 +3,6 @@ package uce
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -147,17 +145,15 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	var invocation [8]byte
-	if _, err = rand.Read(invocation[:]); err != nil {
-		return nil, err
-	}
-	if err = zw.SetComment("taskdeck-uce:" + hex.EncodeToString(invocation[:])); err != nil {
-		return nil, err
-	}
-	for name, body := range map[string][]byte{
-		"PATCH_TOOL_MANIFEST.json": append(manifestBytes, '\n'),
-		"PATCH_TOOL_OPS.json":      append(opsBytes, '\n'),
-	} {
+	// Admission recompiles the same immutable intent before native queue.
+	// Bind deterministic ZIP bytes to that invocation; random comments and
+	// map iteration would invalidate every approved package SHA on replay.
+	invocation:=DigestString(opts.Identity.Key+"\x00"+opts.Identity.ID+"\x00"+opts.PatchID+"\x00"+opts.ProposalID+"\x00"+opts.CallID)
+	if err=zw.SetComment("taskdeck-uce:"+invocation);err!=nil{return nil,err}
+	for _,name:=range []string{"PATCH_TOOL_MANIFEST.json","PATCH_TOOL_OPS.json"}{
+		body:=manifestBytes
+		if name=="PATCH_TOOL_OPS.json"{body=opsBytes}
+		body=append(body,'\n')
 		entry, err := zw.Create(name)
 		if err != nil {
 			return nil, err

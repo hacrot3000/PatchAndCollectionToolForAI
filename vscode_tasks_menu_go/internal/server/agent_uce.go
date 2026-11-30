@@ -193,8 +193,10 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 			if lookupErr != nil {
 				return nil, lookupErr
 			}
-			span := spanFromFirst(entry.Matches)
-			if targetEntry.Coverage.ProofVersion != 1 || !targetEntry.HasHistoricalDelivery() || !entry.HasHistoricalDelivery() || targetEntry.Path != entry.Path || targetEntry.FullSHA256 != entry.FullSHA256 || span.Start < 1 || span.End < span.Start {
+			spans:=entry.Matches[entry.Path]
+			if len(entry.Matches)!=1||len(spans)!=1{return nil,fmt.Errorf("invalid H span for %s",ref.String())}
+			span:=spans[0]
+			if targetEntry.Coverage.ProofVersion != 1 || !targetEntry.HasHistoricalDelivery() || !entry.HasHistoricalDelivery() || targetEntry.Path != entry.Path || targetEntry.FullSHA256 != entry.FullSHA256 || targetEntry.Receipt!=entry.Receipt || span.Start < 1 || span.End < span.Start {
 				return nil, fmt.Errorf("H reference provenance mismatch for %s", ref.String())
 			}
 			resolver.Files[targetRef] = &uce.Snapshot{Ref: targetRef, Path: targetEntry.Path, Bytes: targetData, SHA256: targetEntry.FullSHA256, Coverage: targetEntry.Coverage, EOL: "\n", Trailing: strings.HasSuffix(string(targetData), "\n")}

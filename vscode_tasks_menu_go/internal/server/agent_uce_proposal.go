@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
-	"bletonfc/vscode_tasks_menu/internal/patchtool"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 )
@@ -21,11 +20,7 @@ func (s *Server) agentSyncUCEProposalLifecycle(owner, sessionID, ref string, nat
 	if err != nil {
 		return err
 	}
-	done, err := reg.Begin()
-	if err != nil {
-		return err
-	}
-	defer done()
+	// Load releases its own transaction before the conditional replacement.
 	stored, err := reg.LoadProposal(scope, parsed)
 	if err != nil {
 		return err
@@ -34,6 +29,7 @@ func (s *Server) agentSyncUCEProposalLifecycle(owner, sessionID, ref string, nat
 	if err != nil {
 		return err
 	}
+	done,err:=reg.Begin();if err!=nil{return err};defer done()
 	return reg.ReplaceProposalLocked(scope, parsed, stored, updated)
 }
 
@@ -97,31 +93,10 @@ func (s *Server) agentReleaseAcknowledgedUCE(owner, sessionID string, call agent
 	if !agentUCEToolEnabled() || call.Status != "done" || !call.FeedbackSent || call.FeedbackStatus != "acknowledged" || call.RunID == "" {
 		return
 	}
-	var result struct {
-		Status   string        `json:"status"`
-		RunID    string        `json:"run_id"`
-		Name     string        `json:"name"`
-		RC       *int          `json:"rc"`
-		Verified bool          `json:"uce_post_state_verified"`
-		Proof    *ucePostState `json:"uce_post_state"`
-	}
-	if json.Unmarshal([]byte(call.Result), &result) != nil || result.Status != "PASS" || result.RunID != call.RunID || result.RC == nil || *result.RC != 0 || !result.Verified || result.Proof == nil {
-		return
-	}
-	identity, err := patchtool.ReadProjectIdentity(s.Workspace)
-	if err != nil {
-		return
-	}
-	pkg, ok := s.readUCEPostPackage(call, identity)
-	if !ok {
-		return
-	}
-	// The committed result already passed native History verification. Recheck
-	// every declared target against the package before releasing retention.
-	proof := uceNativeResult{Format: "python-patch-tool-patch-result", Version: 1, PatchFile: result.Name, SHA256: call.PackageSHA256, Status: result.Status, Stage: "complete", RC: result.RC, PostState: result.Proof}
-	if _, ok = verifyUCEPostState(proof, call, pkg); !ok {
-		return
-	}
+	// Authoritative proof is independently selected from local native
+	// History. Never depend on the compact provider-facing representation.
+	if _,_,ok:=s.agentReadUCEPostState(call);!ok{return}
+
 	reg, scope, err := s.agentUCERegistry(owner, sessionID)
 	if err != nil {
 		return
@@ -214,5 +189,13 @@ func (s *Server) agentUCEProviderFeedback(owner, sessionID string, call agentcha
 	if ref, ok := s.agentUCEProposalRefForPackage(owner, sessionID, call.PackageSHA256); ok {
 		proposalID = ref
 	}
-	return agentUCECompactFeedbackFromNative(proposalID, call.Result)
+	// Preserve the native receipt JSON, especially its pre-bound catalog.
+	// A compact projection is not the authoritative ledger or wire proof.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(call.Result),&fields)!=nil||fields==nil{return call.Result}
+	if len(fields["uce_catalog"])>0{return call.Result}
+	if proposalID!=""{fields["uce_proposal"],_=json.Marshal(proposalID)}
+	fields["uce_summary"],_=json.Marshal(agentUCECompactFeedbackFromNative(proposalID,call.Result))
+	if raw,e:=json.Marshal(fields);e==nil&&len(raw)<=agentPatchFeedbackLimit{return string(raw)}
+	return call.Result
 }
