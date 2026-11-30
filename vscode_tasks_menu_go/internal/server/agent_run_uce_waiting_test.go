@@ -13,8 +13,7 @@ func TestRunUCEMutationWaitsForApprovalRatherThanDenial(t *testing.T){
  s,_,_,spec:=providerToolRunFixture(t,"run-uce-wait")
  t.Setenv("TASKDECK_EDIT_MODE","uce")
  e:=ownerBoundAgentRunExecutor{server:s,owner:"local"}
- call:=agentchat.HistoryItem{Type:"function_call",CallID:"uce-wait",Name:uce.ToolName,Arguments:`{"e":"c "new.go"
-+package p"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
+ call:=agentchat.HistoryItem{Type:"function_call",CallID:"uce-wait",Name:uce.ToolName,Arguments:"{\"e\":\"c \\\"new.go\\\"\\n+package p\"}",OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
  history:=[]agentchat.HistoryItem{{Type:"user",Content:"propose the reviewed patch",ParentTurnID:spec.ParentTurnID},call}
  rec:=agentrun.Record{Spec:spec,History:history,Status:agentrun.WaitingTool}
  results,snapshot,err:=e.ResolveWaitingTool(context.Background(),rec)

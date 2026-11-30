@@ -25,8 +25,7 @@ func TestRunUCEBridgeKeepsOriginalWireCall(t *testing.T){
  found:=false
  for _,tool:=range payload.Tools{if tool.Name=="taskdeck_submit_patch"{t.Fatal("legacy mutation advertised alongside UCE")};if tool.Name==uce.ToolName{found=true}}
  if !found{t.Fatal("UCE schema missing")}
- item:=agentchat.HistoryItem{Type:"function_call",Name:uce.ToolName,CallID:"wire-uce",Arguments:`{"e":"c "new.go"
-+package p"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
+ item:=agentchat.HistoryItem{Type:"function_call",Name:uce.ToolName,CallID:"wire-uce",Arguments:"{\"e\":\"c \\\"new.go\\\"\\n+package p\"}",OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
  history=append(history,item)
  record:=agentrun.Record{Spec:spec,Status:agentrun.WaitingTool,History:history}
  x,e:=s.syncAgentRunConversation("local",record,s.Workspace);if e!=nil{t.Fatal(e)}

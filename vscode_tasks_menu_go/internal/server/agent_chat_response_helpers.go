@@ -239,7 +239,7 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 		if toolAvailable && i == 0 && len(result.Calls) == 1 && isUCE && normErr == nil {
 			if _, err := parseAgentPatchArguments(call.Arguments); err == nil {
 				x.ToolCalls = append(x.ToolCalls, agentchat.ToolCallRecord{
-					CallID: rawCall.CallID, Name: rawCall.Name, Status: "pending",
+					CallID: rawCall.CallID, Name: call.Name, Status: "pending",
 					ModelTurnID:     result.ResponseID,
 					ArgumentsSHA256: agentPatchPayloadSHA256(call.Arguments),
 				})
