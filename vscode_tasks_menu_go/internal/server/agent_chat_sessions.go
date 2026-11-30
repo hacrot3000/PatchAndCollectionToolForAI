@@ -64,7 +64,7 @@ func (s *Server) agentChatSessionsAPI(w http.ResponseWriter, r *http.Request) {
 				"id": item.ID, "project_id": item.ProjectID, "model_id": item.ModelID,
 				"provider_id": item.ProviderID, "mode": item.Mode, "status": item.Status,
 				"title": item.Title, "archived": item.Archived, "target": item.Target,
-				"reasoning_effort": item.ReasoningEffort, "retry_mode": item.RetryMode,
+				"reasoning_effort": item.ReasoningEffort, "retry_mode": item.RetryMode, "next_selection": item.NextSelection, "automation_revision": item.AutomationRevision,
 				"revision": item.Revision, "updated_at": item.UpdatedAt,
 				"unresolved": agentchat.HasUnresolvedWork(item),
 			})
@@ -259,7 +259,11 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 		s.agentChatTaskPlanAPI(w, r, segments[0])
 		return
 	}
-	if len(segments) == 2 && segments[0] != "" && segments[1] == "retry" {
+	if len(segments)==2&&segments[0]!=""&&segments[1]=="selection" {
+        s.agentChatProviderSelectionAPI(w,r,segments[0])
+        return
+    }
+    if len(segments) == 2 && segments[0] != "" && segments[1] == "retry" {
 		s.agentChatRetryAPI(w, r, segments[0])
 		return
 	}
