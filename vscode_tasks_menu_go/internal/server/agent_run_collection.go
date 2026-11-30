@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
@@ -227,8 +228,17 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 	}
 	if len(pending) == 1 {
 		for _, call := range pending {
-			if call.Name == "taskdeck_submit_patch" {
-				return nil, "", nil
+			if call.Name=="taskdeck_submit_patch" || call.Name==uce.ToolName {
+				// A single supported mutation must stay waiting for the existing
+				// approval bridge, never be classified as an unsupported tool.
+				// Recheck exact run binding and the live authorized schema.
+				if call.OriginRunID!=run.Spec.RunID||call.ProviderID!=run.Spec.ProviderID||call.ModelID!=run.Spec.ModelID||call.ParentTurnID!=run.Spec.ParentTurnID{return nil,"",errors.New("mutation call provenance mismatch")}
+				if e.server==nil{return nil,"",errors.New("run mutation bridge unavailable")}
+				inputs,err:=e.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,e.owner),run.Spec);if err!=nil{return nil,"",err}
+				if scopeIncludes(inputs.Binding.PermissionScope,"patch.propose")&&scopeIncludes(inputs.Binding.PermissionScope,"patch.execute.approval_required"){
+					if call.Name==uce.ToolName&&agentUCEToolEnabled(){return nil,"",nil}
+					if call.Name=="taskdeck_submit_patch"&&agentLegacyPatchToolEnabled(){return nil,"",nil}
+				}
 			}
 		}
 	}

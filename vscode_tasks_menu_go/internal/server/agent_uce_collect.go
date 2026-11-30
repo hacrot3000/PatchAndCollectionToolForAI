@@ -260,6 +260,7 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		return "", err
 	}
 	var catalog strings.Builder
+	catalog.WriteString("UCE refs (immutable; delivered coverage only):\n")
 	refs := map[string]uce.Ref{}
 	var catalogRefs []uce.Ref
 	if uceCommandEntries := reg.Catalog(scope, 256); len(uceCommandEntries) > 0 {
@@ -282,9 +283,6 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		}
 		refs[p] = ref
 		catalogRefs = append(catalogRefs, ref)
-		if catalog.Len() == 0 {
-			catalog.WriteString("UCE refs (immutable; delivered coverage only):\n")
-		}
 		if e.coverage.Full {
 			fmt.Fprintf(&catalog, "%s %s full lines=%d\n", ref.String(), p, len(uceSourceRows(e.raw)))
 		} else {
@@ -371,11 +369,11 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		fmt.Fprintf(&catalog, "%s search files=%d\n", q.String(), len(bindings))
 	}
 	text := strings.TrimSpace(catalog.String())
-	if text == "" {
-		return "", nil
+	if len(catalogRefs)==0 {
+		return "",nil
 	}
 	final := withUCECatalog(observed, text)
-	if len(final) > 512<<10 {
+	if len(text)>64<<10||len(final) > 512<<10 {
 		return "", nil
 	}
 	if err = reg.BindNativeObservation(scope, resultZip, catalogRefs, uce.ObservationBinding{ObservationSHA256: uce.DigestString(final), CatalogSHA256: uce.DigestString(text)}); err != nil {
