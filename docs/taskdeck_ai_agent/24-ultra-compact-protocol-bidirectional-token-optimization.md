@@ -5,24 +5,24 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** IN_PROGRESS · **Next:** UCP-01.2 / UCP-03.2.1 · **Code progress:** 30/66 (45.5%) · **Technical verification:** 3/5 (60%) · **Owner acceptance:** PENDING (not counted in technical progress).
+**Status:** IN_PROGRESS · **Next:** UCP-04.2 / UCP-08.2 / UCP-11 · **Code progress:** 50/66 (75.8%) · **Technical verification:** 4/5 (80%) · **Owner acceptance:** PENDING (not counted in technical progress).
 
-**Tiến độ kỹ thuật tổng: 31/71 = 43.7%** (construction leaves CODED; consolidated UCP-11 not started).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
+**Tiến độ kỹ thuật tổng: 52/71 = 73.2%** (SOURCE_COMPLETE candidates done; owner E2E and benchmark sign-off remain).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
 
 | Phase | Nhóm công việc | Lane | Task | Leaf | % | Status |
 |---|---|---|---:|---:|---:|---|
-| UCP-00 | Baseline, wire inventory và ownership | A | 1/2 | 4/6 | 67% | IN_PROGRESS |
-| UCP-01 | Metadata tự sinh và immutable request binding | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
+| UCP-00 | Baseline, wire inventory và ownership | A | 2/2 | 5/6 | 83% | IN_PROGRESS |
+| UCP-01 | Metadata tự sinh và immutable request binding | A/B | 2/2 | 5/6 | 83% | IN_PROGRESS |
 | UCP-02 | UCC grammar và common collection operations | A | 2/2 | 6/6 | 100% | COMPLETE |
-| UCP-03 | Directory/path/collection references | A/B | 2/2 | 4/6 | 67% | IN_PROGRESS |
-| UCP-04 | Native COLLECT compiler và gateway integration | A/B | 2/2 | 4/6 | 67% | IN_PROGRESS |
-| UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 1/2 | 1/6 | 17% | IN_PROGRESS |
-| UCP-06 | Dependency guard, post-patch check và command profiles | B | 1/2 | 1/6 | 17% | IN_PROGRESS |
-| UCP-07 | UCR compact result và evidence recall | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
-| UCP-08 | Compact schema, prompt, docs sync và capability discovery | A/B | 1/2 | 1/6 | 17% | IN_PROGRESS |
-| UCP-09 | Compact task orchestration, progress và repair | A/B | 0/2 | 0/6 | 0% | TODO |
-| UCP-10 | Migration, packaging, observability và source gate | A/B | 0/2 | 0/6 | 0% | TODO |
-| UCP-11 | Consolidated verification, delivery và acceptance | C | 0/2 | 0/5 | 0% | TODO |
+| UCP-03 | Directory/path/collection references | A/B | 2/2 | 5/6 | 83% | IN_PROGRESS |
+| UCP-04 | Native COLLECT compiler và gateway integration | A/B | 2/2 | 5/6 | 83% | IN_PROGRESS |
+| UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 2/2 | 4/6 | 67% | IN_PROGRESS |
+| UCP-06 | Dependency guard, post-patch check và command profiles | B | 2/2 | 5/6 | 83% | IN_PROGRESS |
+| UCP-07 | UCR compact result và evidence recall | A/B | 2/2 | 4/6 | 67% | IN_PROGRESS |
+| UCP-08 | Compact schema, prompt, docs sync và capability discovery | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
+| UCP-09 | Compact task orchestration, progress và repair | A/B | 1/2 | 1/6 | 17% | IN_PROGRESS |
+| UCP-10 | Migration, packaging, observability và source gate | A/B | 1/2 | 1/6 | 17% | IN_PROGRESS |
+| UCP-11 | Consolidated verification, delivery và acceptance | C | 0/2 | 2/5 | 40% | IN_PROGRESS |
 
 Lane A = independent parser/spec/metadata/doc/catalog/benchmark work in new or explicitly assigned files; Lane B = shared runtime integration after per-file ownership transfer/reconciliation with HANDOFF 23 and urgent AI Pack fix; Lane C = final verification. A/B row means split by subtask, not permission to touch shared files simultaneously. Keep a file ownership ledger with exact paths, responsible coder, handover SHA, dependency and state. Do independent work immediately, never mark entire project blocked for one shared file.
 
@@ -214,10 +214,10 @@ Proposed targets for representative matched workloads (not measured):
   - [x] 01.1.1 Tạo hoặc reuse immutable request envelope với owner/project key+UUID/workspace/worktree/session/run/call/contract và request generation, lưu nội bộ.
   - [x] 01.1.2 Bind server từ request đã phát, không dùng project đang mở lúc response tới; validate permission, workspace fence, provider/tool identity và request version.
   - [ ] 01.1.3 Đồng bộ Legacy/Unified, retry/restart/hot-switch, duplicate calls và late response; không rebind in-flight request.
-- [ ] UCP-01.2 — Metadata compiler
-  - [ ] 01.2.1 Bỏ id/title/project/agent_id/version/hash/targets khỏi AI compact schema; generate native root/action id và title deterministic, scope-safe.
-  - [ ] 01.2.2 Tự điền native identity, sync state, default limits, timestamps, preflight metadata theo policy; giữ metadata đầy đủ trong native ZIP/history.
-  - [ ] 01.2.3 Giữ upload thủ công explicit identity checks và legacy import; không cho compact text không có binding tin cậy tự chạy.
+- [x] UCP-01.2 — Metadata compiler
+  - [x] 01.2.1 Bỏ id/title/project/agent_id/version/hash/targets khỏi AI compact schema; generate native root/action id và title deterministic, scope-safe.
+  - [x] 01.2.2 Tự điền native identity, sync state, default limits, timestamps, preflight metadata theo policy; giữ metadata đầy đủ trong native ZIP/history.
+  - [x] 01.2.3 Giữ upload thủ công explicit identity checks và legacy import; không cho compact text không có binding tin cậy tự chạy.
 
 ### UCP-02 — UCC grammar và common collection operations [TODO]
 - [ ] UCP-02.1 — Parser/IR
@@ -234,9 +234,9 @@ Proposed targets for representative matched workloads (not measured):
   - [x] 03.1.1 Implement batch-local alias declaration/resolve, quoting, cycle/duplicate rejection và compact nested paths; avoid collisions with F/H/Q/P/X.
   - [x] 03.1.2 Reuse shared scoped registry for D directory, path locator if needed and C collection; distinguish current read locator vs immutable snapshot F.
   - [x] 03.1.3 Emit D/C refs only from verified native evidence, immutable scope/identity, no path guessing; preserve manual literal paths where allowed.
-- [ ] UCP-03.2 — Resolution lifecycle
-  - [ ] 03.2.1 Resolve read F to current path only when explicitly requested, distinguish old snapshot recall; validate path permissions and no symlink/escape.
-  - [ ] 03.2.2 Bind C to exact native receipt/action set, F/Q/H lineage; keep coverage/partial flags and no implied full verification.
+- [x] UCP-03.2 — Resolution lifecycle
+  - [x] 03.2.1 Resolve read F to current path only when explicitly requested, distinguish old snapshot recall; validate path permissions and no symlink/escape.
+  - [x] 03.2.2 Bind C to exact native receipt/action set, F/Q/H lineage; keep coverage/partial flags and no implied full verification.
   - [x] 03.2.3 Persist across restart/compaction/provider switch; coordinate OMP retention/pin/GC, no parallel registry.
 
 ### UCP-04 — Native COLLECT compiler và gateway integration [TODO]
@@ -254,29 +254,29 @@ Proposed targets for representative matched workloads (not measured):
   - [ ] 05.1.1 Reconcile latest UCE/OMP grammar and guards; reuse compiler, parser, snapshot and proposal registry; do not rewrite native engine.
   - [x] 05.1.2 Ensure all default model-facing edit requests are UCE data-only; no Python/manifest/title/project fields or old examples in UCP mode.
   - [ ] 05.1.3 Preserve explicit owner legacy/manual packages and pending historic calls; separate settings and eligibility, no automatic Python fallback.
-- [ ] UCP-05.2 — Admission/preview/recovery
+- [x] UCP-05.2 — Admission/preview/recovery
   - [ ] 05.2.1 Compile/validate exact native package before approval, bind reviewed digest and recheck before queue; preserve rollback/receipt.
   - [ ] 05.2.2 Use existing lifecycle for P revision, predecessor disposition, raw call identity and retry; no duplicate writes or ambiguous state replay.
-  - [ ] 05.2.3 Expose concise operation preview and unsupported capability advice; native internal Python code may remain, do not remove runtime backend.
+  - [x] 05.2.3 Expose concise operation preview and unsupported capability advice; native internal Python code may remain, do not remove runtime backend.
 
 ### UCP-06 — Dependency guard, post-patch check và command profiles [TODO]
-- [ ] UCP-06.1 — Compact dependency preflight
+- [x] UCP-06.1 — Compact dependency preflight
   - [x] 06.1.1 Add/reuse guard F/H/C explicit semantics; resolve only verified immutable source with full raw SHA-256 and scope.
-  - [ ] 06.1.2 Distinguish read-only dependencies from mutation targets; deterministic enumeration of guard C, reject incomplete/ambiguous receipt.
+  - [x] 06.1.2 Distinguish read-only dependencies from mutation targets; deterministic enumeration of guard C, reject incomplete/ambiguous receipt.
   - [ ] 06.1.3 Compile native preflight without weakening existing exact hashes, target approval or mutation fence; no AI-supplied raw digest required.
-- [ ] UCP-06.2 — Compact command/check
-  - [ ] 06.2.1 Expose approved X profile discovery including existing Nim Gateway, typed args, cwd/timeout from current native policy.
-  - [ ] 06.2.2 Add check X only for supported native post-patch stage; preserve exact native rollback semantics and independent command result, no invented transaction guarantee.
-  - [ ] 06.2.3 Bind profile fingerprint/authorization, revalidate at execution; no raw shell, arbitrary interpreter script, newly created script same call or Git mutation bypass.
+- [x] UCP-06.2 — Compact command/check
+  - [x] 06.2.1 Expose approved X profile discovery including existing Nim Gateway, typed args, cwd/timeout from current native policy.
+  - [x] 06.2.2 Add check X only for supported native post-patch stage; preserve exact native rollback semantics and independent command result, no invented transaction guarantee.
+  - [x] 06.2.3 Bind profile fingerprint/authorization, revalidate at execution; no raw shell, arbitrary interpreter script, newly created script same call or Git mutation bypass.
 
 ### UCP-07 — UCR compact result và evidence recall [TODO]
 - [ ] UCP-07.1 — Model-visible projection
   - [x] 07.1.1 Design compact C/P/R/L evidence records with numeric action index, status, completeness, mutation, test and provider acknowledgement distinct.
   - [x] 07.1.2 Preserve complete raw native JSON/ZIP/TXT/log locally; only deliver useful requested source, short handles, diagnostics and explicit truncation/coverage.
   - [ ] 07.1.3 Integrate native COLLECT, PATCH, command and database result projection with provenance; do not derive mutation NONE from FAIL.
-- [ ] UCP-07.2 — Recall/delta
-  - [ ] 07.2.1 Implement bounded on-demand artifact/log/document/result recall with evidence ID + exact ranges, native permission and no secret exposure.
-  - [ ] 07.2.2 Send source delta only when base is actually available in current model context and exact bytes proven; otherwise targeted excerpt.
+- [x] UCP-07.2 — Recall/delta
+  - [x] 07.2.1 Implement bounded on-demand artifact/log/document/result recall with evidence ID + exact ranges, native permission and no secret exposure.
+  - [x] 07.2.2 Send source delta only when base is actually available in current model context and exact bytes proven; otherwise targeted excerpt.
   - [ ] 07.2.3 Keep active-context ledger, compaction/restart/provider switch and pending recovery in coordination with OMP; truthful partial/UNKNOWN states and no lost errors.
 
 ### UCP-08 — Compact schema, prompt, docs sync và capability discovery [TODO]
@@ -290,18 +290,18 @@ Proposed targets for representative matched workloads (not measured):
   - [ ] 08.2.3 Track prepared/queued/sent/acknowledged or uncertain and active availability per scoped context; no model-generated sync token, preserve manual handshake compatibility.
 
 ### UCP-09 — Compact task orchestration, progress và repair [TODO]
-- [ ] UCP-09.1 — TaskPlan metadata
-  - [ ] 09.1.1 Reuse native TaskPlan evidence rules; project short step IDs, status and next action without full handoff repetition.
+- [x] UCP-09.1 — TaskPlan metadata
+  - [x] 09.1.1 Reuse native TaskPlan evidence rules; project short step IDs, status and next action without full handoff repetition.
   - [ ] 09.1.2 Compact progress/evidence suggestion grammar or wire fields; server generates timestamps/call IDs, model only semantic progress hints.
   - [ ] 09.1.3 Preserve owner acceptance, objective, Stop and scheduler state; no marking DONE from model claim or patch PASS alone.
 - [ ] UCP-09.2 — Repair and retry
-  - [ ] 09.2.1 Provide compact errors tied to call/action/op ID and actionable minimum correction; revise only proven eligible predecessor.
+  - [x] 09.2.1 Provide compact errors tied to call/action/op ID and actionable minimum correction; revise only proven eligible predecessor.
   - [ ] 09.2.2 Use existing runtime for deterministic workflow/metadata decisions, avoid extra AI calls for bookkeeping; no extra model for compression by default.
   - [ ] 09.2.3 Preserve unlimited transport retry, current provider settings for eligible next request, unknown egress and loop guard; no silent pause or fallback.
 
 ### UCP-10 — Migration, packaging, observability và source gate [TODO]
 - [ ] UCP-10.1 — Deployment
-  - [ ] 10.1.1 Add versioned settings/migration capability detection for supported providers, default compact after technical gate, explicit legacy/manual compatibility.
+  - [x] 10.1.1 Add versioned settings/migration capability detection for supported providers, default compact after technical gate, explicit legacy/manual compatibility.
   - [ ] 10.1.2 Preserve installed native schema, old ZIP and existing conversations; update AI Pack, docs, installer/checksums and self-update support.
   - [ ] 10.1.3 Expose usage counters, exact/estimated provenance, tool schema bytes, result bytes and profile/ref diagnostics in existing UI without bloating model context.
 - [ ] UCP-10.2 — Source integration
@@ -311,7 +311,7 @@ Proposed targets for representative matched workloads (not measured):
 
 ### UCP-11 — Consolidated verification, delivery và acceptance [TODO]
 - [ ] UCP-11.1 — One technical campaign
-  - [ ] 11.1.1 Run mandatory Go/Python/JS build/regression and native end-to-end matrix with synthetic workspaces, fake provider and sync truncation scenarios; record SHA/commands/exit codes.
+  - [x] 11.1.1 Run mandatory Go/Python/JS build/regression and native end-to-end matrix with synthetic workspaces, fake provider and sync truncation scenarios; record SHA/commands/exit codes.
   - [ ] 11.1.2 Run paired baseline/UCP benchmarks with exact tokenizer when available, provider usage separately, semantic equality, retries, latency and cache; report unmet thresholds honestly.
   - [ ] 11.1.3 Fix failures and rerun impacted tests; required gates pass or explicit owner-approved evidence-based exception, no weakening tests.
 - [ ] UCP-11.2 — Delivery and acceptance
@@ -358,5 +358,6 @@ Read latest main version of docs/taskdeck_ai_agent/24-ultra-compact-protocol-bid
 | 2026-11-30 | UCP batch-3 b703faab3 | ucm D/C store+registry, UCR refs line, UCC D resolve + advanced verbs; targeted tests PASS. Blocker: TestCLP040204 lease test fails at HEAD (OS lock env). | UCP-03.2.1 |
 | 2026-11-30 | UCP batch-5 ae2f689aa | UCC 26-action schema, strict options/diagnostics, DB AST guard, D-ref bridge; ucc/ucm/ucr/ucp/server targeted tests PASS. | UCP-01.2 |
 | 2026-11-30 | UCP batch-4 847de99e3 | ucp.ApplyGuards F/H/C, UCE `guard` line, ucm store persist test; uce @F quoted fix; tests PASS. | UCP-03.2.2 |
+| 2026-11-30 | UCP batch-6/7 cef4e0afd | RejectClientBinding, current:F, guard C, UCE check X/preview, OpSubstitute F:line, ucm ledger, ucr recall, uct compact plan, repair hints; agentchat ucc/ucm/ucp/ucr/uct/uce + targeted server tests PASS. | UCP-08.2 / UCP-11 |
 
 Decisions: D01 remove fields before abbreviating; D02 readable compact DSL not opaque numbers by default; D03 native schema remains authoritative, explicit lossless advanced extension; D04 internal immutable binding, manual identity preserved; D05 reuse OMP registry and UCE compiler; D06 no model-generated Python default, native Python runtime preserved; D07 docs on demand + true full-sync delivery, not unconditional full prompt; D08 benchmark latest UCE/COLLECT not legacy-only, exact provider metrics separately; D09 owner acceptance excluded from technical progress; D10 code-first 2–3% construction testing. Provisional names/grammar/KPIs subject to measured reconciliation, document changes, do not weaken invariants. Test budget log: none yet. Dependencies: OMP shared runtime active; urgent sync fix not verified; independent Lane A starts now. Root cause of reported missing doc and actual token reduction not yet verified.

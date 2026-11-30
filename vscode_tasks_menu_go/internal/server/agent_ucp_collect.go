@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
@@ -49,7 +50,7 @@ func agentExpandCollectionToolArguments(raw string, resolvers ...ucc.PathResolve
 	}
 	compiled, err := ucc.CompileRequest(compact)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("ucc: %s", ucc.FormatRepairHint(err))
 	}
 	if opts.Dir != nil || opts.Current != nil {
 		compiled, err = ucc.ResolveActionPathsWithOptions(compiled, opts)
