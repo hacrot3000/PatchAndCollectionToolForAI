@@ -15,6 +15,13 @@ type ProviderHistoryVerifier interface {
 	VerifyHistory(RunSpec, []HistoryItem) error
 }
 
+// Optional read-only observations for a freshly built provider request.
+// The immutable snapshot and its mandatory suffix remain unchanged. These
+// messages are untrusted historical data, never a new user turn or receipt.
+type ProviderHistoryAdviser interface {
+	HistoryAdvisory(RunSpec, []HistoryItem) []HistoryItem
+}
+
 // CanonicalProviderPayloadBuilder builds the canonical Responses-format request.
 // The HTTP transport alone converts it to Chat Completions wire format.
 // It deliberately omits opaque provider session
@@ -122,6 +129,26 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	// token estimate is diagnostic, not a new admission rule.
 	if model.MaxInputTokens > 0 && measurement.WireBytes > model.MaxInputTokens {
 		return nil, ErrProviderContextBudget
+	}
+	// Try bounded advisory data only after the original mandatory request
+	// passes validation. If additional observations cannot fit, retain the
+	// original valid payload rather than introducing a new admission blocker.
+	if adviser, ok := b.Options.(ProviderHistoryAdviser); ok {
+		notes := adviser.HistoryAdvisory(spec, history)
+		if len(notes)>0 && len(notes)<=3 {
+			valid:=true
+			for _,note:=range notes {
+				if note.Type!="assistant"||note.CallID!=""||note.Name!=""||note.Arguments!=""||note.OriginRunID!=""||len(note.Content)==0||len(note.Content)>3200{valid=false;break}
+			}
+			if valid {
+				options.History=append(append([]HistoryItem(nil),options.History...),notes...)
+				if enriched,e:=BuildResponsesRequest(options);e==nil {
+					if m,e:=MeasureProviderPayload(provider.APIType,enriched);e==nil&&(model.MaxInputTokens<=0||m.WireBytes<=model.MaxInputTokens){
+						return enriched,nil
+					}
+				}
+			}
+		}
 	}
 	return canonical, nil
 }
