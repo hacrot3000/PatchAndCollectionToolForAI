@@ -48,6 +48,7 @@ type RegisteredRef struct {
 	SearchPattern string            `json:"search_pattern,omitempty"`
 	SearchRegex   bool              `json:"search_regex,omitempty"`
 	Matches       map[string][]Span `json:"matches,omitempty"`
+	SourceRefs map[string]Ref `json:"source_refs,omitempty"`
 	Complete      bool              `json:"complete,omitempty"`
 	ProfileID     string            `json:"profile_id,omitempty"`
 	Argv          []string          `json:"argv,omitempty"`
@@ -118,9 +119,18 @@ func (r *Registry) Register(scope RegistryScope, kind RefKind, path string, data
 		return Ref{}, errors.New("UCE snapshot is not UTF-8 text")
 	}
 	digest := digestBytes(data)
+	if coverage.Digest != "" && coverage.Digest != digest {return Ref{},errors.New("UCE coverage digest mismatch")}
+	coverage.Digest=digest
+	for _,span:=range coverage.Ranges {
+		if span.Start<1||span.End<span.Start||span.End>len(rawLines(data)){return Ref{},errors.New("invalid UCE coverage range")}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.evictLocked(time.Now())
+	for ref,prior:=range r.refs{
+		if ref.Kind==kind&&sameScope(prior.Scope,scope)&&prior.Path==filepath.ToSlash(path)&&prior.FullSHA256==digest&&prior.Origin==origin&&prior.Receipt==receipt&&prior.Coverage.Full==coverage.Full&&equalSpans(prior.Coverage.Ranges,coverage.Ranges)&&time.Now().Before(prior.ExpiresAt){return ref,nil}
+	}
+	if !r.makeRoomLocked(){return Ref{},errors.New("UCE registry capacity exhausted by pinned references")}
 	id := r.allocateLocked(kind)
 	if id == "" { return Ref{}, errors.New("UCE reference namespace exhausted") }
 	ref := Ref{Kind: kind, ID: id}
@@ -183,6 +193,23 @@ func (r *Registry) RegisterRecord(scope RegistryScope, ref Ref, entry Registered
 	return r.saveLocked()
 }
 
+func equalSpans(a,b []Span)bool{
+	if len(a)!=len(b){return false};for i:=range a{if a[i]!=b[i]{return false}};return true
+}
+
+func (r *Registry) makeRoomLocked() bool {
+	r.evictLocked(time.Now())
+	if len(r.refs)<r.maxRefs{return true}
+	var oldest Ref
+	var stamp time.Time
+	for ref,entry:=range r.refs{
+		if entry.Pinned{continue}
+		if stamp.IsZero()||entry.CreatedAt.Before(stamp)||(entry.CreatedAt.Equal(stamp)&&ref.String()<oldest.String()){oldest=ref;stamp=entry.CreatedAt}
+	}
+	if oldest.ID==""{return false}
+	delete(r.refs,oldest);return true
+}
+
 func (r *Registry) allocateLocked(kind RefKind) string {
 	// All historical allocator IDs were decimal and could be reused after
 	// eviction. The new namespace starts with n; persist the high-water mark
@@ -204,6 +231,7 @@ func (r *Registry) AllocateRecord(scope RegistryScope, kind RefKind, entry Regis
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !r.makeRoomLocked(){return Ref{},errors.New("UCE registry capacity exhausted by pinned references")}
 	id := r.allocateLocked(kind)
 	if id == "" {
 		return Ref{}, errors.New("UCE reference namespace exhausted")

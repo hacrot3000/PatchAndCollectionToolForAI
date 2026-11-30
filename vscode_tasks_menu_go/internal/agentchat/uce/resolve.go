@@ -40,6 +40,7 @@ type SearchResult struct {
 	Literal  string
 	Pattern  string
 	Regex    bool
+	SourceRefs map[string]Ref
 }
 
 // Resolver validates every reference and computes virtual results without

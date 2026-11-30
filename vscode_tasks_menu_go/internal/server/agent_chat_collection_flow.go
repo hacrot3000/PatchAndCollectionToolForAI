@@ -265,8 +265,8 @@ func (s *Server) agentChatRunCollection(
 				Status    string `json:"status"`
 			}
 			if json.Unmarshal([]byte(observed), &probe) == nil && strings.EqualFold(probe.Status, "PASS") && probe.ResultZip != "" {
-				if catalog, refErr := s.agentProjectUCECollectRefs(x.Owner, x.ID, identity, probe.ResultZip); refErr == nil && catalog != "" {
-					observed += "\n" + catalog
+				if catalog, refErr := s.agentProjectUCECollectRefs(x.Owner, x.ID, identity, probe.ResultZip, observed); refErr == nil && catalog != "" {
+					observed = withUCECatalog(observed,catalog)
 				}
 			}
 		}

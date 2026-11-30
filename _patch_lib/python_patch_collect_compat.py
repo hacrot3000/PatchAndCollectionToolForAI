@@ -378,6 +378,7 @@ class ResultBuilder:
         self.ai_sync_manifest: dict[str, object] | None = None
         self.total_bytes = 0
         self.report_bytes = 0
+        self.uce_snapshot_bytes = 0
         self.file_count = 0
         self.out_dir = _ensure_real_dir_chain(root, ("artifacts", "patch_tool_code_collections"))
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -513,6 +514,8 @@ class ResultBuilder:
         return True, None
 
     def add_report(self, index: int, kind: str, title: str, text: str, *, line_proof: dict | None = None) -> None:
+        # Private bytes from the same authoritative read, never a second source read.
+        snapshot = line_proof.pop('_uce_raw', None) if line_proof is not None else None
         original = text if line_proof else None
         text = _redact_text(text)
         raw = text.encode("utf-8", errors="replace")
@@ -541,6 +544,16 @@ class ResultBuilder:
         if (line_proof and "start_line" in line_proof and not truncated
                 and original == text and len(raw) <= 96 * 1024):
             report["line_proof"] = {**line_proof, "report_sha256": hashlib.sha256(raw).hexdigest()}
+            # Store only a bounded, non-redacted exact snapshot for local UCE
+            # resolution. Its body is intentionally omitted by the companion.
+            if (isinstance(snapshot, bytes) and len(snapshot) <= 1024 * 1024
+                    and self.uce_snapshot_bytes + len(snapshot) <= min(4 * 1024 * 1024, self.limits["max_total_bytes"])
+                    and hashlib.sha256(snapshot).hexdigest() == line_proof.get("source_revision_sha256")):
+                snapshot_member = f"uce_snapshots/{index:03d}.raw"
+                self.zf.writestr(snapshot_member, snapshot)
+                self.uce_snapshot_bytes += len(snapshot)
+                report["uce_snapshot"] = {"archive_path": snapshot_member, "size": len(snapshot),
+                                          "sha256": line_proof["source_revision_sha256"], "local_only": True}
         self.reports.append(report)
         if reasons:
             self.mark_incomplete(action=index,kind=kind,reasons=list(dict.fromkeys(reasons)))
@@ -608,6 +621,7 @@ class ResultBuilder:
             "file_count": self.file_count,
             "total_file_bytes": self.total_bytes,
             "report_bytes": self.report_bytes,
+            "uce_snapshot_bytes": self.uce_snapshot_bytes,
             "files": self.entries,
             "reports": self.reports,
             "sensitive_warnings": self.sensitive_warnings,
@@ -1770,6 +1784,7 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
                     and "\x00" not in text and "\ufffd" not in text
                     and "<REDACTED" not in text and _redact_text(text) == text):
                 revision["source_revision_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
+                revision["_uce_raw"] = raw_bytes
         except OSError:
             pass  # Missing proof is UNKNOWN, never a collection failure.
     return rel, src, text

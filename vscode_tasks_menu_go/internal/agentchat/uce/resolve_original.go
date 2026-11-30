@@ -224,6 +224,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 			if q==nil||!q.Complete||len(q.Files)==0{return nil,fail(op,CodeScope,"search result incomplete or unavailable")}
 			var regex *regexp.Regexp
 			var err error
+			if (op.Kind==OpBulkRegex)!=q.Regex && q.SourceRefs!=nil{return nil,fail(op,CodeScope,"search dialect mismatch")}
 			if op.Kind==OpBulkRegex{
 				if err=ValidateRegex(q.Pattern);err!=nil{return nil,err}
 				regex,err=regexp.Compile(q.Pattern);if err!=nil{return nil,err}
@@ -233,7 +234,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 			for _,path:=range paths{
 				var s *Snapshot
 				for ref,c:=range r.Files{
-					if c!=nil&&c.Path==path{
+					if c!=nil&&c.Path==path&&(q.SourceRefs==nil||q.SourceRefs[path]==ref){
 						verified,e:=r.snapshot(ref);if e!=nil{return nil,e}
 						if s!=nil&&s.SHA256!=verified.SHA256{return nil,fail(op,CodeConflict,"ambiguous search snapshot version")};s=verified
 					}
