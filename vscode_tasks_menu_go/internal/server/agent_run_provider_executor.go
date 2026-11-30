@@ -41,7 +41,9 @@ func (e ownerBoundAgentRunExecutor) Execute(ctx context.Context, spec agentchat.
 	if executionServer!=nil && ctx.Err()==nil{executionServer.agentRecordUCEWireDelivery(e.owner,spec.ConversationID,projection)}
 	// A successful complete provider response, not the native PASS alone,
 	// acknowledges the exact run-owned output sent in this request.
-	return e.server.acknowledgeRunPatchFeedback(ctx, e.owner, spec, history)
+	if err:=e.server.acknowledgeRunPatchFeedback(ctx,e.owner,spec,history);err!=nil{return err}
+	if executionServer!=nil&&ctx.Err()==nil{executionServer.agentReportUCEExactInput(e.owner,spec.ConversationID,projection,"unified_response_published")}
+	return nil
 }
 
 func (e ownerBoundAgentRunExecutor) Cancel(ctx context.Context, spec agentchat.RunSpec) error {

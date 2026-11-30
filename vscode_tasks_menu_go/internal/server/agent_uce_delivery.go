@@ -2,6 +2,7 @@ package server
 
 import (
  "time"
+ "strconv"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
@@ -21,4 +22,31 @@ func(s *Server) agentRecordUCEWireDelivery(owner,sessionID string,p *agentchat.U
   })
  }
  _,_ = reg.ConfirmHistoricalDelivery(scope,rows)
+}
+
+
+// The consumer exposes only counts for an explicitly identified successful
+// input, not raw content, and never supplies mutation authority. A later
+// request must compute its own projection; no session-wide active cache.
+func(s *Server) agentReportUCEExactInput(owner,sessionID string,p *agentchat.UCEWireProjection,stage string){
+ if p==nil||!agentUCEToolEnabled(){return}
+ reg,scope,err:=s.agentUCERegistry(owner,sessionID);if err!=nil{return}
+ entries,err:=reg.CoverageForWire(scope,p.RunID,p.Attempt,p.PayloadSHA256);if err!=nil{return}
+ files,handles,searches:=0,0,0
+ for _,e:=range entries{
+  switch e.Ref.Kind{case uce.RefFile:files++;case uce.RefHandle:handles++;case uce.RefSearch:searches++}
+ }
+ s.recordAgentDebugEvent(owner,sessionID,"","uce_coverage","wire.exact_input",stage,
+  "run="+p.RunID+" attempt="+strconv.FormatUint(p.Attempt,10)+" payload_sha256="+p.PayloadSHA256+
+  " direct_files="+strconv.Itoa(files)+" handles="+strconv.Itoa(handles)+" searches="+strconv.Itoa(searches)+
+  " (historical carry excluded; no remote context inference)")
+}
+
+// Legacy response journal is authoritative for completed/acknowledged
+// phase; the sidecar is accepted only for that same completed run.
+func(s *Server) agentReportUCECommittedLegacy(store *agentchat.Store,x agentchat.Session){
+ if !agentUCEToolEnabled()||x.ProviderRun==nil||x.ProviderRun.Phase!="completed"{return}
+ audit,err:=store.ProviderAttempts(x.ID,x.Owner)
+ if err!=nil||audit==nil||audit.RunID!=x.ProviderRun.ID||audit.UCEProjection==nil{return}
+ s.agentReportUCEExactInput(x.Owner,x.ID,audit.UCEProjection,"legacy_committed")
 }

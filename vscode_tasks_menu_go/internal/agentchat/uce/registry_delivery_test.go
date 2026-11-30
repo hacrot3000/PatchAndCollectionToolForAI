@@ -30,3 +30,18 @@ func TestRegistryDeliveryAndCarryExactWireScope(t *testing.T){
  candidate,err=reopened.CarryHistoricalCoverage(scope,"a.go",digestBytes(old),len(old),child)
  if err!=nil||candidate.ProofVersion!=0||candidate.Full||len(candidate.Ranges)!=1||candidate.Ranges[0]!=(Span{Start:1,End:2}){t.Fatalf("invalid carry %+v %v",candidate,err)}
 }
+
+
+func TestUCEPostStateCatalogIsNotActiveSource(t *testing.T){
+ root:=t.TempDir()
+ r,err:=NewRegistry(root,time.Hour,16);if err!=nil{t.Fatal(err)}
+ scope:=RegistryScope{Owner:"o",SessionID:"s",Workspace:root,Contract:ContractVersion}
+ f,err:=r.Register(scope,RefFile,"a.go",[]byte("new\n"),Coverage{Full:true,ProofVersion:1},"native_post_state","post:run",false,DigestString("old\n"));if err!=nil{t.Fatal(err)}
+ binding:=ObservationBinding{ObservationSHA256:DigestString("post receipt"),CatalogSHA256:DigestString("coordinates only")}
+ if err=r.BindNativeObservation(scope,"post:run",[]Ref{f},binding);err!=nil{t.Fatal(err)}
+ proof:=DeliveryEvidence{ObservationBinding:binding,RunID:"run",Attempt:1,PayloadSHA256:DigestString("payload"),At:time.Now()}
+ if _,err=r.ConfirmHistoricalDelivery(scope,[]DeliveryEvidence{proof});err!=nil{t.Fatal(err)}
+ e,_,err:=r.Lookup(scope,f);if err!=nil||!e.HasHistoricalDelivery(){t.Fatalf("historical delivery missing: %v",err)}
+ active,err:=r.CoverageForWire(scope,proof.RunID,proof.Attempt,proof.PayloadSHA256)
+ if err!=nil||len(active)!=0{t.Fatalf("post-state coordinates became active source: %v %v",active,err)}
+}

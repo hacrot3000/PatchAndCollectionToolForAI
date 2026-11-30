@@ -14,7 +14,8 @@ const agentResponseSaveAttempts = 3
 // This path retries ONLY local journal storage. It has no provider client,
 // execution callback or native queue access. Serialize once before Save so
 // failed archive compaction cannot mutate the next retry's candidate.
-func (s *Server) saveAgentReceivedResponse(store *agentchat.Store, candidate agentchat.Session)(agentchat.Session,error){
+func (s *Server) saveAgentReceivedResponse(store *agentchat.Store, candidate agentchat.Session)(saved agentchat.Session,saveErr error){
+ defer func(){if saveErr==nil{s.agentReportUCECommittedLegacy(store,saved)}}()
  raw,err:=json.Marshal(candidate)
  if err!=nil{return agentchat.Session{},err}
  if candidate.ProviderRun==nil{return agentchat.Session{},agentchat.ErrInvalidSession}
@@ -102,6 +103,7 @@ func (s *Server) recoverAgentReceivedResponseLocked(store *agentchat.Store,x age
  if !found&&s.agentConversationRequiresRunContinuation(x.Owner,x.ID){return x,false,nil}
  if found&&err==nil{
   s.recordAgentDebugEvent(x.Owner,x.ID,"","response_storage","response.recovered","completed","Recovered exact local response checkpoint; no provider request replayed")
+  s.agentReportUCECommittedLegacy(store,saved)
   return saved,true,nil
  }
  // Re-read after any ambiguous journal rename, and do not overwrite a newer

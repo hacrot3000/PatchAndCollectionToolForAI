@@ -100,14 +100,34 @@ func(r *Registry) CoverageForWire(scope RegistryScope,runID string,attempt uint6
  done,err:=r.begin();if err!=nil{return nil,err};defer done()
  now:=time.Now()
  protected:=r.protectedLocked(nil)
- var entries []RegisteredRef
+ // A post-state catalog contains only coordinates and hashes. It can
+ // convey a new historical handle, never prove its raw lines are in this
+ // payload. Require direct native collection evidence for all active rows.
+ present:=map[registryKey]RegisteredRef{}
  for k,e:=range r.refs{
   if !sameScope(scope,e.Scope)||!e.HasHistoricalDelivery()||(!now.Before(e.ExpiresAt)&&!protected[k]){continue}
+  if e.Origin!="native_collect"&&e.Origin!="native_collect_search"&&e.Origin!="native_collect_symbol"{continue}
   for _,proof:=range e.WireDeliveries{
    if proof.valid()&&proof.RunID==runID&&proof.Attempt==attempt&&proof.PayloadSHA256==payloadSHA256{
-    entries=append(entries,e);break
+    present[k]=e;break
    }
   }
+ }
+ var entries []RegisteredRef
+ for _,e:=range present{
+  if e.Ref.Kind==RefFile{
+   if e.Coverage.ProofVersion!=1{continue}
+  }else{
+   deps:=r.dependencies(e)
+   if len(deps)==0{continue}
+   valid:=true
+   for _,k:=range deps{
+    parent,ok:=present[k]
+    if !ok||parent.Ref.Kind!=RefFile||parent.Origin!="native_collect"||parent.Coverage.ProofVersion!=1||parent.Receipt!=e.Receipt{valid=false;break}
+   }
+   if !valid{continue}
+  }
+  entries=append(entries,e)
  }
  sort.Slice(entries,func(i,j int)bool{return entries[i].Ref.String()<entries[j].Ref.String()})
  return entries,nil
