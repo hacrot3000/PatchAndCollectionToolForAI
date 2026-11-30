@@ -315,3 +315,40 @@ func TestAgentExactFailureHistoryBeyondLegacyFileCount(t *testing.T){
  e:=f.s.agentResolveFailedPatchEvidence(f.store,f.x,f.call)
  if e.Integrity!="native_history_and_handoff_sha_bound"||e.Predecessor!="retired"{t.Fatalf("exact run lost in large History: %+v",e)}
 }
+
+
+func TestAgentFailureExactRunSelectionAcrossAttempts(t *testing.T){
+ old:=agentchat.ToolAttemptRecord{Status:"error",RunID:"1795598230725789_1225262",Result:`{"status":"FAIL"}`,QueuePath:"patchs/PATCH_CLEAR_TEXT_old.zip",PackageSHA256:strings.Repeat("a",64),PackageSize:20}
+ current:=agentchat.ToolCallRecord{Name:"taskdeck_submit_patch",CallID:"call-1",Status:"error",RunID:"1795598230725789_12252620",Result:`{"status":"FAIL"}`,QueuePath:"patchs/PATCH_CLEAR_TEXT_new.zip",PackageSHA256:strings.Repeat("b",64),PackageSize:20,FeedbackSent:true,FeedbackStatus:"acknowledged",Attempts:[]agentchat.ToolAttemptRecord{old}}
+ for _,tc:=range []struct{text,want string}{
+  {"run "+old.RunID+".",old.RunID},
+  {"run "+current.RunID,current.RunID},
+  {"run "+old.RunID+" and "+current.RunID,""},
+  {"run "+old.RunID+"999",""},
+  {"run "+old.RunID+" twice "+old.RunID,old.RunID},
+ }{
+  got,ok:=agentSelectFailureCall([]agentchat.ToolCallRecord{current},"",tc.text)
+  if ok!=(tc.want!="")||ok&&got.RunID!=tc.want{t.Fatalf("%q: selected %q (%v), want %q",tc.text,got.RunID,ok,tc.want)}
+  if ok&&got.RunID==old.RunID&&(got.FeedbackSent||got.FeedbackStatus!=""){t.Fatal("old attempt inherited newer provider ACK")}
+ }
+ // Explicit references may select the older failure even when the newer
+ // attempt passed. The latest passing attempt is not a prior-failure ACK.
+ current.Status="done"
+ got,ok:=agentSelectFailureCall([]agentchat.ToolCallRecord{current},"",old.RunID)
+ if !ok||got.RunID!=old.RunID{t.Fatal("successful current attempt hid referenced old failure")}
+ duplicate:=current
+ duplicate.CallID="call-2"
+ if _,ok:=agentSelectFailureCall([]agentchat.ToolCallRecord{current,duplicate},"",old.RunID);ok{t.Fatal("ambiguous run selected arbitrarily")}
+}
+
+func TestAgentFailureSelectionMultipleRunsDoesNotReplay(t *testing.T){
+ f:=newCLP10FailureFixture(t)
+ // Duplicate the requested reference in model narration. It must yield
+ // one diagnostic, not two new deliveries or a mutated canonical journal.
+ p:=f.s.agentFailureContextProjection(f.store,f.x,"",f.call.RunID+" and "+f.call.RunID)
+ if len(p.History)!=len(f.x.History)+1||!strings.Contains(p.History[len(p.History)-1].Content,f.call.RunID){t.Fatal("repeated reference was not deduplicated")}
+ p=f.s.agentFailureContextProjection(f.store,f.x,"",f.call.RunID+"9")
+ if len(p.History)!=len(f.x.History){t.Fatal("prefix reference recovered the wrong run")}
+ fresh,err:=f.store.Get(f.x.ID,f.x.Owner)
+ if err!=nil||fresh.Revision!=f.x.Revision||fresh.ToolCalls[0].Result!=f.call.Result{t.Fatal("reference selection modified canonical receipt")}
+}
