@@ -1,0 +1,351 @@
+# HANDOFF 22 — TaskDeck Ultra-Compact Edit Protocol (UCE)
+## Master plan, architecture, execution checklist and definition of done
+
+**Chỉ thị triển khai của chủ dự án — 2026-11-30.** Ưu tiên giảm output token tối đa, dần bỏ Python PATCH do AI sinh; Search & Replace chỉ là capability thay thế diện rộng khi phù hợp. Hoàn thiện toàn bộ source trước rồi kiểm thử kỹ thuật tập trung một đợt. Trong giai đoạn xây dựng, chỉ dành khoảng **2–3% thời gian cho việc viết/chạy unit test**, không chạy suite lớn liên tục, không biến mỗi commit thành một vòng audit/benchmark. Chủ dự án sẽ kiểm thử thực tế sau khi hoàn tất toàn bộ.
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Repo / branch | hacrot3000/PatchAndCollectionToolForAI / main |
+| Baseline tại thời điểm soạn | bd49e995ad0dcd02dcc2a3cc231b457136c70b19 (main đã đọc qua GitHub) |
+| Canonical plan + living HANDOFF | docs/taskdeck_ai_agent/22-ultra-compact-edit-protocol-master-plan.md |
+| Status | PLANNED — chưa có code UCE được xác minh |
+| Phase / task / subtask | 0/12 / 0/24 / 0/72 |
+| Next | UCE-00.1, UCE-00.2, sau đó triển khai tuần tự theo dependency |
+| Scope | Native COLLECT/PATCH, Legacy Agent Chat, Unified Run, providers, CLI/AI Pack, UI, recovery, token measurement, migration |
+| Non-goal | Viết lại runtime Python, tạo editor trực tiếp thứ hai, mở thêm quyền shell/Git, thay đổi semantics của task ngoài UCE |
+
+Tên file, ID và tên module dưới đây là quyết định thiết kế đề xuất; nếu trùng namespace đang được sử dụng trên HEAD mới, chọn tên không xung đột và ghi lại. Không reset về baseline. Không coi search index cũ là HEAD. Không làm lại các fix HANDOFF khác đã tồn tại; phối hợp với lifecycle hiện hành, không revert thay đổi đồng thời.
+
+## 1. Operating contract cho Coder AI
+
+1. Đọc file này và HEAD hiện tại, đọc các entrypoint cần thiết, rồi **code ngay**. Không dừng sau khi lập kế hoạch, phân tích, báo cáo hoặc đợi xác nhận không cần thiết. Các quyết định nhỏ có thể giải quyết dựa trên invariants; ghi lại tại mục 15.
+2. Thứ tự: UCE-00 đến UCE-10 là **source construction**; UCE-11 là **consolidated verification**. Ưu tiên implementation end-to-end và loại bỏ đường đi Python từ AI default, không mất nhiều thời gian viết test lặp theo từng phase.
+3. Trong source construction, budget test tổng thể khoảng 2–3% thời gian thực hiện (gồm authoring và execution); dùng vài kiểm tra/unit test nhỏ cho parser, scope, no-mutation và replay critical khi cần. Không áp quota để bỏ qua lỗi correctness đã biết. Static review, gofmt và kiểm tra compile tối thiểu khi cần để không tích tụ lỗi không phải full regression. Ghi thời gian thực tế ước tính, không giả tạo số liệu. Không đặt gate PASS suite theo từng subtask.
+4. Chỉ sau khi toàn bộ source UCE-00..10 đạt SOURCE_COMPLETE mới viết các test còn thiếu và chạy một đợt regression/benchmark tích hợp tập trung UCE-11; rerun targeted failures sau khi sửa là một phần của chính đợt này. Không sửa/skip test hiện có để che lỗi, không bỏ CI bắt buộc của repo. Nếu có CI ngoài ý muốn trong lúc code, không yêu cầu operator tự chạy thêm suite; sửa lỗi compile/correctness đã rõ.
+5. Commit các batch source có ý nghĩa lên main theo quyền thực tế; không tạo PR/branch thay thế nếu không được yêu cầu. Giữ working tree không liên quan. Nếu dùng TaskDeck, sử dụng native COLLECT/PATCH và command/profile hợp lệ; không lách bằng script tùy ý. Git delivery dùng Git workflow được cấp quyền, không yêu cầu Git mutation từ PATCH manifest.
+6. Cuối mỗi lượt cập nhật **chính file này**: checklist, counter, next exact task, commit SHA đã xác minh, file thay đổi, evidence, budget test và blockers thật. Không viết nhiều HANDOFF song song, không yêu cầu audit lại toàn bộ chỉ vì chuyển chat. Chỉ đánh dấu trạng thái thực tế.
+7. Không dừng vì thiếu test production, browser thật, credentials, CI receipt hoặc operator execution trong khi vẫn còn công việc source độc lập. Nếu môi trường không có quyền Git/build thì cung cấp patch/handoff chính xác và tiếp tục phần code khả dụng; không khai báo push/test thành công giả. Dừng khi toàn bộ code/technical gate đạt hoặc blocker thực sự làm mọi bước còn lại không thể tiếp tục.
+8. Chủ dự án thực hiện nghiệm thu thực tế sau source + technical verification. Không chờ chủ dự án thử từng phase. Không tự động declare production acceptance khi chưa có evidence. User Stop, quyền và safety fences vẫn có hiệu lực.
+
+### Status vocabulary
+
+- TODO / IN_PROGRESS / CODED: chưa bắt đầu / đang triển khai / source đã có và self-review, test tổng hợp còn pending.
+- SOURCE_COMPLETE: toàn bộ 66 subtask UCE-00..10 đạt CODED hoặc VERIFIED; không có stub/TODO functionality trong scope bắt buộc, cả hai pipeline đã tích hợp.
+- VERIFY_PENDING / VERIFIED: chờ kiểm thử / có bằng chứng kiểm thử tương ứng.
+- TECHNICALLY_COMPLETE: source + consolidated suite + benchmark + delivery đã xác minh; có thể chuyển sang nghiệm thu thực tế.
+- USER_ACCEPTANCE_PENDING: đã giao bản hoàn chỉnh để chủ dự án test, không phải lỗi hay blocker cần coder ngồi chờ.
+- DONE: TECHNICALLY_COMPLETE + nghiệm thu của chủ dự án + không còn blocker hoặc tiêu chí chưa đạt. Không dùng DONE cho source-only.
+- BLOCKED: có lý do cụ thể, evidence và scope không thể tiếp tục; không áp cho toàn dự án nếu còn task code độc lập.
+
+## 2. Current baseline và hướng tái sử dụng
+
+Đã kiểm tra source/readme trong cuộc nghiên cứu ban đầu và đối chiếu các entrypoint. Các đường dẫn dưới đây là điểm bắt đầu, cần kiểm tra HEAD tại lúc code; không giả định line numbers bất biến.
+
+| Vị trí | Hiện trạng / công việc |
+|---|---|
+| vscode_tasks_menu_go/internal/agentchat/responses.go | taskdeck_submit_patch strict schema name, patch_python, patch_manifest; manifest là command-only. Thêm transport UCE tối giản, giữ đọc legacy. |
+| internal/server/agent_chat_tools.go | agentPatchArguments, parseAgentPatchArguments, approval/queue. Tách normalized proposal và bridge OPS; không duplicate gateway. |
+| internal/server/agent_chat_text_patch.go | Text fallback và synthetic call; giữ binding/proof distinction. |
+| internal/server/agent_chat_response_helpers.go | Tool discovery/validation, rejection feedback, command hints. Cập nhật contract cho UCE. |
+| internal/server/agent_run_patch_sync.go, agent_run_routing.go, agent_run_feedback_ack.go | Unified Run routing, history/call linkage, proof/ack; không hardcode chỉ Python. |
+| internal/server/agent_chat_patch_recovery.go, agent_chat_continuation.go, agent_chat_failure_evidence.go | Failure lineage, revision, continuation, command-only evidence. |
+| internal/server/agent_chat_collection_flow.go, agent_run_collection.go | Native COLLECT projection; thêm reference từ output/evidence đã xác minh. |
+| internal/agentchat/contextcompact/compact.go, provider journal/retry | Duy trì reference qua compact/rebase và hot-switch; không replay mutation unknown. |
+| internal/server/patch_nim_gateway.go | Rút ngắn command profile, vẫn dùng native gateway. |
+| web/featuremods/agentchat.js, agentchat_runs_ui.js | Preview/render hiện đọc patch_python/patch_manifest; thêm UCE, pending/recovery UI và metrics. |
+| _patch_lib/python_patch_utils.py, python_patch_ops_worker.py | OPS engine có replace_exact, insert, append/prepend, write, regex, if, first_success; diagnose trên mirror. Tái sử dụng, không mặc định fuzzy. |
+| _patch_lib/python_patch_runner.py, python_patch_package_schema.py, python_patch_batch.py | Package/targets/preflight/transaction/recovery. Mở rộng data-only operation nếu thiếu; không tạo payload Python tự sinh. |
+| _patch_lib/docs/PATCH_PACKAGE_GUIDE.md, PATCH_PACKAGE_SCHEMA.json, AI_USAGE_CONTRACT.md, COMMAND_ONLY_PATCH_BRIDGE.md | Canonical native rules, version/capability, packaging/command lane, AI Pack. Cập nhật có tương thích, không sửa semantics các tính năng cũ. |
+
+Các path internal/server, internal/agentchat, web trong bảng tương đối với vscode_tasks_menu_go/. Baseline docs cũ có thể không phản ánh dual-lane mới; source/contract runtime là chuẩn. Tên module UCE đề xuất internal/agentchat/uce và adapter server, native changes dưới _patch_lib.
+
+## 3. Mục tiêu thiết kế
+
+**Reference first; reuse first; deterministic operation first; revision first; bulk replace only for broad changes.** AI chỉ phát thông tin TaskDeck chưa có. Không bắt AI xuất file path dài, project UUID, hash, nội dung cũ, boilerplate, tên PATCH, timestamp, full manifest, predecessor disposition hoặc code đã tồn tại khi runtime có thể resolve một cách xác định.
+
+Pipeline:
+```text
+native COLLECT → verified snapshot + coverage + F/H/Q reference
+AI → edit(e) / run(profile,args) → complete call + binding
+ → deterministic parser → resolved IR → native OPS compiler
+ → native package + authoritative preflight + preview/approval
+ → existing native queue / execution / rollback / history / receipt
+ → compact truthful feedback + revision references → continuation
+```
+
+Không có execution editor thứ hai; compiler chỉ resolve, dựng kế hoạch/virtual result, tạo package, không ghi source thật. Chỉ native execution có quyền mutate. Python nội bộ runtime vẫn được giữ; **Python do model sinh không còn là default và bị loại khỏi schema mặc định sau cutover**. Giữ legacy package/history/manual workflows, có migration switch rõ ràng; không tự fallback sang Python khi UCE fail. Unified Diff/anchor format không là lane mặc định; nếu cần import legacy diff, normalize qua cùng compiler, không triển khai một editor thứ hai.
+
+## 4. UCE v1 wire protocol — cụ thể hóa trước khi code
+
+Một tool edit (tên wire có thể taskdeck_edit) với duy nhất string e. JSON transport: {"e":"@F7\ns 124 \"5\" \"10\""}; khi provider hỗ trợ freeform verified, dùng raw text cùng grammar. Không yêu cầu thêm name hoặc identity. Phiên bản contract do request metadata pin. Không chọn freeform nếu provider chưa được probe xác nhận. Không bật parallel mutating calls tự động. Text fallback chỉ cho envelope đứng riêng, complete, do response được bind; không quét code fence/log/source bất kỳ để thực thi.
+
+### 4.1 Grammar cốt lõi (normative proposal)
+
+- UTF-8, reject NUL/invalid, giới hạn payload/op count/expansion/file count cấu hình có chặn tài nguyên. LF phân tách lệnh; không trim code. Blank separator giữa lệnh có thể bỏ qua. Lệnh bắt đầu column 1; dòng nội dung bắt đầu dấu +; bỏ đúng một dấu +, giữ byte còn lại. Dòng code bắt đầu dấu + dùng ++. Dòng code rỗng là +. Mỗi block content liên tục kết thúc trước lệnh tiếp theo/EOF. Empty replacement dùng d. Không chấp nhận unknown opcode, extra token hoặc trailing garbage.
+- @F7 chọn immutable source reference cho các r/i/a/d/s tiếp theo. Range 1-based inclusive: n hoặc n:m, n<=m. i chèn trước, a chèn sau, d xóa, r thay thế, s thay literal duy nhất trong range (hai JSON string có escaping chuẩn). s là edit cục bộ, không phải bulk search.
+- F7:n:m là range rõ ràng; F7:n là single line. H7 là symbol/range handle đã xác minh. Destination phải explicit before/after/end, không dùng offset ngầm. Tất cả tọa độ thuộc snapshot gốc, không dịch theo lệnh trước; non-overlap merge deterministic; trùng/overlap hoặc move tự chồng lấp reject, nhiều insertion cùng boundary giữ thứ tự khai báo nếu đã quy định. Không tự đoán ý định.
+- c "relative/path" tạo file mới với block +; w F7 thay toàn bộ file chỉ khi whole-file coverage và exact hash; rm F7 xóa file; cp/mv F1:100:299 F2:after:50 copy/move range; cp/mv F1 "relative/path" copy/move file. Không overwrite đích ngầm; move/rename preserve expected file metadata hoặc reject unsupported.
+- compose "relative/path" tạo file từ nhiều block + và use F1:100:200 / use H1, đóng bằng end. use chỉ lấy byte từ immutable snapshot đã cấp quyền. TaskDeck tự bảo toàn encoding/EOL/mode phù hợp; file mới LF mặc định, existing file preserve CRLF/mixed-line-ending ở vùng không sửa, trailing newline rõ ràng (explicit flag/operation nếu cần thay đổi). Binary/unsupported encoding reject trừ capability native đã hỗ trợ cụ thể.
+- sr Q12 "replacement" bulk literal replace trên immutable search-result handle; srx Q12 "replacement" regex theo search spec đã ghi; sr/srx chỉ scope nhiều match được phép, hoặc broad request explicit có preflight enumeration; không dùng để thay edit cục bộ. Regex dialect/version cố định, không eval code, limit runtime/expansion; capture replacement semantics rõ ràng. Q12 phải full coverage hoặc trả scoped diagnostic, không lén thay toàn bộ kết quả truncated.
+- d H1 / body H1 +... / cp H1 F2:end / mv H1 F2:end; rename H1 "newName" chỉ dùng semantic rename engine verified, không global string replacement. Capability theo language/version. Không hỗ trợ thì trả unsupported + line reference thay thế.
+- wrap F7:120:219 với +prefix, marker ~, +suffix; giữ nội dung gốc, indent explicit nếu cần. indent, comment, uncomment, import, format, swap, restore chỉ khi deterministic & capability advertised. extract/inline/advanced AST refactor chỉ advertise nếu engine xác định edit chính xác. Không coi chưa có engine cho mọi ngôn ngữ là lý do giữ arbitrary Python mặc định.
+- rev P42; drop OP7 / set OP7 (single replacement op hoặc explicit subblock) / add (explicit subblock); chốt framing v1 end cho set/add để không ambiguous. IDs ổn định, revision mới immutable. Không mutate P42. Chỉ retry exact proposal qua existing recovery nếu eligible.
+- Command riêng run(profile,args) hoặc compact x nếu cùng tool được negotiate; không để edit payload tự chạy shell. Profile IDs X1... scoped, typed argv. Mutation + command trong cùng run chỉ khi native policy cho phép, script đã tồn tại trước run. Không lách cấm create-then-run.
+
+Ví dụ (mỗi ví dụ là một call):
+```text
+@F7
+s 124 "5" "10"
+d 140:319
+a 350
++    saveConfig()
+```
+```text
+cp F1:100:299 F2:after:50
+```
+```text
+sr Q12 "NewConfig"
+```
+```text
+rev P42
+drop OP7
+set OP8
+@F19
+r 125
++    return 10
+end
+```
+
+Freeze grammar/examples, IR schema, limits và negative examples trong code/docs trước tích hợp. Nếu một token syntax nêu trên cần sửa do ambiguity thì sửa đồng bộ canonical spec/parser/prompt, ghi decision; không để nhiều dialect ngầm. Tối ưu token theo tokenizer thực đo, không code golf quá khó cho model.
+
+## 5. Reference registry và source validity
+
+F là handle cho một snapshot immutable, không phải alias của live file. H là range/symbol trong F; Q là search specification + exact observed result set; P là proposal/revision; X là approved profile. Short handles không phải hash bảo mật. Registry map full SHA-256, project UUID, owner, conversation/run lineage (shared context explicit), workspace/worktree real identity, canonical relative path, bytes or verified immutable artifact, line index, encoding, delivery coverage, origin receipt digest, format version, retention pins. IDs không tái cấp trong cùng namespace; không leak sang conversation khác. Artifact CAS/dedupe theo quyền, không trust dữ liệu source chứa ID giả.
+
+Chỉ phát reference từ **native COLLECT authoritative result** đã verified, projection đã đưa phạm vi tương ứng vào model context; không cấp quyền edit vào lines truncated/unseen. Whole-file operation cần full coverage hoặc native authorization/explicit read thích hợp. Không đọc trực tiếp thay native COLLECT. Nếu chỉ có line slice, giữ hash chứng minh phiên bản file và bytes slice; không giả full snapshot. Có thể tái dùng snapshot trong shared context được phép và khi cùng binding. Persist mapping cùng journal; pin mọi ref đang dùng bởi request/proposal chưa terminal và context catalog. Compaction giữ reference + provenance/coverage; rebase/hot-switch không đổi mapping. Expiry/eviction minh bạch trả REF_EXPIRED, hướng dẫn targeted collect. Không silent map F7 sang F8.
+
+Tại admission/approval/execution, kiểm tra scope, access, full-file expected hash, paths và existence; native preflight under workspace mutation fence xác minh lần cuối. Drift trả exact current scope/short fresh COLLECT suggestion, không auto-rebase/fuzzy guess. Không dùng hash đọc từ source live mới để hợp thức hóa stale intent. Preserve symlink/path traversal protection, file type/mode, no outside-root. Không claim atomic cho file multi-write nếu native chỉ journal/rollback; phải phát hiện partial/unknown và preserve evidence.
+
+## 6. Compiler, native package, lifecycle
+
+IR typed, immutable, canonical order, versioned; retain original model args bytes/digest riêng với canonical IR digest và native package digest. Compiler resolve all refs and paths, compute old/new virtual result, detect overlap, derive all targets, exact preflight hashes, data-only OPS, manifest compatibility/project/ai_context/validation/rollback/predecessor theo policy. Source-only command profile route dùng command-only manifest existing. Do not place both Python and OPS in ZIP. Không tự động generate apply.py làm fallback. Với cp/mv/rm hoặc exact range chưa được OPS hỗ trợ, thêm native data-only op có schema/diagnose/rollback support. Không dùng _already global substring heuristic để xác nhận exact range; explicit expected pre/post state + hashes. Preview deterministic, operation IDs ổn định, approval bind exact package hash. Bounded expansion/payload; không truncate quietly. Source unchanged preflight failure phải được native receipt chứng minh.
+
+Single shared admission layer: existing permissions, owner, active workspace, auto patch/approval, Stop, queue, mutation locks, parallel conversations/run manager, taskplan and acceptance. Native package generated before submit, persisted durable with lineage; reserve/enqueue idempotently by scoped invocation, provider call ID and digest. Same call + same args → reuse record; same call different args → conflict. Receipt identity checks include original tool name/call ID/run, arguments SHA, package SHA, native run ID. Never fabricate evidence, never rewrite raw provider history to a different tool name; projection adapter can carry normalized kind separately.
+
+Feedback compact default: P-ID, status, changed-file count, failed op ID + machine-readable error, mutation state NONE/PARTIAL/COMPLETE/UNKNOWN with evidence, native run receipt ID, relevant new refs if authoritative, next repair hint. Full logs and artifact still available on demand and history. Distinguish patch success vs test success vs provider acknowledgement. Always close valid received tool call with truthful result including rejection, not silently stop. No auto infinite malformed-call loop; repair focused, preserve user-controlled retry policy for transport.
+
+Revision uses immutable stored IR and proven predecessor status. When no mutation proven, carry unchanged ops, replace/drop/add targeted ops and revalidate all. If partial/unknown, reconcile native evidence and source, then permit only confirmed remaining/successor ops; no replay blind. Do not conflate provider egress UNKNOWN with execution state; retain explicit acknowledgement/owner consent rules. Revisions cannot hide unapproved target expansion; reapprove changed package as policy requires.
+
+## 7. Provider and migration architecture
+
+- Capability negotiation for Responses / Chat Completions / custom endpoint; Stateless, Response Chain and Conversations when actually supported. Choose UCE raw freeform only after verified capability; strict JSON e otherwise; explicit text envelope last fallback. All go through same parser and native gateway. Mode-specific impossibilities (e.g. chain on endpoint without capability) shown truthfully; no forced conversion or fabricated support.
+- Request pin transport version, model/provider/config, tool schema, snapshot namespace. In-flight receiving/thinking not changed. New calls/next eligible retry use latest selected settings per existing hot-switch policy, but never rewrite already-egressed UNKNOWN or prepared payload unsafely; create successor request with proper lineage when needed. Old tool pairs stay original in canonical history. Existing prepared calls and legacy queue drain with their versioned parser.
+- Settings rollout: legacy manual → UCE opt-in → UCE default after UCE-11 technical gate → explicit legacy fallback (not automatically selected) → Python absent from normal model schema/prompt. Keep historical/manual legacy processing. User can temporarily restore legacy for exceptional unsupported capability; record gap, convert to declarative op. No requirement to remove runtime Python interpreter.
+- AI Pack and Copy Prompt include short contract + examples and current capability catalog, not full manifest docs by default. Context compact/long chats must preserve relevant F/H/Q/P handles, original tool-output pairing, and authoritative receipt. Use on-demand docs instead of repeated long instructions. Standalone manual users lacking local reference registry can use versioned native OPS or a reference-aware bridge, without claiming F IDs resolvable across instances.
+- UI: preview diff, operation list, target counts, original compact input, native package/receipt, retry/revise, legacy history, capability/gap/metrics, command profiles and Nim gateway. Do not duplicate dialogs or require extra approval beyond existing policy. Status reflects real native execution not text generation.
+
+## 8. Security and correctness invariants (release blockers)
+
+Project/worktree/owner binding and same-user access; native-only mutation; path traversal/symlink/hardlink escape rejected or safely contained; no arbitrary eval, script generation/execution, shell interpolation, privilege expansion, network/Git mutation via edit. Existing native command policies unchanged, pre-existing script provenance enforced. Regex/large payloads bounded; binary/secret files follow existing protections; no automatic telemetry of source. Native preflight no mutation before validation; preserve partial/unknown accurately, safe rollback with external-change detection. Journal immutable/atomic as appropriate; no double-execution on retry/restart; no fake ACK. Approval binds exact package, no post-approval target expansion. Auto Continue continues objective not merely emits PASS. TaskPlan evidence must reflect native verified outcome. Fail closed for unsupported operations, then provide compact corrective feedback, not silent STOP or Python fallback. Preserve old conversations/queue and runtime version compatibility.
+
+## 9. Token KPI and benchmark method
+
+Primary metric: **cumulative model-visible output tokens attributable to completing equivalent successful edits**, including repair/failed calls and any necessary explanation. Separately report tool payload tokens, provider total output, reasoning tokens (when available), input/cached input, model calls, wall time, success rate, expanded local package bytes. Local compiler bytes do not count as model output. Do not equate bytes with tokens or claim exact token count from heuristic. Use same model/tokenizer/fixture, same initial source and desired diff, equal policy, paired legacy baseline. If provider usage unavailable, label tokenizer estimate and model; not actual billed tokens. Record denominator, n, median/p90 and failures. Compare final byte/tree equality, intended rename scope, no unrelated edits. Include cheap old Python with short anchors as baseline too; don't artificially inflate.
+
+| Fixture category | Target output reduction vs comparable Python baseline (design target) |
+|---|---:|
+| Single-line / small localized edit | median >=80% |
+| Delete 100+ lines / copy / move reused source | median >=95% |
+| Bulk literal/regex replace across multiple files | median >=90% |
+| Symbol edit / deterministic transform | median >=80% when supported |
+| Command profile vs full legacy manifest | median >=85% |
+| Revise 1 op of 10+ op proposal | median >=80% |
+| Mixed representative edit workload | median >=75%, p90 regression investigated |
+| New code-heavy workload | minimize protocol overhead; do not demand impossible savings on novel code |
+
+Use at least 3 deterministic fixtures per primary category (one small, one realistic, one edge; can combine in table-driven benchmark) and a few end-to-end paired model trials if environment supports. Targets are design gates for controlled comparable payload benchmarks; if missed, optimize or record explicit owner-approved exception, not redefine baseline after seeing result. Provider reasoning/real task savings observational unless measured. No worse correctness on paired fixtures; zero wrong-target writes, zero duplicate mutations, zero unauthorized executions. Record input overhead and total task cost to detect tradeoff. Real user workload acceptance after delivery, not a construction gate.
+
+## 10. Three-level implementation checklist
+**12 phases / 24 tasks / 72 subtasks.** Phase/task headings aggregate children. Mark [x] only when source work actually done for UCE-00..10 and annotate CODED; final test results added UCE-11. For UCE-11 mark only with evidence. Every subtask is mandatory unless explicitly out-of-scope/owner-approved change recorded. No requirement to run tests after every checkbox.
+
+### UCE-00 — Baseline and shared architecture [TODO]
+- [ ] UCE-00.1 — Reconcile current HEAD and contracts.
+  - [ ] 00.1.1 Inspect branch/head and active HANDOFF 20/21; map legacy and unified native entrypoints, avoid overwriting concurrent work.
+  - [ ] 00.1.2 Map package schema, OPS, native queue/preflight/rollback, command/profile, collector proof and lifecycle.
+  - [ ] 00.1.3 Freeze module boundaries and migration compatibility matrix; record build/test commands for later, no full suite.
+- [ ] UCE-00.2 — Versioned contract and IR.
+  - [ ] 00.2.1 Freeze compact grammar, transport capability, IDs, operation types and limits.
+  - [ ] 00.2.2 Define typed IR, normalized proposal, errors, original args/package digests, registry records.
+  - [ ] 00.2.3 Add shared feature/capability config with safe default before cutover; use existing permissions.
+
+### UCE-01 — Compact parser and basic operations [TODO]
+- [ ] UCE-01.1 — Implement parser.
+  - [ ] 01.1.1 Lex/parse @F, r/i/a/d/s, c/w/rm, content framing and quoted args, strict malformed handling.
+  - [ ] 01.1.2 Parse cp/mv/compose/use, bulk, symbol, revision and capability-gated operations into IR.
+  - [ ] 01.1.3 Enforce limits, error code + line/op diagnostic, deterministic serializer; minimal parser sanity checks only.
+- [ ] UCE-01.2 — Resolve immutable-coordinate edits.
+  - [ ] 01.2.1 Implement 1-based ranges, exact substring match, overlap/ordering and insertion rules.
+  - [ ] 01.2.2 Preserve bytes/encoding/EOL/final newline; exact create/write/delete semantics; no unintentional overwrite.
+  - [ ] 01.2.3 Derive virtual file results and change list/diff; never write actual source from compiler.
+
+### UCE-02 — COLLECT references and persistence [TODO]
+- [ ] UCE-02.1 — Build reference registry.
+  - [ ] 02.1.1 Scope F/H/Q/P/X records with identity, version, provenance, full digest and coverage; allocate immutable short IDs.
+  - [ ] 02.1.2 Persist verified snapshot artifacts/line indexes, CAS dedupe and atomic metadata; prevent unauthorized lookup.
+  - [ ] 02.1.3 Implement retention/pin/expiry, restart/rebase/hot-switch behavior, legacy history compatibility and bounded storage.
+- [ ] UCE-02.2 — Integrate native COLLECT.
+  - [ ] 02.2.1 Project F refs from verified native receipt/file-range content and delivered coverage in both pipelines.
+  - [ ] 02.2.2 Project complete Q search refs with exact matches, scope/filter/regex dialect and truncation truth.
+  - [ ] 02.2.3 Compact catalog and targeted re-collect/refresh diagnostics; keep original receipts and native proof.
+
+### UCE-03 — OPS compiler and native mutation support [TODO]
+- [ ] UCE-03.1 — Package compiler.
+  - [ ] 03.1.1 Resolve refs/targets, expected hashes, exact source validity and virtual output; derive native OPS/manifest without Python script.
+  - [ ] 03.1.2 Build compatible versioned package with project, targets, preflight, context sync and deterministic digest, store artifact.
+  - [ ] 03.1.3 Implement preflight/preview interface, approval package binding, no write before native execution and bounded expansion.
+- [ ] UCE-03.2 — Extend native data-only engine as required.
+  - [ ] 03.2.1 Add exact range/whole-result hash-guarded operations and correct no-op semantics; native schema/diagnose parity.
+  - [ ] 03.2.2 Add missing create/remove/copy/move/compose support through native execution, target discovery and transaction policy.
+  - [ ] 03.2.3 Reuse backup/rollback/partial-state/reporting, final hash recheck under mutation fence; keep legacy packages compatible.
+
+### UCE-04 — Reuse, bulk replacement, deterministic transforms [TODO]
+- [ ] UCE-04.1 — Reuse and transforms.
+  - [ ] 04.1.1 Implement source-range and file cp/mv, compose/use, swap, no repeated old bytes in AI output.
+  - [ ] 04.1.2 Implement wrap/unwrap where exact boundaries supported, indent/comment/uncomment and safe restore from immutable revision.
+  - [ ] 04.1.3 Implement import/format through registered deterministic language adapters/profile only; explicit capability and fallback range.
+- [ ] UCE-04.2 — Bulk Search & Replace.
+  - [ ] 04.2.1 Resolve Q scope/match count from native search; support broad glob via bounded native search/preflight, not live uncontrolled sweep.
+  - [ ] 04.2.2 Implement literal/regex replacement with exact match set, expected hashes, reject truncation/drift; preview counts and targets.
+  - [ ] 04.2.3 Enforce exclusions, bounded regex, permission and no hidden target expansion; prompt use s/r for local edits, sr/srx for bulk.
+
+### UCE-05 — Symbol-aware capabilities [TODO]
+- [ ] UCE-05.1 — Symbol references.
+  - [ ] 05.1.1 Integrate existing language parser/index if available; native Go AST minimum verified adapter; optional Tree-sitter/LSP adapters as practical.
+  - [ ] 05.1.2 Emit H handles for verified declaration/body ranges tied to F; disambiguate overloads and nested symbols.
+  - [ ] 05.1.3 Advertise per-language capabilities, accurate unsupported diagnostics and range fallback; no dependency required for ordinary edits.
+- [ ] UCE-05.2 — Semantic edits.
+  - [ ] 05.2.1 Implement delete/copy/move/replace body via verified symbol range.
+  - [ ] 05.2.2 Implement semantic rename with actual reference-resolution engine (e.g. verified LSP adapter), preview exact workspace edits; never text substitution masquerading as rename.
+  - [ ] 05.2.3 Capability-gate advanced extract/inline/refactoring where engine available; provide deterministic range/use fallback if absent. Document unsupported language capabilities; no universal AST promise.
+
+### UCE-06 — Native admission and feedback [TODO]
+- [ ] UCE-06.1 — Shared gateway.
+  - [ ] 06.1.1 Integrate normalized proposal through existing approval/auto patch/queue in Legacy and Unified; no parallel execution lane.
+  - [ ] 06.1.2 Persist original args, IR/package digest, proposal/run/call lineage and idempotent reservation; preserve Stop and workspace fence.
+  - [ ] 06.1.3 Update receipt verification, routing/tool recognition, TaskPlan and history so UCE uses native evidence without falsifying tool identity.
+- [ ] UCE-06.2 — Compact feedback.
+  - [ ] 06.2.1 Implement short truthful result plus full native artifact lookup; explicit mutation/test/ack states.
+  - [ ] 06.2.2 Auto-send malformed/rejected tool result with precise error and op ID; continue original objective through existing repair policy.
+  - [ ] 06.2.3 Integrate continuation/retry/no-progress/receipt compaction; do not auto replay unknown or acknowledge fake result.
+
+### UCE-07 — Patch revision and recovery [TODO]
+- [ ] UCE-07.1 — Revision model.
+  - [ ] 07.1.1 Persist immutable P proposal and stable operation IDs, parent digest and predecessor linkage.
+  - [ ] 07.1.2 Implement rev/drop/set/add framing and IR merge with full revalidation and new approval binding.
+  - [ ] 07.1.3 Generate compact revision feedback, targeted ref refresh and lineage diagnostics, no whole-patch regeneration requirement.
+- [ ] UCE-07.2 — Correct failure recovery.
+  - [ ] 07.2.1 For proven no mutation, allow deterministic revised successor and disposition via native policy.
+  - [ ] 07.2.2 For partial/unknown, reconcile exact native evidence, restrict remaining operations; no blind retry.
+  - [ ] 07.2.3 Recover after crash/reload/self-update/provider failure across legacy + UCE history, with no duplicate write or stale approval.
+
+### UCE-08 — Command profiles and provider integration [TODO]
+- [ ] UCE-08.1 — Compact command lane.
+  - [ ] 08.1.1 Registry X scoped command profiles, typed args, current policy, working dir and timeouts; advertise short run contract.
+  - [ ] 08.1.2 Compile to existing command-only manifest; integrate Nim Gateway and existing Go/Python/project-local profiles.
+  - [ ] 08.1.3 Preserve allowlist, pre-existing script rules, no inline shell/sudo/Git mutation or newly created script same run; exact console receipt.
+- [ ] UCE-08.2 — Provider transport and mode support.
+  - [ ] 08.2.1 Implement strict JSON e, capability-verified freeform and explicit text fallback; complete-stream-only admission.
+  - [ ] 08.2.2 Wire Responses/Chat/custom endpoints, supported stateless/chain/conversations, capability negotiation and history serialization.
+  - [ ] 08.2.3 Pin request version and apply latest selection to eligible next call/retry; preserve unknown egress and old pairs, no forced session reset.
+
+### UCE-09 — UI, prompt and context integration [TODO]
+- [ ] UCE-09.1 — UI/UX.
+  - [ ] 09.1.1 Render compact edit, target diff, operation list, native receipt and history in both Agent Chat and Unified Runs.
+  - [ ] 09.1.2 Integrate failure/revision/refresh controls, settings modes, migration notice, live status, approval/Stop parity.
+  - [ ] 09.1.3 Expose token usage, profile catalog/Nim gateway, expanded artifact on demand; no duplication of code in chat by default.
+- [ ] UCE-09.2 — Agent instructions and continuity.
+  - [ ] 09.2.1 Update AI Pack/Copy Prompt and minimal system schema, reference/reuse/revision first, bulk only, no boilerplate.
+  - [ ] 09.2.2 Preserve active refs and receipts in compact context/rebase, model switches, old conversations and shared/separate context rules.
+  - [ ] 09.2.3 Update native docs/schema/version installer and health/capability reporting; standalone legacy use remains functional.
+
+### UCE-10 — Migration and source-complete gate [TODO]
+- [ ] UCE-10.1 — Python deprecation and operational readiness.
+  - [ ] 10.1.1 Implement explicit Legacy/Auto/UCE settings, safe persisted migration and rollback switch; default selection gated on technical acceptance.
+  - [ ] 10.1.2 Remove Python from default UCE prompt/schema and prevent auto Python fallback; retain old package/manual/history parsers and explicit compatibility mode.
+  - [ ] 10.1.3 Document gaps, supported ops/languages and owner workflow for switching; ensure no lost native capability or silently changed permissions.
+- [ ] UCE-10.2 — Final source integration.
+  - [ ] 10.2.1 Trace both pipelines end-to-end, remove obsolete assumptions, compile blockers/stubs, update exact dependency and call-site mapping.
+  - [ ] 10.2.2 Add measurement hooks + benchmark harness source, fixtures definitions; defer mass test authoring/execution to UCE-11.
+  - [ ] 10.2.3 Review all 66 source subtasks, commit checkpoint, record SOURCE_COMPLETE and test budget. If incomplete continue source, not broad testing.
+
+### UCE-11 — Consolidated technical verification, delivery and owner handoff [TODO]
+- [ ] UCE-11.1 — One focused verification campaign after SOURCE_COMPLETE.
+  - [ ] 11.1.1 Write remaining table-driven/focused integration tests from matrix; run existing Go/Python/JS build/regression suites once as a coordinated batch, capture commands/exit codes.
+  - [ ] 11.1.2 Run paired token benchmark and end-to-end provider simulator/restart/concurrency scenarios; record output/input/reasoning distinctions and coverage.
+  - [ ] 11.1.3 Fix failures and rerun impacted checks within the same campaign; no weakening tests; verify final revision full required gates (rerun suite only when needed for final evidence).
+- [ ] UCE-11.2 — Deliver and hand off.
+  - [ ] 11.2.1 Verify all release-blocking invariants and thresholds, enable UCE default in final eligible build, verify migration/rollback path and final config in campaign.
+  - [ ] 11.2.2 Commit/push source/docs/fixtures/evidence on main, verify remote SHA; mark TECHNICALLY_COMPLETE only on actual evidence, supply self-update instructions and gaps.
+  - [ ] 11.2.3 Provide concise owner real-world acceptance checklist and prompt, mark USER_ACCEPTANCE_PENDING until owner confirms; record acceptance separately, then DONE.
+
+## 11. Consolidated regression matrix (execute UCE-11, not per phase)
+
+| Group | Required cases | Expected result |
+|---|---|---|
+| Parser | UTF-8, CRLF, tabs, plus-leading code, blank lines, quotes, multiline, malformed/truncated/oversize, invalid opcode | Exact bytes or structured rejection; zero mutation on invalid |
+| Range | first/last/empty file, insert before/after, overlapping ranges, multi-file, stale reference, duplicate text | correct original coordinates and bytes; overlap/stale rejected |
+| Snapshot | partial/truncated read, same path new version, ref collision, expired ref, restart, compact context | immutable F/H/Q, no unseen edit, targeted recovery |
+| Isolation | other owner/project/worktree, symlink traversal, path escape, permission change, shared context | deny with no write |
+| Reuse | large copy/move, compose, wrap, indent, swap, delete/rename file, metadata | exact expected file/tree, no extra output old code |
+| Bulk | complete/partial Q, regex groups, exclusion rules, zero/multiple match, changed match set, timeouts | exact match preview, refuse drift/truncated or scope mismatch |
+| Symbol | Go declaration/body, nested/overloaded names, invalid parse, supported semantic rename, unsupported language | exact scope; no fake semantic support |
+| Native | package schema/targets, OPS dry-run, approval digest, backup, write failure/rollback, drift before execute | existing queue/history and truthful mutation state |
+| Commands | profile/Nim test, invalid argv, new script same run, blocked commands, Stop | allowed native execution only, correct receipt/rejection |
+| Provider | Responses + Chat, verified freeform, strict JSON, text fallback, streaming cancellation, unsupported mode | only complete valid call accepted; truthful paired result |
+| Lifecycle | Legacy + Unified, 5 concurrent conversations, switch provider/effort, retry unlimited, cancellation, self-update, pending native queue | correct binding, no duplicate execution, continued eligible work |
+| Revision | malformed before execution, no mutation fail, partial, UNKNOWN, stale/expanded targets, failed predecessor | targeted revise, approval preserved, no blind replay |
+| Evidence | native PASS vs test FAIL, provider ACK unknown, TaskPlan step, compact result/full receipt | truthful state and acceptance evidence |
+| Migration | old Python-only args, old dual-lane args, old ZIP, old conversations, manual CLI, settings downgrade | no lost history or old pending calls; UCE default no Python advertised |
+| Metrics | paired fixtures all categories, no reasoning usage, retries, new-code heavy, cached input | correctly labeled measured/estimated metrics and KPI report |
+
+Automated fake provider and synthetic workspace fixtures; no production credentials/source in tests. Use current repo commands verified UCE-00 (Go go test/build, Python self-tests, Node UI harness, etc.). Do not invent commands or pretend run. CI required by branch policy stays intact. User tests below are separate.
+
+## 12. Definition of done — measurable and non-negotiable
+
+**Source complete:** all 66 construction subtasks implemented and reviewed at committed SHA; no stub routing for either pipeline, no hidden use of generated Python, no outstanding correctness bug known. Full user-facing edit/collect/run/revision flow wired. Native capability and legacy compatibility maintained. No large testing required for this milestone.
+
+**Technically complete (coder delivery target):** all required UCE-11.1 and UCE-11.2.1/.2 verified, mandatory regression/build and token benchmarks passed (or explicit owner-approved exception with evidence); no open critical/high correctness or security failures; same expected final diff on paired fixtures; native lifecycle evidence available. Default UCE enabled for supported providers, legacy explicitly opt-in/manual; no automatic Python fallback. Bulk search dedicated, local replacement by reference. Remote main SHA verified, updated HANDOFF and operational instructions. Supported languages/modes accurately advertised, unsupported semantics have range fallback. No real-user test required for coder delivery; user acceptance is next.
+
+**User acceptance / overall DONE:** owner self-updates and confirms real use:
+- Existing conversation resumes without reset; old pending Python patch can finish.
+- New task performs reference edit, reuse, bulk replace, command/Nim profile and revision with visibly short output.
+- Multi-file diff is correct; native queue/history/receipt, auto-continue and unlimited transport retry behave as expected; provider hot-switch applies next eligible request.
+- Real usage token savings assessed from actual report (do not promise fixed percentage for every task); owner can restore legacy explicitly if needed.
+- Owner reports no blocking regression or accepts documented limits. Only then mark overall DONE.
+
+If production-like test access unavailable, report it as pending evidence (not fabricated PASS). If user finds failure after delivery, reopen exact affected item and fix; do not rerun every investigation from scratch.
+
+## 13. Deliverables
+
+1. One shared UCE parser/IR/compiler/reference/revision module and adapters, integrated in both pipelines.
+2. Native data-only OPS support and updated native schema/diagnostic/rollback documentation.
+3. Minimal tool schemas/AI Pack, provider capability negotiation, settings and legacy migration.
+4. Native UI, command profiles, Nim gateway, structured feedback, metrics.
+5. Focused regression fixtures and benchmark harness/results for final campaign; actual SHA and exit codes.
+6. This single master plan maintained as living task plan + handoff + progress log. Additional concise user-facing usage docs only when useful, no redundant handoffs.
+
+## 14. Operational continuation prompt (copy into new coding chat)
+
+Read the latest main version of docs/taskdeck_ai_agent/22-ultra-compact-edit-protocol-master-plan.md. Continue from its exact next unchecked task. Implement code directly, commit/push main using authorized Git workflow and update the same HANDOFF each turn. Do not stop at analysis. Finish UCE-00..10 source before broad verification; during construction spend only about 2–3% of time on minimal essential unit-test authoring/runs, no repeated full suite or per-task verification gate. Then execute consolidated UCE-11 verification and benchmark, fix failures, deliver technically complete default UCE. Owner will run real-world acceptance after delivery. Preserve native COLLECT/PATCH, approval, scope, rollback, receipts, provider journal, retry, legacy and ongoing conversations. Never fabricate test/commit evidence. Continue until technical delivery or an actual blocker prevents all remaining independent work. At each turn record next exact task, code status, evidence and progress in this file.
+
+## 15. Living progress, decisions and evidence
+
+| Date | SHA / scope | Status / evidence | Next |
+|---|---|---|---|
+| 2026-11-30 | baseline bd49e995ad0dcd02dcc2a3cc231b457136c70b19 | Plan created after source inspection; no implementation or benchmark executed. | UCE-00.1.1 |
+
+Construction test budget log: 0 time recorded; no implementation yet. Record approximate authoring/run effort vs construction effort each batch, cumulative ratio. Final campaign excluded from construction ratio.
+
+Decision register: D01 native-only OPS compiler; D02 reference-first immutable handles; D03 no auto Python fallback, retain legacy manual/old queue; D04 bulk replacement only for broad edits, s local exact micro-edit; D05 code-first 2–3% construction testing, concentrated final verification, owner real-world acceptance; D06 proposal grammar/token targets are design choices awaiting implementation and measurement; D07 AST capabilities conditional by language, verified Go baseline plus supported semantic rename adapter, no universal parser promise.
+
+Current blockers: none known for planning. Repository runtime not built/tested in this planning turn; implementation feasibility and actual savings to be verified. All tasks unchecked. Next exact step: UCE-00.1.1.
