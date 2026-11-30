@@ -849,18 +849,37 @@ function agentStoredEffort(key){
  try{const value=localStorage.getItem(key);if(value!==null)return value;}catch{}
  return undefined;
 }
-function agentSyncComposerSelection(value,session){
+const agentSelectionWrites=new Map();
+function persistAgentComposerSelection(session=agentComposerSelectionSession){
+ if(!session?.id||!providerSelect.value||!modelSelect.value)return Promise.resolve();
+ const id=session.id;
+ const body={provider_id:providerSelect.value,model_id:modelSelect.value,reasoning_effort:effortSelect.value||'',expected_revision:Number(session.revision),confirm_external:true};
+ const prior=agentSelectionWrites.get(id)||Promise.resolve();
+ const work=prior.catch(()=>{}).then(async()=>{
+  const data=await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(id)+'/selection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  session.next_selection=data.next_selection;
+  if(agentCurrentSession?.id===id){agentCurrentSession.next_selection=data.next_selection;agentCurrentSession.automation_revision=data.automation_revision;}
+  return data;
+ });
+ agentSelectionWrites.set(id,work);
+ work.catch(error=>showAgentError(error)).finally(()=>{if(agentSelectionWrites.get(id)===work)agentSelectionWrites.delete(id);});
+ return work;
+}
+function agentSyncComposerSelection(value,session,userChanged=false){
  agentComposerSelectionSession=session||null;
  if(!value?.providerId||!value?.modelId)return;
  const provider=agentProviders.find(p=>p.id===value.providerId);
  if(!provider)return;
  const key=agentEffortPreferenceKey(session,value.providerId,value.modelId);
- const stored=agentStoredEffort(key);
+ const saved=session?.next_selection;
+ const savedMatches=saved?.provider_id===value.providerId&&saved?.model_id===value.modelId;
+ const stored=!userChanged&&savedMatches?saved.reasoning_effort:agentStoredEffort(key);
  const matching=session?.provider_id===value.providerId&&session?.model_id===value.modelId;
  providerSelect.value=value.providerId;
  updateAgentModels(value.modelId,stored!==undefined?stored:matching?(session.reasoning_effort||''):'');
  if(stored==='')effortSelect.value='';
  renderAgentConfigMenu();
+ if(userChanged)persistAgentComposerSelection(session).catch(()=>{});
 }
 function agentSelectedModel(){
  const provider=agentProviders.find(p=>p.id===providerSelect.value);
@@ -900,6 +919,7 @@ function renderAgentConfigMenu(){
    agentEffortPreferences.set(key,v);
    try{localStorage.setItem(key,v);}catch{}
    renderAgentConfigMenu();
+   persistAgentComposerSelection().catch(()=>{});
   }],
   ['Context',[['stateless','Stateless'],['previous_response',fallback?'Response chain (local history)':'Response chain'],['conversation',fallback?'Conversations (local history)':'Conversations']],modeSelect.value||'stateless',(v)=>{
    modeSelect.value=v;renderAgentConfigMenu();
@@ -942,7 +962,7 @@ function renderAgentConfigMenu(){
  agentConfigNote.textContent=(model?.name||model?.id||'No model selected')+
   (capacity?' · Max input: '+capacity+' tokens':' · Max input: not configured')+
   '\nNext request context: '+actual+
-  '\nEffort applies to the next request. Running requests retain their pinned settings. Context mode selections apply only to new conversations.';
+  '\nAgent/model/effort changes are saved immediately and apply to the next request or retry. Running requests retain their pinned settings. Context mode selections apply only to new conversations.';
  agentConfigNote.style.whiteSpace='pre-line';
 }
 async function loadAgentProviders(){
@@ -1720,7 +1740,7 @@ function agentLivePhase(session){
  const lastEvent=newer.length?newer[newer.length-1]:null;
  const retry=session.status==='requesting_ai'?session.retry_runtime:null;
  const stagnant=Number(retry?.same_digest_failures)>=3;
- const stagnationHint=stagnant?' · same payload failed '+retry.same_digest_failures+' times; check provider connectivity. If needed, Stop and explicitly resume with narrower context or select a different model. No automatic provider switch.':'';
+ const stagnationHint=stagnant?' · same payload failed '+retry.same_digest_failures+' times; check provider connectivity. Select a different model or effort to use it at the next retry.':'';
  if(retry?.phase==='waiting'){
   const remaining=Math.max(0,Math.ceil((Date.parse(retry.next_at||'')-Date.now())/1000));
   const max=retry.mode==='unlimited'?'∞':'5';
@@ -2757,6 +2777,7 @@ async function sendAgentMessage(resumeCollectionRunID=""){
  if(typeof resumeCollectionRunID!=="string")resumeCollectionRunID="";
  if(!agentActive)throw new Error('Create a session first.');
  const sessionID=agentActive;
+ await agentSelectionWrites.get(sessionID);
  const attachments=(agentAttachments||[]).map(a=>({...a}));
  const msg=agentMessageWithPastedAttachments(prompt.value,attachments);
  if(attachmentByteLength(msg)>agentMessageTextLimit)throw new Error('Message exceeds 16 KiB. Shorten the draft or attach a smaller excerpt; your text is preserved.');
