@@ -234,6 +234,7 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 	if len(pending) == 0 {
 		return nil, "", nil
 	}
+	invalidUCEFeedback := ""
 	if len(pending) == 1 {
 		for _, call := range pending {
 			if call.Name == "taskdeck_submit_patch" || call.Name == uce.ToolName {
@@ -252,7 +253,14 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 				}
 				if scopeIncludes(inputs.Binding.PermissionScope, "patch.propose") && scopeIncludes(inputs.Binding.PermissionScope, "patch.execute.approval_required") {
 					if call.Name == uce.ToolName && agentUCEToolEnabled() {
-						return nil, "", nil
+						// Invalid complete UCE arguments cannot become an
+						// executable pending ledger. Close the original call
+						// with a denial under the existing run binding.
+						_, _, _, parseErr := normalizeAgentCall(agentchat.FunctionCall{CallID: call.CallID, Name: call.Name, Arguments: call.Arguments}, true)
+						if parseErr == nil {
+							return nil, "", nil
+						}
+						invalidUCEFeedback = agentUCERejectionFeedback(parseErr)
 					}
 					if call.Name == "taskdeck_submit_patch" && agentLegacyPatchToolEnabled() {
 						return nil, "", nil
@@ -291,8 +299,12 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 			call.ModelID != run.Spec.ModelID || call.CallID == "" {
 			return nil, "", errors.New("unsupported tool call is not bound to the active run")
 		}
+		feedback := agentRejectedUnsupportedToolFeedback(call.Name, code)
+		if invalidUCEFeedback != "" && len(pending) == 1 && call.Name == uce.ToolName {
+			feedback = invalidUCEFeedback
+		}
 		results = append(results, agentchat.HistoryItem{Type: "function_call_output",
-			CallID: call.CallID, Content: agentRejectedUnsupportedToolFeedback(call.Name, code),
+			CallID: call.CallID, Content: feedback,
 			OriginRunID: run.Spec.RunID, ProviderID: run.Spec.ProviderID, ModelID: run.Spec.ModelID,
 			ParentTurnID: run.Spec.ParentTurnID})
 		delete(pending, call.CallID)

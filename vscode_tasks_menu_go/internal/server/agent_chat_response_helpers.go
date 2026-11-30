@@ -303,7 +303,8 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 						". No Patch was queued or executed. Submit ONE new taskdeck_submit_patch with a nonempty name and exactly one nonempty patch_python or patch_manifest (not patch_script).", true)
 			}
 			if len(result.Calls)==1&&call.Name==uce.ToolName&&toolAvailable&&agentUCEToolEnabled(){
-				feedback=agentRejectedPatchFeedback("UCE_INVALID","Invalid UCE arguments. No native operation was queued or executed. Submit one new taskdeck_edit with a valid compact e string.",true)
+				_, _, _, parseErr := normalizeAgentCall(call, true)
+				feedback=agentUCERejectionFeedback(parseErr)
 			}
 			if len(result.Calls) == 1 && call.Name == agentchat.AskUserToolName && toolAvailable && x.Owner == "local" {
 				if _, err := agentchat.ParseAskUser(call.Arguments); err != nil {

@@ -277,6 +277,28 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 200, map[string]any{"session_id": sessionID, "call_id": callID, "status": "rejected", "execution_enabled": false})
 		return true
 	}
+	// Definite typed UCE denial before the QUEUING marker, under the same
+	// turn lock and exact argument binding. Manual approval and the run
+	// bridge can return a durable denial instead of a stranded HTTP error.
+	denyUCEBeforeQueue := func(cause error) bool {
+		var typed *uce.UCError
+		if !asUCError(cause, &typed) || x.ToolCalls[idx].Status != "pending" ||
+			!agentPatchHasNoNativeAttempt(x.ToolCalls[idx]) {
+			return false
+		}
+		x.ToolCalls[idx].Status = "rejected"
+		x.ToolCalls[idx].Result = agentUCERejectionFeedback(cause)
+		x.ToolCalls[idx].AutoRunOnce = false
+		x.ToolCalls[idx].SendAfterRetry = false
+		x.Status = "tool_rejected"
+		x.AppendEvent("tool_rejected", x.Status, callID, "uce_pre_queue_denial")
+		if _, saveErr := store.Save(x, x.Revision); saveErr != nil {
+			http.Error(w, "cannot persist UCE rejection", 409)
+			return true
+		}
+		writeJSON(w, 200, map[string]any{"session_id": sessionID, "call_id": callID, "status": "rejected", "execution_enabled": false})
+		return true
+	}
 	arguments, err := parseAgentPatchArguments(call.Arguments)
 	// Unified ledger uses normalized digest/name, but original history is raw UCE.
 	wireUCE:=call.Name==uce.ToolName
@@ -335,7 +357,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	if isUCECall {
 		parsedExec, parseErr := agentParseUCEExecution(agentchat.FunctionCall{CallID: callID, Name: uce.ToolName, Arguments: call.Arguments}, true)
 		if parseErr != nil {
-			if denyInvalidAutomatic(parseErr.Error()) {
+			if denyUCEBeforeQueue(parseErr) || denyInvalidAutomatic(parseErr.Error()) {
 				return
 			}
 			http.Error(w, "invalid UCE proposal: "+parseErr.Error(), 400)
@@ -344,7 +366,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		uceExec = parsedExec
 		expanded, expandErr = s.agentExpandUCEProposal(owner, sessionID, parsedExec.Proposal)
 		if expandErr != nil {
-			if denyInvalidAutomatic(expandErr.Error()) {
+			if denyUCEBeforeQueue(expandErr) || denyInvalidAutomatic(expandErr.Error()) {
 				return
 			}
 			http.Error(w, "UCE revision failed: "+expandErr.Error(), 400)
@@ -352,7 +374,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		}
 		packageSHA, compileErr := s.agentValidateUCEAdmission(owner, sessionID, callID, expanded, identity)
 		if compileErr != nil {
-			if denyInvalidAutomatic(compileErr.Error()) {
+			if denyUCEBeforeQueue(compileErr) || denyInvalidAutomatic(compileErr.Error()) {
 				return
 			}
 			http.Error(w, "UCE native package validation failed: "+compileErr.Error(), 400)
@@ -494,7 +516,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	}
 	if admittedPackageSHA != "" {
 		if err = s.agentVerifyUCENativePackage(owner, sessionID, callID, expanded, admittedPackageSHA, identity); err != nil {
-			if denyInvalidAutomatic(err.Error()) {
+			if denyUCEBeforeQueue(err) || denyInvalidAutomatic(err.Error()) {
 				return
 			}
 			http.Error(w, "UCE proposal changed during admission: "+err.Error(), 409)
