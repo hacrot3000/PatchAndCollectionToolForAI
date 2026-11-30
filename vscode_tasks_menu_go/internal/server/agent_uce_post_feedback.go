@@ -64,17 +64,17 @@ func(s *Server) agentPrepareUCEPostState(owner,sessionID string,call agentchat.T
    catalog.WriteByte('\n')
   }
  }
- if len(refs)==0{return original}
+ if len(refs)==0{return raw}
  text:=strings.TrimSpace(catalog.String())
  var result map[string]json.RawMessage
- if json.Unmarshal([]byte(raw),&result)!=nil||result==nil{return original}
+ if json.Unmarshal([]byte(raw),&result)!=nil||result==nil{return raw}
  result["uce_catalog"],_=json.Marshal(text)
  result["uce_project_id"],_=json.Marshal(identity.ID)
  result["uce_post_state_note"],_=json.Marshal("Carried historical coverage only. New, changed or shifted lines require targeted native COLLECT. This does not certify active context or unchanged workspace outside declared targets.")
  final,e:=json.Marshal(result)
  // The full exact native proof remains in History. Do not truncate the
  // catalog or turn an ordinary valid result into a delivery failure.
- if e!=nil||len(final)>agentPatchFeedbackLimit{return original}
- if e=reg.BindNativeObservation(scope,receipt,refs,uce.ObservationBinding{ObservationSHA256:uce.DigestString(string(final)),CatalogSHA256:uce.DigestString(text)});e!=nil{return original}
+ if e!=nil||len(final)>agentPatchFeedbackLimit{return raw}
+ if e=reg.BindNativeObservation(scope,receipt,refs,uce.ObservationBinding{ObservationSHA256:uce.DigestString(string(final)),CatalogSHA256:uce.DigestString(text)});e!=nil{return raw}
  return string(final)
 }

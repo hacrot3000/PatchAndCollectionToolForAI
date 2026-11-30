@@ -97,3 +97,24 @@ func(r *Registry) ReleaseSuccessfulProposal(scope RegistryScope,packageDigest,ru
  r.refs[key]=e
  return r.saveLocked()
 }
+
+
+// PendingProposalPackages is a bounded exact package index for best-effort
+// receipt recovery. Legacy entries without an index are verified from CAS.
+// No proposal is created or released by enumerating this list.
+func(r *Registry) PendingProposalPackages(scope RegistryScope)(map[string]bool,error){
+ done,err:=r.begin();if err!=nil{return nil,err};defer done()
+ out:=map[string]bool{}
+ for _,entry:=range r.refs{
+  if entry.Kind!="proposal"||!sameScope(scope,entry.Scope)||!entry.Pinned||entry.TerminalReceipt!=""{continue}
+  digest:=entry.PackageDigest
+  if digest==""{
+   raw,e:=r.readArtifactLocked(entry.FullSHA256);if e!=nil{continue}
+   var stored StoredProposal
+   if json.Unmarshal(raw,&stored)!=nil||stored.ID!=entry.Ref.String(){continue}
+   digest=stored.PackageDigest
+  }
+  if validDigest(digest){out[digest]=true}
+ }
+ return out,nil
+}

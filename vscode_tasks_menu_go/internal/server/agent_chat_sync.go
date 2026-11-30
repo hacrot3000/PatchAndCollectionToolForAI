@@ -83,6 +83,7 @@ func (s *Server) agentChatSyncAPI(w http.ResponseWriter, r *http.Request, id str
 			}
 		}
 	}
+	s.agentRecoverUCEPins(store,x)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{
 		"session_id": id, "status": x.Status, "revision": x.Revision,
@@ -125,7 +126,8 @@ func (s *Server) agentReconcileOneStartupSession(ctx context.Context,store *agen
  sess,err:=store.Get(id,"local")
  if err!=nil||sess.Workspace!=s.Workspace||sess.Archived{return}
  if ctx.Err()!=nil{return}
- if _,handled,_:=s.recoverAgentReceivedResponseLocked(store,sess,false);handled{return}
+ if recovered,handled,_:=s.recoverAgentReceivedResponseLocked(store,sess,false);handled{s.agentRecoverUCEPins(store,recovered);return}
+ s.agentRecoverUCEPins(store,sess)
 	changed := agentRecoverAcknowledgedCollection(&sess)
 	if !s.agentConversationRequiresRunContinuation("local",id) {
 		if agentRestoreRejectedSession(&sess, "") {changed=true}

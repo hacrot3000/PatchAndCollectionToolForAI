@@ -58,6 +58,7 @@ type RegisteredRef struct {
 	TerminalRunID string `json:"terminal_run_id,omitempty"`
 	ObservationBindings []ObservationBinding `json:"observation_bindings,omitempty"`
 	Delivery *DeliveryEvidence `json:"delivery,omitempty"`
+	WireDeliveries []DeliveryEvidence `json:"wire_deliveries,omitempty"`
 	ParentSHA256 string `json:"parent_sha256,omitempty"`
 	TouchedAt time.Time `json:"touched_at,omitempty"`
 	Complete      bool              `json:"complete,omitempty"`

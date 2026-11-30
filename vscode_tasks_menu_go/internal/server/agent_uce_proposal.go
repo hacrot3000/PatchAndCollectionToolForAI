@@ -63,7 +63,15 @@ func(s *Server) agentReleaseAcknowledgedUCE(owner,sessionID string,call agentcha
   Verified bool `json:"uce_post_state_verified"`
   Proof *ucePostState `json:"uce_post_state"`
  }
- if json.Unmarshal([]byte(call.Result),&result)!=nil||result.Status!="PASS"||result.RunID!=call.RunID||result.RC==nil||*result.RC!=0||!result.Verified||result.Proof==nil{return}
+ if json.Unmarshal([]byte(call.Result),&result)!=nil||result.Status!="PASS"||result.RunID!=call.RunID||result.RC==nil||*result.RC!=0{return}
+ if !result.Verified||result.Proof==nil{
+  // History may have arrived after the live protocol finalization. The
+  // durable ACK is for the original result; only local retention is repaired.
+  candidate:=call;candidate.Status="running"
+  status,raw,runID,found:=s.agentFinalResultFromHistory(candidate)
+  if !found||status!="done"||runID!=call.RunID{return}
+  if json.Unmarshal([]byte(raw),&result)!=nil||result.Status!="PASS"||result.RunID!=call.RunID||!result.Verified||result.Proof==nil||result.RC==nil||*result.RC!=0{return}
+ }
  identity,err:=patchtool.ReadProjectIdentity(s.Workspace);if err!=nil{return}
  pkg,ok:=s.readUCEPostPackage(call,identity);if !ok{return}
  // The committed result already passed native History verification. Recheck
@@ -72,4 +80,26 @@ func(s *Server) agentReleaseAcknowledgedUCE(owner,sessionID string,call agentcha
  if _,ok=verifyUCEPostState(proof,call,pkg);!ok{return}
  reg,scope,err:=s.agentUCERegistry(owner,sessionID);if err!=nil{return}
  _ = reg.ReleaseSuccessfulProposal(scope,call.PackageSHA256,call.RunID,agentchat.ProviderPayloadDigest([]byte(call.Result)))
+}
+
+
+// Bounded repair from an already committed ledger, including recently
+// archived receipts. No provider/native replay or status mutation. Reuse
+// the exact project/worktree scope of this execution server; never guess
+// a foreign run's workspace. Older archives remain available for review.
+func(s *Server) agentRecoverUCEPins(store *agentchat.Store,x agentchat.Session){
+ if !agentUCEToolEnabled()||store==nil{return}
+ reg,scope,err:=s.agentUCERegistry(x.Owner,x.ID);if err!=nil||scope.ProjectID!=x.ProjectID{return}
+ pending,err:=reg.PendingProposalPackages(scope);if err!=nil||len(pending)==0{return}
+ checked:=0
+ visit:=func(call agentchat.ToolCallRecord){
+  if checked>=16||!pending[call.PackageSHA256]||call.Status!="done"||!call.FeedbackSent||call.FeedbackStatus!="acknowledged"{return}
+  checked++
+  s.agentReleaseAcknowledgedUCE(x.Owner,x.ID,call)
+ }
+ for i:=len(x.ToolCalls)-1;i>=0&&checked<16;i--{visit(x.ToolCalls[i])}
+ for part,n:=x.PatchArchiveParts,0;part>0&&n<4&&checked<16;part,n=part-1,n+1{
+  entries,e:=store.ArchivedPatchHistory(x.ID,x.Owner,part);if e!=nil{break}
+  for i:=len(entries)-1;i>=0&&checked<16;i--{visit(entries[i].Call)}
+ }
 }

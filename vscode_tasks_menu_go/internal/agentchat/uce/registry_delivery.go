@@ -2,6 +2,7 @@ package uce
 
 import (
  "errors"
+ "sort"
  "time"
 )
 
@@ -56,13 +57,25 @@ func(r *Registry) ConfirmHistoricalDelivery(scope RegistryScope,evidence []Deliv
  done,err:=r.begin();if err!=nil{return 0,err};defer done()
  count:=0
  for k,entry:=range r.refs{
-  if !sameScope(scope,entry.Scope)||entry.Delivery!=nil{continue}
+  if !sameScope(scope,entry.Scope){continue}
+  changed:=false
   for _,e:=range evidence{
-   for _,b:=range entry.ObservationBindings{
-    if b==e.ObservationBinding{copy:=e;entry.Delivery=&copy;r.refs[k]=entry;count++;break}
+   matched:=false
+   for _,binding:=range entry.ObservationBindings{if binding==e.ObservationBinding{matched=true;break}}
+   if !matched&&entry.Delivery!=nil&&entry.Delivery.ObservationBinding==e.ObservationBinding{matched=true}
+   if !matched{continue}
+   if entry.Delivery==nil{copy:=e;entry.Delivery=&copy;changed=true}
+   duplicate:=false
+   for _,prior:=range entry.WireDeliveries{
+    if prior.RunID==e.RunID&&prior.Attempt==e.Attempt&&prior.PayloadSHA256==e.PayloadSHA256&&prior.ObservationBinding==e.ObservationBinding{duplicate=true;break}
    }
-   if entry.Delivery!=nil{break}
+   if !duplicate{
+    entry.WireDeliveries=append(entry.WireDeliveries,e)
+    if len(entry.WireDeliveries)>8{entry.WireDeliveries=append([]DeliveryEvidence(nil),entry.WireDeliveries[len(entry.WireDeliveries)-8:]...)}
+    changed=true
+   }
   }
+  if changed{r.refs[k]=entry;count++}
  }
  if count==0{return 0,nil}
  if err=r.saveLocked();err!=nil{return 0,err}
@@ -74,4 +87,28 @@ func(e RegisteredRef) HasHistoricalDelivery()bool{
  // Historical delivery is bound even if an old pending observation binding
  // was dropped from the bounded pending list. Registry is private storage.
  return true
+}
+
+
+// CoverageForWire returns ONLY coverage proven physically present in the
+// explicitly named successful input. It is not remote context retention;
+// never fall back to another run, earlier attempt, or historical coverage.
+// Both Legacy and Unified store this index. Consumers must bind the query
+// to the current canonical request (and its own durable response fence).
+func(r *Registry) CoverageForWire(scope RegistryScope,runID string,attempt uint64,payloadSHA256 string)([]RegisteredRef,error){
+ if runID==""||attempt==0||!validDigest(payloadSHA256){return nil,errors.New("invalid UCE active wire identity")}
+ done,err:=r.begin();if err!=nil{return nil,err};defer done()
+ now:=time.Now()
+ protected:=r.protectedLocked(nil)
+ var entries []RegisteredRef
+ for k,e:=range r.refs{
+  if !sameScope(scope,e.Scope)||!e.HasHistoricalDelivery()||(!now.Before(e.ExpiresAt)&&!protected[k]){continue}
+  for _,proof:=range e.WireDeliveries{
+   if proof.valid()&&proof.RunID==runID&&proof.Attempt==attempt&&proof.PayloadSHA256==payloadSHA256{
+    entries=append(entries,e);break
+   }
+  }
+ }
+ sort.Slice(entries,func(i,j int)bool{return entries[i].Ref.String()<entries[j].Ref.String()})
+ return entries,nil
 }
