@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 51/72 subtask = 70,83%** (Lane A 21 + Lane B 30; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `5d46c2787c384b6bbf0bbc7230d44b6531918460` (B42 local exact receipt recall and projection byte diagnostics). B32 core lifecycle/plan failure unresolved; B33–B42 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `69c064ebe1c8a12648c8849e8c947fcb2c963b96` (B43 bounded pure provisional UCE streaming preview). B32 core lifecycle/plan failure unresolved; B33–B43 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -780,3 +780,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B43 — bounded pure provisional UCE streaming preview (2026-11-30)
 
 - Parent `4b843664da88f5980e34892cffec9c6b38950e6b`. Adapt pinned preview.rs concept to exact JSON e string prefix, decode only complete escape/UTF8 sequences, withhold last open operation until subsequent complete command or closing quote. No synthetic terminators, arbitrary parser repair, source reader or streaming clipboard. Strict Parse/Validate, numeric single-snapshot F operations only, 64 KiB/16 ops/256 KiB aggregate source cap; optional authorized immutable full-proof loader and virtual resolver, exact row counts only, cancellation checks before/after and between work. DTO contains counts/state and provisional=true, no Proposal/source/package/authority. UI/Legacy/Unified callback and complete-admission verification still pending. 09.2.1 source credited only; focused tests authored, not run. 51/72 (70.83%), source 51/66 (77.27%). No manual CI; no verification claim.
+
+- B43 source `69c064ebe1c8a12648c8849e8c947fcb2c963b96` verified on main; scoped diff 6 paths. No manual CI or full suite. No verification claim.
