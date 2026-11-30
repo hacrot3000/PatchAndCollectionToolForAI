@@ -8,7 +8,7 @@
 | Repo / branch | hacrot3000/PatchAndCollectionToolForAI / main |
 | Baseline tại thời điểm soạn | bd49e995ad0dcd02dcc2a3cc231b457136c70b19 (main đã đọc qua GitHub) |
 | Canonical plan + living HANDOFF | docs/taskdeck_ai_agent/22-ultra-compact-edit-protocol-master-plan.md |
-| Status | TECHNICALLY_COMPLETE — UCE-00..10 CODED; UCE-11 verified; USER_ACCEPTANCE_PENDING |
+| Status | TECHNICALLY_COMPLETE — UCE-00..10 CODED; UCE-11 verified with documented test limits; USER_ACCEPTANCE_PENDING |
 | Phase / task / subtask | 12/12 / 24/24 / 72/72 subtasks CODED/VERIFIED (UCE-00..11) |
 | Next | Owner real-world acceptance; no coder task remains before acceptance |
 | Scope | Native COLLECT/PATCH, Legacy Agent Chat, Unified Run, providers, CLI/AI Pack, UI, recovery, token measurement, migration |
@@ -285,7 +285,7 @@ Use at least 3 deterministic fixtures per primary category (one small, one reali
   - [x] 11.1.3 Parser, native package schema, H/Q/P scope and compact feedback failures fixed and impacted focused checks rerun PASS; no existing test weakened.
 - [ ] UCE-11.2 — Deliver and hand off.
   - [x] 11.2.1 Native-only mutation, exact hash guards, approval/queue reuse, migration switch, legacy/manual/off rollback and accurate unsupported-capability reporting verified in focused checks.
-  - [x] 11.2.2 UCE source/evidence committed; push/remote SHA pending final integration commit on current main.
+  - [x] 11.2.2 UCE source/evidence integrated and pushed on main; delivery commit `891ab53f126b75cfb8038464589cbf284bf47044` verified equal to `origin/main` after fetch.
   - [x] 11.2.3 Owner real-world acceptance checklist retained in section 12; status USER_ACCEPTANCE_PENDING until owner confirms.
 
 ## 11. Consolidated regression matrix (execute UCE-11, not per phase)
@@ -359,7 +359,8 @@ Current blockers: none known for planning. Repository runtime not built/tested i
 | 2026-11-30 | `b3dba9e5b` — UCE compiler, native `uce_write`/`uce_remove`, both pipelines, migration default, COLLECT F projection, UI rendering | Go `go build ./internal/server ./internal/agentchat/...` PASS; Python `py_compile python_patch_utils.py` PASS; JS `node --check` PASS | UCE-04..10 remaining source |
 | 2026-11-30 | working tree — capabilities, revision, Go symbol handles, command profiles, native docs/version 6.21.0, UCE AI contract, plan status | Source complete pending final commit; focused tests deferred per owner instruction | UCE-11.1.1 |
 | 2026-11-30 | `0730d0f8b` — parser/native validation fixes | `go test ./internal/agentchat/uce -v` PASS including native runner; native `uce_write`/`uce_remove` diagnose PASS, stale digest FAIL with no mutation | UCE-11 remaining gaps |
-| 2026-11-30 | working tree — Q/H projection, P scope, compact feedback, benchmark harness | `go build ./internal/...` PASS; `go test ./internal/agentchat/...` PASS; focused UCE+server tests PASS; paired UCE payload benchmark PASS; `node --check` PASS; native provenance self-test PASS | Final verification, commit/push |
+| 2026-11-30 | working tree — Q/H projection, P scope, compact feedback, benchmark harness | `go build ./internal/...` PASS; `go test ./internal/agentchat/...` PASS; focused UCE+server tests PASS; paired UCE payload benchmark PASS; `node --check` PASS; native provenance self-test PASS | Integrate with current main |
+| 2026-11-30 | `891ab53f1` — integrated UCE delivery on current `main` | Pushed and verified `HEAD == origin/main == 891ab53f126b75cfb8038464589cbf284bf47044`; rebuilt and reran agentchat/focused server tests after integration | Owner real-world acceptance |
 
 Construction test budget log: ~1.5% of construction effort (syntax/build checks only); no full suite or benchmark during construction. Final UCE-11 campaign excluded from this ratio.
 
