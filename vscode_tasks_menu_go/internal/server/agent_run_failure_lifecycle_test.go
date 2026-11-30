@@ -38,3 +38,45 @@ func TestRunFailureBindingAndOneShotRecheck(t *testing.T){
  // No new native receipt or plan acceptance is manufactured by this
  // selector; live retirement must still be checked in the execution root.
 }
+
+
+func TestRunRetiredFailureAfterCollectionChain(t *testing.T) {
+ spec:=agentchat.RunSpec{RunID:"run-owned",ConversationID:"conv",ProviderID:"provider",ModelID:"model",ParentTurnID:"parent"}
+ item:=func(typ,id,name,args,content string)agentchat.HistoryItem{
+  return agentchat.HistoryItem{Type:typ,CallID:id,Name:name,Arguments:args,Content:content,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
+ }
+ patch:=item("function_call","failed","taskdeck_submit_patch",`{"name":"test"}`,"")
+ out:=item("function_call_output","failed","","",`{"status":"FAIL","run_id":"native-123456","rc":1}`)
+ call:=agentchat.ToolCallRecord{AgentRunID:spec.RunID,CallID:patch.CallID,Name:patch.Name,Status:"error",RunID:"native-123456",QueuePath:"patchs/PATCH_CLEAR_TEXT_test.zip",PackageSHA256:strings.Repeat("a",64),PackageSize:30,ArgumentsSHA256:agentPatchPayloadSHA256(patch.Arguments),Result:out.Content,FeedbackSent:true,FeedbackStatus:"acknowledged"}
+ x:=agentchat.Session{ID:spec.ConversationID,ToolCalls:[]agentchat.ToolCallRecord{call}}
+ read:=item("function_call","read","taskdeck_collect_workspace",`{}`,"")
+ result:=item("function_call_output","read","","",`{"source":"native_patch_tool_collect","status":"PASS","native_status":"PASS","native_session_id":"native-session","run_id":"read-run","evidence_verified":true,"rc":0}`)
+ h:=[]agentchat.HistoryItem{patch,out,read,result}
+ msg:="BLOCKED: missing predecessor disposition for "+call.RunID
+ if got,ok:=runRetiredBlockerReceipt(x,spec,h,msg);!ok||got.CallID!=call.CallID{t.Fatal("verified Collection hid exact failure")}
+ if _,ok:=runRetiredBlockerReceipt(x,spec,h,"Thiếu trạng thái xử lý gói trước "+call.RunID);!ok{t.Fatal("localized lifecycle blocker rejected")}
+ read2,result2:=read,result
+ read2.CallID="read2";result2.CallID="read2"
+ if _,ok:=runRetiredBlockerReceipt(x,spec,append(append([]agentchat.HistoryItem(nil),h...),read2,result2),msg);!ok{t.Fatal("consecutive verified Collections rejected")}
+ for _,tc:=range []struct{name string;mutate func(*agentchat.Session,*[]agentchat.HistoryItem);text string}{
+  {"unverified read",func(_ *agentchat.Session,z *[]agentchat.HistoryItem){(*z)[3].Content=strings.Replace((*z)[3].Content,"true","false",1)},msg},
+  {"partial read",func(_ *agentchat.Session,z *[]agentchat.HistoryItem){(*z)[3].Content=strings.Replace((*z)[3].Content,`"status":"PASS"`,`"status":"PARTIAL"`,1)},msg},
+  {"denied read",func(_ *agentchat.Session,z *[]agentchat.HistoryItem){(*z)[3].Content=`{"error":{"code":"COLLECTION_NOT_AUTHORIZED"}}`},msg},
+  {"missing rc",func(_ *agentchat.Session,z *[]agentchat.HistoryItem){(*z)[3].Content=strings.Replace((*z)[3].Content,`,"rc":0`,"",1)},msg},
+  {"foreign collection",func(_ *agentchat.Session,z *[]agentchat.HistoryItem){(*z)[2].OriginRunID="sibling"},msg},
+  {"foreign parent",func(_ *agentchat.Session,z *[]agentchat.HistoryItem){(*z)[3].ParentTurnID="other"},msg},
+  {"ambiguous collection",func(_ *agentchat.Session,z *[]agentchat.HistoryItem){*z=append((*z)[:3],read,result)},msg},
+  {"user turn between",func(_ *agentchat.Session,z *[]agentchat.HistoryItem){*z=[]agentchat.HistoryItem{patch,out,item("user","","","","previous recovery"),read,result}},msg},
+  {"later user turn",func(_ *agentchat.Session,z *[]agentchat.HistoryItem){*z=append(*z,item("user","","","","previous recovery"))},msg},
+  {"unknown PATCH ACK",func(y *agentchat.Session,_ *[]agentchat.HistoryItem){y.ToolCalls[0].FeedbackStatus="unknown"},msg},
+  {"unrelated blocker",func(_ *agentchat.Session,_ *[]agentchat.HistoryItem){},"BLOCKED: credentials for "+call.RunID},
+  {"prefix collision",func(_ *agentchat.Session,_ *[]agentchat.HistoryItem){},msg+"9"},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   y:=x;y.ToolCalls=append([]agentchat.ToolCallRecord(nil),x.ToolCalls...)
+   z:=append([]agentchat.HistoryItem(nil),h...)
+   tc.mutate(&y,&z)
+   if _,ok:=runRetiredBlockerReceipt(y,spec,z,tc.text);ok{t.Fatal("unsafe recovery admitted")}
+  })
+ }
+}
