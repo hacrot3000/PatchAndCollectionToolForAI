@@ -227,56 +227,57 @@ func reviseProgram(stored *StoredProposal, revision *Proposal, parentID string) 
 	if revision == nil || revision.Revision == nil || revision.Revision.String() != stored.ID {
 		return nil, errors.New("rev must name the stored proposal")
 	}
-	base := stored.Proposal
-	drop := map[string]bool{}
-	replacements := map[string][]Operation{}
-	added := []Operation{}
-	var collect func([]Operation)
-	collect = func(ops []Operation) {
-		for _, op := range ops {
-			switch op.Kind {
-			case OpDrop:
-				if len(op.Strings) > 0 {
-					drop[op.Strings[0]] = true
-				}
-			case OpSet:
-				if len(op.Strings) > 0 {
-					replacements[op.Strings[0]] = append([]Operation(nil), op.Ops...)
-				}
-			case OpAdd:
-				added = append(added, op.Ops...)
+	// Rebuild the program, not the staged register state. All cut/keep/paste
+	// relationships are revalidated by the ordinary original-byte resolver.
+	// The immutable parent is never changed, and its staged exports are not
+	// implicitly imported into the child.
+	base:=stored.Proposal
+	if base.Command!=nil||revision.Command!=nil{return nil,errors.New("command-only proposals require a fresh command")}
+	if len(base.Ops)==0||len(revision.Ops)==0{return nil,errors.New("empty revision")}
+	ids:=map[string]bool{}
+	for _,op:=range base.Ops{if op.ID==""||ids[op.ID]{return nil,errors.New("ambiguous parent operation ID")};ids[op.ID]=true}
+	drop:=map[string]bool{}
+	replacements:=map[string][]Operation{}
+	after:=map[string][]Operation{}
+	var appended []Operation
+	// New op IDs must never collide with any parent ID, even when the
+	// original operation was dropped. Retained operations keep their IDs.
+	parentIDs:=map[string]bool{}
+	for id:=range ids{parentIDs[id]=true}
+	seq:=0
+	allocate:=func(op Operation)Operation{
+		for{seq++;id:=fmt.Sprintf("OPR%d",seq);if !ids[id]{ids[id]=true;op.ID=id;break}}
+		return op
+	}
+	for _,edit:=range revision.Ops{
+		id:=""
+		if len(edit.Strings)==1{id=edit.Strings[0]}else if len(edit.Strings)>1{return nil,errors.New("invalid revision arguments")}
+		if id!=""&&!parentIDs[id]{return nil,newError(CodeBadReference,edit.Line,edit.ID,"revision target is not a parent operation")}
+		switch edit.Kind{
+		case OpDrop,OpSet:
+			if id==""||drop[id]||replacements[id]!=nil{return nil,newError(CodeConflict,edit.Line,edit.ID,"missing or repeated revision target")}
+			if edit.Kind==OpDrop{drop[id]=true;continue}
+			if len(edit.Ops)==0{return nil,newError(CodeSyntax,edit.Line,edit.ID,"empty set block")}
+			for _,op:=range edit.Ops{replacements[id]=append(replacements[id],allocate(op))}
+		case OpAdd:
+			if len(edit.Ops)==0{return nil,newError(CodeSyntax,edit.Line,edit.ID,"empty add block")}
+			for _,op:=range edit.Ops{
+				op=allocate(op)
+				if id==""{appended=append(appended,op)}else{after[id]=append(after[id],op)}
 			}
-			collect(op.Ops)
+		default:return nil,newError(CodeSyntax,edit.Line,edit.ID,"invalid revision operation")
 		}
 	}
-	collect(revision.Ops)
-	next := Proposal{Version: ContractVersion}
-	var nextOps func([]Operation, string) []Operation
-	nextOps = func(ops []Operation, prefix string) []Operation {
-		out := []Operation{}
-		for _, op := range ops {
-			id := prefix + op.ID
-			if drop[id] {
-				continue
-			}
-			if replacement, ok := replacements[id]; ok {
-				out = append(out, replacement...)
-				continue
-			}
-			if len(op.Ops) > 0 {
-				op.Ops = nextOps(op.Ops, id+".")
-			}
-			out = append(out, op)
+	next:=Proposal{Version:ContractVersion,Original:revision.Original,Revision:revision.Revision}
+	for _,op:=range base.Ops{
+		if !drop[op.ID]{
+			if replacement,ok:=replacements[op.ID];ok{next.Ops=append(next.Ops,replacement...)}else{next.Ops=append(next.Ops,op)}
 		}
-		return out
+		next.Ops=append(next.Ops,after[op.ID]...)
 	}
-	next.Ops = nextOps(base.Ops, "")
-	next.Ops = append(next.Ops, added...)
-	next.Command = revision.Command
-	next.Revision = revision.Revision
-	for i := range next.Ops {
-		next.Ops[i].Line = base.Ops[min(i, len(base.Ops)-1)].Line
-	}
+	next.Ops=append(next.Ops,appended...)
+	if len(next.Ops)==0||len(next.Ops)>MaxOperations{return nil,newError(CodeLimit,0,"rev","empty or oversized revised program")}
+
 	if err := Validate(&next); err != nil {
 		return nil, err
 	}

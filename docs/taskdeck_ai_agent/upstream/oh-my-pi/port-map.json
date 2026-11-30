@@ -31,8 +31,8 @@
       "symbol": "resolve_clipboard_edits, validate_clipboard_sequence",
       "target_hint": "parser.go / resolve_original.go",
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/register_batch.go",
-      "local_symbol": "batchRegisters.capture/paste/keep/exports; resolveOriginal; Registry.LoadPublishedRegisters",
-      "local_commit": "c2cdb0d1e8eef730127d7cbc27124bbe19c5968d",
+      "local_symbol": "batchRegisters.capture/paste/keep/exports; Registry.LoadPublishedRegisters; Revise; Unified native bridge",
+      "local_commit": "32ada0fdf69957c07574208d53f41a746fb53892",
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [
@@ -42,7 +42,7 @@
       "semantic_difference": "Raw-byte batch-local single assignment; explicit keep + immutable P/name retained only after native proof and ACK; no unused cut, anonymous/overwrite/ambiguous gap. Legacy staging wired; Unified and prompt/revision reconciliation pending.",
       "state": "source_partial",
       "pending_changes": [],
-      "next_action": "Finish OMP-04.2 integration, then consolidated V02 fixture/native parity"
+      "next_action": "Confirm native Unified receipt publication, CI and consolidated V02 parity"
     },
     {
       "mapping_id": "MAP-03",

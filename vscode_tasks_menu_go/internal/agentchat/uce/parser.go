@@ -116,7 +116,7 @@ func Parse(raw string) (*Proposal, error) {
 			composeOpen = true
 		}
 		if nested != nil {
-			if kind == OpSet || kind == OpAdd || kind == OpRev || kind == OpRun {
+			if kind == OpSet || kind == OpAdd || kind == OpDrop || kind == OpRev || kind == OpRun {
 				return nil, newError(CodeSyntax, lineNo, tokens[0], "nested revision/control operation")
 			}
 			if kind != OpSelect {
@@ -506,9 +506,12 @@ func parseCommand(op *Operation, tokens []string, quoted []bool, selected *Ref, 
 		op.Strings = []string{ref.String()}
 		op.Refs = []Ref{ref}
 	case OpSet, OpAdd:
-		if err := needArgs(tokens, 1, 1, lineNo, string(op.Kind)); err != nil {
+		minArgs:=1
+		if op.Kind==OpAdd{minArgs=0}
+		if err := needArgs(tokens, minArgs, 1, lineNo, string(op.Kind)); err != nil {
 			return err
 		}
+		if len(args)==0{return nil}
 		ref, ok := parseRef(args[0])
 		if !ok || ref.Kind != RefOp {
 			return newError(CodeBadReference, lineNo, string(op.Kind), "requires an O reference")
