@@ -68,7 +68,7 @@ func TestCollectionGuardPatchTransitionsShareSessionCASWithoutFalseProgress(t *t
  coverage:=cp.NewCoverageIndex(g.Counters.Objective)
  for _,path:=range []string{"src/a.go","src/b.go"}{
   key,ok:=cp.NewCoverageKey(g.Counters.Objective,path,strings.Repeat("a",64));if !ok{t.Fatalf("invalid coverage key for %s",path)}
-  coverage,_=cp.ObserveCoverage(coverage,key,cp.LineRange{1,100})
+  coverage,_=cp.ObserveCoverage(coverage,key,cp.LineRange{First:1,Last:100})
  }
  if len(coverage.Entries)!=2{t.Fatal("coverage fixture missing scopes")}
  g.Coverage=&coverage
