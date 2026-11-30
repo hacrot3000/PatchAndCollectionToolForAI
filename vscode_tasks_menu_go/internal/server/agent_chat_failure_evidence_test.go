@@ -352,3 +352,41 @@ func TestAgentFailureSelectionMultipleRunsDoesNotReplay(t *testing.T){
  fresh,err:=f.store.Get(f.x.ID,f.x.Owner)
  if err!=nil||fresh.Revision!=f.x.Revision||fresh.ToolCalls[0].Result!=f.call.Result{t.Fatal("reference selection modified canonical receipt")}
 }
+
+
+func TestAgentArchivedRetirementCandidateRequiresExactAcknowledgedCall(t *testing.T){
+ f:=newCLP10FailureFixture(t)
+ x:=f.x
+ // Add a prior failed attempt without its own delivery ACK. It remains
+ // visible for investigation but is not an automatic retirement candidate.
+ prior:=agentchat.ToolAttemptRecord{Status:"error",RunID:"1795598230725789_1111111",
+  QueuePath:f.call.QueuePath,PackageSHA256:f.call.PackageSHA256,PackageSize:f.call.PackageSize,
+  Result:`{"status":"FAIL","run_id":"1795598230725789_1111111"}`,SelectedIndex:1}
+ x.ToolCalls[0].Attempts=[]agentchat.ToolAttemptRecord{prior}
+ for i:=0;i<25;i++{
+  id:=fmt.Sprintf("archived-recovery-later-%d",i)
+  result:=`{"status":"PASS","rc":0}`
+  x.ToolCalls=append(x.ToolCalls,agentchat.ToolCallRecord{CallID:id,Name:"taskdeck_submit_patch",Status:"done",Result:result,FeedbackSent:true,FeedbackStatus:"acknowledged"})
+  x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:"taskdeck_submit_patch",Arguments:`{"name":"later"}`},
+   agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:result})
+ }
+ x.History=append(x.History,agentchat.HistoryItem{Type:"assistant",Content:"Inspect predecessor "+f.call.RunID})
+ x,err:=f.store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if x.PatchArchiveParts==0{t.Fatal("fixture did not archive terminal call")}
+ for _,text:=range []string{f.call.RunID,"tiếp"}{
+  got,ok:=agentArchivedRetirementCandidate(f.store,x,text)
+  if !ok||got.RunID!=f.call.RunID||got.CallID!=f.call.CallID{t.Fatalf("missing bound archived candidate for %q",text)}
+ }
+ for _,text:=range []string{prior.RunID,f.call.RunID+"9",f.call.RunID+" and "+prior.RunID,"unrelated request"}{
+  if _,ok:=agentArchivedRetirementCandidate(f.store,x,text);ok{t.Fatalf("unsafe archive candidate for %q",text)}
+ }
+ // Selection and catalog are read-only. Two distinct requested runs can
+ // be projected independently; neither becomes a new function output.
+ p:=f.s.agentFailureContextProjection(f.store,x,"",f.call.RunID+" and "+prior.RunID)
+ if len(p.History)!=len(x.History)+2{t.Fatalf("expected two independent diagnostics: %d vs %d",len(p.History),len(x.History))}
+ for _,it:=range p.History[len(x.History):]{
+  if it.Type!="assistant"||it.CallID!=""{t.Fatal("old receipt replayed")}
+ }
+ fresh,err:=f.store.Get(x.ID,x.Owner)
+ if err!=nil||fresh.Revision!=x.Revision||fresh.PatchArchiveParts!=x.PatchArchiveParts||len(fresh.History)!=len(x.History){t.Fatal("archive selection mutated canonical state")}
+}
