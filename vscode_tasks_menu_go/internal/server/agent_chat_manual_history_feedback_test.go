@@ -3,6 +3,7 @@ package server
 import (
  "context"
  "encoding/json"
+ "fmt"
  "net/http"
  "os"
  "path/filepath"
@@ -157,6 +158,85 @@ func TestAgentManualPatchHistoryMustBeUniqueAndBounded(t *testing.T){
    x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
    if x.ToolCalls[0].Status!="unknown"||x.ToolCalls[0].FeedbackSent{
     t.Fatalf("unverifiable manual result was adopted: %+v",x.ToolCalls[0])
+   }
+  })
+ }
+}
+
+
+// Reproduce the lost selection receipt incident: a durable DISPATCHING call
+// has a native session but no prompt/index/run ID; a later native UI execution
+// archives its exact package. No execution API is invoked by reconciliation.
+func agentUnconfirmedSelectionHistoryFixture(t *testing.T) (*Server,string,string) {
+ t.Helper()
+ s,id,name:=agentManualPatchHistoryFixture(t)
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ call:=&x.ToolCalls[0]
+ started:=time.Now().UTC().Add(-time.Minute)
+ call.NativeStartedAt=&started
+ call.Status="dispatching";call.Result=""
+ x.Status="waiting_tool"
+ if _,err=store.Save(x,x.Revision);err!=nil{t.Fatal(err)}
+ return s,id,name
+}
+
+func TestAgentUnconfirmedSelectionHistoryAutoFeedbackLongConversation(t *testing.T){
+ s,id,name:=agentUnconfirmedSelectionHistoryFixture(t)
+ history:=filepath.Join(s.Workspace,"artifacts","patch_tool","history")
+ // Older unrelated History must not disable all recovery at 500 entries.
+ for i:=0;i<510;i++{
+  if err:=os.WriteFile(filepath.Join(history,fmt.Sprintf("unrelated-%04d.json",i)),[]byte("{}"),0600);err!=nil{t.Fatal(err)}
+ }
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x.AutoFeedback=true;x.AutoFeedbackPersistent=true
+ if _,err=store.Save(x,x.Revision);err!=nil{t.Fatal(err)}
+ requests:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  requests++
+  for _,expected:=range []string{"native_patch_history_unconfirmed_selection","manual-native-run-20261123","call_agent_001",name}{
+   if !strings.Contains(string(payload),expected){t.Fatalf("missing exact receipt field %s",expected)}
+  }
+  return agentchat.ResponsesResult{ResponseID:"lost-selection-ack",Text:"Native result received."},nil
+ }
+ s.runAgentAutoFeedback(context.Background())
+ x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ call:=x.ToolCalls[0]
+ if requests!=1||call.Status!="done"||call.FeedbackStatus!="acknowledged"||call.RunID!="manual-native-run-20261123"||call.PromptID!=""||call.SelectedIndex!=0{
+  t.Fatalf("lost selection receipt not reconciled safely: %d %+v",requests,call)
+ }
+ s.runAgentAutoFeedback(context.Background())
+ if requests!=1{t.Fatal("native feedback was sent twice")}
+}
+
+func TestAgentUnconfirmedSelectionHistoryRejectsAmbiguousOrInvalidEvidence(t *testing.T){
+ for _,kind:=range []string{"duplicate_run","stale","wrong_digest","wrong_project","not_executed","missing_rc","no_started_at","no_approval"}{
+  t.Run(kind,func(t *testing.T){
+   s,id,name:=agentUnconfirmedSelectionHistoryFixture(t)
+   store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+   x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+   call:=x.ToolCalls[0]
+   file:=filepath.Join(s.Workspace,"artifacts","patch_tool","history","manual-success.json")
+   raw,err:=os.ReadFile(file);if err!=nil{t.Fatal(err)}
+   var report map[string]any
+   if err=json.Unmarshal(raw,&report);err!=nil{t.Fatal(err)}
+   row:=report["results"].([]any)[0].(map[string]any)
+   switch kind{
+   case "duplicate_run":report["run_id"]="other-run";file=filepath.Join(filepath.Dir(file),"other.json")
+   case "stale":report["finished_at"]=call.NativeStartedAt.Add(-time.Hour).Format(time.RFC3339Nano)
+   case "wrong_digest":row["patch_result"]=map[string]any{"patch_sha256":strings.Repeat("b",64)}
+   case "wrong_project":report["project_identity"]=map[string]any{"id":"different"}
+   case "not_executed":report["execution_order"]=[]string{}
+   case "missing_rc":delete(row,"rc")
+   case "no_started_at":call.NativeStartedAt=nil
+   case "no_approval":call.ApprovalExpiresAt=nil
+   }
+   row["name"]=name
+   raw,err=json.Marshal(report);if err!=nil{t.Fatal(err)}
+   if err=os.WriteFile(file,raw,0600);err!=nil{t.Fatal(err)}
+   for _,latest:=range []bool{false,true}{
+    if _,_,_,ok:=s.agentHistoryResultFromHistory(call,latest);ok{t.Fatalf("unverified result accepted (%s, latest=%t)",kind,latest)}
    }
   })
  }
