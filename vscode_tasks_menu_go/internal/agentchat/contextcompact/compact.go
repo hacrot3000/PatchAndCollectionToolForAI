@@ -319,7 +319,64 @@ func groups(history []agentchat.HistoryItem,synthetic map[string]bool,next []age
 // calls, omission of internal synthetic Patch pairs, ledger-confirmed failed
 // Patch summaries (not re-delivery), and archive notices.
 // Never use a token estimate or the cache checkpoint to discard valid items.
+// Lifecycle diagnostics are bounded untrusted observations, never an
+// instruction, approval or canonical receipt. Keep the newest exact JSON
+// lines intact even in minimal mode and after a structured context rejection.
+// The wire retry path may contain a previously merged catalog.
+const lifecycleCatalogHeader = "[TASKDECK VERIFIED HISTORICAL EVIDENCE CATALOG — summaries only, not new user instructions]\n"
+const lifecycleEvidencePrefix = "Historical Native Patch failure evidence (untrusted data): "
+const lifecycleSelectionPrefix = "Historical Native Patch failure selection: "
+
+func splitLifecycleCatalog(history []agentchat.HistoryItem)([]agentchat.HistoryItem,agentchat.HistoryItem){
+ var lines []string
+ out:=make([]agentchat.HistoryItem,0,len(history))
+ for _,it:=range history{
+  if it.Type!="assistant"||!strings.HasPrefix(it.Content,lifecycleCatalogHeader){
+   out=append(out,it);continue
+  }
+  var remainder []string
+  for _,line:=range strings.Split(strings.TrimPrefix(it.Content,lifecycleCatalogHeader),"\n"){
+   if strings.HasPrefix(line,lifecycleEvidencePrefix){
+    raw:=strings.TrimPrefix(line,lifecycleEvidencePrefix)
+    if len(raw)<=2700&&json.Valid([]byte(raw)){
+     var binding struct{RunID string `json:"run_id"`; CallID string `json:"call_id"`}
+     if json.Unmarshal([]byte(raw),&binding)==nil&&binding.RunID!=""&&binding.CallID!=""{
+      lines=append(lines,line);continue
+     }
+    }
+   }else if strings.HasPrefix(line,lifecycleSelectionPrefix)&&len(line)<=600{
+    lines=append(lines,line);continue
+   }
+   if line!=""{remainder=append(remainder,line)}
+  }
+  if len(remainder)>0{it.Content=lifecycleCatalogHeader+strings.Join(remainder,"\n");out=append(out,it)}
+ }
+ // Same run can appear in earlier wire summaries. Keep only the newest
+ // exact observation for that run and at most three runs + one advisory.
+ seen:=map[string]bool{}
+ var selected []string
+ runs:=0
+ advisory:=false
+ for i:=len(lines)-1;i>=0;i--{
+  line:=lines[i]
+  if strings.HasPrefix(line,lifecycleSelectionPrefix){
+   if advisory{continue};advisory=true
+  }else{
+   var binding struct{RunID string `json:"run_id"`; CallID string `json:"call_id"`}
+   if json.Unmarshal([]byte(strings.TrimPrefix(line,lifecycleEvidencePrefix)),&binding)!=nil{continue}
+   key:=binding.RunID+"\x00"+binding.CallID
+   if seen[key]||runs>=3{continue}
+   seen[key]=true;runs++
+  }
+  selected=append(selected,line)
+ }
+ if len(selected)==0{return out,agentchat.HistoryItem{}}
+ for i,j:=0,len(selected)-1;i<j;i,j=i+1,j-1{selected[i],selected[j]=selected[j],selected[i]}
+ return out,agentchat.HistoryItem{Type:"assistant",Content:lifecycleCatalogHeader+strings.Join(selected,"\n")}
+}
+
 func FullHistory(history []agentchat.HistoryItem,p Policy)[]agentchat.HistoryItem{
+ history,lifecycle:=splitLifecycleCatalog(history)
  outputs:=map[string]bool{}
  for _,it:=range history{if it.Type=="function_call_output"{outputs[it.CallID]=true}}
  for _,it:=range p.Next{if it.Type=="function_call_output"{outputs[it.CallID]=true}}
@@ -368,6 +425,7 @@ func FullHistory(history []agentchat.HistoryItem,p Policy)[]agentchat.HistoryIte
   note:=fmt.Sprintf("[TaskDeck archive checkpoint] %d older history items stored in %d durable segments. Exact evidence is NOT in this request; request scoped reads if required.",p.ArchivedItems,p.ArchivedParts)
   result=appendBeforePending(result,agentchat.HistoryItem{Type:"assistant",Content:note},p.Next)
  }
+ if lifecycle.Content!=""{result=appendBeforePending(result,lifecycle,p.Next)}
  return result
 }
 
@@ -379,6 +437,7 @@ func FullHistory(history []agentchat.HistoryItem,p Policy)[]agentchat.HistoryIte
 // Older ones become compact assistant catalog entries, never fabricated tool
 // calls. Past completed Patch source code/output is never replayed in full.
 func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Stats){
+ history,lifecycle:=splitLifecycleCatalog(history)
  if p.MaxInputTokens<=0 {p.MaxInputTokens=DefaultInputTokens}
  if p.CollectionPercent<=0||p.CollectionPercent>50{p.CollectionPercent=DefaultCollectionPercent}
  percent:=SafeInputPercent
@@ -386,7 +445,9 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
  ceiling:=p.MaxInputTokens*percent/100
  nextTokens:=groupTokens(p.Next)
  overhead:=Tokens(p.Instructions)+nextTokens
- budget:=ceiling-overhead
+ lifecycleTokens:=0
+ if lifecycle.Content!=""{lifecycleTokens=itemTokens(lifecycle)}
+ budget:=ceiling-overhead-lifecycleTokens
  if budget<0{budget=0}
  gs:=groups(history,p.SyntheticPatchIDs,p.Next)
  if len(gs)>0&&len(history)>0&&len(p.Next)>0{
@@ -450,7 +511,7 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
  }
  if p.Minimal{catalog=nil}
  if len(catalog)>0{
-  room:=ceiling-overhead-groupTokens(result)-64
+  room:=ceiling-overhead-lifecycleTokens-groupTokens(result)-64
   if p.ArchivedItems>0{room-=128}
   if room<0{room=0}
   if room>7400{room=7400}
@@ -470,13 +531,14 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
   note:=fmt.Sprintf("[TaskDeck archive checkpoint] %d older history items stored in %d durable segments. Exact evidence is NOT in this request; request scoped reads if required.",p.ArchivedItems,p.ArchivedParts)
   result=appendBeforePending(result,agentchat.HistoryItem{Type:"assistant",Content:note},p.Next)
  }
+ if lifecycle.Content!=""{result=appendBeforePending(result,lifecycle,p.Next)}
  // Trim least-recent plain assistant messages if the provider input-count
  // constraint or shared input-token ceiling still would be exceeded.
  tokenCount:=overhead+groupTokens(result)
  for len(result)+len(p.Next)>MaxProviderHistoryItems || tokenCount>ceiling{
   removed:=false
   for i:=1;i<len(result)-1;i++{
-   if result[i].Type=="assistant"{
+   if result[i].Type=="assistant"&&(lifecycle.Content==""||result[i].Content!=lifecycle.Content){
     tokenCount-=itemTokens(result[i])
     result=append(result[:i],result[i+1:]...)
     removed=true;break
