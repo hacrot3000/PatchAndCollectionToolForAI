@@ -7,6 +7,7 @@ import (
  "encoding/hex"
  "encoding/json"
  "errors"
+ "fmt"
  "io"
  "os"
  "path"
@@ -165,19 +166,22 @@ func (s *Server) agentFailureHistory(call agentchat.ToolCallRecord, identity pat
  fd,err:=os.Open(dir)
  if err!=nil{return empty,patch,err}
  defer fd.Close()
- entries,err:=fd.ReadDir(1001)
+ // Match only filenames for this exact run. Align the directory-entry
+ // bound with native result reconciliation; unrelated retained/pinned
+ // History does not impose the old 1,000-run cutoff.
+ entries,err:=fd.ReadDir(agentHistoryReconcileMaxEntries+1)
  if err!=nil&&!errors.Is(err,io.EOF){return empty,patch,err}
- if len(entries)>1000{return empty,patch,errors.New("native History inspection bound exceeded")}
+ if len(entries)>agentHistoryReconcileMaxEntries{return empty,patch,errors.New("native History inspection bound exceeded")}
  name:=filepath.Base(call.QueuePath)
  found:=false
  reportSeen:=false
  var matched agentFailureHistoryRow
  for _,entry:=range entries {
-  if !strings.HasSuffix(entry.Name(),"_"+call.RunID+".json"){continue}
+  if entry.Name()!=call.RunID+".json"&&!strings.HasSuffix(entry.Name(),"_"+call.RunID+".json"){continue}
   if reportSeen{return empty,patch,errors.New("ambiguous native History reports")}
   reportSeen=true
   raw,err:=agentFailureReadFile(s.Workspace,"artifacts/patch_tool/history/"+entry.Name(),agentFailureHistoryLimit)
-  if err!=nil{return empty,patch,err}
+  if err!=nil{return empty,patch,fmt.Errorf("candidate native History unavailable: %v",err)}
   var report agentFailureHistoryReport
   if json.Unmarshal(raw,&report)!=nil || report.Format!="python-patch-tool-last-run" || report.Version!=2 ||
    report.RunID!=call.RunID || report.Project!=identity || len(report.Results)>256 ||
@@ -203,7 +207,10 @@ func (s *Server) agentFailureHistory(call agentchat.ToolCallRecord, identity pat
    found=true;matched=row
   }
  }
- if !found{return empty,patch,os.ErrNotExist}
+ if !found{
+  if reportSeen{return empty,patch,errors.New("native History report lacks the exact failure row")}
+  return empty,patch,os.ErrNotExist
+ }
  return matched,patch,nil
 }
 
