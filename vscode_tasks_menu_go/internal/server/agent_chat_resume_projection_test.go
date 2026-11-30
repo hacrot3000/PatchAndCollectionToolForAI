@@ -90,7 +90,10 @@ func TestAgentAutoFeedbackResumeRevokedDuringTransportRetry(t *testing.T) {
  seq:=x.EventSeq
  x.AppendEvent("feedback_unknown","failed","patch","provider_acknowledgement_unconfirmed: JSON_PARSE_FAILED")
  now:=time.Now().UTC()
- x.ProviderRun=&agentchat.ProviderRun{ID:fmt.Sprintf("r11-e%d",seq),Kind:"feedback",Phase:"unknown",CallID:"patch",PayloadSHA256:strings.Repeat("a",64),ProviderFingerprint:"p",CreatedAt:now,UpdatedAt:now}
+ registry,err:=s.agentChatProviders();if err!=nil{t.Fatal(err)}
+ provider,err:=registry.Get("local",x.ProviderID);if err!=nil{t.Fatal(err)}
+ model,ok:=provider.FindModel(x.ModelID);if !ok{t.Fatal("fixture model missing")}
+ x.ProviderRun=&agentchat.ProviderRun{ID:fmt.Sprintf("r11-e%d",seq),Kind:"feedback",Phase:"unknown",CallID:"patch",PayloadSHA256:strings.Repeat("a",64),ProviderFingerprint:agentchat.CapabilityFingerprint(provider,model),CreatedAt:now,UpdatedAt:now}
  x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
  if !agentPatchFeedbackAutoResumeReady(x){t.Fatal("fixture not eligible for automatic recovery")}
  calls:=0
