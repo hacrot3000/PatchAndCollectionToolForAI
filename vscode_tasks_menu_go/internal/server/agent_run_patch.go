@@ -234,6 +234,13 @@ func (s *Server) continueAgentRunFromNativeResults(ctx context.Context, owner, r
 	if err != nil {
 		return err
 	}
+	// Retire only an exact final run-owned failure in its execution
+	// workspace before preparing feedback. A stopped/interrupted run
+	// retains its original explicit recovery semantics.
+	if run.Status == agentrun.WaitingTool {
+		child.reconcileRunFailedPredecessors(ctx,&session,run.Spec,inputs,history,results)
+	}
+	if ctx.Err()!=nil{return ctx.Err()}
 	// Fence legacy delivery before scheduling the run-owned provider attempt.
 	// A failed CAS must not dispatch a request. A queue failure leaves a
 	// durable receipt for explicit run reconciliation, not legacy replay.
