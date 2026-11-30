@@ -2,6 +2,7 @@ package server
 
 import (
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -213,7 +214,7 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 	registeredCall := false
 	for i, call := range result.Calls {
 		rawCall := call
-		normalized, _, isUCE, normErr := normalizeAgentCall(call, toolAvailable)
+		normalized, _, isUCE, normErr := normalizeAgentCall(call, toolAvailable && agentUCEToolEnabled())
 		if isUCE && normErr == nil {
 			call = normalized
 		}
@@ -232,11 +233,9 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 				registeredCall = true
 			}
 		}
-		if isUCE && normErr != nil {
-			x.AppendEvent("tool_proposal_rejected", "tool_rejected", rawCall.CallID, "invalid_uce_arguments: "+scrubAIContext(normErr.Error(), 200))
-			x.ToolCalls = append(x.ToolCalls, agentchat.ToolCallRecord{CallID: rawCall.CallID, Name: rawCall.Name, Status: "rejected", ModelTurnID: result.ResponseID, ArgumentsSHA256: agentPatchPayloadSHA256(rawCall.Arguments)})
-			continue
-		}
+		// Invalid UCE calls use the common bounded denial loop below. Do
+		// not create an empty rejected record or duplicate its call ID.
+		if isUCE && normErr != nil {continue}
 		if toolAvailable && i == 0 && len(result.Calls) == 1 && isUCE && normErr == nil {
 			if _, err := parseAgentPatchArguments(call.Arguments); err == nil {
 				x.ToolCalls = append(x.ToolCalls, agentchat.ToolCallRecord{
@@ -302,6 +301,9 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 				feedback = agentRejectedPatchFeedback(code,
 					"TaskDeck rejected the Patch proposal: "+reason+
 						". No Patch was queued or executed. Submit ONE new taskdeck_submit_patch with a nonempty name and exactly one nonempty patch_python or patch_manifest (not patch_script).", true)
+			}
+			if len(result.Calls)==1&&call.Name==uce.ToolName&&toolAvailable&&agentUCEToolEnabled(){
+				feedback=agentRejectedPatchFeedback("UCE_INVALID","Invalid UCE arguments. No native operation was queued or executed. Submit one new taskdeck_edit with a valid compact e string.",true)
 			}
 			if len(result.Calls) == 1 && call.Name == agentchat.AskUserToolName && toolAvailable && x.Owner == "local" {
 				if _, err := agentchat.ParseAskUser(call.Arguments); err != nil {

@@ -229,6 +229,7 @@ func agentUnverifiedToolFixture(t *testing.T) (*Server, string) {
 }
 
 func TestAgentDeclaredToolCapabilityDoesNotEnableExecution(t *testing.T) {
+	t.Setenv("TASKDECK_EDIT_MODE","legacy")
 	s, id := agentUnverifiedToolFixture(t)
 	s.AgentChatCall = func(ctx context.Context, p agentchat.ProviderConfig, key string, payload []byte) (agentchat.ResponsesResult, error) {
 		var req map[string]any

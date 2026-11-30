@@ -37,26 +37,10 @@ type agentPatchArguments struct {
 // parseAgentUCEToolArguments accepts the minimal {"e":"..."} wire shape and
 // wraps it in canonical journal arguments. Raw provider history keeps the
 // original tool name; only the normalized proposal is marked UCE-bound.
-func parseAgentUCEToolArguments(raw string) (agentPatchArguments, error) {
-	var payload struct {
-		E string `json:"e"`
-	}
-	if len(raw) == 0 || len(raw) > uce.MaxPayloadBytes+4096 || !utf8.ValidString(raw) {
-		return agentPatchArguments{}, errors.New("invalid or oversized UCE arguments")
-	}
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&payload); err != nil {
-		return agentPatchArguments{}, errors.New("invalid UCE function arguments")
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return agentPatchArguments{}, errors.New("UCE function must contain exactly one JSON object")
-	}
-	if _, err := uce.Parse(payload.E); err != nil {
-		return agentPatchArguments{}, fmt.Errorf("invalid UCE program: %w", err)
-	}
-	return agentPatchArguments{Name: "uce-edit", E: payload.E, UCE: true}, nil
+func parseAgentUCEToolArguments(raw string) (agentPatchArguments,error){
+	e,_,err:=agentchat.NormalizeUCEApprovalArguments(raw)
+	if err!=nil{return agentPatchArguments{},err}
+	return agentPatchArguments{Name:"uce-edit",E:e,UCE:true},nil
 }
 
 func parseAgentPatchArguments(raw string) (agentPatchArguments, error) {

@@ -489,7 +489,7 @@ func validateSession(x Session) error {
 			if !ValidAskUserRecord(call, x.History) {
 				return invalidSessionField("ask_user_record")
 			}
-		} else if call.Name != "taskdeck_submit_patch" {
+		} else if call.Name != "taskdeck_submit_patch" && !(call.Name==uce.ToolName&&call.Status!="rejected") {
 			var feedback struct {
 				Status        string `json:"status"`
 				ReasonCode    string `json:"reason_code"`
@@ -497,16 +497,16 @@ func validateSession(x Session) error {
 				PatchExecuted bool   `json:"patch_executed"`
 			}
 			uceCall := call.Name == uce.ToolName
+			if json.Unmarshal([]byte(call.Result), &feedback)!=nil{return invalidSessionField("rejected_tool_feedback")}
 			reasonOK := feedback.ReasonCode == "UNSUPPORTED_TOOL" || feedback.ReasonCode == "MULTIPLE_TOOL_CALLS" ||
 				(uceCall && (feedback.ReasonCode == "UCE_INVALID" || feedback.ReasonCode == "INVALID_PATCH_ARGUMENTS"))
 			if call.Status != "rejected" || call.TextFallback ||
-				(!uceCall && call.QueuePath != "") || call.PackageSHA256 != "" || call.PackageSize != 0 ||
+				call.QueuePath != "" || call.PackageSHA256 != "" || call.PackageSize != 0 ||
 				call.PatchSessionID != "" || call.NativeStartedAt != nil || call.AutoRunOnce ||
 				call.SendAfterRetry || call.PromptID != "" || call.SelectedIndex != 0 || call.RunID != "" ||
 				call.ExpectedHead != "" || call.ExpectedBranch != "" ||
 				call.WorkspaceStatusSHA256 != "" || call.GitIsRepo ||
 				call.ApprovalExpiresAt != nil || call.ManualRetryOnly || len(call.Attempts) != 0 || call.FailedQueueRetirement != nil ||
-				json.Unmarshal([]byte(call.Result), &feedback) != nil ||
 				feedback.Status != "REJECTED" || feedback.PatchQueued || feedback.PatchExecuted || !reasonOK {
 				return ErrInvalidSession
 			}
@@ -547,7 +547,13 @@ func validateSession(x Session) error {
 		}
 		found := false
 		for _, item := range x.History {
-			if item.Type == "function_call" && item.CallID == call.CallID && item.Name == call.Name {
+			if item.Type!="function_call"||item.CallID!=call.CallID{continue}
+			if item.Name==uce.ToolName&&(call.Name=="taskdeck_submit_patch"||call.Name==uce.ToolName)&&call.Status!="rejected"{
+				_,canonical,e:=NormalizeUCEApprovalArguments(item.Arguments)
+				if e!=nil||call.ArgumentsSHA256!=ProviderPayloadDigest(canonical){return invalidSessionField("uce_tool_argument_binding")}
+				found=true;break
+			}
+			if item.Name == call.Name {
 				found = true
 				break
 			}
