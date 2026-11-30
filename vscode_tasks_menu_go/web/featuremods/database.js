@@ -470,7 +470,7 @@ function createDBDialog(titleText){
   return {overlay,card,body,actions,remove};
 }
 
-function chooseScriptLocation(titleText){
+function chooseScriptLocation(titleText,{allowViewText=false}={}){
   return new Promise(resolve=>{
     const dialog=createDBDialog(titleText);
     const grid=document.createElement('div');grid.className='db-script-location';
@@ -485,6 +485,12 @@ function chooseScriptLocation(titleText){
     host.onclick=()=>{dialog.remove();resolve('host');};
     client.onclick=()=>{dialog.remove();resolve('client');};
     dialog.body.append(grid);grid.append(host,client);
+    if(allowViewText){
+      const view=locationButton('View text','Open the export as text without saving a file');
+      view.onclick=()=>{dialog.remove();resolve('view-text');};
+      grid.style.gridTemplateColumns='repeat(auto-fit,minmax(min(180px,100%),1fr))';
+      grid.append(view);
+    }
     const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';cancel.onclick=()=>{dialog.remove();resolve(null);};
     dialog.actions.append(cancel);
   });
@@ -760,8 +766,8 @@ async function saveSQLScriptToClient(view){
   }
 }
 
-async function saveTextWithLocation(titleText,suggestedName,text,{description='Text file',mime='text/plain;charset=utf-8',extensions=['.txt'],hostFileLabel='File name:'}={}){
-  const location=await chooseScriptLocation(titleText);
+async function saveTextWithLocation(titleText,suggestedName,text,{description='Text file',mime='text/plain;charset=utf-8',extensions=['.txt'],hostFileLabel='File name:',location=undefined}={}){
+  if(location===undefined)location=await chooseScriptLocation(titleText);
   if(!location)return null;
   if(location==='host'){
     const browser=globalThis.TaskMenuDirectoryBrowser;
@@ -1099,8 +1105,7 @@ async function copySelectedTextArea(area){
   area.focus();area.select();
   try{area.setSelectionRange(0,area.value.length);}catch{}
   if(navigator.clipboard?.writeText){
-    await navigator.clipboard.writeText(area.value);
-    return;
+    try{await navigator.clipboard.writeText(area.value);return;}catch{/* Fall back to the selected textarea. */}
   }
   if(!document.execCommand('copy'))throw new Error('Clipboard copy failed');
 }
@@ -1520,7 +1525,7 @@ function queryExportZip(files){
 }
 
 
-function queryExportArchives(owner,contexts,format,headers,includeSQL,packaging='combined'){
+function queryExportFiles(owner,contexts,format,headers,includeSQL){
   const results=contexts.map(ctx=>{
     const index=owner.queryResultContexts.indexOf(ctx);
     if(index<0)throw new Error('Result tab is no longer available');
@@ -1532,6 +1537,17 @@ function queryExportArchives(owner,contexts,format,headers,includeSQL,packaging=
     };
   });
   if(!results.length)throw new Error('No completed result tabs to export');
+  return results;
+}
+
+function queryExportPreviewText(files,format){
+  if(files.length===1)return files[0].content;
+  if(format==='json')return JSON.stringify(files.map(file=>({file:file.name,result:JSON.parse(file.content)})),null,2);
+  return files.map(file=>'===== '+file.name+' =====\n'+file.content).join('\n\n');
+}
+
+function queryExportArchives(owner,contexts,format,headers,includeSQL,packaging='combined'){
+  const results=queryExportFiles(owner,contexts,format,headers,includeSQL);
   if(packaging==='per-result'){
     return results.map(item=>({
       name:'result-'+item.number+'.zip',
@@ -1545,16 +1561,16 @@ function queryExportArchives(owner,contexts,format,headers,includeSQL,packaging=
 // The host chooser selects the destination directory once; on the client,
 // directory access is used when available, otherwise separate browser
 // downloads are triggered and may require permission for multiple downloads.
-async function saveQueryResultArchives(files){
+async function saveQueryResultArchives(files,location=undefined){
   if(!files.length)throw new Error('No ZIP files to save');
   if(files.length===1){
     const file=files[0];
     return saveTextWithLocation('Export query results',file.name,file.content,{
       description:'Database query ZIP export',mime:'application/zip',
-      extensions:['.zip'],hostFileLabel:'ZIP file name:'
+      extensions:['.zip'],hostFileLabel:'ZIP file name:',location
     });
   }
-  const location=await chooseScriptLocation('Export separate result ZIP files');
+  if(location===undefined)location=await chooseScriptLocation('Export separate result ZIP files');
   if(!location)return null;
   if(location==='host'){
     const browser=globalThis.TaskMenuDirectoryBrowser;
@@ -1654,7 +1670,7 @@ async function exportQueryData(view,result,{defaultScope='selected'}={}){
       :'Export the chosen result using its current rows.';
     note.textContent+=' Export uses loaded rows (including current filters/order and the Max rows limit), without rerunning SQL.';
     if(exportAll&&owner.queryResultContexts.length>allContexts.length)note.textContent+=' Failed or unfinished result tabs are excluded.';
-    note.textContent+=' With SQL included, CSV/TXT files begin with SQL comment lines.';
+    note.textContent+=' With SQL included, CSV/TXT files begin with SQL comment lines. View text shows the chosen content without ZIP packaging.';
   };
   scope.onchange=syncPackaging;packaging.onchange=syncPackaging;syncPackaging();
   dialog.body.append(grid,note);
@@ -1662,13 +1678,6 @@ async function exportQueryData(view,result,{defaultScope='selected'}={}){
   const save=document.createElement('button');save.type='button';save.className='task-connection-primary';save.textContent='Choose save location…';
   save.onclick=async()=>{
     const exportAll=scope.value==='all-results';
-    const archives=exportAll
-      ?queryExportArchives(owner,allContexts,format.value,headers.checked,includeSQL.checked,packaging.value)
-      :null;
-    const ext=queryExportExtension(format.value);
-    const content=!exportAll
-      ?queryExportContent(view,result,format.value,headers.checked,includeSQL.checked,{selectedOnly:scope.value==='selected'})
-      :null;
     save.disabled=true;cancel.disabled=true;
     const operation=globalThis.TaskMenuOperationCenter?.begin?.({
       title:'Database export · query result',
@@ -1678,11 +1687,28 @@ async function exportQueryData(view,result,{defaultScope='selected'}={}){
     });
     try{
       dialog.remove();
+      const location=await chooseScriptLocation('Export query result',{allowViewText:true});
+      if(!location){operation?.cancel?.();return;}
+      const ext=queryExportExtension(format.value);
+      const content=!exportAll
+        ?queryExportContent(view,result,format.value,headers.checked,includeSQL.checked,{selectedOnly:scope.value==='selected'})
+        :null;
+      if(location==='view-text'){
+        const text=exportAll
+          ?queryExportPreviewText(queryExportFiles(owner,allContexts,format.value,headers.checked,includeSQL.checked),format.value)
+          :content;
+        openQueryValueViewer('Export query result · '+format.value.toUpperCase(),text);
+        operation?.complete?.({detail:'Opened text preview'});
+        return;
+      }
+      const archives=exportAll
+        ?queryExportArchives(owner,allContexts,format.value,headers.checked,includeSQL.checked,packaging.value)
+        :null;
       const saved=exportAll
-        ?await saveQueryResultArchives(archives)
+        ?await saveQueryResultArchives(archives,location)
         :await saveTextWithLocation('Export query result','query-result'+ext,content,{
           description:'Database query export',mime:queryExportMime(format.value),
-          extensions:[ext],hostFileLabel:'Export file name:'
+          extensions:[ext],hostFileLabel:'Export file name:',location
         });
       if(saved)operation?.complete?.({detail:saved.name});
       else operation?.cancel?.();
@@ -1745,7 +1771,7 @@ function openQueryValueViewer(titleText,value,{editable=false,columnType='',null
   actions.append(close);card.append(title,area,actions);dialog.append(card);document.body.append(dialog);
   dialog.addEventListener('pointerdown',event=>{if(event.target===dialog)dialog.remove();});
   dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();dialog.remove();}});
-  if(editable)requestAnimationFrame(()=>{area.focus();area.setSelectionRange(area.value.length,area.value.length);});
+  requestAnimationFrame(()=>{if(area.isConnected){area.focus();area.setSelectionRange(editable?area.value.length:0,editable?area.value.length:0);}});
 }
 
 

@@ -805,7 +805,7 @@ func TestDatabaseSQLScriptOpenSaveAndImportFallback(t *testing.T) {
 	for _, want := range []string{
 		"const SQL_SCRIPT_EDIT_LIMIT=2<<20",
 		"function sqlScriptNameAllowed(name)",
-		"function chooseScriptLocation(titleText)",
+		"function chooseScriptLocation(titleText,{allowViewText=false}={})",
 		"function chooseHostSQLScript()",
 		"async function chooseClientSQLScript()",
 		"showOpenFilePicker",
@@ -949,7 +949,7 @@ func TestDatabaseQueryResultZIPPackagingOptions(t *testing.T) {
 		"name:'result-'+item.number+'.zip'",
 		"content:queryExportZip([{name:item.name,content:item.content}])",
 		"return [{name:'query-results.zip',content:queryExportZip(results)}]",
-		"async function saveQueryResultArchives(files)",
+		"async function saveQueryResultArchives(files,location=undefined)",
 		"chooseScriptLocation('Export separate result ZIP files')",
 		"chooseFile({",
 		"ZIP filename prefix",
@@ -959,7 +959,7 @@ func TestDatabaseQueryResultZIPPackagingOptions(t *testing.T) {
 		"Browser: multiple downloads may need permission.",
 		"const archives=exportAll",
 		"?queryExportArchives(owner,allContexts",
-		"?await saveQueryResultArchives(archives)",
+		"?await saveQueryResultArchives(archives,location)",
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("database result ZIP packaging missing %q", want)
@@ -1825,5 +1825,37 @@ func TestDatabaseBlobEmptyAndNullCellsAreNotClickable(t *testing.T) {
 	}
 	if !strings.Contains(string(tableJS), "View BLOB as Hex / ASCII") {
 		t.Error("table grid context menu must preserve viewer for nonempty BLOB")
+	}
+}
+
+func TestDatabaseQueryExportViewText(t *testing.T) {
+	data, err := webassets.Files.ReadFile("featuremods/database.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(data)
+	for _, want := range []string{
+		"if(allowViewText)",
+		"locationButton('View text'",
+		"resolve('view-text')",
+		"chooseScriptLocation('Export query result',{allowViewText:true})",
+		"if(location==='view-text')",
+		"function queryExportFiles(owner,contexts,format,headers,includeSQL)",
+		"function queryExportPreviewText(files,format)",
+		"JSON.parse(file.content)",
+		"openQueryValueViewer('Export query result · '",
+		"area.readOnly=!editable",
+		"copy.textContent='Copy all'",
+		"await copySelectedTextArea(area)",
+		"await navigator.clipboard.writeText(area.value)",
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("database query text export missing %q", want)
+		}
+	}
+	preview := strings.Index(js, "if(location==='view-text')")
+	archive := strings.Index(js, "const archives=exportAll")
+	if preview < 0 || archive < 0 || preview > archive {
+		t.Fatal("text preview must bypass ZIP creation")
 	}
 }
