@@ -1716,6 +1716,26 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
   assert.equal(context.retrySelection.auto_feedback,true,'stale OFF control must not revoke enabled feedback');
   assert.equal(feedbackControl.getAttribute('aria-pressed'),'true','idempotent enable refreshes actual state');
   assert.equal(feedbackControl.textContent,'Auto-send results: ON');
+
+  // Historical no-work/admission pauses must not hide the unlimited grant.
+  for(const continuation of [
+    {reason:'stalled_without_verified_work',no_progress_turns:100},
+    {reason:'nonretryable_admission_failure',no_progress_turns:0},
+  ]){
+    context.pausedContinue={...context.retrySelection,auto_continue_text:true,continuation};
+    vm.runInNewContext('renderAgentAutomationControls(pausedContinue)',context);
+    const control=vm.runInNewContext('autoContinueText',context);
+    assert.equal(control.getAttribute('aria-pressed'),'true');
+    assert.equal(control.textContent,'Auto continue (no plan): ON');
+  }
+  context.pausedContinue={...context.retrySelection,auto_continue_text:true,continuation:{reason:'admission_retry_scheduled',next_retry_at:new Date(Date.now()+60000).toISOString()}};
+  vm.runInNewContext('renderAgentAutomationControls(pausedContinue)',context);
+  assert.equal(vm.runInNewContext('autoContinueText.textContent',context),'Auto continue (no plan): ON · retry scheduled');
+  vm.runInNewContext('renderAgentAutomationControls({...pausedContinue,auto_continue_text:false})',context);
+  assert.equal(vm.runInNewContext('autoContinueText.getAttribute("aria-pressed")',context),'false');
+  assert.equal(vm.runInNewContext('autoContinueText.textContent',context),'Auto continue (no plan): OFF');
+  vm.runInNewContext('renderAgentAutomationControls(retrySelection)',context);
+
   vm.runInNewContext("displayAgentSession({...retrySelection,auto_feedback:true,auto_feedback_persistent:false,auto_feedback_until:'2000-01-01T00:00:00Z'})",context);
   assert.equal(feedbackControl.textContent,'Auto-send results: OFF','expired grant must display OFF');
   assert.equal(feedbackControl.getAttribute('aria-pressed'),'false');

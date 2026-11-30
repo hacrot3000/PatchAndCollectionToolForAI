@@ -162,7 +162,7 @@ func (s *Server) agentReconcileOneStartupSession(ctx context.Context,store *agen
 		}
 	}
 	for j, record := range sess.ToolCalls {
-		if s.Sessions == nil || record.Status != "running" || record.PatchSessionID == "" {
+		if (record.Status != "running" && record.Status != "dispatching" && record.Status != "unknown") || record.PatchSessionID == "" {
 			continue
 		}
 		// Persisting after disconnect must not extend an expired approval

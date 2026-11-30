@@ -84,6 +84,9 @@ func TestAgentCLP20CrossPipelineRetryMatrix(t *testing.T){
  incomplete:=&agentchat.ProviderError{Code:"RESPONSE_INCOMPLETE",ProviderErrorCode:"max_output_tokens",Retryable:true}
  overflow:=&agentchat.ProviderError{Code:"PROVIDER_HTTP_400",HTTPStatus:400,ProviderErrorCode:"context_length_exceeded"}
  permanent:=&agentchat.ProviderError{Code:"PROVIDER_HTTP_401",HTTPStatus:401}
+ forbidden:=&agentchat.ProviderError{Code:"PROVIDER_HTTP_403",Stage:"provider_http",HTTPStatus:403,ProviderMessage:"model is not allowed for this token"}
+ localDenial:=&agentchat.ProviderError{Code:"PROVIDER_HTTP_403",Stage:"provider_admission",HTTPStatus:403}
+ ambiguousForbidden:=&agentchat.ProviderError{Code:"PROVIDER_HTTP_403",Stage:"provider_http",HTTPStatus:403,Ambiguous:true}
  for _,api:=range []string{"responses","chat_completions"}{
  for _,pipeline:=range []string{"legacy","unified"}{
  for _,mode:=range []agentchat.RetryMode{agentchat.RetryOff,agentchat.RetryLimited,agentchat.RetryUnlimited}{
@@ -92,12 +95,16 @@ func TestAgentCLP20CrossPipelineRetryMatrix(t *testing.T){
   {"incomplete",[]error{incomplete,timeout},false,3,true},
   {"overflow",[]error{overflow,gateway},false,3,true},
   {"permanent",[]error{permanent},false,1,false},
+  {"forbidden",[]error{forbidden,forbidden,forbidden,forbidden,forbidden,forbidden,forbidden},false,8,true},
+  {"forbidden_stop",[]error{forbidden},true,1,false},
+  {"local_denial",[]error{localDenial},false,1,false},
+  {"ambiguous_forbidden",[]error{ambiguousForbidden},false,1,false},
   {"stop",[]error{timeout},true,1,false},
   {"limited_exhaustion",[]error{gateway,gateway,gateway,gateway,gateway,gateway,gateway},false,8,true},
  }{
  t.Run(api+"/"+pipeline+"/"+string(mode)+"/"+tc.name,func(t *testing.T){
   want,success:=tc.want,tc.success
-  if mode==agentchat.RetryOff{want,success=1,false}
+  if mode==agentchat.RetryOff || ((tc.name=="forbidden"||tc.name=="forbidden_stop")&&mode!=agentchat.RetryUnlimited){want,success=1,false}
   if mode==agentchat.RetryLimited&&want>6{want,success=6,false}
   history:=[]agentchat.HistoryItem{
    {Type:"user",Content:"original objective"},
@@ -158,7 +165,7 @@ func TestAgentCLP20CrossPipelineRetryMatrix(t *testing.T){
    for _,event:=range sink.events{if event.Type==agentchat.RunEventToolCall{t.Fatal("invented native call")}}
   }
   if attempts!=want||(runErr==nil)!=success{t.Fatalf("attempts=%d want=%d err=%v",attempts,want,runErr)}
-  wantWaits:=want-1;if tc.stop&&mode!=agentchat.RetryOff{wantWaits++;if !errors.Is(runErr,context.Canceled){t.Fatal("Stop did not cancel")}}
+  wantWaits:=want-1;if tc.stop&&mode!=agentchat.RetryOff&&(tc.name!="forbidden_stop"||mode==agentchat.RetryUnlimited){wantWaits++;if !errors.Is(runErr,context.Canceled){t.Fatal("Stop did not cancel")}}
   if waits!=wantWaits{t.Fatalf("waits=%d want=%d",waits,wantWaits)}
  })
  }

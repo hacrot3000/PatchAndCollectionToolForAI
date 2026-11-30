@@ -62,11 +62,11 @@ func agentRetryTurnContext(parent context.Context,_ agentchat.RetryMode)(context
 // HTTP 499 ("context canceled") is an exception: gateways frequently emit
 // it after terminating a slow upstream request. Keep retrying only while an
 // expressly enabled mode is active; never replay a Native Patch.
-// Permanent 4xx model/auth errors and invalid local request payloads must not
-// be repeated forever. For transient failure, the user's explicit setting
+// Permanent 4xx auth errors and invalid local request payloads are not
+// transient transport errors. The mode-specific policy separately admits
+// genuine HTTP 403 in Unlimited while gateway permissions may be restored. For transient failure, the user's explicit setting
 // permits replay of the provider request; a remote processing ambiguity may
 // incur duplicate inference, but never automatically reruns native Patch.
-func agentProviderRetryable(err error)bool{return agentchat.ProviderTransportRetryable(err)}
 func agentRetryFailureDetail(err error)string{
  var pe *agentchat.ProviderError
  if errors.As(err,&pe){
@@ -191,7 +191,7 @@ func waitLegacyProviderRetry(ctx context.Context,delay time.Duration)error{
  select{case <-ctx.Done():return ctx.Err();case <-timer.C:return nil}
 }
 
-func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,sessionID string,p agentchat.ProviderConfig,key string,payload []byte,wait func(context.Context,time.Duration)error)(agentchat.ResponsesResult,error,string){
+func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,sessionID string,p agentchat.ProviderConfig,key string,payload []byte,wait func(context.Context,time.Duration)error,bound ...*agentBoundProviderRequest)(agentchat.ResponsesResult,error,string){
  mode:=agentRetryModeForSession(s,owner,sessionID)
  replayPayload:=payload
  incompleteRecoverySent:=false
@@ -218,8 +218,25 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
  parsedURL,_:=url.Parse(p.BaseURL)
  headerSupported:=parsedURL!=nil&&agentchat.SupportsClientRequestID(parsedURL.Hostname())
  defer agentRetryPublish(s.Workspace,owner,sessionID,agentRetryProgress{Phase:"idle"})
+ var runAttempt uint64
  for attempt:=1; ;attempt++{
   if err:=ctx.Err();err!=nil{return agentchat.ResponsesResult{},err,""}
+  if len(bound)==1 && bound[0]!=nil && attemptStore!=nil {
+   next,changed,e:=s.agentRefreshBoundProvider(ctx,attemptStore,bound[0],replayPayload)
+   if e!=nil{return agentchat.ResponsesResult{},e,""}
+   if changed{
+    p=*bound[0].provider;key=*bound[0].key
+    payload=next;replayPayload=next
+    runID=bound[0].session.ProviderRun.ID
+    affinityKey=agentchat.ProviderAffinityKey(*bound[0].session,p,modelFromAgentPayload(next))
+    parsedURL,_=url.Parse(p.BaseURL)
+    headerSupported=parsedURL!=nil&&agentchat.SupportsClientRequestID(parsedURL.Hostname())
+    runAttempt=0
+    incompleteRecoverySent=false;contextRecoveries=0;contextRejectedPayload=nil
+    lastFailedDigest="";sameDigestFailures=0
+   }
+  }
+  runAttempt++
   remaining:=0
   if mode==agentchat.RetryLimited{remaining=6-attempt}
   generation:=contextRecoveries
@@ -243,7 +260,7 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    // Corrupt/missing storage blocks the attempt rather than losing the
    // correlation that a provider support investigation will need.
    clientID,e:=attemptStore.RecordProviderAttempt(
-    sessionID,owner,runID,uint64(attempt),replayPayload,headerSupported,agentchat.ProviderAttemptPolicy{Mode:mode,RecoveryGeneration:generation})
+    sessionID,owner,runID,runAttempt,replayPayload,headerSupported,agentchat.ProviderAttemptPolicy{Mode:mode,RecoveryGeneration:generation})
    if e!=nil{
     cancel()
     return agentchat.ResponsesResult{},e,""
@@ -253,11 +270,11 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    }
   }
   callCtx=agentchat.WithProviderAffinity(callCtx,p,affinityKey)
-  result,err,trace:=s.agentChatObservedCall(callCtx,owner,"provider_request",sessionID,p,key,replayPayload,agentCacheAttemptIdentity{runID:runID,attempt:uint64(attempt)})
+  result,err,trace:=s.agentChatObservedCall(callCtx,owner,"provider_request",sessionID,p,key,replayPayload,agentCacheAttemptIdentity{runID:runID,attempt:runAttempt})
   cancel()
   outcome:=agentchat.ClassifyProviderAttemptOutcome(ctx.Err(),err)
   if attemptStore!=nil{
-   if e:=attemptStore.RecordProviderAttemptOutcome(sessionID,owner,runID,uint64(attempt),digest,outcome);e!=nil{
+   if e:=attemptStore.RecordProviderAttemptOutcome(sessionID,owner,runID,runAttempt,digest,outcome);e!=nil{
     // Diagnostic write failure cannot change an actual returned response
     // into an ambiguous ACK or permit another native operation.
     s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","attempt_outcome.unavailable","","Could not persist local transport outcome; the pre-egress attempt is not delivery proof.")
@@ -300,7 +317,7 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    replayPayload=reduced
    contextRecoveries++
    s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","context_budget.recovery",agentRetryFailureDetail(err),"Progressive context recovery "+strconv.Itoa(contextRecoveries)+"/"+strconv.Itoa(agentMaxContextRecoveries)+"; exact current tool receipt preserved")
-  }else if !agentProviderRetryable(err){
+  }else if !agentchat.ProviderRetryAllowed(mode,err){
    return result,err,trace
   }
   var pe *agentchat.ProviderError

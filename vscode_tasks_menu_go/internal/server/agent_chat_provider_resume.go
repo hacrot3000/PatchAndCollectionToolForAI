@@ -98,7 +98,10 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
  defer stopHeartbeat()
  unregister:=registerAgentRequest(agentRequestKey(s.Workspace,"local",id),cancel)
  defer unregister()
- result,callErr,_:=s.agentChatCallForOwner(turnCtx,"local",id,p,string(secret),payload)
+ activeKey:=string(secret)
+ patchToolAvailable:=model.ToolCalling&&s.agentToolCapabilityVerified("local",p,model)
+ result,callErr,_,switched:=s.agentChatBoundCall(turnCtx,&x,&p,&model,&activeKey,&patchToolAvailable,payload)
+ secret=[]byte(activeKey)
  if callErr!=nil{
   x.Status="failed"
   if turnCtx.Err()!=nil{x.Status="cancelled"}
@@ -123,7 +126,6 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
   }
   x.AppendEvent("feedback_acknowledged",x.Status,run.CallID,"recovered_pre_egress")
  }
- patchToolAvailable:=model.ToolCalling&&s.agentToolCapabilityVerified("local",p,model)
  result,statelessCollection,err:=s.agentChatRunCollection(turnCtx,store,&x,
   result,p,model,string(secret),identity,patchToolAvailable)
  if err!=nil{
@@ -135,12 +137,13 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
   _=store.DeleteProviderPayload(id)
   return true
  }
+ patchToolAvailable=s.agentResponseToolAvailability(x,p,model,patchToolAvailable,result)
  appendAgentProviderResult(&x,result,patchToolAvailable)
  var wire map[string]json.RawMessage
  _=json.Unmarshal(payload,&wire)
  _,prev:=wire["previous_response_id"]
  _,conv:=wire["conversation"]
- if (!prev&&!conv)||statelessCollection{
+ if switched||(!prev&&!conv)||statelessCollection{
   x.PreviousResponseID=""
   x.ConversationID=""
  }

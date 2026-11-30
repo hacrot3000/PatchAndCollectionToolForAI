@@ -85,6 +85,25 @@ func agentManualPatchAfterRefusedSelection(call agentchat.ToolCallRecord) bool {
         strings.Contains(call.Result, "Workspace changed after the native session started; selection refused.")
 }
 
+// A crash, canceled handler or lost journal update can leave DISPATCHING
+// before the prompt/index receipt is stored. The exact approved package may
+// subsequently complete in the native UI. Do not infer an Agent selection or
+// replay it. A unique timestamped native History result can establish outcome.
+func agentPatchSelectionUnconfirmed(call agentchat.ToolCallRecord) bool {
+ return (call.Status=="dispatching"||call.Status=="unknown") &&
+  call.Name=="taskdeck_submit_patch" && call.PatchSessionID!="" &&
+  call.NativeStartedAt!=nil && !call.NativeStartedAt.IsZero() &&
+  call.ApprovalExpiresAt!=nil && call.SelectedIndex==0 &&
+  call.PromptID=="" && call.RunID=="" &&
+  !call.FeedbackSent && call.FeedbackStatus==""
+}
+
+// Bound total work rather than rejecting ordinary long-running projects at
+// 500 history files. If the bound is exhausted, fail closed, never adopt a
+// partial scan as a unique result.
+const agentHistoryReconcileMaxEntries = 20000
+const agentHistoryReconcileMaxBytes int64 = 256 << 20
+
 func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,latest bool) (string,string,string,bool) {
  if call.Status!="running" && call.Status!="unknown" && call.Status!="dispatching" {
   return "","","",false
@@ -99,9 +118,12 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
   if err!=nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink!=0 { return "","","",false }
  }
  entries,err:=os.ReadDir(path)
- if err!=nil || len(entries)>500 { return "","","",false }
+ if err!=nil || len(entries)>agentHistoryReconcileMaxEntries { return "","","",false }
  name:=filepath.Base(call.QueuePath)
  manualRecovery:=agentManualPatchAfterRefusedSelection(call)
+ unconfirmedSelection:=!manualRecovery&&agentPatchSelectionUnconfirmed(call)
+ unselectedRecovery:=manualRecovery||unconfirmedSelection
+ var scannedBytes int64
  type row struct {
   Name string `json:"name"`
   Kind string `json:"kind"`
@@ -120,6 +142,10 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
   if entry.IsDir() || entry.Type()&os.ModeSymlink!=0 || !strings.HasSuffix(entry.Name(),".json") { continue }
   fi,err:=entry.Info()
   if err!=nil || !fi.Mode().IsRegular() || fi.Size()==0 || fi.Size()>1<<20 { continue }
+  // Account for every candidate read; never assert uniqueness after
+  // exceeding the bound. Legacy History filenames remain supported.
+  if fi.Size()>agentHistoryReconcileMaxBytes-scannedBytes{return "","","",false}
+  scannedBytes+=fi.Size()
   raw,err:=os.ReadFile(filepath.Join(path,entry.Name()))
   if err!=nil { continue }
   var report struct {
@@ -153,7 +179,7 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
   selected,executed:=0,0
   for _,n:=range report.Selected { if n==name { selected++ } }
   for _,n:=range report.ExecutionOrder { if n==name { executed++ } }
-  if selected!=1 || executed>1 || (manualRecovery && executed!=1) {continue}
+  if selected!=1 || executed>1 || (unselectedRecovery && executed!=1) {continue}
   count:=0
   var accepted match
   for _,item:=range report.Results {
@@ -162,7 +188,7 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
    if status=="SKIPPED_DUPLICATE_LOCAL" {
     // Exact selected package, native non-execution row and immutable
     // ignore archive. An older PASS with the same hash is not this result.
-    if manualRecovery||executed!=0||call.SelectedIndex<1||item.RC==nil||*item.RC!=0||stampErr!=nil||call.NativeStartedAt==nil{continue}
+    if unselectedRecovery||executed!=0||call.SelectedIndex<1||item.RC==nil||*item.RC!=0||stampErr!=nil||call.NativeStartedAt==nil{continue}
     skips:=0
     for _,d:=range report.LocalHistorySkipped{
      if d.Name==name&&d.SHA256==call.PackageSHA256&&d.IgnorePath==item.IgnorePath{skips++}
@@ -181,8 +207,10 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
    if !packageVerified {continue}
    if item.PatchResult.SHA256!=""&&item.PatchResult.SHA256!=call.PackageSHA256{continue}
    if executed==0 && status!="PREFLIGHT_FAIL" {continue}
-   if call.SelectedIndex<1 && status!="PREFLIGHT_FAIL" && !manualRecovery {continue}
+   if call.SelectedIndex<1 && status!="PREFLIGHT_FAIL" && !unselectedRecovery {continue}
    if manualRecovery && (status!="PASS" || item.RC==nil || *item.RC!=0) {continue}
+   if unconfirmedSelection && (item.RC==nil || (status=="PASS" && *item.RC!=0) ||
+     (status!="PASS" && *item.RC==0)) {continue}
    if status!="PASS" && status!="FAIL" && status!="INCOMPLETE" && status!="PREFLIGHT_FAIL" { continue }
    if executed==0 && (item.RC==nil || *item.RC!=2) {continue}
    count++
@@ -210,6 +238,11 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
     evidence["receipt_verified"]="approved_package_sha256_and_project_identity"
     evidence["automatic_retry"]=false
    }
+   if unconfirmedSelection {
+    evidence["source"]="native_patch_history_unconfirmed_selection"
+    evidence["agent_selection_unconfirmed"]=true
+    evidence["receipt_verified"]="approved_package_sha256_and_project_identity"
+   }
    if item.RC!=nil { evidence["rc"]=*item.RC }
    if status=="PREFLIGHT_FAIL" { evidence["mutation_state"]="UNCHANGED" }
    b,fit:=agentBoundPatchFeedback(evidence)
@@ -221,7 +254,7 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
  }
  if len(matches)==0{return "","","",false}
  if len(matches)==1{a:=matches[0];return a.status,a.result,a.run,true}
- if !latest{return "","","",false}
+ if !latest||unselectedRecovery{return "","","",false}
  // Missing/equal timestamps remain ambiguous: never infer chronology from
  // directory ordering or filename and never execute a package here.
  newest:=-1

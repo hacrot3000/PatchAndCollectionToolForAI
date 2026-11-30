@@ -58,17 +58,18 @@
   let providers=[],currentSession=null,runs=[],toolCalls=[],toolCallLoadError='',timer=0,loading=false;
   const pendingSpecs=new Map(),attemptedRunIDs=new Set();
   const preferencePrefix='taskdeck.agent.next-provider.v1.';
-  function notifySelection(){if(typeof options.onSelectionChange==='function')options.onSelectionChange(currentValue(),currentSession);}
+  function notifySelection(userChanged=false){if(typeof options.onSelectionChange==='function')options.onSelectionChange(currentValue(),currentSession,userChanged);}
   function onSelectionChange(value){
    const preference={providerId:value.providerId,modelId:value.modelId};
    if(currentSession)storageWrite(preferencePrefix+currentSession.id,JSON.stringify(preference));
-   notifySelection();
+   notifySelection(true);
   }
   function currentValue(){return selector.value;}
   function canSend(){const value=currentValue();return Boolean(currentSession&&value.providerId&&value.modelId);}
   function hasActiveRun(conversationID=currentSession?.id){return runs.some(run=>run.spec?.conversation_id===conversationID&&activeStatuses.has(run.status));}
   function hasRun(conversationID=currentSession?.id){return runs.some(run=>run.spec?.conversation_id===conversationID);}
   function preferenceFor(session){
+   if(session.next_selection?.provider_id&&session.next_selection?.model_id)return {providerId:session.next_selection.provider_id,modelId:session.next_selection.model_id};
    try{
     const raw=storageRead(preferencePrefix+session.id),saved=raw?JSON.parse(raw):null;
     if(saved?.providerId&&saved?.modelId)return saved;

@@ -196,6 +196,8 @@ type Session struct {
 	// ReasoningEffort is the per-session selection. Empty means "use the model
 	// default". It must be one of the model's advertised efforts.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// Owner-selected configuration for the next request, independent of active binding.
+	NextSelection *ProviderSelection `json:"next_selection,omitempty"`
 	RetryMode RetryMode `json:"retry_mode,omitempty"`
 	Title           string `json:"title,omitempty"`
 	Archived        bool   `json:"archived,omitempty"`
@@ -231,6 +233,8 @@ type Session struct {
 	AutomationRevision uint64 `json:"automation_revision,omitempty"`
 	// Only explicit owner preference writes may change feedback after opt-in.
 	FeedbackPreferenceRevision uint64 `json:"feedback_preference_revision,omitempty"`
+	// Only an explicit owner Automation write changes this preference.
+	ContinuePreferenceRevision uint64 `json:"continue_preference_revision,omitempty"`
 	ContinueResetRevision uint64 `json:"continue_reset_revision,omitempty"`
 	AutoFeedbackUntil *time.Time       `json:"auto_feedback_until,omitempty"`
 	Status            string           `json:"status"`
@@ -385,7 +389,7 @@ func invalidSessionField(field string)error{return sessionFieldError{field:field
 
 func validateSession(x Session) error {
 	if !validProviderRun(x.ProviderRun) {return invalidSessionField("provider_run")}
-	if !ValidTurnBinding(x.TurnBinding) || !ValidPendingUserTurn(x.PendingUserTurn) {
+	if !ValidTurnBinding(x.TurnBinding) || !ValidPendingUserTurn(x.PendingUserTurn) || !validProviderSelection(x.NextSelection) {
 		return ErrInvalidSession
 	}
  if x.TokenUsage.EstimatedRequests>x.TokenUsage.Requests||
@@ -716,7 +720,7 @@ func validNewUserMessageAdmission(old, next Session, owner string) bool {
 	return true
 }
 
-func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint64, owner string, payload []byte, messageOwner string) (Session, error) {
+func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint64, owner string, payload []byte, messageOwner string, selectedAdmission ...bool) (Session, error) {
 	var saved Session
 	err := func() error {
 		// A long-running Collection session can temporarily exceed the active
@@ -745,6 +749,14 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			// an owner rename. Renaming never changes the turn revision.
 			x.Title = existing.Title
 			x.RefreshAutomation(existing)
+			x.NextSelection = existing.NextSelection
+			// Preserve explicit ON and OFF even in same-generation journal
+			// projections. ContinueResetRevision also identifies old opt-ins.
+			// Legacy ON sessions without a marker retain their saved grant.
+			if existing.ContinuePreferenceRevision!=0||existing.ContinueResetRevision!=0||existing.AutoContinueText{
+				x.AutoContinueText=existing.AutoContinueText
+				x.ContinuePreferenceRevision=existing.ContinuePreferenceRevision
+			}
 			// Protect the persisted grant (and explicit revocation) even from a
 			// journal projection carrying the same automation generation. Older
 			// persistent grants have no dedicated preference marker yet.
@@ -754,13 +766,16 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 				x.AutoFeedbackUntil = existing.AutoFeedbackUntil
 				x.FeedbackPreferenceRevision = existing.FeedbackPreferenceRevision
 			}
-			if existing.Owner != x.Owner || existing.Workspace != x.Workspace || existing.ProjectID != x.ProjectID || ((existing.ProviderID != x.ProviderID || existing.ModelID != x.ModelID) && messageOwner=="") || existing.Mode != x.Mode || !existing.CreatedAt.Equal(x.CreatedAt) ||
+			if existing.Owner != x.Owner || existing.Workspace != x.Workspace || existing.ProjectID != x.ProjectID || ((existing.ProviderID != x.ProviderID || existing.ModelID != x.ModelID) && messageOwner=="" && len(selectedAdmission)==0) || existing.Mode != x.Mode || !existing.CreatedAt.Equal(x.CreatedAt) ||
 				x.HistoryArchiveParts!=existing.HistoryArchiveParts || x.ArchivedHistoryItems!=existing.ArchivedHistoryItems ||
             x.PatchArchiveParts!=existing.PatchArchiveParts || x.ArchivedPatchCalls!=existing.ArchivedPatchCalls {
 				return ErrInvalidSession
 			}
 		}
-		if messageOwner!=""&&(e!=nil||!validNewUserMessageAdmission(existing,x,messageOwner)){
+		if len(selectedAdmission)>0 && (e!=nil || !validSelectedProviderAdmission(existing,x)) {
+            return ErrInvalidSession
+        }
+        if messageOwner!=""&&(e!=nil||!validNewUserMessageAdmission(existing,x,messageOwner)){
 			return ErrInvalidSession
 		}
 		// Generic Save must not discard or replace a queued message before an
@@ -1025,6 +1040,9 @@ func (x *Session) RefreshAutomation(latest Session) {
   x.Continuation.LastContinuationKey=latest.Continuation.LastContinuationKey
   x.Continuation.NextRetryAt=latest.Continuation.NextRetryAt
   x.Continuation.RetryStreak=latest.Continuation.RetryStreak
+  if x.Continuation.Reason=="nonretryable_admission_failure"||x.Continuation.Reason=="stalled_without_verified_work"{
+   x.Continuation.Reason=latest.Continuation.Reason
+  }
  }
  x.AutoPatch=latest.AutoPatch
  x.AutoCollection=latest.AutoCollection
@@ -1032,7 +1050,9 @@ func (x *Session) RefreshAutomation(latest Session) {
  x.AutoFeedbackPersistent=latest.AutoFeedbackPersistent
  x.AutoFeedbackUntil=latest.AutoFeedbackUntil
  x.FeedbackPreferenceRevision=latest.FeedbackPreferenceRevision
+ x.NextSelection=latest.NextSelection
  x.AutoContinueText=latest.AutoContinueText
+ x.ContinuePreferenceRevision=latest.ContinuePreferenceRevision
  x.RetryMode=latest.RetryMode
  x.AutomationRevision=latest.AutomationRevision
  x.ContinueResetRevision=latest.ContinueResetRevision
@@ -1082,6 +1102,7 @@ func (s *Store) updateAutomation(id,owner,workspace string, observedRevision uin
   case "continue":
    if enabled&&x.TaskPlan!=nil{return ErrInvalidSession}
    x.AutoContinueText=enabled
+   x.ContinuePreferenceRevision=x.AutomationRevision
    if enabled{
     x.ContinueResetRevision=x.AutomationRevision
     if x.Continuation!=nil{
@@ -1091,6 +1112,9 @@ func (s *Store) updateAutomation(id,owner,workspace string, observedRevision uin
      x.Continuation.LastContinuationKey=""
      x.Continuation.NextRetryAt=nil
      x.Continuation.RetryStreak=0
+     if x.Continuation.Reason=="nonretryable_admission_failure"||x.Continuation.Reason=="stalled_without_verified_work"{
+      x.Continuation.Reason="owner_continuation_reenabled"
+     }
     }
    }
   case "retry":

@@ -641,7 +641,10 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	// Unregister only when this turn actually finishes or fails.
 	releaseRequest := registerAgentRequest(agentRequestKey(s.Workspace, owner, id), cancel)
 	defer releaseRequest()
-	result, callErr, traceID := s.agentChatCallForOwner(ctx, owner, id, p, string(secret), payload)
+	activeKey:=string(secret)
+    result, callErr, traceID, switched := s.agentChatBoundCall(ctx,&session,&p,&model,&activeKey,&patchToolAvailable,payload)
+    if switched{mode=agentchat.Stateless}
+    secret=[]byte(activeKey)
 	if callErr != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			// The turn was explicitly cancelled: keep the user's message, but never
@@ -734,7 +737,8 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		writeAgentStructuredError(w, httpStatus, callErr, traceID, code, stage, publicMessage)
 		return
 	}
-	appendAgentProviderResult(&session, result, patchToolAvailable)
+	patchToolAvailable=s.agentResponseToolAvailability(session,p,model,patchToolAvailable,result)
+    appendAgentProviderResult(&session, result, patchToolAvailable)
 	if mode==agentchat.Stateless || statelessCollection {
 		// The last Collection response was not persisted provider-side.
 		// Preserve local audit history without an unusable stateful reference.
