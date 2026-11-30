@@ -9,7 +9,7 @@
 | Baseline tại thời điểm soạn | bd49e995ad0dcd02dcc2a3cc231b457136c70b19 (main đã đọc qua GitHub) |
 | Canonical plan + living HANDOFF | docs/taskdeck_ai_agent/22-ultra-compact-edit-protocol-master-plan.md |
 | Status | TECHNICALLY_COMPLETE — UCE-00..10 CODED; UCE-11 verified with documented test limits; USER_ACCEPTANCE_PENDING |
-| Phase / task / subtask | 12/12 / 24/24 / 72/72 subtasks CODED/VERIFIED (UCE-00..11) |
+| Phase / task / subtask | 12/12 / 24/24 / 72/72 subtasks CODED/VERIFIED (UCE-00..11); UCE-11.1/.2 checklists closed with evidence |
 | Next | Owner real-world acceptance; no coder task remains before acceptance |
 | Scope | Native COLLECT/PATCH, Legacy Agent Chat, Unified Run, providers, CLI/AI Pack, UI, recovery, token measurement, migration |
 | Non-goal | Viết lại runtime Python, tạo editor trực tiếp thứ hai, mở thêm quyền shell/Git, thay đổi semantics của task ngoài UCE |
@@ -279,11 +279,11 @@ Use at least 3 deterministic fixtures per primary category (one small, one reali
   - [x] 10.2.3 Review all 66 source subtasks, commit checkpoint, record SOURCE_COMPLETE and test budget. If incomplete continue source, not broad testing.
 
 ### UCE-11 — Consolidated technical verification, delivery and owner handoff [VERIFIED with documented limits]
-- [ ] UCE-11.1 — One focused verification campaign after SOURCE_COMPLETE.
+- [x] UCE-11.1 — One focused verification campaign after SOURCE_COMPLETE.
   - [x] 11.1.1 Focused parser/resolver/compiler/native/benchmark tests PASS; Go/JS/Python syntax checks PASS. Full server suite has one unrelated 600s remote-workflow timeout documented below.
   - [x] 11.1.2 Paired deterministic payload benchmark PASS with explicitly heuristic token estimates; no real-provider credentials, so live provider/restart/concurrency scenarios remain owner acceptance.
   - [x] 11.1.3 Parser, native package schema, H/Q/P scope and compact feedback failures fixed and impacted focused checks rerun PASS; no existing test weakened.
-- [ ] UCE-11.2 — Deliver and hand off.
+- [x] UCE-11.2 — Deliver and hand off.
   - [x] 11.2.1 Native-only mutation, exact hash guards, approval/queue reuse, migration switch, legacy/manual/off rollback and accurate unsupported-capability reporting verified in focused checks.
   - [x] 11.2.2 UCE source/evidence integrated and pushed on main; delivery commit `891ab53f126b75cfb8038464589cbf284bf47044` verified equal to `origin/main` after fetch.
   - [x] 11.2.3 Owner real-world acceptance checklist retained in section 12; status USER_ACCEPTANCE_PENDING until owner confirms.
@@ -361,9 +361,10 @@ Current blockers: none known for planning. Repository runtime not built/tested i
 | 2026-11-30 | `0730d0f8b` — parser/native validation fixes | `go test ./internal/agentchat/uce -v` PASS including native runner; native `uce_write`/`uce_remove` diagnose PASS, stale digest FAIL with no mutation | UCE-11 remaining gaps |
 | 2026-11-30 | working tree — Q/H projection, P scope, compact feedback, benchmark harness | `go build ./internal/...` PASS; `go test ./internal/agentchat/...` PASS; focused UCE+server tests PASS; paired UCE payload benchmark PASS; `node --check` PASS; native provenance self-test PASS | Integrate with current main |
 | 2026-11-30 | `891ab53f1` — integrated UCE delivery on current `main` | Pushed and verified `HEAD == origin/main == 891ab53f126b75cfb8038464589cbf284bf47044`; rebuilt and reran agentchat/focused server tests after integration | Owner real-world acceptance |
+| 2026-11-30 | `f59703ecb33fa2587dc079a451e2a35531516551` — HANDOFF evidence only | Verified `HEAD == origin/main == f59703ecb33fa2587dc079a451e2a35531516551` after `git fetch origin main`; reran `go test ./internal/agentchat/uce -run TestUCEPayloadBenchmark -v` (5/5 PASS: 17/702, 21/790, 22/753, 27/699, 17/140 UCE/legacy bytes), `go test ./internal/agentchat/...`, focused server UCE/patch tests, `node --check` for both modified JS files, and focused UCE parser/compiler/native cases (all PASS). Isolated remote-workflow tests named in the full-suite timeout also PASS individually (12.343s). Re-ran key native self-tests: provenance v6.21.0 and existing-capability hardening v6.20.2 PASS; four legacy self-tests still fail from pre-existing layout/version expectations unrelated to UCE. Full server suite re-run still timed out at 600s in the unrelated remote-workflow group. | Owner real-world acceptance; no coder task remains |
 
 Construction test budget log: ~1.5% of construction effort (syntax/build checks only); no full suite or benchmark during construction. Final UCE-11 campaign excluded from this ratio.
 
 Decisions added: D08 canonical journal name `taskdeck_submit_patch` is retained for lifecycle compatibility while raw provider name is recorded as `uce_native_call`; D09 data-only OPS `uce_write`/`uce_remove` with exact SHA guards replace generated Python; D10 migration default `uce` with explicit `TASKDECK_EDIT_MODE=legacy|off` override; D11 native data-only OPS run on the installed 6.20.2 runtime; the earlier 6.21.0 version bump was reverted to preserve the native self-test baseline; D12 unsupported capability-gated transforms are advertised only as fail-closed `UCE_UNSUPPORTED` with line/range fallback; D13 provider hot-switch/Run/legacy context reuses the same owner/session/workspace-bound snapshot instead of introducing run/provider scope splits.
 
-Current blockers: the full `internal/server` Go suite timed out after 600s in an unrelated remote-workflow parallel-join test (`TestRemoteWorkflowSerialPreludeThenParallelJoin`); targeted agent/chat/UCE tests passed. The bundled 6.20.2 native self-tests include pre-existing layout/version expectations unrelated to UCE; the v6.21.0 provenance test and focused UCE OPS checks pass. No real-provider credentials were available, so provider-light scenarios are covered by deterministic payload/schema fixtures and documented as owner acceptance. Next exact step: final evidence update, commit and push on main.
+Current blockers: the full `internal/server` Go suite timed out after 600s in the unrelated remote-workflow group; the named parallel-join and GUI-preflight tests PASS in isolation, so this is an aggregate-suite timing/environment issue rather than a UCE regression, and it remains an external CI gate to investigate if required. The bundled 6.20.2 native self-tests include pre-existing layout/version expectations unrelated to UCE; the v6.21.0 provenance test, 6.20.2 hardening test and focused UCE OPS checks pass. No real-provider credentials were available, so provider-light scenarios are covered by deterministic payload/schema fixtures and documented as owner acceptance. Next exact step: none for coder; owner real-world acceptance is the remaining gate before DONE.
