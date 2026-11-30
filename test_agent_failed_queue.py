@@ -103,6 +103,50 @@ class FailedQueueTests(unittest.TestCase):
             self.retire(run="r1")
         self.assertEqual((self.queue / self.name).read_bytes(), self.body)
 
+    def test_retirement_refuses_batch_rollback_and_requeue(self):
+        for field, value in (("batch_rolled_back", True), ("requeued_as", "RETRY-original.zip")):
+            with self.subTest(field=field):
+                report = self.report()
+                report["results"][0][field] = value
+                (self.history / "r1.json").write_text(json.dumps(report))
+                _update_unresolved_registry(self.root, report)
+                with self.assertRaises(QueueSafetyError):
+                    self.retire()
+                self.assertEqual((self.queue / self.name).read_bytes(), self.body)
+                self.assertEqual(self.source.read_text(), "partially modified")
+
+    def test_retirement_refuses_conflicting_registry_requeue(self):
+        report = self.report()
+        registry = self.history.parent / "UNRESOLVED_FAILURES.json"
+        data = json.loads(registry.read_text())
+        data["entries"][0]["row"]["requeued_as"] = "RETRY-original.zip"
+        registry.write_text(json.dumps(data))
+        with self.assertRaises(QueueSafetyError):
+            self.retire()
+        self.assertEqual((self.queue / self.name).read_bytes(), self.body)
+        # Even a manually recorded resolved disposition cannot discard a
+        # native transaction predecessor from the planner.
+        data["entries"][0]["resolved"] = True
+        data["entries"][0]["resolution"] = "agent_retired_failed_queue_item"
+        registry.write_text(json.dumps(data))
+        (self.queue / "ignore").mkdir()
+        (self.queue / "ignore" / ("agent-failed-" + self.sha + ".zip")).write_bytes(self.body)
+        (self.queue / self.name).unlink()
+        self.assertFalse(_agent_retired_predecessor_for_plan(self.root, report["results"][0], {**report, "status": "FAIL"}))
+
+    def test_registry_wrong_version_or_malformed_entry_is_not_rewritten(self):
+        self.report()
+        registry = self.history.parent / "UNRESOLVED_FAILURES.json"
+        data = json.loads(registry.read_text())
+        for bad in ({**data, "format_version": 99}, {**data, "entries": data["entries"] + [None]}):
+            with self.subTest(bad=bad):
+                original = json.dumps(bad)
+                registry.write_text(original)
+                with self.assertRaises(QueueSafetyError):
+                    self.retire()
+                self.assertEqual(registry.read_text(), original)
+                self.assertEqual((self.queue / self.name).read_bytes(), self.body)
+
     def test_pass_and_ambiguous_are_never_retired(self):
         self.report("PASS")
         with self.assertRaises(QueueSafetyError): self.retire()
