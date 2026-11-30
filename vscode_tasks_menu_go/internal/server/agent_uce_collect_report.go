@@ -30,7 +30,11 @@ func parseUCECollectSearchReport(raw string) (query, pattern string, regexMode, 
 			return "", "", false, false, false
 		}
 	}
-	for _, match := range uceCollectStatus.FindAllStringSubmatch(raw, -1) {
+	header, _, ok := strings.Cut(raw, "\n=== MATCH DETAILS ===\n")
+	if !ok { return "", "", false, false, false }
+	statuses := uceCollectStatus.FindAllStringSubmatch(header, -1)
+	if len(statuses) != 2 || statuses[0][1] != "COMPLETED" || statuses[1][1] != "VERIFIED" { return "", "", false, false, false }
+	for _, match := range statuses {
 		if match[1] != "COMPLETED" && match[1] != "VERIFIED" {
 			return "", "", false, false, false
 		}
@@ -76,4 +80,69 @@ func uceCollectSourcePath(title, raw string) string {
 		return path.Clean(match[1])
 	}
 	return path.Clean(title)
+}
+
+ // Bind the native search details to exact source snapshots, not headings alone.
+func verifyUCECollectMatches(raw, query string, regexMode bool, snapshots map[string][]byte) (map[string][]uce.Span, bool) {
+	header, details, ok := strings.Cut(raw, "\n=== MATCH DETAILS ===\n")
+	if !ok { return nil, false }
+	counts := regexp.MustCompile("(?m)^Matches: ([0-9]+)$").FindAllStringSubmatch(header, -1)
+	if len(counts) != 1 { return nil, false }
+	expected, err := strconv.Atoi(counts[0][1])
+	if err != nil || expected < 1 || expected > 8192 { return nil, false }
+	var re *regexp.Regexp
+	if regexMode {
+		re, err = regexp.Compile(query)
+		if err != nil || re.MatchString("") { return nil, false }
+	}
+	matches := func(line string) bool {
+		if re != nil { return re.MatchString(line) }
+		return strings.Contains(line, query)
+	}
+	rows := map[string][]string{}
+	seen := map[string]map[int]bool{}
+	out := map[string][]uce.Span{}
+	lines := strings.Split(details, "\n")
+	total := 0
+	for i := 0; i < len(lines); {
+		if lines[i] == "" { i++; continue }
+		heading := uceCollectMatchHeading.FindStringSubmatch(lines[i])
+		if len(heading) != 3 { return nil, false }
+		p := heading[1]
+		n, err := strconv.Atoi(heading[2])
+		if err != nil || n < 1 || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p,"../") || strings.HasPrefix(p,"/") || strings.ContainsAny(p,"\\\x00") { return nil, false }
+		data, ok := snapshots[p]
+		if !ok { return nil, false }
+		if _, ok := rows[p]; !ok { rows[p] = uceSourceRows(data); seen[p] = map[int]bool{} }
+		if n > len(rows[p]) || seen[p][n] || !matches(rows[p][n]) { return nil, false }
+		i++
+		if i >= len(lines) || lines[i] != "```text" { return nil, false }
+		i++
+		found := false
+		for i < len(lines) && lines[i] != "```" {
+			line := lines[i]
+			if len(line)<9 || (line[0]!='>' && line[0]!=' ') { return nil, false }
+			num, body, ok := strings.Cut(line[1:], ": ")
+			row, e := strconv.Atoi(strings.TrimSpace(num))
+			if !ok || e != nil || row<1 || row>len(rows[p]) || body!=rows[p][row-1] { return nil, false }
+			if line[0]=='>' {
+				if row != n || found { return nil, false }
+				found = true
+			}
+			i++
+		}
+		if i>=len(lines) || !found { return nil, false }
+		i++
+		seen[p][n]=true
+		out[p]=append(out[p],uce.Span{Start:n,End:n})
+		total++
+		if total>expected { return nil, false }
+	}
+	if total!=expected { return nil,false }
+	for p, fileRows := range rows {
+		for i, line := range fileRows {
+			if matches(line)!=seen[p][i+1] { return nil,false }
+		}
+	}
+	return out,true
 }

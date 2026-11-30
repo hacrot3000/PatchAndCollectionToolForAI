@@ -183,7 +183,9 @@ func (s *Server) agentProjectUCECollectRefs(owner,sessionID string,identity patc
 		digest:=uce.DigestString(string(body))
 		if !uceCompanionContains(receipt.Excerpt,report.ArchivePath,digest,body){continue}
 		query,pattern,regexMode,exact,complete:=parseUCECollectSearchReport(string(body));if !exact||!complete||query==""{continue}
-		spans:=parseUCECollectMatchSpans(string(body));if len(spans)==0{continue}
+		snapshotBytes:=map[string][]byte{}
+		for path,e:=range sources{if e.coverage.Full{snapshotBytes[path]=e.raw}}
+		spans,verified:=verifyUCECollectMatches(string(body),query,regexMode,snapshotBytes);if !verified||len(spans)==0{continue}
 		bindings:=map[string]uce.Ref{};safe:=true
 		for path,rs:=range spans{
 			e,ok:=sources[path];if !ok||!e.coverage.Full{safe=false;break}
