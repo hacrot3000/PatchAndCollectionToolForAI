@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 47/72 subtask = 65,28%** (Lane A 21 + Lane B 26; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `ef7233a3c161d4f42ee02f00f817b18f5ad085ae` (B38 bounded exact stale snapshot advisory). B32 core lifecycle/plan failure unresolved; B33–B38 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `a913b0f03f619d040dbc6953e96c13677b0369c3` (B39 scoped mixed-version revision advisory). B32 core lifecycle/plan failure unresolved; B33–B39 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -756,3 +756,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B39 — scoped mixed-version revision advisory bridge (2026-11-30)
 
 - Parent `7747ec4b8f4bc37773634a2994fb44c571cfa85f`. Added registry transaction bridge for an explicit mixed-version revision of a bound, terminal FAIL/PREFLIGHT_FAIL, explicitly UNCHANGED P. Require retained immutable parent ops and explicitly supplied newer F of same path from native COLLECT, same owner/session/worktree/project scope, later creation/delivery and exact full raw proof. No discovery of foreign/undelivered refs. Validate retained candidate and complete mapped/explicit combined virtual batch for collisions; never return executable program, mutate proposal or queue. Existing shared revision expansion returns typed UCE_STALE_CANDIDATE and structured rejection with coordinate-only hints. Other cases retain ordinary resolver/approval. Exact independent native predecessor receipt reconciliation, full candidate lineage persistence/concurrency and broader stale recovery remain 08.2.2/.3; no additional mutation authority granted. Added focused registry scope/delivery fixture, not run. 08.2.1 source credited only, 47/72 (65.28%), source 47/66 (71.21%). No manual CI; no verified claim.
+
+- B39 source `a913b0f03f619d040dbc6953e96c13677b0369c3` verified on main; scoped diff 8 paths. No manual CI or full suite. No verification claim.
