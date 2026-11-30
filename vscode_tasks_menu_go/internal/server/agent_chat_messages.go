@@ -521,7 +521,14 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		patchToolAvailable = s.agentChatEnsureTools(r.Context(), owner, p, model, string(secret))
 	}
 	instructions,currentInstructions := agentChatInstructionsWithAutomationParts(session, patchToolAvailable, identity.Key)
-	if !manualReceiptResend {currentInstructions += s.agentRetireKnownFailedPatches(r.Context(), &session, identity, "")}
+	if !manualReceiptResend {
+		currentInstructions += s.agentRetireKnownFailedPatches(r.Context(), &session, identity, "")
+		// Only fresh authorized requests may reconcile an exact archived
+		// predecessor; never change a prepared/replayed request's meaning.
+		if !resumeCollection && !autoResumeCollection && !autoResumePatchFeedback {
+			currentInstructions += s.agentReconcileReferencedArchivedFailure(r.Context(), store, session, identity, req.Message)
+		}
+	}
 	if newAfterCollection {
 		currentInstructions += " The previous read-only Collection provider delivery is UNKNOWN. This is a new user request, not a replay. Follow the latest actual user message. Local verified receipts are historical evidence only; do not claim prior provider acknowledgement, resend old feedback, or re-execute an earlier Patch. Request fresh native COLLECT only if necessary."
 	}
