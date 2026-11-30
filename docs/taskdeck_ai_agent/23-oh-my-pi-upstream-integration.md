@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 24/72 subtask = 33,33%** (Lane A 21 + Lane B reconciliation 3; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint:** `8644a38d30f944e270398a501a7a1dd7bbd7eecb` (B4, followed by final-row bounds fix in this commit). Mandatory CI evidence recorded below. No additional leaf subtasks credited.
+**Latest Lane B source checkpoint verified on main:** `580620f859586071af33698942a28a48374e596f` (B5; B1–B5 source committed; partial OMP-03.2). Mandatory CI evidence recorded below. No additional leaf subtasks credited.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -532,3 +532,10 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B5 — final-row bound correction (2026-11-30)
 
 - B4 pushed `8644a38d30f944e270398a501a7a1dd7bbd7eecb`; self-review caught one-based native row used as zero-based slice index. Corrected before further integration; added one essential focused regression for last-row hit, stale content and omitted hit. No claim of execution or PASS yet. Current next OMP-03.2.1 active delivery/compaction proof, 03.2.2 durable retention/carry-forward, then 03.2.3 post-state binding. No new leaf credit (24/72). Concurrent main commits preserved.
+
+### Delivery checkpoint B1–B5 (2026-11-30)
+
+- Source commit B5 `580620f859586071af33698942a28a48374e596f`; observed main `f359920f4f46f324bdc632428b151840f0a2a7ad` includes B5 (Git compare status ahead). Other concurrent lifecycle work retained. Source-only construction; not SOURCE_COMPLETE and not TECHNICALLY_COMPLETE.
+- B3 [agentchat CI 46366080992](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46366080992), core job 141671990201: internal/agentchat/uce PASS (1.657s); server aggregate FAIL: TestAgentChatLegacyCollectionFeedsPatchProposal, TestAgentToolContinuationExactCallIDAndOnceOnly, TestAgentCLP050204RebaseAfterArchivedHistoryRetainsGoalAndReceipt, TestAgentAutoFeedbackResumeRevokedDuringTransportRetry, TestAgentPlanAdmissionRechecksCurrentMilestoneAndConsent, TestAgentRunCollectionRepeatedShapeReadsChangedSource. Cause attribution/reconciliation pending; do not mark these inherited or fixed without baseline evidence. Agent bootstrap JS also FAIL.
+- B4 [native CI 46366603275](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46366603275): syntax/whitelist COLLECT PASS; durable console/History PASS; repository source integrity and release manifest hashes PASS; final UI/Go protocol step still in progress when inspected. B4 [agentchat 46366603318](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46366603318): live owner selection and native queue retirement PASS, bootstrap JS FAIL, core job in progress. B5 [agentchat 46366681345](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46366681345) queued at observation; focused regression execution not verified. No new leaf credit beyond 03.1 (24/72). One focused test authored; no locally executed full suite or measured test-effort ratio.
+- Next exact: OMP-03.2.1 active delivery/compaction proof and impacted CI repair; 03.2.2 persistent retention/carry-forward, then 03.2.3 receipt-bound post-state. No owner test required until technical delivery.
