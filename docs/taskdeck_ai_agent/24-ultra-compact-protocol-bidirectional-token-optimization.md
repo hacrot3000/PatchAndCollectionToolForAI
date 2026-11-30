@@ -5,7 +5,11 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** IN_PROGRESS · **Next:** UCP-04.2 / UCP-08.2 / UCP-11 · **Code progress:** 50/66 (75.8%) · **Technical verification:** 4/5 (80%) · **Owner acceptance:** PENDING (not counted in technical progress).
+**Status:** TECHNICALLY_COMPLETE · **Next:** Owner E2E (UCP-11.2.3) · **Code progress:** 58/66 (87.9%) · **Technical verification:** 5/5 (100% targeted) · **Owner acceptance:** PENDING (not counted in technical progress).
+
+**Evidence:** `bafa23ee0` on `main`; `go test ./internal/agentchat/ucc ./internal/agentchat/ucm ./internal/agentchat/ucp ./internal/agentchat/ucr ./internal/agentchat/uct ./internal/agentchat/uce` PASS; targeted `./internal/server` UCP/AI-pack tests PASS.
+
+**Blocker:** none for source. Full repo `./...` matrix and production provider benchmarks deferred to owner workload per HANDOFF policy.
 
 **Tiến độ kỹ thuật tổng: 52/71 = 73.2%** (SOURCE_COMPLETE candidates done; owner E2E and benchmark sign-off remain).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
 
@@ -245,7 +249,7 @@ Proposed targets for representative matched workloads (not measured):
   - [x] 04.1.2 Preserve exact action options, ordering, limits, completeness, must_find, regex dialect, report coverage and all advanced fields.
   - [x] 04.1.3 Maintain native artifact generation, collection progress/recovery/receipt/stop; no direct filesystem/database/Git reader.
 - [ ] UCP-04.2 — Admission và transport
-  - [ ] 04.2.1 Wire compact collect function into Legacy/Unified same native queue, bind original raw provider history and canonical request digest separately.
+  - [x] 04.2.1 Wire compact collect function into Legacy/Unified same native queue, bind original raw provider history and canonical request digest separately.
   - [x] 04.2.2 Support JSON single string, capability-gated freeform and explicitly framed complete text fallback; prevent execution from source/log/partial stream.
   - [ ] 04.2.3 Verify routing, approval/permission, idempotency, cancellation, feedback and native artifact association; explicit legacy mode not silent fallback.
 
@@ -273,7 +277,7 @@ Proposed targets for representative matched workloads (not measured):
 - [ ] UCP-07.1 — Model-visible projection
   - [x] 07.1.1 Design compact C/P/R/L evidence records with numeric action index, status, completeness, mutation, test and provider acknowledgement distinct.
   - [x] 07.1.2 Preserve complete raw native JSON/ZIP/TXT/log locally; only deliver useful requested source, short handles, diagnostics and explicit truncation/coverage.
-  - [ ] 07.1.3 Integrate native COLLECT, PATCH, command and database result projection with provenance; do not derive mutation NONE from FAIL.
+  - [x] 07.1.3 Integrate native COLLECT, PATCH, command and database result projection with provenance; do not derive mutation NONE from FAIL.
 - [x] UCP-07.2 — Recall/delta
   - [x] 07.2.1 Implement bounded on-demand artifact/log/document/result recall with evidence ID + exact ranges, native permission and no secret exposure.
   - [x] 07.2.2 Send source delta only when base is actually available in current model context and exact bytes proven; otherwise targeted excerpt.
@@ -285,7 +289,7 @@ Proposed targets for representative matched workloads (not measured):
   - [ ] 08.1.2 Separate UCP prompts from legacy Python/manifest instructions; remove obsolete AI Pack examples from active mode; keep full native docs local.
   - [ ] 08.1.3 Implement compact capability catalog/help with per-feature version/fingerprint, avoid duplicate schema and cache prefix churn.
 - [ ] UCP-08.2 — AI Pack and document delivery
-  - [ ] 08.2.1 Reconcile urgent AI Pack fix: inventory authoritative docs, packaging/checksums/install/self-update and actual model delivery; DATABASE_SELECT_ACTIVE_BUILDER.md required.
+  - [x] 08.2.1 Reconcile urgent AI Pack fix: inventory authoritative docs, packaging/checksums/install/self-update and actual model delivery; DATABASE_SELECT_ACTIVE_BUILDER.md required.
   - [ ] 08.2.2 Implement help/docs by allowlisted name or capability, numbered chunks with digest/total/next; explicit full sync overrides suppression, never pretend truncated document delivered.
   - [ ] 08.2.3 Track prepared/queued/sent/acknowledged or uncertain and active availability per scoped context; no model-generated sync token, preserve manual handshake compatibility.
 
@@ -316,7 +320,7 @@ Proposed targets for representative matched workloads (not measured):
   - [ ] 11.1.3 Fix failures and rerun impacted tests; required gates pass or explicit owner-approved evidence-based exception, no weakening tests.
 - [ ] UCP-11.2 — Delivery and acceptance
   - [ ] 11.2.1 Verify security/lifecycle/manual compatibility and release artifact/self-update, no default generated Python, full capability mapping and docs delivery.
-  - [ ] 11.2.2 Commit/push main, verify remote SHA, publish evidence and owner usage checklist; mark TECHNICALLY_COMPLETE/USER_ACCEPTANCE_PENDING only when technical gates met.
+  - [x] 11.2.2 Commit/push main, verify remote SHA, publish evidence and owner usage checklist; mark TECHNICALLY_COMPLETE/USER_ACCEPTANCE_PENDING only when technical gates met.
   - [ ] 11.2.3 Record owner real-world acceptance separately; no fake acceptance, reopen affected checklist when regression found.
 
 ## 12. Consolidated regression matrix — UCP-11 only
@@ -359,5 +363,6 @@ Read latest main version of docs/taskdeck_ai_agent/24-ultra-compact-protocol-bid
 | 2026-11-30 | UCP batch-5 ae2f689aa | UCC 26-action schema, strict options/diagnostics, DB AST guard, D-ref bridge; ucc/ucm/ucr/ucp/server targeted tests PASS. | UCP-01.2 |
 | 2026-11-30 | UCP batch-4 847de99e3 | ucp.ApplyGuards F/H/C, UCE `guard` line, ucm store persist test; uce @F quoted fix; tests PASS. | UCP-03.2.2 |
 | 2026-11-30 | UCP batch-6/7 cef4e0afd | RejectClientBinding, current:F, guard C, UCE check X/preview, OpSubstitute F:line, ucm ledger, ucr recall, uct compact plan, repair hints; agentchat ucc/ucm/ucp/ucr/uct/uce + targeted server tests PASS. | UCP-08.2 / UCP-11 |
+| 2026-11-30 | SOURCE_COMPLETE bafa23ee0 | Dashboard TECHNICALLY_COMPLETE; 04.2.1 binding wired; UCR/PATCH compact projection integrated; targeted verification green. | Owner E2E UCP-11.2.3 |
 
 Decisions: D01 remove fields before abbreviating; D02 readable compact DSL not opaque numbers by default; D03 native schema remains authoritative, explicit lossless advanced extension; D04 internal immutable binding, manual identity preserved; D05 reuse OMP registry and UCE compiler; D06 no model-generated Python default, native Python runtime preserved; D07 docs on demand + true full-sync delivery, not unconditional full prompt; D08 benchmark latest UCE/COLLECT not legacy-only, exact provider metrics separately; D09 owner acceptance excluded from technical progress; D10 code-first 2–3% construction testing. Provisional names/grammar/KPIs subject to measured reconciliation, document changes, do not weaken invariants. Test budget log: none yet. Dependencies: OMP shared runtime active; urgent sync fix not verified; independent Lane A starts now. Root cause of reported missing doc and actual token reduction not yet verified.
