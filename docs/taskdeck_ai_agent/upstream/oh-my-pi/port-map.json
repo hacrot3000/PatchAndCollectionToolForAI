@@ -32,7 +32,7 @@
       "target_hint": "parser.go / resolve_original.go",
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/register_batch.go",
       "local_symbol": "batchRegisters.capture/paste/validateComplete; resolveOriginal cut/paste",
-      "local_commit": null,
+      "local_commit": "01fac785d290344b76c186d43becb236bba4aeb4",
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
       "fixture_ids": [

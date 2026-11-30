@@ -180,6 +180,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 			"Never emit Python patches or full manifests unless the user explicitly restored legacy mode. " +
 			"Reference first: use F/H/Q handles from verified native COLLECT; do not repeat paths, project IDs, hashes or unchanged source. " +
 			"Local edits use @F7 then s 124 \"old\" \"new\", r/i/a/d, c/w/rm, cp/mv/compose/use. " +
+			"Reuse cut bytes within one proposal: cut F1:100:299 @h then paste @h F2:after:50, repeat at distinct gaps. Every cut needs a paste; no register persists across calls. " +
 			"Bulk replacement across multiple matches uses sr Q12 \"replacement\" or srx Q12 \"pattern\" ONLY; for one local edit use s. " +
 			"Commands use run X1 args. Revision uses rev P42 with drop OP7 / set OP8 or add and end. " +
 			"Output only the e string in tool arguments; no Markdown, explanation, derived project identity or generated code already available from COLLECT."
@@ -297,7 +298,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		req["tools"] = append(tools, map[string]any{
 			"type":        "function",
 			"name":        uce.ToolName,
-			"description": "Submit one compact TaskDeck UCE edit string e. Use short handles from native COLLECT (@F7, H/Q/P/X), never paths or project IDs. Local edits: @F7 then s 124 \"old\" \"new\", r/i/a/d, c/w/rm, cp/mv/compose/use. Bulk broad replacement only: sr Q12 \"replacement\" or srx Q12 \"pattern\". Run approved profiles: run X1 arg1. Revise: rev P42, drop OP7, set OP8 + content + end, add +content+ end. Supported transforms are the native-checked local edits listed above; other transforms are rejected as UCE_UNSUPPORTED. No Python, shell, Markdown or explanation inside e. TaskDeck validates, previews and asks for native approval before execution; submission is not execution.",
+			"description": "Submit one compact TaskDeck UCE edit string e. Use short handles from native COLLECT (@F7, H/Q/P/X), never paths or project IDs. Local edits: @F7 then s 124 \"old\" \"new\", r/i/a/d, c/w/rm, cp/mv/compose/use. Named cut/paste: cut F1:100:299 @h then paste @h F2:after:50; repeat at distinct gaps within this proposal only. No unused cut. Bulk broad replacement only: sr Q12 \"replacement\" or srx Q12 \"pattern\". Run approved profiles: run X1 arg1. Revise: rev P42, drop OP7, set OP8 + content + end, add +content+ end. Supported transforms are the native-checked local edits listed above; other transforms are rejected as UCE_UNSUPPORTED. No Python, shell, Markdown or explanation inside e. TaskDeck validates, previews and asks for native approval before execution; submission is not execution.",
 			"strict":      true,
 			"parameters": map[string]any{
 				"type": "object",

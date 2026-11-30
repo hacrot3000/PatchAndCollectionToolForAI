@@ -33,6 +33,12 @@ cp F1:100:299 F2:after:50
 ```
 
 ```text
+cut F1:100:299 @h
+paste @h F2:after:50
+paste @h F3:end
+```
+
+```text
 sr Q12 "NewConfig"
 srx Q12 "New$1"
 ```
@@ -61,6 +67,8 @@ run X1 --verbose
 - `c "path"` creates; `w F7` rewrites a fully verified file; `rm F7` deletes;
   `compose "path"` + `use F7:100:200` + `end` builds a file from verified
   bytes. `cp`/`mv` reuse source bytes without printing them again.
+- `cut F:range @name` captures exact original bytes and stages deletion. `paste @name F:before:N`, `F:after:N`, `F:end` or a quoted new path reuses them. Every cut must have at least one paste, in the same proposal, after the cut. Registers are single-assignment, scoped to the proposal, not durable or shared. Distinct original gaps only; unknown, empty, unused or overlapping cuts/pastes fail. Whole-file moves use `mv`. Maximum 16 names, 1 MiB each, 4 MiB total.
+- Clipped native COLLECT output does not confer new F/H/Q authority; collect the required narrower scope.
 - `wrap`, `unwrap`, `indent`, `comment`, `uncomment`, `swap`, `restore`,
   `import`, `format`, `rename` are not implemented in UCE v1. They are parsed
   only to return `UCE_UNSUPPORTED` with a line/range fallback; use explicit

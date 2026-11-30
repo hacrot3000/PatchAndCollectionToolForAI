@@ -237,6 +237,10 @@ func agentNativeCollectionObservation(root string,identity patchtool.ProjectIden
   if err==nil{
    outcome["text_excerpt"]=excerpt
    outcome["text_excerpt_truncated"]=truncated
+   if truncated&&agentUCEToolEnabled(){
+    outcome["uce_coverage_status"]="UNSEEN_TRUNCATED"
+    outcome["uce_next"]="No new F/H/Q authority from this clipped observation. Use a narrower native COLLECT file/range/head/tail/search action for the required path and lines; do not repeat the same broad request. Full ZIP/TXT stays in native History."
+   }
    // Full-file evidence is derived from the exact native ZIP, never the
    // model-facing excerpt. Keep the legacy no-truncation requirement.
    if outcome["status"]=="PASS"&&!truncated{

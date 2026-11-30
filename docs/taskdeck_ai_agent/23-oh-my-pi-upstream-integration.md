@@ -4,11 +4,11 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** finish OMP-03.2 source reconciliation (truncated observation fail-closed/targeted retry, Unified terminal binding for active delta consumers, retention edge cases); then OMP-04 register/reuse
+**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-04.1.3 native source-only preflight; OMP-04.2 persistent receipt-gated register; OMP-03.2 residual terminal binding/retention.
 
-**Tiến độ tổng thể: 24/72 subtask = 33,33%** (Lane A 21 + Lane B reconciliation 3; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 26/72 subtask = 36,11%** (Lane A 21 + Lane B 5; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `c1bd40ada03230a4aa7a9d0a587c4ab59ae90678` (B17; full local native proof, Go H projection, exact direct-wire active diagnostic). B13–B14 and preceding checkpoint AgentChat core PASS; B15–B17 pending.
+**Latest Lane B source checkpoint verified on main:** `01fac785d290344b76c186d43becb236bba4aeb4` (B18 named batch-local register; B15–B17 AgentChat core PASS; B18 CI pending).
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 3 | 12 | 25% |
 | Task hoàn tất | 8 | 24 | 33,33% |
-| Subtask đã hoàn tất theo scope | 24 | 72 | 33,33% |
-| Preparation + construction (OMP-00..10) | 24 | 66 | 36,36% |
+| Subtask đã hoàn tất theo scope | 26 | 72 | 36,11% |
+| Preparation + construction (OMP-00..10) | 26 | 66 | 39,39% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -28,7 +28,7 @@
 | OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 3/6 | 50% | IN_PROGRESS |
-| OMP-04 | Named register, copy/cut/paste/reuse | B | 0/2 | 0/6 | 0% | TODO |
+| OMP-04 | Named register, copy/cut/paste/reuse | B | 0/2 | 2/6 | 33,33% | IN_PROGRESS |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 0/2 | 0/6 | 0% | TODO |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 0/2 | 0/6 | 0% | TODO |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 3/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 5/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -632,3 +632,9 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B18 — named batch-local register IR (2026-11-30)
 
 - Parent `36880eca62b8556216f2608f058c9ba76e5e7692`; B15–B17 AgentChat core both jobs PASS. Adapted pinned OMP clipboard.rs resolution/sequence logic to native UCE raw-byte original-coordinate plan; retains cp/mv/compose. `cut F1:100:299 @h` captures immutable exact bytes, stages deletion; `paste @h F2:after:50` or quoted new path, repeat at distinct gaps; no full old code in model output. Named aliases proposal-local, single assignment, 16 registers, 1 MiB each, 4 MiB total. Unknown/empty/unused cut, overwrite, overlap, whole-file cut and same-gap ambiguous paste rejected; whole-file move uses mv. No runtime/clipboard store, no source reads. Auth scope inherited from verified F/H resolver. Focused test authored; CI pending. OMP-04.1.1/.2 source checked; .3 native source-only preflight and persistent 04.2 pending. OMP-03.2 residual work remains open. Checklist dashboard reconciliation in checkpoint.
+
+### Batch B19 — register contract, targeted recovery and checkpoint (2026-11-30)
+
+- B18 `01fac785d290344b76c186d43becb236bba4aeb4`; parent `01fac785d290344b76c186d43becb236bba4aeb4`. Runtime tool description and UCE instructions advertise only implemented batch-local cut/paste; capabilities and AI contract aligned. No persistent alias advertised. Truncated native COLLECT now explicitly says no new reference authority and asks for narrower native COLLECT; existing native status/receipt and general partial evidence unchanged. Typed expired/scope rejection gets targeted COLLECT guidance. MAP-02 local commit recorded. Dashboard 26/72 (36.11%), Lane B 5/45, source 26/66 (39.39%), tasks 8/24, phases 3/12. 04.1.1/.2 coded, no other new leaves checked.
+- B15 [46374190837](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46374190837), B16 [46374428054](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46374428054), B17 [46374655958](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46374655958) both AgentChat core jobs PASS. B18 [46375780603](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46375780603) in progress at last observation. B19 CI not yet observed. Focused new register test not yet confirmed. No consolidated benchmark.
+- Native preflight audit: existing preflight.files adds every file to target_paths and rollback set; do not simply add read-only reuse source paths as mutation targets or weaken rollback contract. Next implement strictly scoped source-only preflight for data-only UCE, preserve exact mutation targets, then receipt-gated persistent registers. Batch-local registers are intentionally not published, so failure/UNKNOWN cannot leak clipboard state; persistent lifecycle not implemented. OMP-03.2 still open (Unified terminal proof for delta consumers and bounded older pin cleanup); safe clipped-observation denial preserved. No force push or runtime replacement. SOURCE_COMPLETE not reached.

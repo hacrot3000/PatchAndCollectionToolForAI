@@ -50,7 +50,11 @@ func agentUCERejectionFeedback(err error) string {
 		if len(op) > 16 {
 			op = op[:16]
 		}
-		return agentUCECompactFeedback("", "FAIL", 0, op, "") + " code=" + string(ue.Code)
+		feedback:=agentUCECompactFeedback("", "FAIL", 0, op, "") + " code=" + string(ue.Code)
+		if ue.Code==uce.CodeRefExpired||ue.Code==uce.CodeScope{
+			feedback+=" next=targeted_native_COLLECT (required path/lines); use newly delivered F/H/Q, not stale or unseen ranges"
+		}
+		return feedback
 	}
 	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; no file was changed. "+scrubAIContext(err.Error(), 180)+" Use a verified short reference or a fresh targeted COLLECT.", true)
 }

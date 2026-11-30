@@ -23,7 +23,7 @@ type Capabilities struct {
 func DefaultCapabilities() Capabilities {
 	return Capabilities{
 		Version:       ContractVersion,
-		Ops:           []string{"@", "s", "r", "i", "a", "d", "c", "w", "rm", "cp", "mv", "compose", "use", "sr", "srx", "rev", "drop", "set", "add", "run"},
+		Ops:           []string{"@", "s", "r", "i", "a", "d", "c", "w", "rm", "cp", "mv", "cut", "paste", "compose", "use", "sr", "srx", "rev", "drop", "set", "add", "run"},
 		Languages:     map[string][]string{"go": {"symbol"}},
 		RegexDialect:  "RE2",
 		MaxPayload:    MaxPayloadBytes,
