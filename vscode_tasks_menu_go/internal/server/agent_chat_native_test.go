@@ -106,6 +106,8 @@ func TestAgentNativeResultsOnlyAcceptMatchingFinalProtocolItem(t *testing.T) {
 	}
 }
 func TestAgentToolContinuationExactCallIDAndOnceOnly(t *testing.T) {
+	// This fixture exercises the explicit legacy migration mode, not default UCE.
+	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
 	s, id, _ := agentPendingCallFixture(t, true)
 	store, err := s.agentChatStore()
 	if err != nil {
