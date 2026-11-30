@@ -5,20 +5,20 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** IN_PROGRESS · **Next:** UCP-03.1.1 / UCP-07.1.2 · **Code progress:** 18/66 (27.3%) · **Technical verification:** 3/5 (60%) · **Owner acceptance:** PENDING (not counted in technical progress).
+**Status:** IN_PROGRESS · **Next:** UCP-03.2.1 / UCP-06.1.1 · **Code progress:** 22/66 (33.3%) · **Technical verification:** 3/5 (60%) · **Owner acceptance:** PENDING (not counted in technical progress).
 
-**Tiến độ kỹ thuật tổng: 19/71 = 26.8%** (construction leaves CODED; consolidated UCP-11 not started).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
+**Tiến độ kỹ thuật tổng: 23/71 = 32.4%** (construction leaves CODED; consolidated UCP-11 not started).** Checklist has 72 leaves including one owner acceptance leaf; technical work denominator is 71, source denominator 66. Real-world owner testing is intentionally excluded from technical workload progress. All implementation tasks unchecked at creation; research is evidence, not source completion.
 
 | Phase | Nhóm công việc | Lane | Task | Leaf | % | Status |
 |---|---|---|---:|---:|---:|---|
 | UCP-00 | Baseline, wire inventory và ownership | A | 1/2 | 4/6 | 67% | IN_PROGRESS |
 | UCP-01 | Metadata tự sinh và immutable request binding | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
 | UCP-02 | UCC grammar và common collection operations | A | 1/2 | 3/6 | 50% | IN_PROGRESS |
-| UCP-03 | Directory/path/collection references | A/B | 0/2 | 0/6 | 0% | TODO |
+| UCP-03 | Directory/path/collection references | A/B | 2/2 | 3/6 | 50% | IN_PROGRESS |
 | UCP-04 | Native COLLECT compiler và gateway integration | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
 | UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 1/2 | 1/6 | 17% | IN_PROGRESS |
 | UCP-06 | Dependency guard, post-patch check và command profiles | B | 0/2 | 0/6 | 0% | TODO |
-| UCP-07 | UCR compact result và evidence recall | A/B | 1/2 | 1/6 | 17% | IN_PROGRESS |
+| UCP-07 | UCR compact result và evidence recall | A/B | 1/2 | 2/6 | 33% | IN_PROGRESS |
 | UCP-08 | Compact schema, prompt, docs sync và capability discovery | A/B | 1/2 | 1/6 | 17% | IN_PROGRESS |
 | UCP-09 | Compact task orchestration, progress và repair | A/B | 0/2 | 0/6 | 0% | TODO |
 | UCP-10 | Migration, packaging, observability và source gate | A/B | 0/2 | 0/6 | 0% | TODO |
@@ -231,9 +231,9 @@ Proposed targets for representative matched workloads (not measured):
 
 ### UCP-03 — Directory/path/collection references [TODO]
 - [ ] UCP-03.1 — Path aliases và persistent handles
-  - [ ] 03.1.1 Implement batch-local alias declaration/resolve, quoting, cycle/duplicate rejection và compact nested paths; avoid collisions with F/H/Q/P/X.
-  - [ ] 03.1.2 Reuse shared scoped registry for D directory, path locator if needed and C collection; distinguish current read locator vs immutable snapshot F.
-  - [ ] 03.1.3 Emit D/C refs only from verified native evidence, immutable scope/identity, no path guessing; preserve manual literal paths where allowed.
+  - [x] 03.1.1 Implement batch-local alias declaration/resolve, quoting, cycle/duplicate rejection và compact nested paths; avoid collisions with F/H/Q/P/X.
+  - [x] 03.1.2 Reuse shared scoped registry for D directory, path locator if needed and C collection; distinguish current read locator vs immutable snapshot F.
+  - [x] 03.1.3 Emit D/C refs only from verified native evidence, immutable scope/identity, no path guessing; preserve manual literal paths where allowed.
 - [ ] UCP-03.2 — Resolution lifecycle
   - [ ] 03.2.1 Resolve read F to current path only when explicitly requested, distinguish old snapshot recall; validate path permissions and no symlink/escape.
   - [ ] 03.2.2 Bind C to exact native receipt/action set, F/Q/H lineage; keep coverage/partial flags and no implied full verification.
@@ -272,7 +272,7 @@ Proposed targets for representative matched workloads (not measured):
 ### UCP-07 — UCR compact result và evidence recall [TODO]
 - [ ] UCP-07.1 — Model-visible projection
   - [x] 07.1.1 Design compact C/P/R/L evidence records with numeric action index, status, completeness, mutation, test and provider acknowledgement distinct.
-  - [ ] 07.1.2 Preserve complete raw native JSON/ZIP/TXT/log locally; only deliver useful requested source, short handles, diagnostics and explicit truncation/coverage.
+  - [x] 07.1.2 Preserve complete raw native JSON/ZIP/TXT/log locally; only deliver useful requested source, short handles, diagnostics and explicit truncation/coverage.
   - [ ] 07.1.3 Integrate native COLLECT, PATCH, command and database result projection with provenance; do not derive mutation NONE from FAIL.
 - [ ] UCP-07.2 — Recall/delta
   - [ ] 07.2.1 Implement bounded on-demand artifact/log/document/result recall with evidence ID + exact ranges, native permission and no secret exposure.
@@ -355,5 +355,6 @@ Read latest main version of docs/taskdeck_ai_agent/24-ultra-compact-protocol-bid
 | 2026-11-30 | Research HEAD 38af9c7e | Read native schema, collection contract, sync contract/DB doc, H22/23 dashboard. Master plan only; no source, build, benchmark or DB execution. All leaves TODO. | UCP-00.1.1 |
 | 2026-11-30 | UCP batch-1 808376154 | Added `internal/agentchat/ucc` parser/compiler/tests; compact COLLECT schema + server `agent_ucp_collect` bridge; ownership map; AI Pack catalog JSON; targeted tests PASS. | UCP-00.2.3 |
 | 2026-11-30 | UCP batch-2 77dff4a5d | ucp.ToolBinding, ucr_compact, dec UCC, benchmark harness; tests PASS. | UCP-03.1.1 |
+| 2026-11-30 | UCP batch-3 b703faab3 | ucm D/C store+registry, UCR refs line, UCC D resolve + advanced verbs; targeted tests PASS. Blocker: TestCLP040204 lease test fails at HEAD (OS lock env). | UCP-03.2.1 |
 
 Decisions: D01 remove fields before abbreviating; D02 readable compact DSL not opaque numbers by default; D03 native schema remains authoritative, explicit lossless advanced extension; D04 internal immutable binding, manual identity preserved; D05 reuse OMP registry and UCE compiler; D06 no model-generated Python default, native Python runtime preserved; D07 docs on demand + true full-sync delivery, not unconditional full prompt; D08 benchmark latest UCE/COLLECT not legacy-only, exact provider metrics separately; D09 owner acceptance excluded from technical progress; D10 code-first 2–3% construction testing. Provisional names/grammar/KPIs subject to measured reconciliation, document changes, do not weaken invariants. Test budget log: none yet. Dependencies: OMP shared runtime active; urgent sync fix not verified; independent Lane A starts now. Root cause of reported missing doc and actual token reduction not yet verified.
