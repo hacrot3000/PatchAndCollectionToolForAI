@@ -34,6 +34,7 @@ type ProviderAttemptAudit struct {
  Total uint64 `json:"total"`
  Truncated bool `json:"truncated"`
  Attempts []ProviderAttempt `json:"attempts"`
+ UCEProjection *UCEWireProjection `json:"uce_projection,omitempty"` // verified current request only; not native authority
 }
 type providerAttemptSidecar struct {
  Version int `json:"version"`
@@ -41,6 +42,7 @@ type providerAttemptSidecar struct {
  Total uint64 `json:"total"`
  SHA256 string `json:"sha256"`
  Attempts []ProviderAttempt `json:"attempts"`
+ UCEProjection *UCEWireProjection `json:"uce_projection,omitempty"`
 }
 const maxProviderAttemptRecords=128
 const maxProviderAttemptSidecarBytes=64<<10
@@ -88,6 +90,9 @@ func (s *Store) readProviderAttemptsLocked(id string)(providerAttemptSidecar,err
  if rec.Attempts[len(rec.Attempts)-1].Attempt!=rec.Total{
   return providerAttemptSidecar{},ErrInvalidSession
  }
+ // Projection is optional derived metadata. A malformed projection can never
+ // block otherwise valid transport audit, nor confer coverage.
+ if !validUCEWireProjection(rec.UCEProjection,rec.RunID,rec.Attempts[len(rec.Attempts)-1]){rec.UCEProjection=nil}
  return rec,nil
 }
 
@@ -158,6 +163,10 @@ func (s *Store) RecordProviderAttempt(
     record.Attempts[len(record.Attempts)-maxProviderAttemptRecords:]...)
   }
   record.Total=attempt
+  // Project only exact canonical native outputs physically present in this
+  // attempt. Retry/compaction creates a fresh projection; never carry it by
+  // provider or conversation ID alone. This is attempted, not delivered.
+  record.UCEProjection=buildUCEWireProjection(x,runID,attempt,digest,payload)
   return s.writeProviderAttemptsLocked(id,record)
  })
  if err!=nil{return "",fmt.Errorf("cannot durably record provider attempt: %w",err)}
@@ -181,6 +190,11 @@ func (s *Store) ProviderAttempts(id,owner string)(*ProviderAttemptAudit,error){
    Truncated:record.Total>uint64(len(record.Attempts)),
    Attempts:append([]ProviderAttempt(nil),record.Attempts...),
   }
+  // A pre-egress record, timeout or uncommitted response is not active
+  // evidence. Stateful remote history is deliberately not inferred.
+  if (x.ProviderRun.Phase=="acknowledged"||x.ProviderRun.Phase=="completed")&&record.Attempts[len(record.Attempts)-1].Outcome==AttemptResponse{
+   result.UCEProjection=record.UCEProjection
+  }
   return nil
  })
  return result,err
@@ -192,6 +206,10 @@ func(s *Store) writeProviderAttemptsLocked(id string,record providerAttemptSidec
   record.SHA256,e=providerAttemptDigest(record.Attempts)
   if e!=nil{return e}
   data,e:=json.Marshal(record);if e!=nil{return e}
+  if len(data)>maxProviderAttemptSidecarBytes&&record.UCEProjection!=nil{
+   record.UCEProjection=nil
+   data,e=json.Marshal(record);if e!=nil{return e}
+  }
   if len(data)>maxProviderAttemptSidecarBytes{
    return errors.New("provider attempt audit exceeds private limit")
   }

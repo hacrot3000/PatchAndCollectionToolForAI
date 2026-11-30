@@ -1,0 +1,131 @@
+package agentchat
+
+import (
+	"encoding/json"
+	"sort"
+	"strings"
+)
+
+// A projection is a compact, checksummed index of exact native observations
+// physically present in ONE provider payload. It records no source bytes,
+// paths, raw arguments, provider credentials or prompt text. It is NOT an
+// ACK or mutation receipt. The Store exposes it as active evidence only after
+// the exact attempt returned and its provider run was committed.
+type UCEWireReceipt struct {
+	CallID string `json:"call_id"`
+	ObservationSHA256 string `json:"observation_sha256"`
+	CatalogSHA256 string `json:"catalog_sha256"`
+}
+
+type UCEWireProjection struct {
+	Version int `json:"version"`
+	RunID string `json:"run_id"`
+	Attempt uint64 `json:"attempt"`
+	PayloadSHA256 string `json:"payload_sha256"`
+	Receipts []UCEWireReceipt `json:"receipts"`
+	SHA256 string `json:"sha256"`
+}
+
+const maxUCEWireReceipts=32
+
+func uceWireDigest(p UCEWireProjection)string{
+	p.SHA256=""
+	b,err:=json.Marshal(p);if err!=nil{return ""}
+	return ProviderPayloadDigest(b)
+}
+
+func validUCEWireProjection(p *UCEWireProjection,runID string,a ProviderAttempt)bool{
+	if p==nil||p.Version!=1||p.RunID!=runID||p.Attempt!=a.Attempt||p.PayloadSHA256!=a.PayloadSHA256||
+		len(p.Receipts)==0||len(p.Receipts)>maxUCEWireReceipts||p.SHA256!=uceWireDigest(*p){return false}
+	last:=""
+	for _,v:=range p.Receipts{
+		if v.CallID==""||len(v.CallID)>256||v.CallID<=last||!validGuardDigest(v.ObservationSHA256)||!validGuardDigest(v.CatalogSHA256){return false}
+		last=v.CallID
+	}
+	return true
+}
+
+func uceNativeObservation(raw,projectID string)(UCEWireReceipt,bool){
+	var proof UCEWireReceipt
+	if raw==""||len(raw)>512<<10||projectID==""{return proof,false}
+	var v struct{
+		Source string `json:"source"`
+		Status string `json:"status"`
+		Verified bool `json:"evidence_verified"`
+		Truncated *bool `json:"text_excerpt_truncated"`
+		Excerpt string `json:"text_excerpt"`
+		ResultZip string `json:"result_zip"`
+		Catalog string `json:"uce_catalog"`
+		Project struct{ID string `json:"id"`} `json:"project"`
+	}
+	if json.Unmarshal([]byte(raw),&v)!=nil||v.Source!="native_patch_tool_collect"||v.Status!="PASS"||
+		!v.Verified||v.Truncated==nil||*v.Truncated||v.Excerpt==""||v.ResultZip==""||v.Project.ID!=projectID||
+		!strings.HasPrefix(v.Catalog,"UCE refs (immutable; delivered coverage only):\n")||
+		len(v.Catalog)>64<<10{return proof,false}
+	proof.ObservationSHA256=ProviderPayloadDigest([]byte(raw))
+	proof.CatalogSHA256=ProviderPayloadDigest([]byte(v.Catalog))
+	return proof,true
+}
+
+// Only a unique native function call/output in the committed conversation
+// qualifies. User/assistant narration, synthetic text fallback, or reused
+// ambiguous provider call IDs cannot masquerade as native read evidence.
+func uceCanonicalObservations(x Session)map[string]UCEWireReceipt{
+	type pair struct{called,done,bad bool;proof UCEWireReceipt}
+	pairs:=map[string]pair{}
+	for _,item:=range x.History{
+		if item.CallID==""||len(item.CallID)>256{continue}
+		if item.Type!="function_call"&&item.Type!="function_call_output"{continue}
+		p:=pairs[item.CallID]
+		switch item.Type{
+		case "function_call":
+			if p.called||p.done||item.Name!="taskdeck_collect_workspace"{p.bad=true}
+			p.called=true
+		case "function_call_output":
+			if !p.called||p.done{p.bad=true}
+			p.done=true
+			proof,ok:=uceNativeObservation(item.Content,x.ProjectID)
+			if !ok{p.bad=true}else{proof.CallID=item.CallID;p.proof=proof}
+		}
+		pairs[item.CallID]=p
+	}
+	out:=map[string]UCEWireReceipt{}
+	for id,p:=range pairs{if p.called&&p.done&&!p.bad{out[id]=p.proof}}
+	return out
+}
+
+// TaskDeck's canonical Responses serializer preserves function_call_output
+// strings; Chat Completions translates them to role=tool, content unchanged.
+// Accept either exact format, not instructions/assistant text or summaries.
+func buildUCEWireProjection(x Session,runID string,attempt uint64,digest string,payload []byte)*UCEWireProjection{
+	if len(payload)==0||len(payload)>maxProviderRunPayload||digest!=ProviderPayloadDigest(payload){return nil}
+	canonical:=uceCanonicalObservations(x)
+	if len(canonical)==0{return nil}
+	var wire struct{
+		Input []struct{
+			Type string `json:"type"`
+			CallID string `json:"call_id"`
+			Output string `json:"output"`
+		} `json:"input"`
+		Messages []struct{
+			Role string `json:"role"`
+			CallID string `json:"tool_call_id"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(payload,&wire)!=nil||(len(wire.Input)>0&&len(wire.Messages)>0){return nil}
+	out:=map[string]UCEWireReceipt{}
+	seen:=map[string]bool{}
+	add:=func(id,raw string){
+		if seen[id]{delete(out,id);return}
+		seen[id]=true
+		if proof,ok:=canonical[id];ok&&proof.ObservationSHA256==ProviderPayloadDigest([]byte(raw)){out[id]=proof}
+	}
+	for _,item:=range wire.Input{if item.Type=="function_call_output"{add(item.CallID,item.Output)}}
+	for _,item:=range wire.Messages{if item.Role=="tool"{var raw string;if json.Unmarshal(item.Content,&raw)==nil{add(item.CallID,raw)}}}
+	if len(out)==0||len(out)>maxUCEWireReceipts{return nil}
+	p:=&UCEWireProjection{Version:1,RunID:runID,Attempt:attempt,PayloadSHA256:digest}
+	for _,proof:=range out{p.Receipts=append(p.Receipts,proof)}
+	sort.Slice(p.Receipts,func(i,j int)bool{return p.Receipts[i].CallID<p.Receipts[j].CallID})
+	p.SHA256=uceWireDigest(*p);return p
+}
