@@ -1643,7 +1643,7 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
     vm.runInNewContext('displayAgentSession(stagnantRetry)',context);
     assert.equal(transcript.children.at(-1),retryLive,'stagnation must use existing live status row');
     assert.ok(retryLive.children[1].textContent.includes('same payload failed 7 times'));
-    assert.ok(retryLive.children[1].textContent.includes('No automatic provider switch'));
+    assert.ok(retryLive.children[1].textContent.includes('Select a different model or effort to use it at the next retry'));
     assert.ok(retryLive.children[1].textContent.includes('Stop request to cancel'));
     assert.equal(vm.runInNewContext('cancel.disabled',context),false,'unlimited retry remains stoppable');
     assert.equal(vm.runInNewContext("agentLivePhase({...stagnantRetry,status:'cancelled'})",context),null,'terminal state wins over stale retry runtime');
