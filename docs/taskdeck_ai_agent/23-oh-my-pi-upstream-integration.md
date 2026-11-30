@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 40/72 subtask = 55,56%** (Lane A 21 + Lane B 19; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `5dbb9fc00bd3e4794afcbc9f85f7c240c776ad84` (B34 conservative boundary and exact text guards). B32 core lifecycle/plan failure unresolved; B33/B34 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `527391f720ce1c4a70e974f53081fbf1bf729d00` (B35 framing normalization, typed no-change and canonical rejection helper). B32 core lifecycle/plan failure unresolved; B33–B35 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -732,3 +732,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B35 — allowlisted framing and canonical repair denial (2026-11-30)
 
 - Parent `3e8fa38a2597e1609febb292a49d3abb025c1f53`. Reviewed pinned parser.rs recovery classes; documented rejected ambiguous repairs and existing malformed regression examples. Production slip frequency/evidence not collected, 07.1.1 remains open. Allow one initial transport BOM, keep existing CRLF framing and raw e bytes/digest; derive bounded preview warnings without changing persisted IR schema. Reject quoted opcode, retain complete body/terminator/overlap gates. Bind parser errors to actual op ID. Compiler no-change becomes typed UCE_NO_CHANGE; no progress-loop policy yet. Existing UCE rejection helper now emits canonical JSON with allowlisted UCE_INVALID reason, compact static diagnostic and zero queued/executed fields; no arbitrary source/token echo. Both-pipeline denial wiring and progress guard still open (07.2). Focused tests authored, not run; no manual CI. 07.1.2/.3 source credited only, 40/72 (55.56%), source 40/66 (60.61%). No verified claim.
+
+- B35 source `527391f720ce1c4a70e974f53081fbf1bf729d00` verified on main; scoped diff 12 paths. No manual CI or full suite. No verification claim.
