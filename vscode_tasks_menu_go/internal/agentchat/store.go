@@ -198,6 +198,7 @@ type Session struct {
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// Owner-selected configuration for the next request, independent of active binding.
 	NextSelection *ProviderSelection `json:"next_selection,omitempty"`
+	ProviderSelectionHistory []ProviderSelectionCheckpoint `json:"provider_selection_history,omitempty"`
 	RetryMode RetryMode `json:"retry_mode,omitempty"`
 	Title           string `json:"title,omitempty"`
 	Archived        bool   `json:"archived,omitempty"`
@@ -389,7 +390,7 @@ func invalidSessionField(field string)error{return sessionFieldError{field:field
 
 func validateSession(x Session) error {
 	if !validProviderRun(x.ProviderRun) {return invalidSessionField("provider_run")}
-	if !ValidTurnBinding(x.TurnBinding) || !ValidPendingUserTurn(x.PendingUserTurn) || !validProviderSelection(x.NextSelection) {
+	if !ValidTurnBinding(x.TurnBinding) || !ValidPendingUserTurn(x.PendingUserTurn) || !validProviderSelection(x.NextSelection) || len(x.ProviderSelectionHistory)>maxProviderSelectionCheckpoints {
 		return ErrInvalidSession
 	}
  if x.TokenUsage.EstimatedRequests>x.TokenUsage.Requests||
@@ -750,6 +751,7 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			x.Title = existing.Title
 			x.RefreshAutomation(existing)
 			x.NextSelection = existing.NextSelection
+			x.ProviderSelectionHistory=existing.ProviderSelectionHistory
 			// Preserve explicit ON and OFF even in same-generation journal
 			// projections. ContinueResetRevision also identifies old opt-ins.
 			// Legacy ON sessions without a marker retain their saved grant.
@@ -772,8 +774,9 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 				return ErrInvalidSession
 			}
 		}
-		if len(selectedAdmission)>0 && (e!=nil || !validSelectedProviderAdmission(existing,x)) {
-            return ErrInvalidSession
+		if len(selectedAdmission)>0 {
+            if e!=nil || !validSelectedProviderAdmission(existing,x){return ErrInvalidSession}
+            if err:=s.retainProviderSelectionCheckpoint(&x,existing);err!=nil{return err}
         }
         if messageOwner!=""&&(e!=nil||!validNewUserMessageAdmission(existing,x,messageOwner)){
 			return ErrInvalidSession
