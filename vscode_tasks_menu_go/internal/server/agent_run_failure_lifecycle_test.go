@@ -80,3 +80,33 @@ func TestRunRetiredFailureAfterCollectionChain(t *testing.T) {
   })
  }
 }
+
+
+func TestRunArchivedFailureAdvisoryBinding(t *testing.T){
+ spec:=agentchat.RunSpec{RunID:"run-owned",ConversationID:"conv",ProviderID:"provider",ModelID:"model",ParentTurnID:"parent"}
+ patch:=agentchat.HistoryItem{Type:"function_call",CallID:"failed",Name:"taskdeck_submit_patch",Arguments:`{"name":"test"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
+ out:=agentchat.HistoryItem{Type:"function_call_output",CallID:patch.CallID,Content:`{"status":"FAIL","run_id":"native-123456","rc":1}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
+ call:=agentchat.ToolCallRecord{AgentRunID:spec.RunID,CallID:patch.CallID,Name:patch.Name,Status:"error",RunID:"native-123456",QueuePath:"patchs/PATCH_CLEAR_TEXT_test.zip",PackageSHA256:strings.Repeat("a",64),PackageSize:30,ArgumentsSHA256:agentPatchPayloadSHA256(patch.Arguments),Result:out.Content,FeedbackSent:true,FeedbackStatus:"acknowledged"}
+ x:=agentchat.Session{ID:spec.ConversationID}
+ h:=[]agentchat.HistoryItem{patch,out}
+ entries:=[]agentchat.PatchArchiveEntry{{Call:call,History:append([]agentchat.HistoryItem(nil),h...)}}
+ if got,ok:=runArchivedFailureMatch(x,spec,h,call.CallID,entries);!ok||got.RunID!=call.RunID{t.Fatal("bound archive not projected")}
+ if len(x.ToolCalls)!=0{t.Fatal("archive imported into active ledger")}
+ if _,ok:=runRetiredBlockerReceipt(x,spec,h,"BLOCKED: predecessor "+call.RunID);ok{t.Fatal("archive authorized automatic recovery")}
+ for _,tc:=range []struct{name string;mutate func(*agentchat.Session,*[]agentchat.PatchArchiveEntry)}{
+  {"active conflict",func(y *agentchat.Session,_ *[]agentchat.PatchArchiveEntry){y.ToolCalls=[]agentchat.ToolCallRecord{call}}},
+  {"duplicate archive",func(_ *agentchat.Session,z *[]agentchat.PatchArchiveEntry){*z=append(*z,(*z)[0])}},
+  {"foreign run",func(_ *agentchat.Session,z *[]agentchat.PatchArchiveEntry){(*z)[0].Call.AgentRunID="other"}},
+  {"unknown ACK",func(_ *agentchat.Session,z *[]agentchat.PatchArchiveEntry){(*z)[0].Call.FeedbackStatus="unknown"}},
+  {"changed archive output",func(_ *agentchat.Session,z *[]agentchat.PatchArchiveEntry){(*z)[0].History[1].Content="changed"}},
+  {"changed archive call",func(_ *agentchat.Session,z *[]agentchat.PatchArchiveEntry){(*z)[0].History[0].Arguments="{}"}},
+  {"foreign archive parent",func(_ *agentchat.Session,z *[]agentchat.PatchArchiveEntry){(*z)[0].History[1].ParentTurnID="other"}},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   y:=x;z:=append([]agentchat.PatchArchiveEntry(nil),entries...)
+   z[0].History=append([]agentchat.HistoryItem(nil),entries[0].History...)
+   tc.mutate(&y,&z)
+   if _,ok:=runArchivedFailureMatch(y,spec,h,call.CallID,z);ok{t.Fatal("unsafe archive projection")}
+  })
+ }
+}
