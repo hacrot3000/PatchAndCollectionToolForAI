@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"encoding/json"
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
-	"bletonfc/vscode_tasks_menu/internal/patchtool"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 )
@@ -58,26 +57,13 @@ func(s *Server) agentReleaseAcknowledgedUCE(owner,sessionID string,call agentcha
  var result struct{
   Status string `json:"status"`
   RunID string `json:"run_id"`
-  Name string `json:"name"`
   RC *int `json:"rc"`
-  Verified bool `json:"uce_post_state_verified"`
-  Proof *ucePostState `json:"uce_post_state"`
  }
  if json.Unmarshal([]byte(call.Result),&result)!=nil||result.Status!="PASS"||result.RunID!=call.RunID||result.RC==nil||*result.RC!=0{return}
- if !result.Verified||result.Proof==nil{
-  // History may have arrived after the live protocol finalization. The
-  // durable ACK is for the original result; only local retention is repaired.
-  candidate:=call;candidate.Status="running"
-  status,raw,runID,found:=s.agentFinalResultFromHistory(candidate)
-  if !found||status!="done"||runID!=call.RunID{return}
-  if json.Unmarshal([]byte(raw),&result)!=nil||result.Status!="PASS"||result.RunID!=call.RunID||!result.Verified||result.Proof==nil||result.RC==nil||*result.RC!=0{return}
- }
- identity,err:=patchtool.ReadProjectIdentity(s.Workspace);if err!=nil{return}
- pkg,ok:=s.readUCEPostPackage(call,identity);if !ok{return}
- // The committed result already passed native History verification. Recheck
- // every declared target against the package before releasing retention.
- proof:=uceNativeResult{Format:"python-patch-tool-patch-result",Version:1,PatchFile:result.Name,SHA256:call.PackageSHA256,Status:result.Status,Stage:"complete",RC:result.RC,PostState:result.Proof}
- if _,ok=verifyUCEPostState(proof,call,pkg);!ok{return}
+ // The durable ACK remains bound to the original output. The complete
+ // native proof is read from uniquely matched local History, never from
+ // model-facing JSON, even when the compact summary omitted its rows.
+ if _,_,ok:=s.agentReadUCEPostState(call);!ok{return}
  reg,scope,err:=s.agentUCERegistry(owner,sessionID);if err!=nil{return}
  _ = reg.ReleaseSuccessfulProposal(scope,call.PackageSHA256,call.RunID,agentchat.ProviderPayloadDigest([]byte(call.Result)))
 }

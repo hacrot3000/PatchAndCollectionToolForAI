@@ -104,7 +104,9 @@ func agentPatchSelectionUnconfirmed(call agentchat.ToolCallRecord) bool {
 const agentHistoryReconcileMaxEntries = 20000
 const agentHistoryReconcileMaxBytes int64 = 256 << 20
 
-func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,latest bool) (string,string,string,bool) {
+func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,latest bool, fullProof ...**ucePostState) (string,string,string,bool) {
+ if len(fullProof)>1{return "","","",false}
+ if len(fullProof)==1&&fullProof[0]!=nil{*fullProof[0]=nil}
  if call.Status!="running" && call.Status!="unknown" && call.Status!="dispatching" {
   return "","","",false
  }
@@ -136,7 +138,7 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
   IgnorePath string `json:"ignore_path"`
   PatchResult uceNativeResult `json:"patch_result"`
  }
- type match struct{status,result,run string; finished time.Time}
+ type match struct{status,result,run string; finished time.Time; proof *ucePostState}
  matches:=make([]match,0,2)
  for _,entry:=range entries {
   if entry.IsDir() || entry.Type()&os.ModeSymlink!=0 || !strings.HasSuffix(entry.Name(),".json") { continue }
@@ -244,19 +246,20 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
     evidence["receipt_verified"]="approved_package_sha256_and_project_identity"
    }
    if item.RC!=nil { evidence["rc"]=*item.RC }
+   var proof *ucePostState
    if status=="PASS" && executed==1 && item.RC!=nil && *item.RC==0 {
-    s.agentAttachUCEPostState(evidence,item.PatchResult,call,identity)
+    proof=s.agentAttachUCEPostState(evidence,item.PatchResult,call,identity)
    }
    if status=="PREFLIGHT_FAIL" { evidence["mutation_state"]="UNCHANGED" }
    b,fit:=agentBoundPatchFeedback(evidence)
    if !fit { return "","","",false }
-   accepted=match{status:"error",result:string(b),run:report.RunID,finished:finished}
+   accepted=match{status:"error",result:string(b),run:report.RunID,finished:finished,proof:proof}
    if status=="PASS" {accepted.status="done"}
   }
   if count==1{matches=append(matches,accepted)}
  }
  if len(matches)==0{return "","","",false}
- if len(matches)==1{a:=matches[0];return a.status,a.result,a.run,true}
+ if len(matches)==1{a:=matches[0];if len(fullProof)==1&&fullProof[0]!=nil{*fullProof[0]=a.proof};return a.status,a.result,a.run,true}
  if !latest||unselectedRecovery{return "","","",false}
  // Missing/equal timestamps remain ambiguous: never infer chronology from
  // directory ordering or filename and never execute a package here.
@@ -269,6 +272,7 @@ func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,lat
   if i!=newest && a.finished.Equal(matches[newest].finished){return "","","",false}
  }
  a:=matches[newest]
+ if len(fullProof)==1&&fullProof[0]!=nil{*fullProof[0]=a.proof}
  return a.status,a.result,a.run,true
 }
 

@@ -141,15 +141,37 @@ func verifyUCEPostState(result uceNativeResult,call agentchat.ToolCallRecord,pkg
  return p,true
 }
 
-func(s *Server) agentAttachUCEPostState(evidence map[string]any,result uceNativeResult,call agentchat.ToolCallRecord,identity patchtool.ProjectIdentity){
- if result.PostState==nil{return}
- pkg,ok:=s.readUCEPostPackage(call,identity);if !ok{return}
- proof,ok:=verifyUCEPostState(result,call,pkg);if !ok{return}
- evidence["uce_post_state"]=proof
+// The complete proof remains local and is returned separately from the
+// bounded provider-facing diagnostic. Only the uniquely matched History
+// result may expose this pointer to callers.
+func(s *Server) agentAttachUCEPostState(evidence map[string]any,result uceNativeResult,call agentchat.ToolCallRecord,identity patchtool.ProjectIdentity)*ucePostState{
+ if result.PostState==nil{return nil}
+ pkg,ok:=s.readUCEPostPackage(call,identity);if !ok{return nil}
+ proof,ok:=verifyUCEPostState(result,call,pkg);if !ok{return nil}
+ attachUCEPostStateSummary(evidence,proof)
+ return proof
+}
+
+func attachUCEPostStateSummary(evidence map[string]any,proof *ucePostState){
+ raw,err:=json.Marshal(proof);if err!=nil{return}
  evidence["uce_post_state_verified"]=true
+ evidence["uce_post_state_sha256"]=agentchat.ProviderPayloadDigest(raw)
+ evidence["uce_post_state_file_count"]=len(proof.Files)
+ evidence["uce_post_state"]=proof
  b,err:=json.Marshal(evidence)
  if err!=nil||len(b)>agentPatchFeedbackLimit{
   delete(evidence,"uce_post_state")
-  delete(evidence,"uce_post_state_verified")
+  evidence["uce_post_state_local_only"]=true
  }
+}
+
+// Reuse the native History selector, including its ambiguity, project and
+// approved archive gates. No new History reader or fallback to model JSON.
+func(s *Server) agentReadUCEPostState(call agentchat.ToolCallRecord)(string,*ucePostState,bool){
+ if call.RunID==""||call.Status!="done"{return "",nil,false}
+ candidate:=call;candidate.Status="running"
+ var proof *ucePostState
+ status,raw,runID,found:=s.agentHistoryResultFromHistory(candidate,false,&proof)
+ if !found||status!="done"||runID!=call.RunID||proof==nil{return "",nil,false}
+ return raw,proof,true
 }

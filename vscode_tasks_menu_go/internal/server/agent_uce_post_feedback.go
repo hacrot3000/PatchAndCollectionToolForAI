@@ -23,19 +23,7 @@ func(s *Server) agentPrepareUCEPostState(owner,sessionID string,call agentchat.T
  pkg,ok:=s.readUCEPostPackage(call,identity);if !ok{return original}
  // Re-read the exact trusted History when protocol finalization did not yet
  // see it. A different run or an ambiguous receipt cannot promote coverage.
- var info struct{
-  Status string `json:"status"`
-  RunID string `json:"run_id"`
-  Name string `json:"name"`
-  RC *int `json:"rc"`
-  Verified bool `json:"uce_post_state_verified"`
-  Proof *ucePostState `json:"uce_post_state"`
- }
- candidate:=call;candidate.Status="running"
- status,raw,runID,found:=s.agentFinalResultFromHistory(candidate)
- if !found||status!="done"||runID!=call.RunID||json.Unmarshal([]byte(raw),&info)!=nil||!info.Verified||info.Proof==nil||info.RunID!=call.RunID{return original}
- native:=uceNativeResult{Format:"python-patch-tool-patch-result",Version:1,PatchFile:info.Name,SHA256:call.PackageSHA256,Status:info.Status,Stage:"complete",RC:info.RC,PostState:info.Proof}
- proof,ok:=verifyUCEPostState(native,call,pkg);if !ok{return original}
+ raw,proof,ok:=s.agentReadUCEPostState(call);if !ok{return original}
  reg,scope,err:=s.agentUCERegistry(owner,sessionID);if err!=nil{return original}
  ops:=map[string]ucePostOp{}
  for _,op:=range pkg.Ops.Ops{ops[op.File]=op}
@@ -68,6 +56,9 @@ func(s *Server) agentPrepareUCEPostState(owner,sessionID string,call agentchat.T
  text:=strings.TrimSpace(catalog.String())
  var result map[string]json.RawMessage
  if json.Unmarshal([]byte(raw),&result)!=nil||result==nil{return raw}
+ // Keep the full proof in local History; compact feedback can carry its digest.
+ delete(result,"uce_post_state")
+ result["uce_post_state_local_only"],_=json.Marshal(true)
  result["uce_catalog"],_=json.Marshal(text)
  result["uce_project_id"],_=json.Marshal(identity.ID)
  result["uce_post_state_note"],_=json.Marshal("Carried historical coverage only. New, changed or shifted lines require targeted native COLLECT. This does not certify active context or unchanged workspace outside declared targets.")
