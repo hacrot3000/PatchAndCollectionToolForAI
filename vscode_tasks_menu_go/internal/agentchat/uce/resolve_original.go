@@ -62,6 +62,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 	out:=&Resolution{Files:map[string]*VirtualFile{}}
 	plans:=map[string]*originalPlan{}
 	var active *originalPlan
+	registers:=newBatchRegisters()
 	total:=0
 	fail:=func(op Operation,code ErrorCode,msg string)error{return newError(code,op.Line,op.ID,msg)}
 	addBytes:=func(n int)error{
@@ -153,6 +154,24 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 			if err=addBytes(len(data));err!=nil{return nil,err}
 			active.file.Bytes=append(active.file.Bytes,data...)
 			out.Ops=append(out.Ops,ResolvedOp{ID:op.ID,Kind:op.Kind,Path:active.file.Path,State:"resolved"})
+		case OpCut:
+			active=nil
+			if len(op.Strings)!=1||op.Source==nil{return nil,fail(op,CodeSyntax,"invalid cut register")}
+			s,span,whole,data,err:=selectSource(op.Source,op);if err!=nil{return nil,err}
+			if whole{return nil,fail(op,CodeScope,"whole-file cut requires mv")}
+			if err=registers.capture(op,op.Strings[0],s,span,data);err!=nil{return nil,err}
+			v,err:=existing(s);if err!=nil{return nil,err}
+			ls:=rawLines(s.Bytes)
+			if err=stage(v,op,ls[span.Start-1].start,ls[span.End-1].end,nil);err!=nil{return nil,err}
+			out.Ops=append(out.Ops,ResolvedOp{ID:op.ID,Kind:op.Kind,Path:s.Path,State:"resolved"})
+		case OpPaste:
+			active=nil
+			if len(op.Strings)!=1{return nil,fail(op,CodeSyntax,"invalid paste register")}
+			data,err:=registers.paste(op,op.Strings[0]);if err!=nil{return nil,err}
+			if op.Path!=""{
+				if _,err=create(op,op.Path,data);err!=nil{return nil,err}
+				out.Ops=append(out.Ops,ResolvedOp{ID:op.ID,Kind:op.Kind,Path:op.Path,State:"created"})
+			}else if err=place(op,op.Target,data);err!=nil{return nil,err}
 		case OpCopy,OpMove:
 			active=nil
 			src:=op.Source
@@ -266,6 +285,7 @@ func (r *Resolver) resolveOriginal(p *Proposal) (*Resolution,error) {
 		default:return nil,fail(op,CodeUnsupported,"unsupported UCE operation; explicit range fallback required")
 		}
 	}
+	if err:=registers.validateComplete();err!=nil{return nil,err}
 	paths:=make([]string,0,len(plans));for path:=range plans{paths=append(paths,path)};sort.Strings(paths)
 	for _,path:=range paths{
 		v:=plans[path];f:=v.file;action:="modify"

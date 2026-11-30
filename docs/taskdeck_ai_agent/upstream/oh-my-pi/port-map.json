@@ -30,8 +30,8 @@
       "source_blob": "7b82f249cfc3aef96d1e63bdf65a870cb6e27139",
       "symbol": "resolve_clipboard_edits, validate_clipboard_sequence",
       "target_hint": "parser.go / resolve_original.go",
-      "local_path": null,
-      "local_symbol": null,
+      "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/register_batch.go",
+      "local_symbol": "batchRegisters.capture/paste/validateComplete; resolveOriginal cut/paste",
       "local_commit": null,
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
@@ -39,10 +39,10 @@
         "V02",
         "parity_clipboard.json"
       ],
-      "semantic_difference": "See COMPATIBILITY.md; exact implementation comparison pending",
-      "state": "reconciled_candidate",
+      "semantic_difference": "Named batch-local single-assignment only; raw bytes not normalized lines; unused cut/unknown register/repeated same gap rejected. Native preflight and persistent receipt lifecycle pending.",
+      "state": "source_partial",
       "pending_changes": [],
-      "next_action": "See UCE_RECONCILIATION.md and HANDOFF 23; actual source port/verification pending"
+      "next_action": "OMP-04.1.3 and 04.2, then verify V02/parity_clipboard.json"
     },
     {
       "mapping_id": "MAP-03",

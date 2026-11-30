@@ -366,6 +366,28 @@ func parseCommand(op *Operation, tokens []string, quoted []bool, selected *Ref, 
 			if !op.Target.After && !op.Target.Before && !op.Target.End { return newError(CodeSyntax, lineNo, string(op.Kind), "explicit destination placement required") }
 			op.Strings = []string{srcRef.String() + rangeSuffix(srcSpan, srcWhole)}
 		}
+	case OpCut:
+		if err:=needArgs(tokens,2,2,lineNo,"cut");err!=nil{return err}
+		ref,span,whole,err:=parseTargetToken(args[0],lineNo)
+		if err!=nil||q[0]||q[1]||(ref.Kind!=RefFile&&ref.Kind!=RefHandle)||(whole&&ref.Kind==RefFile)||!validRegisterName(args[1]){
+			return newError(CodeSyntax,lineNo,"cut","use cut F:line:line @name or cut H @name; whole file use mv")
+		}
+		op.Source=&Target{Ref:ref,Span:span,Whole:whole}
+		op.Refs=[]Ref{ref}
+		op.Strings=[]string{args[1]}
+	case OpPaste:
+		if err:=needArgs(tokens,2,2,lineNo,"paste");err!=nil{return err}
+		if q[0]||!validRegisterName(args[0]){return newError(CodeSyntax,lineNo,"paste","requires named @register")}
+		op.Strings=[]string{args[0]}
+		if q[1]{
+			path,err:=validateRelativePath(args[1],lineNo);if err!=nil{return err};op.Path=path
+		}else{
+			ref,span,whole,err:=parseDestination(args[1],lineNo)
+			if err!=nil||whole||ref.Kind!=RefFile{return newError(CodeSyntax,lineNo,"paste","requires explicit F:before:N, F:after:N, F:end or quoted new path")}
+			op.Target=&Target{Ref:ref,Span:span,After:strings.Contains(args[1],":after:"),Before:strings.Contains(args[1],":before:"),End:strings.HasSuffix(args[1],":end")}
+			if !op.Target.After&&!op.Target.Before&&!op.Target.End{return newError(CodeSyntax,lineNo,"paste","explicit destination placement required")}
+			op.Refs=[]Ref{ref}
+		}
 	case OpCompose:
 		if err := needArgs(tokens, 1, 1, lineNo, "compose"); err != nil {
 			return err
