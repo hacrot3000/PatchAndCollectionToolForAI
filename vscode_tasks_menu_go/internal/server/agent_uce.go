@@ -69,7 +69,7 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 				Literal: entry.SearchLiteral, Pattern: entry.SearchPattern, Regex: entry.SearchRegex,
 			}
 		case uce.RefHandle:
-			targetRef, ok := parseUCERef(entry.ProfileID)
+			targetRef, ok := uce.ParseRef(entry.ProfileID)
 			if !ok || targetRef.Kind != uce.RefFile {
 				return nil, fmt.Errorf("invalid H target for %s", ref.String())
 			}
@@ -100,6 +100,14 @@ func proposalRefs(p *uce.Proposal) []uce.Ref {
 	if p.Revision != nil {
 		add(*p.Revision)
 	}
+	if p.Command != nil {
+		for _, ref := range p.Command.Refs {
+			add(ref)
+		}
+		if ref, ok := uce.ParseRef(p.Command.Profile); ok {
+			add(ref)
+		}
+	}
 	var walk func([]uce.Operation)
 	walk = func(ops []uce.Operation) {
 		for _, op := range ops {
@@ -110,11 +118,6 @@ func proposalRefs(p *uce.Proposal) []uce.Ref {
 		}
 	}
 	walk(p.Ops)
-	if p.Command != nil {
-		for _, ref := range p.Command.Refs {
-			add(ref)
-		}
-	}
 	return refs
 }
 
@@ -165,17 +168,6 @@ func ucePackageEnvelope(data []byte) string {
 	return "UCE1:" + hex.EncodeToString(data)
 }
 
-func parseUCERef(raw string) (uce.Ref, bool) {
-	if len(raw) < 2 || (raw[0] != 'F' && raw[0] != 'H' && raw[0] != 'Q' && raw[0] != 'P' && raw[0] != 'X' && raw[0] != 'O') {
-		return uce.Ref{}, false
-	}
-	for _, c := range raw[1:] {
-		if c < '0' || c > '9' {
-			return uce.Ref{}, false
-		}
-	}
-	return uce.Ref{Kind: uce.RefKind(raw[0]), ID: raw[1:]}, true
-}
 
 func shortUCE(s string) string {
 	if len(s) < 16 {
@@ -184,12 +176,8 @@ func shortUCE(s string) string {
 	return s[:16]
 }
 
-// agentUCEAllowed reads the owner-controlled migration switch. Safe default
-// before technical acceptance is legacy/manual; UCE is enabled explicitly or
-// by the final accepted default configuration.
+// agentUCEAllowed follows the same migration switch used for tool advertisement.
 func agentUCEAllowed(owner string) bool {
-	if owner == "local" || owner == "" {
-		return true
-	}
-	return false
+	_ = owner
+	return agentUCEToolEnabled()
 }

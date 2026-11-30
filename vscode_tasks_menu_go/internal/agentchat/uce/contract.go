@@ -123,6 +123,11 @@ type Ref struct {
 
 func (r Ref) String() string { return string(r.Kind) + r.ID }
 
+// ParseRef validates and parses a short handle such as F7, Pabc123 or X1.
+func ParseRef(raw string) (Ref, bool) {
+	return parseRef(raw)
+}
+
 func parseRef(raw string) (Ref, bool) {
 	if len(raw) < 2 || len(raw) > 1+MaxRefIDBytes {
 		return Ref{}, false

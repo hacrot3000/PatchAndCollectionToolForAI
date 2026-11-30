@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
@@ -120,6 +121,33 @@ func TestBulkReplaceRequiresCompleteQ(t *testing.T) {
 	}
 	if got := string(res.Files["src/a.go"].Bytes); got != "New x\nNew y\n" {
 		t.Fatalf("unexpected bulk result %q", got)
+	}
+}
+
+func TestRegistryProposalRoundtrip(t *testing.T) {
+	dir := t.TempDir()
+	reg, err := NewRegistry(dir, time.Hour, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := RegistryScope{Owner: "owner", SessionID: "sess", Workspace: dir, Contract: ContractVersion}
+	p, err := Parse("@F1\nr 1\n+x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := StoreProposal(p, "pkg", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reg.RegisterProposal(scope, stored, true); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := reg.LoadProposal(scope, Ref{Kind: RefProposal, ID: stored.ID[1:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Digest != stored.Digest {
+		t.Fatalf("proposal digest mismatch: %s vs %s", loaded.Digest, stored.Digest)
 	}
 }
 

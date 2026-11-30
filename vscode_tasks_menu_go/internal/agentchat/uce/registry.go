@@ -255,7 +255,8 @@ func (r *Registry) Lookup(scope RegistryScope, ref Ref) (RegisteredRef, []byte, 
 }
 
 func sameScope(a, b RegistryScope) bool {
-	return a.Owner == b.Owner && a.SessionID == b.SessionID && a.Workspace == b.Workspace && a.RunID == b.RunID && a.ProviderID == b.ProviderID && a.Contract == b.Contract
+	// Provider/run provenance does not split an owner/session/workspace snapshot (D13).
+	return a.Owner == b.Owner && a.SessionID == b.SessionID && a.Workspace == b.Workspace && a.Contract == b.Contract
 }
 
 func (r *Registry) evictLocked(now time.Time) {

@@ -1,0 +1,119 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
+	"bletonfc/vscode_tasks_menu/internal/patchtool"
+)
+
+func (s *Server) agentUCECommandRegistry(owner, sessionID string) (*uce.CommandRegistry, uce.RegistryScope, error) {
+	reg, scope, err := s.agentUCERegistry(owner, sessionID)
+	if err != nil {
+		return nil, uce.RegistryScope{}, err
+	}
+	cr, err := uce.CommandRegistryFromCatalog(reg.Catalog(scope, 256))
+	if err != nil {
+		return nil, scope, err
+	}
+	if err := s.agentSeedUCECommandProfiles(reg, scope, cr); err != nil {
+		return nil, scope, err
+	}
+	return cr, scope, nil
+}
+
+func (s *Server) agentSeedUCECommandProfiles(reg *uce.Registry, scope uce.RegistryScope, cr *uce.CommandRegistry) error {
+	if len(cr.Catalog()) > 0 {
+		return nil
+	}
+	path := filepath.Join(s.agentOwnerWorkspace(), "uce", "command_profiles.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var profiles []struct {
+		Argv    []string `json:"argv"`
+		Timeout int      `json:"timeout_seconds"`
+	}
+	if json.Unmarshal(b, &profiles) != nil {
+		return fmt.Errorf("invalid UCE command profile file")
+	}
+	for _, item := range profiles {
+		if len(item.Argv) == 0 {
+			continue
+		}
+		profile := uce.CommandProfile{Argv: item.Argv, Cwd: ".", Timeout: item.Timeout}
+		if profile.Timeout < 1 {
+			profile.Timeout = 120
+		}
+		ref, err := reg.RegisterCommandProfile(scope, profile)
+		if err != nil {
+			return err
+		}
+		if err := cr.Register(ref, profile); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func uceCommandOnly(proposal *uce.Proposal) bool {
+	return proposal != nil && proposal.Command != nil && len(proposal.Ops) == 0 && proposal.Revision == nil
+}
+
+func (s *Server) agentQueueUCECommand(owner, sessionID, callID, name string, proposal *uce.Proposal, identity patchtool.ProjectIdentity) (agentUCEResult, error) {
+	if !agentUCEAllowed(owner) {
+		return agentUCEResult{}, errors.New("UCE is not enabled for this owner")
+	}
+	cr, _, err := s.agentUCECommandRegistry(owner, sessionID)
+	if err != nil {
+		return agentUCEResult{}, err
+	}
+	argv, timeout, err := uce.ExpandCommand(cr, proposal)
+	if err != nil {
+		return agentUCEResult{}, err
+	}
+	digest, err := uce.Digest(proposal)
+	if err != nil {
+		return agentUCEResult{}, err
+	}
+	patchID := "uce-cmd-" + shortUCE(digest)
+	manifest, err := uce.CommandManifestJSON(identity.Key, identity.ID, patchID, argv, timeout, "UCE compact command profile submitted for native command-only execution.")
+	if err != nil {
+		return agentUCEResult{}, err
+	}
+	request, err := json.Marshal(patchPasteRequest{Kind: "patch-manifest", Name: name, Text: manifest})
+	if err != nil {
+		return agentUCEResult{}, err
+	}
+	req, err := http.NewRequest(http.MethodPost, "/api/patch/paste", bytes.NewReader(request))
+	if err != nil {
+		return agentUCEResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.patchPaste(rec, req)
+	if rec.Code != http.StatusCreated {
+		return agentUCEResult{}, fmt.Errorf("native Patch queue refused UCE command package: HTTP %d (%s)", rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+	var result patchUploadResult
+	if err = json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.QueuePath == "" || len(result.SHA256) != 64 {
+		return agentUCEResult{}, errors.New("native Patch queue returned incomplete UCE command receipt")
+	}
+	return agentUCEResult{
+		Proposal:  proposal,
+		Receipt:   result,
+		CallID:    callID,
+		Owner:     owner,
+		SessionID: sessionID,
+	}, nil
+}
+

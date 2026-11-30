@@ -494,16 +494,30 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			http.Error(w, "invalid UCE proposal: "+uceErr.Error(), 400)
 			return
 		}
-		resolution, uceErr := s.agentResolveUCEProposal(owner, sessionID, proposal)
+		proposal, uceErr = s.agentExpandUCEProposal(owner, sessionID, proposal)
 		if uceErr != nil {
 			x.ToolCalls[idx].Status = "rejected"
 			x.ToolCalls[idx].Result = agentUCERejectionFeedback(uceErr)
 			x.Status = "tool_rejected"
 			_, _ = store.Save(x, x.Revision)
-			http.Error(w, "UCE reference validation failed: "+uceErr.Error(), 400)
+			http.Error(w, "UCE revision failed: "+uceErr.Error(), 400)
 			return
 		}
-		uceResult, uceErr := s.agentQueueUCE(owner, sessionID, callID, arguments.Name, proposal, resolution, identity)
+		var uceResult agentUCEResult
+		if uceCommandOnly(proposal) {
+			uceResult, uceErr = s.agentQueueUCECommand(owner, sessionID, callID, arguments.Name, proposal, identity)
+		} else {
+			resolution, resolveErr := s.agentResolveUCEProposal(owner, sessionID, proposal)
+			if resolveErr != nil {
+				x.ToolCalls[idx].Status = "rejected"
+				x.ToolCalls[idx].Result = agentUCERejectionFeedback(resolveErr)
+				x.Status = "tool_rejected"
+				_, _ = store.Save(x, x.Revision)
+				http.Error(w, "UCE reference validation failed: "+resolveErr.Error(), 400)
+				return
+			}
+			uceResult, uceErr = s.agentQueueUCE(owner, sessionID, callID, arguments.Name, proposal, resolution, identity)
+		}
 		if uceErr != nil {
 			x.ToolCalls[idx].Status = "unknown"
 			x.ToolCalls[idx].Result = "UCE queue handoff failed/ambiguous; inspect Patch Tool queue before retry."
@@ -513,6 +527,9 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			return
 		}
 		receipt = uceResult.Receipt
+		if _, persistErr := s.agentPersistUCEProposal(owner, sessionID, proposal, receipt.SHA256); persistErr != nil {
+			x.AppendEvent("uce_proposal_persist_failed", "waiting_tool", callID, persistErr.Error())
+		}
 	} else {
 		receipt, err = s.agentQueueViaNativePaste(r, arguments)
 	}
