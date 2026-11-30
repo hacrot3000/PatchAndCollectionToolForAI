@@ -3,6 +3,10 @@ package server
 import (
  "strings"
  "testing"
+ "fmt"
+ "os"
+ "path/filepath"
+ "reflect"
  "bletonfc/vscode_tasks_menu/internal/agentchat"
 )
 
@@ -107,6 +111,60 @@ func TestAgentRunArchivedFailureAdvisoryBinding(t *testing.T){
    z[0].History=append([]agentchat.HistoryItem(nil),entries[0].History...)
    tc.mutate(&y,&z)
    if _,ok:=runArchivedFailureMatch(y,spec,h,call.CallID,z);ok{t.Fatal("unsafe archive projection")}
+  })
+ }
+}
+
+
+// Exercise the real checksummed Store, not an injected archive slice. The
+// run input stays independent of the conversation's archived projection.
+func TestAgentRunArchivedFailureAdvisoryStoreRestart(t *testing.T){
+ for _,mode:=range []string{"legacy","uce"}{
+  t.Run(mode,func(t *testing.T){
+   dir:=filepath.Join(t.TempDir(),"private","agent")
+   store,err:=agentchat.NewStore(dir);if err!=nil{t.Fatal(err)}
+   x,err:=agentchat.NewSession("local","/workspace/test","project-uuid","provider","model",agentchat.Stateless);if err!=nil{t.Fatal(err)}
+   spec:=agentchat.RunSpec{RunID:"run-owned",ConversationID:x.ID,ProviderID:"provider",ModelID:"model",ParentTurnID:"parent"}
+   patch:=agentchat.HistoryItem{Type:"function_call",CallID:"failed",Name:"taskdeck_submit_patch",Arguments:`{"name":"test"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
+   if mode=="uce"{patch.Name="taskdeck_edit";patch.Arguments=`{"e":"@F7\nd 2"}`}
+   out:=agentchat.HistoryItem{Type:"function_call_output",CallID:patch.CallID,Content:`{"status":"FAIL","run_id":"native-123456","rc":1}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
+   digest:=runPatchPairArgumentSHA(patch)
+   if digest==""{t.Fatal("invalid fixture proposal")}
+   call:=agentchat.ToolCallRecord{AgentRunID:spec.RunID,CallID:patch.CallID,Name:"taskdeck_submit_patch",Status:"error",RunID:"native-123456",QueuePath:"patchs/PATCH_CLEAR_TEXT_test.zip",PackageSHA256:strings.Repeat("a",64),PackageSize:30,ArgumentsSHA256:digest,Result:out.Content,FeedbackSent:true,FeedbackStatus:"acknowledged"}
+   pinned:=[]agentchat.HistoryItem{{Type:"user",Content:"Original goal"},patch,out}
+   stored:=patch
+   if mode=="uce"{
+    normalized,_,ok,e:=normalizeAgentCall(agentchat.FunctionCall{CallID:patch.CallID,Name:patch.Name,Arguments:patch.Arguments},true)
+    if e!=nil||!ok{t.Fatalf("normalize: %v",e)}
+    stored.Name,stored.Arguments=normalized.Name,normalized.Arguments
+   }
+   x.History=[]agentchat.HistoryItem{pinned[0],stored,out}
+   x.ToolCalls=[]agentchat.ToolCallRecord{call}
+   for i:=0;i<25;i++{
+    id:=fmt.Sprintf("later-%02d",i)
+    result:=`{"status":"PASS","rc":0}`
+    x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:"taskdeck_submit_patch",Arguments:`{"name":"later"}`},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:result})
+    x.ToolCalls=append(x.ToolCalls,agentchat.ToolCallRecord{CallID:id,Name:"taskdeck_submit_patch",Status:"done",Result:result,FeedbackSent:true,FeedbackStatus:"acknowledged"})
+   }
+   x,err=store.Save(x,0);if err!=nil{t.Fatal(err)}
+   if x.PatchArchiveParts<2{t.Fatal("fixture did not create multiple archive parts")}
+   for _,c:=range x.ToolCalls{if c.CallID==call.CallID{t.Fatal("fixture did not archive target")}}
+   reopened,err:=agentchat.NewStore(dir);if err!=nil{t.Fatal(err)}
+   fresh,err:=reopened.Get(x.ID,x.Owner);if err!=nil{t.Fatal(err)}
+   got,ok:=runArchivedFailureAdvisory(reopened,fresh,spec,pinned,call.CallID)
+   if !ok||!reflect.DeepEqual(got,call){t.Fatalf("archive receipt lost after restart: %+v %v",got,ok)}
+   if _,ok:=runRetiredBlockerReceipt(fresh,spec,pinned,"BLOCKED: predecessor "+call.RunID);ok{t.Fatal("archive authorized automatic recheck")}
+   wrong:=fresh;wrong.Owner="foreign"
+   if _,ok:=runArchivedFailureAdvisory(reopened,wrong,spec,pinned,call.CallID);ok{t.Fatal("foreign archive read")}
+   changed:=append([]agentchat.HistoryItem(nil),pinned...)
+   changed[1].Arguments=`{"name":"different"}`
+   if _,ok:=runArchivedFailureAdvisory(reopened,fresh,spec,changed,call.CallID);ok{t.Fatal("changed pinned input accepted")}
+   after,err:=reopened.Get(x.ID,x.Owner);if err!=nil||!reflect.DeepEqual(after,fresh){t.Fatal("advisory mutated canonical journal")}
+   // A missing later segment must invalidate the entire bounded scan,
+   // even when the requested receipt remains intact in the first part.
+   last:=filepath.Join(dir,fmt.Sprintf("%s.patch.%d.json",fresh.ID,fresh.PatchArchiveParts))
+   if err=os.Remove(last);err!=nil{t.Fatal(err)}
+   if _,ok:=runArchivedFailureAdvisory(reopened,fresh,spec,pinned,call.CallID);ok{t.Fatal("incomplete archive scan accepted")}
   })
  }
 }
