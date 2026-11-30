@@ -23,7 +23,10 @@ func TestSavedRegisterReceiptGateAndReopen(t *testing.T){
  stored.Registers=res.RegisterExports
  ref,e:=reg.RegisterProposal(scope,stored,true);if e!=nil{t.Fatal(e)}
  if _,e=reg.LoadPublishedRegisters(scope,ref);e==nil{t.Fatal("pending exports were published")}
- if e=reg.ReleaseSuccessfulProposal(scope,digest,"native-run",strings.Repeat("d",64));e!=nil{t.Fatal(e)}
+ if e=reg.ReleaseSuccessfulProposal(scope,digest,"native-run",strings.Repeat("d",64));e==nil{t.Fatal("unbound receipt published exports")}
+ if e=reg.ReleaseSuccessfulProposal(scope,digest,"native-run",strings.Repeat("d",64),ProposalInvocationBinding{InvocationID:"wrong",ArgumentsSHA256:strings.Repeat("b",64)});e==nil{t.Fatal("foreign invocation published exports")}
+ if _,e=reg.LoadPublishedRegisters(scope,ref);e==nil{t.Fatal("invalid receipt published exports")}
+ if e=reg.ReleaseSuccessfulProposal(scope,digest,"native-run",strings.Repeat("d",64),ProposalInvocationBinding{InvocationID:"invocation",ArgumentsSHA256:strings.Repeat("c",64)});e!=nil{t.Fatal(e)}
  reg,e=NewRegistry(root,time.Hour,32);if e!=nil{t.Fatal(e)}
  saved,e:=reg.LoadPublishedRegisters(scope,ref);if e!=nil||string(saved["@h"].Data)!="keep\r\n"{t.Fatalf("saved bytes lost: %v",e)}
  other:=scope;other.SessionID="other";if _,e=reg.LoadPublishedRegisters(other,ref);e==nil{t.Fatal("cross-session register leak")}

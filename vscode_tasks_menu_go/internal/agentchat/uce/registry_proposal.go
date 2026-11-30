@@ -112,7 +112,7 @@ func (r *Registry) ReplaceProposalLocked(scope RegistryScope, ref Ref, previous,
 	if previous == nil || updated == nil || previous.ID != ref.String() || updated.ID != ref.String() ||
 		previous.Digest != updated.Digest || previous.Canonical != updated.Canonical ||
 		previous.PackageDigest != updated.PackageDigest || previous.InvocationID != updated.InvocationID ||
-		previous.ArgumentsSHA256 != updated.ArgumentsSHA256 || digestMustJSON(previous.Registers)!=digestMustJSON(updated.Registers) {
+		previous.ArgumentsSHA256 != updated.ArgumentsSHA256 || previous.NormalizedArgumentsSHA!=updated.NormalizedArgumentsSHA || digestMustJSON(previous.Proposal)!=digestMustJSON(updated.Proposal) || digestMustJSON(previous.Registers)!=digestMustJSON(updated.Registers) {
 		return errors.New("UCE proposal identity changed during lifecycle update")
 	}
 	k := keyFor(scope, ref)
@@ -166,8 +166,10 @@ func (r *Registry) LoadProposal(scope RegistryScope, ref Ref) (*StoredProposal, 
 // immutable P artifact. Only a server caller that has committed the exact
 // native success and provider acknowledgement may invoke it. No native
 // mutation, retry or provider acknowledgement is performed here.
-func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest, runID, receiptDigest string) error {
-	if !validDigest(packageDigest) || !validDigest(receiptDigest) || runID == "" || len(runID) > 128 {
+type ProposalInvocationBinding struct{ InvocationID, ArgumentsSHA256 string }
+
+func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest, runID, receiptDigest string, binding ...ProposalInvocationBinding) error {
+	if len(binding)>1 || !validDigest(packageDigest) || !validDigest(receiptDigest) || runID == "" || len(runID) > 128 {
 		return errors.New("invalid UCE terminal receipt binding")
 	}
 	done, err := r.begin()
@@ -194,6 +196,9 @@ func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest,
 		if json.Unmarshal(raw, &stored) != nil || stored.ID != e.Ref.String() || stored.PackageDigest != packageDigest {
 			continue
 		}
+		if len(stored.Registers)>0&&len(binding)!=1{return errors.New("saved register publication requires exact invocation binding")}
+		if len(binding)==1&&(stored.InvocationID!=binding[0].InvocationID||!validDigest(binding[0].ArgumentsSHA256)||(stored.ArgumentsSHA256!=binding[0].ArgumentsSHA256&&stored.NormalizedArgumentsSHA!=binding[0].ArgumentsSHA256)){return errors.New("UCE terminal invocation/argument mismatch")}
+		if stored.ValidateIdentity()!=nil||!validateSavedRegisters(stored.Registers){return errors.New("invalid UCE terminal proposal artifact")}
 		if found {
 			return errors.New("ambiguous UCE terminal package binding")
 		}
@@ -256,4 +261,25 @@ func(r *Registry) LoadPublishedRegisters(scope RegistryScope,ref Ref)(map[string
  var stored StoredProposal
  if json.Unmarshal(raw,&stored)!=nil||stored.ID!=ref.String()||stored.ValidateIdentity()!=nil||stored.PackageDigest!=entry.PackageDigest||!validateSavedRegisters(stored.Registers){return nil,newError(CodeDrift,0,ref.String(),"saved register artifact invalid")}
  return stored.Registers,nil
+}
+
+
+// ProposalForPackage is an exact local lookup, not the bounded model
+// catalog. It fails closed on duplicate or corrupt package ownership.
+func(r *Registry) ProposalForPackage(scope RegistryScope,packageDigest string)(Ref,error){
+ if !validDigest(packageDigest){return Ref{},errors.New("invalid UCE package digest")}
+ done,err:=r.begin();if err!=nil{return Ref{},err};defer done()
+ var found Ref
+ now:=time.Now()
+ protected:=r.protectedLocked(nil)
+ for k,e:=range r.refs{
+  if e.Kind!="proposal"||!sameScope(scope,e.Scope)||e.PackageDigest!=packageDigest||(!now.Before(e.ExpiresAt)&&!protected[k]){continue}
+  raw,err:=r.readArtifactLocked(e.FullSHA256);if err!=nil{return Ref{},err}
+  var stored StoredProposal
+  if json.Unmarshal(raw,&stored)!=nil||stored.ID!=e.Ref.String()||stored.PackageDigest!=packageDigest||stored.ValidateIdentity()!=nil{return Ref{},errors.New("invalid UCE package ownership")}
+  if found.ID!=""{return Ref{},errors.New("ambiguous UCE package ownership")}
+  found=e.Ref
+ }
+ if found.ID==""{return Ref{},errors.New("UCE package proposal unavailable")}
+ return found,nil
 }

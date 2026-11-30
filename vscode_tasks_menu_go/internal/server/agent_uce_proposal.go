@@ -103,7 +103,7 @@ func (s *Server) agentReleaseAcknowledgedUCE(owner, sessionID string, call agent
 	if err != nil {
 		return
 	}
-	_ = reg.ReleaseSuccessfulProposal(scope, call.PackageSHA256, call.RunID, agentchat.ProviderPayloadDigest([]byte(call.Result)))
+	_ = reg.ReleaseSuccessfulProposal(scope, call.PackageSHA256, call.RunID, agentchat.ProviderPayloadDigest([]byte(call.Result)),uce.ProposalInvocationBinding{InvocationID:call.CallID,ArgumentsSHA256:call.ArgumentsSHA256})
 }
 
 // Bounded repair from an already committed ledger, including recently
@@ -152,12 +152,9 @@ func (s *Server) agentUCEProposalRefForPackage(owner, sessionID, packageDigest s
 	if err != nil {
 		return "", false
 	}
-	for _, entry := range reg.Catalog(scope, 256) {
-		if entry.Kind == "proposal" && entry.PackageDigest == packageDigest {
-			return entry.Ref.String(), true
-		}
-	}
-	return "", false
+	ref,e:=reg.ProposalForPackage(scope,packageDigest)
+	if e!=nil{return "",false}
+	return ref.String(),true
 }
 
 func (s *Server) agentSyncUCELifecycleFromPatchRecord(owner, sessionID string, call agentchat.ToolCallRecord) {

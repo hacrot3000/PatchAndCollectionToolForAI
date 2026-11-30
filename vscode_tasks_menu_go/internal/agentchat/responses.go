@@ -191,7 +191,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		// instruction with strings.ReplaceAll: the legacy contract must not
 		// leak into the default model prompt.
 		c.Instructions = UCEModeInstructions() + " " +
-			"Reuse cut bytes within one proposal: cut F1:100:299 @h then paste @h F2:after:50, repeat at distinct gaps. Every cut needs a paste; no register persists across calls."
+			"Reuse cut bytes within one proposal: cut F1:100:299 @h then paste @h F2:after:50, repeat at distinct gaps. Every cut needs a paste. Add keep @h to retain a used cut; after verified native success and acknowledged feedback, paste P<id> @h F2:end uses its immutable saved bytes. Use exact uce_proposal P from prior feedback; expired/unconfirmed registers require targeted COLLECT."
 	}
 	if strings.TrimSpace(c.Model) == "" || len(c.Model) > 128 {
 		return nil, errors.New("invalid model")
@@ -306,7 +306,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		req["tools"] = append(tools, map[string]any{
 			"type":        "function",
 			"name":        uce.ToolName,
-			"description": "Submit one compact TaskDeck UCE edit string e. Use short handles from native COLLECT (@F7, H/Q/P/X), never paths or project IDs. Local edits: @F7 then s 124 \"old\" \"new\", r/i/a/d, c/w/rm, cp/mv/compose/use. Named cut/paste: cut F1:100:299 @h then paste @h F2:after:50; repeat at distinct gaps within this proposal only. No unused cut. Bulk broad replacement only: sr Q12 \"replacement\" or srx Q12 \"pattern\". Run approved profiles: run X1 arg1. Revise: rev P42, drop OP7, set OP8 + content + end, add +content+ end. Supported transforms are the native-checked local edits listed above; other transforms are rejected as UCE_UNSUPPORTED. No Python, shell, Markdown or explanation inside e. TaskDeck validates, previews and asks for native approval before execution; submission is not execution.",
+			"description": "Submit one compact TaskDeck UCE edit string e. Use short handles from native COLLECT (@F7, H/Q/P/X), never paths or project IDs. Local edits: @F7 then s 124 \"old\" \"new\", r/i/a/d, c/w/rm, cp/mv/compose/use. Named cut/paste: cut F1:100:299 @h then paste @h F2:after:50; repeat at distinct gaps. No unused cut. keep @h retains a used cut after verified native success and acknowledged feedback; paste P<id> @h F2:end reuses it in a later proposal. Use exact P from uce_proposal; no implicit global alias. Bulk broad replacement only: sr Q12 \"replacement\" or srx Q12 \"pattern\". Run approved profiles: run X1 arg1. Revise: rev P42, drop OP7, set OP8 + content + end, add +content+ end. Supported transforms are the native-checked local edits listed above; other transforms are rejected as UCE_UNSUPPORTED. No Python, shell, Markdown or explanation inside e. TaskDeck validates, previews and asks for native approval before execution; submission is not execution.",
 			"strict":      true,
 			"parameters": map[string]any{
 				"type": "object",
