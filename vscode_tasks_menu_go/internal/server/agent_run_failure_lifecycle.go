@@ -28,6 +28,51 @@ func runBoundFailureCall(x agentchat.Session,spec agentchat.RunSpec,history []ag
  return call,true
 }
 
+// Archived entries are observations only. Match the complete archived
+// call/output pair to the independently pinned run input. Do not import
+// archived records into the canonical active ledger or grant retirement.
+func runArchivedFailureMatch(x agentchat.Session,spec agentchat.RunSpec,history []agentchat.HistoryItem,callID string,entries []agentchat.PatchArchiveEntry)(agentchat.ToolCallRecord,bool){
+ var empty agentchat.ToolCallRecord
+ for _,call:=range x.ToolCalls{
+  if call.CallID==callID{return empty,false}
+ }
+ pinned,err:=runPatchEvidencePair(history,spec,callID)
+ if err!=nil{return empty,false}
+ var candidate agentchat.ToolCallRecord
+ found:=false
+ for _,entry:=range entries{
+  if entry.Call.CallID!=callID||entry.Call.AgentRunID!=spec.RunID{continue}
+  if found{return empty,false}
+  found=true
+  pair,err:=runPatchEvidencePair(entry.History,spec,callID)
+  if err!=nil||!reflect.DeepEqual(pair,pinned){return empty,false}
+  if !entry.Call.FeedbackSent||entry.Call.FeedbackStatus!="acknowledged"{return empty,false}
+  view:=x
+  view.ToolCalls=[]agentchat.ToolCallRecord{entry.Call}
+  call,ok:=runBoundFailureCall(view,spec,history,callID)
+  if !ok{return empty,false}
+  candidate=call
+ }
+ return candidate,found
+}
+
+func runArchivedFailureAdvisory(store *agentchat.Store,x agentchat.Session,spec agentchat.RunSpec,history []agentchat.HistoryItem,callID string)(agentchat.ToolCallRecord,bool){
+ var empty agentchat.ToolCallRecord
+ if store==nil||x.PatchArchiveParts==0||x.PatchArchiveParts>agentFailureArchivePartsLimit{return empty,false}
+ // Complete bounded scan is required for uniqueness; a missing or
+ // corrupt segment never becomes an inferred receipt.
+ var entries []agentchat.PatchArchiveEntry
+ for part:=x.PatchArchiveParts;part>0;part--{
+  archived,err:=store.ArchivedPatchHistory(x.ID,x.Owner,part)
+  if err!=nil{return empty,false}
+  for _,entry:=range archived{
+   if entry.Call.CallID==callID&&entry.Call.AgentRunID==spec.RunID{entries=append(entries,entry)}
+  }
+  if len(entries)>1{return empty,false}
+ }
+ return runArchivedFailureMatch(x,spec,history,callID,entries)
+}
+
 // Called only for a fresh canonical payload, after immutable history
 // verification. The derived notes are not written to the snapshot or
 // conversation, and no mutation/retirement is performed by the builder.
@@ -48,6 +93,7 @@ func(o serverAgentRunPromptOptions) HistoryAdvisory(spec agentchat.RunSpec,histo
   if item.Type!="function_call_output"||item.OriginRunID!=spec.RunID||seen[item.CallID]{continue}
   seen[item.CallID]=true
   call,ok:=runBoundFailureCall(x,spec,history,item.CallID)
+  if !ok{call,ok=runArchivedFailureAdvisory(store,x,spec,history,item.CallID)}
   if !ok||!call.FeedbackSent||(call.FeedbackStatus!="prepared"&&call.FeedbackStatus!="acknowledged"){continue}
   e:=child.agentObserveBoundNativeFailure(call,inputs.ProjectID)
   e.Lifecycle=agentFailureLifecycleFor(e)
