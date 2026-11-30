@@ -91,3 +91,50 @@ func TestHandoffPlanIncludesRetirementWithoutClaimingRollback(t *testing.T){
  }
  if TaskPlanAllDone(x.TaskPlan){t.Fatal("retirement incorrectly accepted the plan")}
 }
+
+
+func TestHandoffRepairsMissingStaleAndUnwritableDerivativeAfterReopen(t *testing.T){
+ dir:=filepath.Join(t.TempDir(),"private","agent")
+ store,err:=NewStore(dir);if err!=nil{t.Fatal(err)}
+ x,err:=NewSession("local","/workspace/test","project-uuid","provider","model",Stateless);if err!=nil{t.Fatal(err)}
+ x.History=append(x.History,HistoryItem{Type:"user",Content:"Repair then verify"})
+ x.TaskPlan,err=NewTaskPlan("Repair and retest",[]TaskPlanStep{{ID:"repair",Title:"Repair source",Acceptance:"Verified native result"}})
+ if err!=nil{t.Fatal(err)}
+ x,err=store.Save(x,0);if err!=nil{t.Fatal(err)}
+ file:=store.handoffFile(x.ID)
+ stale,err:=os.ReadFile(file);if err!=nil{t.Fatal(err)}
+ x.TaskPlan.AutoContinue=true
+ x.AppendEvent("plan_continued",x.Status,"","repair")
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ expected:=HandoffMarkdown(x)
+ if string(stale)==expected{t.Fatal("fixture must contain an older revision")}
+ for _,kind:=range []string{"stale","missing","unwritable"}{
+  t.Run(kind,func(t *testing.T){
+   if err:=os.Remove(file);err!=nil&&!os.IsNotExist(err){t.Fatal(err)}
+   switch kind{
+   case "stale":if err:=os.WriteFile(file,stale,0600);err!=nil{t.Fatal(err)}
+   case "unwritable":if err:=os.Mkdir(file,0700);err!=nil{t.Fatal(err)}
+   }
+   reopened,err:=NewStore(dir);if err!=nil{t.Fatal(err)}
+   // Unauthorized reads must not repair or materialize another owner's file.
+   if _,_,err=reopened.Handoff(x.ID,"different-owner");err!=ErrNotFound{t.Fatal("owner check lost",err)}
+   if kind=="missing"{if _,err=os.Stat(file);!os.IsNotExist(err){t.Fatal("denied read created handoff")}}
+   got,revision,err:=reopened.Handoff(x.ID,"local")
+   if err!=nil||got!=expected||revision!=x.Revision{t.Fatal("canonical handoff not available after reopening",err)}
+   canonical,err:=reopened.Get(x.ID,"local")
+   if err!=nil||canonical.Revision!=x.Revision||!canonical.TaskPlan.AutoContinue||TaskPlanAllDone(canonical.TaskPlan){t.Fatal("derivative repair modified canonical plan",err)}
+   if kind=="unwritable"{
+    if err:=os.Remove(file);err!=nil{t.Fatal(err)}
+    return
+   }
+   materialized,err:=os.ReadFile(file)
+   if err!=nil||string(materialized)!=expected{t.Fatal("derivative was not repaired",err)}
+   info,err:=os.Stat(file);if err!=nil||info.Mode().Perm()!=0600{t.Fatal("handoff permission not private",err)}
+  })
+ }
+ // Rebuild from the committed journal, then remove it with the session.
+ if _,_,err:=store.Handoff(x.ID,"local");err!=nil{t.Fatal(err)}
+ if err:=store.Delete(x.ID,"local",x.Revision);err!=nil{t.Fatal(err)}
+ if _,_,err:=store.Handoff(x.ID,"local");err!=ErrNotFound{t.Fatal("deleted session resurrected",err)}
+ if _,err:=os.Stat(file);!os.IsNotExist(err){t.Fatal("deleted handoff resurrected")}
+}
