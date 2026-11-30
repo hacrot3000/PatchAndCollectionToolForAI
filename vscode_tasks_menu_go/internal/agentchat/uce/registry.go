@@ -123,6 +123,10 @@ func registryPrivateDir(path string)error{
 func(r *Registry) metadataPath() string {return filepath.Join(r.root,"uce","registry.json")}
 func(r *Registry) artifactPath(digest string)string{return filepath.Join(r.root,"uce","artifacts",digest[:2],digest)}
 
+// Begin exposes the durable registry transaction to lifecycle projection
+// helpers in the server adapter. Callers must invoke the returned defer().
+func(r *Registry) Begin()(func(),error){return r.begin()}
+
 func(r *Registry) begin()(func(),error){
 	r.mu.Lock()
 	v,_:=registryProcessLocks.LoadOrStore(r.metadataPath(),&sync.Mutex{})

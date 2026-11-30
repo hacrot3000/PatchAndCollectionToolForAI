@@ -135,7 +135,7 @@ func TestRegistryProposalRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := StoreProposal(p, "pkg", "")
+	stored, err := StoreBoundProposal(p, "pkg", "", "inv-1", strings.Repeat("a", 64), strings.Repeat("b", 64))
 	if err != nil {
 		t.Fatal(err)
 	}

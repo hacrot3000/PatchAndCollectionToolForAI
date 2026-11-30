@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -258,7 +259,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	}
 	// Keep the executable Patch gateway's exact-name test intact. A denied
 	// non-Patch call may ONLY be forwarded as rejection feedback.
-	if call.Name == "taskdeck_submit_patch" {
+	if call.Name == "taskdeck_submit_patch" || call.Name == uce.ToolName || agentHistoryCallIsUCE(x.History, call.CallID) {
 		if _, found := findAgentToolCall(x.History, call.CallID); !found {
 			return agentDeliverResult{}, agentContinueError{409, "source Patch call not in transcript"}
 		}
@@ -321,12 +322,16 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 				return agentDeliverResult{}, agentContinueError{409, "sibling output already exists in canonical history"}
 			}
 		}
-		if sibling.Name != "taskdeck_submit_patch" && !agentCanDeliverRejectedToolCall(x, sibling) && !(sibling.Name == agentchat.AskUserToolName && sibling.Status == "done" && agentchat.ValidAskUserRecord(sibling, x.History)) {
+		if sibling.Name != "taskdeck_submit_patch" && sibling.Name != uce.ToolName && !agentHistoryCallIsUCE(x.History, sibling.CallID) && !agentCanDeliverRejectedToolCall(x, sibling) && !(sibling.Name == agentchat.AskUserToolName && sibling.Status == "done" && agentchat.ValidAskUserRecord(sibling, x.History)) {
 			return agentDeliverResult{}, agentContinueError{409, "unsupported tool has no source call"}
 		}
-		if !sibling.TextFallback && sibling.Status=="done" {
-			sibling.Result=s.agentPrepareUCEPostState(owner,x.ID,sibling)
-			x.ToolCalls[i].Result=sibling.Result
+		if !sibling.TextFallback && sibling.Status == "done" {
+			sibling.Result = s.agentPrepareUCEPostState(owner, x.ID, sibling)
+			x.ToolCalls[i].Result = sibling.Result
+		}
+		if compact := s.agentUCEProviderFeedback(owner, x.ID, sibling, x.History); compact != "" && len(compact) <= agentPatchFeedbackLimit {
+			sibling.Result = compact
+			x.ToolCalls[i].Result = compact
 		}
 		output := strings.TrimSpace(sibling.Result)
 		if output == "" || len(output) > agentPatchFeedbackLimit {
@@ -508,7 +513,9 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		return agentDeliverResult{}, agentContinueError{409, "Provider responded; local response save failed (" + agentchat.ProviderResponseSaveErrorCode(err) + "). Recovery will inspect the checkpoint; do not resend tool feedback."}
 	}
 	for _, completedCall := range x.ToolCalls {
-		if completedCall.CallID == call.CallID { s.agentReleaseAcknowledgedUCE(owner,x.ID,completedCall) }
+		if completedCall.CallID == call.CallID {
+			s.agentReleaseAcknowledgedUCE(owner, x.ID, completedCall)
+		}
 	}
 	s.recordAgentDebugEvent(owner, x.ID, call.CallID, "feedback", "feedback.acknowledged", "", "Provider response was persisted after tool-result continuation")
 	return agentDeliverResult{Session: x, Result: result}, nil

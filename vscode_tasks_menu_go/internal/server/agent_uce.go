@@ -32,31 +32,107 @@ type agentUCEResult struct {
 	SessionID  string
 }
 
+// agentValidateUCEAdmission compiles the exact native OPS package before any
+// approval side effect. The returned hash is the only package this approval
+// may queue; command-only profiles use the equivalent native manifest path.
+func (s *Server) agentValidateUCEAdmission(owner, sessionID, callID string, proposal *uce.Proposal, identity patchtool.ProjectIdentity) (string, error) {
+	if proposal == nil {
+		return "", errors.New("missing UCE proposal")
+	}
+	if uceCommandOnly(proposal) {
+		cr, _, err := s.agentUCECommandRegistry(owner, sessionID)
+		if err != nil {
+			return "", err
+		}
+		argv, timeout, err := uce.ExpandCommand(cr, proposal)
+		if err != nil {
+			return "", err
+		}
+		digest, err := uce.Digest(proposal)
+		if err != nil {
+			return "", err
+		}
+		manifest, err := uce.CommandManifestJSON(identity.Key, identity.ID, "uce-cmd-"+shortUCE(digest), argv, timeout, "UCE compact command profile submitted for native command-only execution.")
+		if err != nil {
+			return "", err
+		}
+		if err = s.validateAgentNimGatewayProposal(agentPatchArguments{PatchManifest: manifest}, identity.ID); err != nil {
+			return "", err
+		}
+		return uce.DigestString(manifest), nil
+	}
+	res, err := s.agentResolveUCEProposal(owner, sessionID, proposal)
+	if err != nil {
+		return "", err
+	}
+	digest, err := uce.Digest(proposal)
+	if err != nil {
+		return "", err
+	}
+	pkg, err := uce.Compile(uce.CompileOptions{Identity: identity, PatchID: "uce-" + shortUCE(digest), ProposalID: digest, CallID: callID, Resolved: res})
+	if err != nil {
+		return "", err
+	}
+	if err = uce.ValidateNativePackageCompatibility(pkg, identity); err != nil {
+		return "", err
+	}
+	return pkg.SHA256, nil
+}
+
+// agentVerifyUCENativePackage repeats the same compiler binding after the
+// workspace lease is held. A changed reference or proposal fails closed.
+func (s *Server) agentVerifyUCENativePackage(owner, sessionID, callID string, proposal *uce.Proposal, approvedSHA string, identity patchtool.ProjectIdentity) error {
+	current, err := s.agentValidateUCEAdmission(owner, sessionID, callID, proposal, identity)
+	if err != nil {
+		return err
+	}
+	if current != approvedSHA {
+		return errors.New("compiled UCE package changed after approval")
+	}
+	return nil
+}
+
 var sharedUCERegistries sync.Map // canonical workspace root -> *uce.Registry
 var sharedUCERegistryInit sync.Mutex
 
 func (s *Server) agentUCERegistry(owner, sessionID string) (*uce.Registry, uce.RegistryScope, error) {
 	root := s.agentOwnerWorkspace()
 	scope, err := s.agentUCERegistryLookupScope(owner, sessionID)
-	if err != nil {return nil, uce.RegistryScope{}, err}
-	if cached,ok:=sharedUCERegistries.Load(root);ok{return cached.(*uce.Registry),scope,nil}
+	if err != nil {
+		return nil, uce.RegistryScope{}, err
+	}
+	if cached, ok := sharedUCERegistries.Load(root); ok {
+		return cached.(*uce.Registry), scope, nil
+	}
 	sharedUCERegistryInit.Lock()
 	defer sharedUCERegistryInit.Unlock()
-	if cached,ok:=sharedUCERegistries.Load(root);ok{return cached.(*uce.Registry),scope,nil}
-	reg,err:=uce.NewRegistry(root,24*time.Hour,1024)
-	if err==nil{sharedUCERegistries.Store(root,reg)}
-	return reg,scope,err
+	if cached, ok := sharedUCERegistries.Load(root); ok {
+		return cached.(*uce.Registry), scope, nil
+	}
+	reg, err := uce.NewRegistry(root, 24*time.Hour, 1024)
+	if err == nil {
+		sharedUCERegistries.Store(root, reg)
+	}
+	return reg, scope, err
 }
 
 // Shared context, provider hot-switch and Legacy/Unified runs must reuse the
 // same verified snapshot. RunID/ProviderID are provenance, not permission
 // boundaries for an already owner/session/workspace-bound F handle.
-func (s *Server) agentUCERegistryLookupScope(owner, sessionID string) (uce.RegistryScope,error) {
-	identity,err:=patchtool.ReadProjectIdentity(s.Workspace)
-	if err!=nil{return uce.RegistryScope{},err}
-	abs,err:=filepath.Abs(s.Workspace);if err!=nil{return uce.RegistryScope{},err}
-	root,err:=filepath.EvalSymlinks(abs);if err!=nil{return uce.RegistryScope{},err}
-	return uce.RegistryScope{Owner:owner,SessionID:sessionID,Workspace:root,ProjectKey:identity.Key,ProjectID:identity.ID,Contract:uce.ContractVersion},nil
+func (s *Server) agentUCERegistryLookupScope(owner, sessionID string) (uce.RegistryScope, error) {
+	identity, err := patchtool.ReadProjectIdentity(s.Workspace)
+	if err != nil {
+		return uce.RegistryScope{}, err
+	}
+	abs, err := filepath.Abs(s.Workspace)
+	if err != nil {
+		return uce.RegistryScope{}, err
+	}
+	root, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return uce.RegistryScope{}, err
+	}
+	return uce.RegistryScope{Owner: owner, SessionID: sessionID, Workspace: root, ProjectKey: identity.Key, ProjectID: identity.ID, Contract: uce.ContractVersion}, nil
 }
 
 func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.Proposal) (*uce.Resolution, error) {
@@ -75,7 +151,9 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 		}
 		switch ref.Kind {
 		case uce.RefFile:
-			if entry.Coverage.ProofVersion!=1||!entry.HasHistoricalDelivery(){return nil,fmt.Errorf("UCE_UNSEEN: F reference %s lacks confirmed historical delivery; targeted native COLLECT required",ref.String())}
+			if entry.Coverage.ProofVersion != 1 || !entry.HasHistoricalDelivery() {
+				return nil, fmt.Errorf("UCE_UNSEEN: F reference %s lacks confirmed historical delivery; targeted native COLLECT required", ref.String())
+			}
 			resolver.Files[ref] = &uce.Snapshot{
 				Ref: ref, Path: entry.Path, Bytes: data, SHA256: entry.FullSHA256,
 				Coverage: entry.Coverage, EOL: "\n", Trailing: strings.HasSuffix(string(data), "\n"),
@@ -83,29 +161,43 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 		case uce.RefSearch:
 			resolver.Searches[ref] = &uce.SearchResult{
 				Ref: ref, Files: entry.Matches, Complete: entry.Complete,
-				Literal: entry.SearchLiteral, Pattern: entry.SearchPattern, Regex: entry.SearchRegex, SourceRefs:entry.SourceRefs,
+				Literal: entry.SearchLiteral, Pattern: entry.SearchPattern, Regex: entry.SearchRegex, SourceRefs: entry.SourceRefs,
 			}
-					if !entry.HasHistoricalDelivery()||len(entry.SourceRefs)==0{return nil,fmt.Errorf("UCE_UNSEEN: Q reference lacks delivered pinned source snapshots; targeted COLLECT required")}
-			for path,sourceRef:=range entry.SourceRefs{
-				backing,raw,lookupErr:=reg.Lookup(lookupScope,sourceRef)
-				if lookupErr!=nil{return nil,lookupErr}
-				if sourceRef.Kind!=uce.RefFile||backing.Coverage.ProofVersion!=1||!backing.HasHistoricalDelivery()||backing.Path!=path||backing.Receipt!=entry.Receipt{return nil,fmt.Errorf("Q snapshot provenance mismatch")}
-				resolver.Files[sourceRef]=&uce.Snapshot{Ref:sourceRef,Path:path,Bytes:raw,SHA256:backing.FullSHA256,Coverage:backing.Coverage}
+			if len(entry.SourceRefs) == 0 {
+				return nil, fmt.Errorf("Q reference lacks pinned source snapshots; targeted COLLECT required")
+			}
+			if !entry.HasHistoricalDelivery() || len(entry.SourceRefs) == 0 {
+				return nil, fmt.Errorf("UCE_UNSEEN: Q reference lacks delivered pinned source snapshots; targeted COLLECT required")
+			}
+			for path, sourceRef := range entry.SourceRefs {
+				backing, raw, lookupErr := reg.Lookup(lookupScope, sourceRef)
+				if lookupErr != nil {
+					return nil, lookupErr
+				}
+				if sourceRef.Kind != uce.RefFile || backing.Coverage.ProofVersion != 1 || !backing.HasHistoricalDelivery() || backing.Path != path || backing.Receipt != entry.Receipt {
+					return nil, fmt.Errorf("Q snapshot provenance mismatch")
+				}
+				resolver.Files[sourceRef] = &uce.Snapshot{Ref: sourceRef, Path: path, Bytes: raw, SHA256: backing.FullSHA256, Coverage: backing.Coverage}
+			}
+		case uce.RefCommand:
+			entry, _, err = reg.Lookup(lookupScope, ref)
+			if err != nil || entry.Kind != "command" || len(entry.Argv) == 0 {
+				return nil, fmt.Errorf("invalid X command profile for %s", ref.String())
 			}
 		case uce.RefHandle:
 			targetRef, ok := uce.ParseRef(entry.ProfileID)
 			if !ok || targetRef.Kind != uce.RefFile {
 				return nil, fmt.Errorf("invalid H target for %s", ref.String())
 			}
-			targetEntry, targetData, lookupErr := reg.Lookup(lookupScope,targetRef)
-			if lookupErr!=nil{return nil,lookupErr}
-			spans:=entry.Matches[entry.Path]
-			if len(entry.Matches)!=1||len(spans)!=1{return nil,fmt.Errorf("invalid H span for %s",ref.String())}
-			span:=spans[0]
-			if targetEntry.Coverage.ProofVersion!=1 || !targetEntry.HasHistoricalDelivery() || !entry.HasHistoricalDelivery() || targetEntry.Path!=entry.Path || targetEntry.FullSHA256!=entry.FullSHA256 || targetEntry.Receipt!=entry.Receipt || span.Start<1 || span.End<span.Start {
-				return nil,fmt.Errorf("H reference provenance mismatch for %s",ref.String())
+			targetEntry, targetData, lookupErr := reg.Lookup(lookupScope, targetRef)
+			if lookupErr != nil {
+				return nil, lookupErr
 			}
-			resolver.Files[targetRef]=&uce.Snapshot{Ref:targetRef,Path:targetEntry.Path,Bytes:targetData,SHA256:targetEntry.FullSHA256,Coverage:targetEntry.Coverage,EOL:"\n",Trailing:strings.HasSuffix(string(targetData),"\n")}
+			span := spanFromFirst(entry.Matches)
+			if targetEntry.Coverage.ProofVersion != 1 || !targetEntry.HasHistoricalDelivery() || !entry.HasHistoricalDelivery() || targetEntry.Path != entry.Path || targetEntry.FullSHA256 != entry.FullSHA256 || span.Start < 1 || span.End < span.Start {
+				return nil, fmt.Errorf("H reference provenance mismatch for %s", ref.String())
+			}
+			resolver.Files[targetRef] = &uce.Snapshot{Ref: targetRef, Path: targetEntry.Path, Bytes: targetData, SHA256: targetEntry.FullSHA256, Coverage: targetEntry.Coverage, EOL: "\n", Trailing: strings.HasSuffix(string(targetData), "\n")}
 			resolver.Handles[ref] = uce.Target{Ref: targetRef, Span: span}
 		}
 	}
@@ -147,8 +239,12 @@ func proposalRefs(p *uce.Proposal) []uce.Ref {
 			for _, ref := range op.Refs {
 				add(ref)
 			}
-			if op.Target!=nil{add(op.Target.Ref)}
-			if op.Source!=nil{add(op.Source.Ref)}
+			if op.Target != nil {
+				add(op.Target.Ref)
+			}
+			if op.Source != nil {
+				add(op.Source.Ref)
+			}
 			walk(op.Ops)
 		}
 	}
@@ -202,7 +298,6 @@ func (s *Server) agentQueueUCE(owner, sessionID, callID, name string, proposal *
 func ucePackageEnvelope(data []byte) string {
 	return "UCE1:" + hex.EncodeToString(data)
 }
-
 
 func shortUCE(s string) string {
 	if len(s) < 16 {

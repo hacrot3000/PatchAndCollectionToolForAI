@@ -14,82 +14,109 @@ import (
 )
 
 type collectManifestProbe struct {
-	Format string `json:"format"`
-	Version int `json:"format_version"`
+	Format          string                    `json:"format"`
+	Version         int                       `json:"format_version"`
 	ProjectIdentity patchtool.ProjectIdentity `json:"project_identity"`
-	Status string `json:"collection_status"`
-	Files []struct{
-		Path string `json:"path"`
+	Status          string                    `json:"collection_status"`
+	Files           []struct {
+		Path        string `json:"path"`
 		ArchivePath string `json:"archive_path"`
-		Size int64 `json:"size"`
-		SHA256 string `json:"sha256"`
-		Generated bool `json:"generated"`
-		Truncated bool `json:"truncated"`
+		Size        int64  `json:"size"`
+		SHA256      string `json:"sha256"`
+		Generated   bool   `json:"generated"`
+		Truncated   bool   `json:"truncated"`
 	} `json:"files"`
-	Reports []struct{
-		Action int `json:"action"`
-		ArchivePath string `json:"archive_path"`
-		Truncated *bool `json:"truncated"`
-		Type string `json:"type"`
-		LineProof *nativeLineReadProof `json:"line_proof"`
-		Snapshot *struct{
+	Reports []struct {
+		Action      int                  `json:"action"`
+		ArchivePath string               `json:"archive_path"`
+		Truncated   *bool                `json:"truncated"`
+		Type        string               `json:"type"`
+		LineProof   *nativeLineReadProof `json:"line_proof"`
+		Snapshot    *struct {
 			ArchivePath string `json:"archive_path"`
-			Size int64 `json:"size"`
-			SHA256 string `json:"sha256"`
-			LocalOnly bool `json:"local_only"`
+			Size        int64  `json:"size"`
+			SHA256      string `json:"sha256"`
+			LocalOnly   bool   `json:"local_only"`
 		} `json:"uce_snapshot"`
 	} `json:"reports"`
 }
 
 // UCE catalogs are part of the same JSON tool observation. Appending free text
 // after the JSON would invalidate native receipt parsers and recovery checks.
-func withUCECatalog(observed,catalog string)string{
+func withUCECatalog(observed, catalog string) string {
 	var body map[string]json.RawMessage
-	if json.Unmarshal([]byte(observed),&body)!=nil||body==nil{return observed}
-	raw,err:=json.Marshal(catalog);if err!=nil{return observed}
-	body["uce_catalog"]=raw
-	out,err:=json.Marshal(body);if err!=nil{return observed};return string(out)
+	if json.Unmarshal([]byte(observed), &body) != nil || body == nil {
+		return observed
+	}
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		return observed
+	}
+	body["uce_catalog"] = raw
+	out, err := json.Marshal(body)
+	if err != nil {
+		return observed
+	}
+	return string(out)
 }
 
 // Only an actual untruncated model-facing companion entry can prove delivery.
 // Check both exact body and native entry header hash, not just ZIP membership.
-func uceCompanionContains(excerpt,member,digest string,raw []byte)bool{
-	if !utf8.Valid(raw)||strings.ContainsAny(member,"\r\n")||!validNativeSHA256(digest){return false}
-	body:=string(raw)
+func uceCompanionContains(excerpt, member, digest string, raw []byte) bool {
+	if !utf8.Valid(raw) || strings.ContainsAny(member, "\r\n") || !validNativeSHA256(digest) {
+		return false
+	}
+	body := string(raw)
 	// UTF-8-sig companions decode the BOM; preserve it in the backing bytes.
-	texts:=[]string{body}
-	if strings.HasPrefix(body,"\ufeff"){texts=append(texts,strings.TrimPrefix(body,"\ufeff"))}
-	for _,text:=range texts{
-		needle:="[BEGIN TEXT CONTENT]\n"+text+"\n[END TEXT CONTENT]\n"
-		offset:=0
-		for{
-			at:=strings.Index(excerpt[offset:],needle);if at<0{break};at+=offset
-			header:=excerpt[:at]
-			entry:=strings.LastIndex(header,"[PTV CLEAR-TEXT ENTRY ")
-			if entry>=0&&at-entry<=4096{
-				part:=header[entry:]
-				if strings.Contains(part,"\nPath        : "+member+"\n")&&strings.Contains(part,"\nSHA-256     : "+digest+"\n"){return true}
+	texts := []string{body}
+	if strings.HasPrefix(body, "\ufeff") {
+		texts = append(texts, strings.TrimPrefix(body, "\ufeff"))
+	}
+	for _, text := range texts {
+		needle := "[BEGIN TEXT CONTENT]\n" + text + "\n[END TEXT CONTENT]\n"
+		offset := 0
+		for {
+			at := strings.Index(excerpt[offset:], needle)
+			if at < 0 {
+				break
 			}
-			offset=at+len(needle)
+			at += offset
+			header := excerpt[:at]
+			entry := strings.LastIndex(header, "[PTV CLEAR-TEXT ENTRY ")
+			if entry >= 0 && at-entry <= 4096 {
+				part := header[entry:]
+				if strings.Contains(part, "\nPath        : "+member+"\n") && strings.Contains(part, "\nSHA-256     : "+digest+"\n") {
+					return true
+				}
+			}
+			offset = at + len(needle)
 		}
 	}
 	return false
 }
 
-func uceSourceRows(raw []byte)[]string{
-	text:=strings.ReplaceAll(string(raw),"\r\n","\n")
-	if text==""{return nil}
-	return strings.Split(strings.TrimSuffix(text,"\n"),"\n")
+func uceSourceRows(raw []byte) []string {
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 }
 
-func uceReportMatchesSource(report,source []byte,proof nativeLineReadProof)bool{
-	rows:=uceSourceRows(source)
-	if len(rows)!=proof.TotalLines||proof.StartLine<1||proof.EndLine>len(rows)||proof.EndLine<proof.StartLine{return false}
-	numbered:=strings.Split(string(report),"\n")
-	if len(numbered)!=proof.EndLine-proof.StartLine+11{return false}
-	width:=len(fmt.Sprint(proof.EndLine))
-	for n:=proof.StartLine;n<=proof.EndLine;n++{
-		if numbered[7+n-proof.StartLine]!=fmt.Sprintf("%*d: %s",width,n,rows[n-1]){return false}
+func uceReportMatchesSource(report, source []byte, proof nativeLineReadProof) bool {
+	rows := uceSourceRows(source)
+	if len(rows) != proof.TotalLines || proof.StartLine < 1 || proof.EndLine > len(rows) || proof.EndLine < proof.StartLine {
+		return false
+	}
+	numbered := strings.Split(string(report), "\n")
+	if len(numbered) != proof.EndLine-proof.StartLine+11 {
+		return false
+	}
+	width := len(fmt.Sprint(proof.EndLine))
+	for n := proof.StartLine; n <= proof.EndLine; n++ {
+		if numbered[7+n-proof.StartLine] != fmt.Sprintf("%*d: %s", width, n, rows[n-1]) {
+			return false
+		}
 	}
 	return true
 }
@@ -97,85 +124,179 @@ func uceReportMatchesSource(report,source []byte,proof nativeLineReadProof)bool{
 // Read only the native artifact and the verified model-facing observation.
 // Source-only snapshots are emitted by the same native line-reader read; no
 // second workspace reader exists here.
-func (s *Server) agentProjectUCECollectRefs(owner,sessionID string,identity patchtool.ProjectIdentity,resultZip,observed string)(string,error){
-	if !agentUCEToolEnabled()||resultZip==""{return "",nil}
-	var receipt struct{
-		Source string `json:"source"`
-		Status string `json:"status"`
+func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity patchtool.ProjectIdentity, resultZip, observed string) (string, error) {
+	if !agentUCEToolEnabled() || resultZip == "" {
+		return "", nil
+	}
+	var receipt struct {
+		Source    string `json:"source"`
+		Status    string `json:"status"`
 		ResultZip string `json:"result_zip"`
-		Verified bool `json:"evidence_verified"`
-		Excerpt string `json:"text_excerpt"`
-		Truncated *bool `json:"text_excerpt_truncated"`
+		Verified  bool   `json:"evidence_verified"`
+		Excerpt   string `json:"text_excerpt"`
+		Truncated *bool  `json:"text_excerpt_truncated"`
 	}
-	if json.Unmarshal([]byte(observed),&receipt)!=nil||receipt.Source!="native_patch_tool_collect"||receipt.Status!="PASS"||!receipt.Verified||receipt.ResultZip!=resultZip||receipt.Truncated==nil||*receipt.Truncated||receipt.Excerpt==""{return "",nil}
-	path,err:=agentNativeCollectionArtifactPath(s.Workspace,resultZip,".zip");if err!=nil{return "",err}
-	status,err:=agentNativeCollectionManifest(s.Workspace,resultZip,identity);if err!=nil||status!="PASS"{return "",err}
-	z,err:=zip.OpenReader(path);if err!=nil{return "",err};defer z.Close()
-	members:=map[string]*zip.File{}
-	for _,f:=range z.File{if members[f.Name]!=nil{return "",fmt.Errorf("duplicate native ZIP member")};members[f.Name]=f}
-	remaining:=int64(16<<20)
-	read:=func(name string,limit int64)([]byte,bool){
-		f:=members[name]
-		if f==nil||!f.Mode().IsRegular()||f.UncompressedSize64>uint64(limit)||f.UncompressedSize64>uint64(remaining){return nil,false}
-		in,e:=f.Open();if e!=nil{return nil,false}
-		raw,e:=io.ReadAll(io.LimitReader(in,limit+1));closeErr:=in.Close()
-		if e!=nil||closeErr!=nil||int64(len(raw))>limit||uint64(len(raw))!=f.UncompressedSize64{return nil,false}
-		remaining-=int64(len(raw));return raw,true
+	if json.Unmarshal([]byte(observed), &receipt) != nil || receipt.Source != "native_patch_tool_collect" || receipt.Status != "PASS" || !receipt.Verified || receipt.ResultZip != resultZip || receipt.Truncated == nil || *receipt.Truncated || receipt.Excerpt == "" {
+		return "", nil
 	}
-	raw,ok:=read("COLLECTION_MANIFEST.json",1<<20);if !ok{return "",fmt.Errorf("native manifest unavailable")}
+	path, err := agentNativeCollectionArtifactPath(s.Workspace, resultZip, ".zip")
+	if err != nil {
+		return "", err
+	}
+	status, err := agentNativeCollectionManifest(s.Workspace, resultZip, identity)
+	if err != nil || status != "PASS" {
+		return "", err
+	}
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return "", err
+	}
+	defer z.Close()
+	members := map[string]*zip.File{}
+	for _, f := range z.File {
+		if members[f.Name] != nil {
+			return "", fmt.Errorf("duplicate native ZIP member")
+		}
+		members[f.Name] = f
+	}
+	remaining := int64(16 << 20)
+	read := func(name string, limit int64) ([]byte, bool) {
+		f := members[name]
+		if f == nil || !f.Mode().IsRegular() || f.UncompressedSize64 > uint64(limit) || f.UncompressedSize64 > uint64(remaining) {
+			return nil, false
+		}
+		in, e := f.Open()
+		if e != nil {
+			return nil, false
+		}
+		raw, e := io.ReadAll(io.LimitReader(in, limit+1))
+		closeErr := in.Close()
+		if e != nil || closeErr != nil || int64(len(raw)) > limit || uint64(len(raw)) != f.UncompressedSize64 {
+			return nil, false
+		}
+		remaining -= int64(len(raw))
+		return raw, true
+	}
+	raw, ok := read("COLLECTION_MANIFEST.json", 1<<20)
+	if !ok {
+		return "", fmt.Errorf("native manifest unavailable")
+	}
 	var m collectManifestProbe
-	if json.Unmarshal(raw,&m)!=nil||m.Format!="python-patch-tool-code-collection"||m.Version!=3||m.ProjectIdentity!=identity||m.Status!="PASS"{return "",fmt.Errorf("invalid native manifest")}
-	type evidence struct{raw []byte; coverage uce.Coverage}
-	sources:=map[string]evidence{}
-	conflicted:=map[string]bool{}
+	if json.Unmarshal(raw, &m) != nil || m.Format != "python-patch-tool-code-collection" || m.Version != 3 || m.ProjectIdentity != identity || m.Status != "PASS" {
+		return "", fmt.Errorf("invalid native manifest")
+	}
+	type evidence struct {
+		raw      []byte
+		coverage uce.Coverage
+	}
+	sources := map[string]evidence{}
+	conflicted := map[string]bool{}
 	// Pack entries are source snapshots only if their exact bytes were shown.
-	for _,item:=range m.Files{
-		if item.Generated||item.Truncated||item.ArchivePath!="files/"+item.Path||!validNativeSHA256(item.SHA256)||item.Size<0||item.Size>8<<20{continue}
-		data,ok:=read(item.ArchivePath,8<<20)
-		if !ok||int64(len(data))!=item.Size||uce.DigestString(string(data))!=item.SHA256||!utf8.Valid(data)||strings.ContainsRune(string(data),0){continue}
-		if uceCompanionContains(receipt.Excerpt,item.ArchivePath,item.SHA256,data){
-			if conflicted[item.Path]{continue}
-			if prior,ok:=sources[item.Path];ok&&prior.coverage.Digest!=item.SHA256{delete(sources,item.Path);conflicted[item.Path]=true;continue}
-			sources[item.Path]=evidence{data,uce.Coverage{ProofVersion:1,Full:true,Digest:item.SHA256}}
+	for _, item := range m.Files {
+		if item.Generated || item.Truncated || item.ArchivePath != "files/"+item.Path || !validNativeSHA256(item.SHA256) || item.Size < 0 || item.Size > 8<<20 {
+			continue
+		}
+		data, ok := read(item.ArchivePath, 8<<20)
+		if !ok || int64(len(data)) != item.Size || uce.DigestString(string(data)) != item.SHA256 || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+			continue
+		}
+		if uceCompanionContains(receipt.Excerpt, item.ArchivePath, item.SHA256, data) {
+			if conflicted[item.Path] {
+				continue
+			}
+			if prior, ok := sources[item.Path]; ok && prior.coverage.Digest != item.SHA256 {
+				delete(sources, item.Path)
+				conflicted[item.Path] = true
+				continue
+			}
+			sources[item.Path] = evidence{data, uce.Coverage{ProofVersion: 1, Full: true, Digest: item.SHA256}}
 		}
 	}
 	// Numbered line reports may authorize only the exact shown line range.
-	for _,report:=range m.Reports{
-		if report.Truncated==nil||*report.Truncated||report.LineProof==nil||report.Snapshot==nil||report.Action<1{continue}
-		if report.ArchivePath!=fmt.Sprintf("reports/%03d_%s.md",report.Action,report.Type){continue}
-		meta:=report.Snapshot
-		if !meta.LocalOnly||meta.ArchivePath!=fmt.Sprintf("uce_snapshots/%03d.raw",report.Action)||meta.SHA256!=report.LineProof.SourceRevisionSHA256||meta.Size<0||meta.Size>1<<20{continue}
-		body,ok:=read(report.ArchivePath,nativeFullFileReportBudget);if !ok{continue}
-		proof:=*report.LineProof;proof.ActionIndex=report.Action
-		proof,ok=validateNativeLineReport(body,report.Type,proof)
-		if !ok||!uceCompanionContains(receipt.Excerpt,report.ArchivePath,proof.ReportSHA256,body){continue}
-		data,ok:=read(meta.ArchivePath,1<<20)
-		if !ok||int64(len(data))!=meta.Size||uce.DigestString(string(data))!=meta.SHA256||!utf8.Valid(data)||strings.ContainsRune(string(data),0)||!uceReportMatchesSource(body,data,proof){continue}
-		if conflicted[proof.Path]{continue}
-		previous,exists:=sources[proof.Path]
-		if exists&&previous.coverage.Digest!=meta.SHA256{
+	for _, report := range m.Reports {
+		if report.Truncated == nil || *report.Truncated || report.LineProof == nil || report.Snapshot == nil || report.Action < 1 {
+			continue
+		}
+		if report.ArchivePath != fmt.Sprintf("reports/%03d_%s.md", report.Action, report.Type) {
+			continue
+		}
+		meta := report.Snapshot
+		if !meta.LocalOnly || meta.ArchivePath != fmt.Sprintf("uce_snapshots/%03d.raw", report.Action) || meta.SHA256 != report.LineProof.SourceRevisionSHA256 || meta.Size < 0 || meta.Size > 1<<20 {
+			continue
+		}
+		body, ok := read(report.ArchivePath, nativeFullFileReportBudget)
+		if !ok {
+			continue
+		}
+		proof := *report.LineProof
+		proof.ActionIndex = report.Action
+		proof, ok = validateNativeLineReport(body, report.Type, proof)
+		if !ok || !uceCompanionContains(receipt.Excerpt, report.ArchivePath, proof.ReportSHA256, body) {
+			continue
+		}
+		data, ok := read(meta.ArchivePath, 1<<20)
+		if !ok || int64(len(data)) != meta.Size || uce.DigestString(string(data)) != meta.SHA256 || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) || !uceReportMatchesSource(body, data, proof) {
+			continue
+		}
+		if conflicted[proof.Path] {
+			continue
+		}
+		previous, exists := sources[proof.Path]
+		if exists && previous.coverage.Digest != meta.SHA256 {
 			// Conflicting revisions must not union coverage. Keep no authority.
-			delete(sources,proof.Path);conflicted[proof.Path]=true;continue
+			delete(sources, proof.Path)
+			conflicted[proof.Path] = true
+			continue
 		}
-		cov:=uce.Coverage{ProofVersion:1,Digest:meta.SHA256,Full:proof.StartLine==1&&proof.EndLine==proof.TotalLines,Ranges:[]uce.Span{{Start:proof.StartLine,End:proof.EndLine}}}
-		if exists{
-			cov.Full=cov.Full||previous.coverage.Full
-			cov.Ranges=append(previous.coverage.Ranges,cov.Ranges...)
+		cov := uce.Coverage{ProofVersion: 1, Digest: meta.SHA256, Full: proof.StartLine == 1 && proof.EndLine == proof.TotalLines, Ranges: []uce.Span{{Start: proof.StartLine, End: proof.EndLine}}}
+		if exists {
+			cov.Full = cov.Full || previous.coverage.Full
+			cov.Ranges = append(previous.coverage.Ranges, cov.Ranges...)
 		}
-		sources[proof.Path]=evidence{data,cov}
+		sources[proof.Path] = evidence{data, cov}
 	}
-	reg,scope,err:=s.agentUCERegistry(owner,sessionID);if err!=nil{return "",err}
-	paths:=make([]string,0,len(sources));for p:=range sources{paths=append(paths,p)};sort.Strings(paths)
+	reg, scope, err := s.agentUCERegistry(owner, sessionID)
+	if err != nil {
+		return "", err
+	}
 	var catalog strings.Builder
-	refs:=map[string]uce.Ref{}
+	refs := map[string]uce.Ref{}
 	var catalogRefs []uce.Ref
-	for _,p:=range paths{
-		e:=sources[p]
-		ref,err:=reg.Register(scope,uce.RefFile,p,e.raw,e.coverage,"native_collect",resultZip,false);if err!=nil{return "",err}
-		refs[p]=ref
-		catalogRefs=append(catalogRefs,ref)
-		if catalog.Len()==0{catalog.WriteString("UCE refs (immutable; delivered coverage only):\n")}
-		if e.coverage.Full{fmt.Fprintf(&catalog,"%s %s full lines=%d\n",ref.String(),p,len(uceSourceRows(e.raw)))}else{fmt.Fprintf(&catalog,"%s %s seen=",ref.String(),p);for i,span:=range e.coverage.Ranges{if i>0{catalog.WriteByte(',')};fmt.Fprintf(&catalog,"%d:%d",span.Start,span.End)};catalog.WriteByte('\n')}
+	if uceCommandEntries := reg.Catalog(scope, 256); len(uceCommandEntries) > 0 {
+		for _, entry := range uceCommandEntries {
+			if entry.Kind == "command" && len(entry.Argv) > 0 {
+				fmt.Fprintf(&catalog, "%s command=%s\n", entry.Ref.String(), strings.Join(entry.Argv, " "))
+			}
+		}
+	}
+	paths := make([]string, 0, len(sources))
+	for p := range sources {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		e := sources[p]
+		ref, err := reg.Register(scope, uce.RefFile, p, e.raw, e.coverage, "native_collect", resultZip, false)
+		if err != nil {
+			return "", err
+		}
+		refs[p] = ref
+		catalogRefs = append(catalogRefs, ref)
+		if catalog.Len() == 0 {
+			catalog.WriteString("UCE refs (immutable; delivered coverage only):\n")
+		}
+		if e.coverage.Full {
+			fmt.Fprintf(&catalog, "%s %s full lines=%d\n", ref.String(), p, len(uceSourceRows(e.raw)))
+		} else {
+			fmt.Fprintf(&catalog, "%s %s seen=", ref.String(), p)
+			for i, span := range e.coverage.Ranges {
+				if i > 0 {
+					catalog.WriteByte(',')
+				}
+				fmt.Fprintf(&catalog, "%d:%d", span.Start, span.End)
+			}
+			catalog.WriteByte('\n')
+		}
 	}
 	// Emit a small number of AST-backed H refs from exactly the same
 	// immutable native snapshot. Never use a symbol name or report alone.
@@ -197,30 +318,68 @@ func (s *Server) agentProjectUCECollectRefs(owner,sessionID string,identity patc
 	}
 	// A search handle requires pinned F backing from this same native receipt.
 	// Legacy Q records without such bindings are deliberately not authoritative.
-	for _,report:=range m.Reports{
-		if report.Truncated==nil||*report.Truncated||report.Type!="search"||report.Action<1||report.ArchivePath!=fmt.Sprintf("reports/%03d_search.md",report.Action){continue}
-		body,ok:=read(report.ArchivePath,nativeFullFileReportBudget);if !ok{continue}
-		digest:=uce.DigestString(string(body))
-		if !uceCompanionContains(receipt.Excerpt,report.ArchivePath,digest,body){continue}
-		query,pattern,regexMode,exact,complete:=parseUCECollectSearchReport(string(body));if !exact||!complete||query==""{continue}
-		snapshotBytes:=map[string][]byte{}
-		for path,e:=range sources{if e.coverage.Full{snapshotBytes[path]=e.raw}}
-		spans,verified:=verifyUCECollectMatches(string(body),query,regexMode,snapshotBytes);if !verified||len(spans)==0{continue}
-		bindings:=map[string]uce.Ref{};safe:=true
-		for path,rs:=range spans{
-			e,ok:=sources[path];if !ok||!e.coverage.Full{safe=false;break}
-			for _,span:=range rs{if span.Start<1||span.End<span.Start||span.End>len(uceSourceRows(e.raw)){safe=false;break}}
-			bindings[path]=refs[path]
+	for _, report := range m.Reports {
+		if report.Truncated == nil || *report.Truncated || report.Type != "search" || report.Action < 1 || report.ArchivePath != fmt.Sprintf("reports/%03d_search.md", report.Action) {
+			continue
 		}
-		if !safe{continue}
-		q,err:=reg.AllocateRecord(scope,uce.RefSearch,uce.RegisteredRef{Kind:"search",FullSHA256:digest,Origin:"native_collect_search",Receipt:resultZip,SearchLiteral:query,SearchPattern:pattern,SearchRegex:regexMode,Matches:spans,SourceRefs:bindings,Complete:true});if err!=nil{return "",err}
-		catalogRefs=append(catalogRefs,q)
-		fmt.Fprintf(&catalog,"%s search files=%d\n",q.String(),len(bindings))
+		body, ok := read(report.ArchivePath, nativeFullFileReportBudget)
+		if !ok {
+			continue
+		}
+		digest := uce.DigestString(string(body))
+		if !uceCompanionContains(receipt.Excerpt, report.ArchivePath, digest, body) {
+			continue
+		}
+		query, pattern, regexMode, exact, complete := parseUCECollectSearchReport(string(body))
+		if !exact || !complete || query == "" {
+			continue
+		}
+		snapshotBytes := map[string][]byte{}
+		for path, e := range sources {
+			if e.coverage.Full {
+				snapshotBytes[path] = e.raw
+			}
+		}
+		spans, verified := verifyUCECollectMatches(string(body), query, regexMode, snapshotBytes)
+		if !verified || len(spans) == 0 {
+			continue
+		}
+		bindings := map[string]uce.Ref{}
+		safe := true
+		for path, rs := range spans {
+			e, ok := sources[path]
+			if !ok || !e.coverage.Full {
+				safe = false
+				break
+			}
+			for _, span := range rs {
+				if span.Start < 1 || span.End < span.Start || span.End > len(uceSourceRows(e.raw)) {
+					safe = false
+					break
+				}
+			}
+			bindings[path] = refs[path]
+		}
+		if !safe {
+			continue
+		}
+		q, err := reg.AllocateRecord(scope, uce.RefSearch, uce.RegisteredRef{Kind: "search", FullSHA256: digest, Origin: "native_collect_search", Receipt: resultZip, SearchLiteral: query, SearchPattern: pattern, SearchRegex: regexMode, Matches: spans, SourceRefs: bindings, Complete: true})
+		if err != nil {
+			return "", err
+		}
+		catalogRefs = append(catalogRefs, q)
+		fmt.Fprintf(&catalog, "%s search files=%d\n", q.String(), len(bindings))
 	}
-	text:=strings.TrimSpace(catalog.String())
-	if text==""{return "",nil}
-	final:=withUCECatalog(observed,text)
-	if len(final)>512<<10{return "",nil}
-	if err=reg.BindNativeObservation(scope,resultZip,catalogRefs,uce.ObservationBinding{ObservationSHA256:uce.DigestString(final),CatalogSHA256:uce.DigestString(text)});err!=nil{return "",err}
-	return text,nil
+	text := strings.TrimSpace(catalog.String())
+	if text == "" {
+		return "", nil
+	}
+	final := withUCECatalog(observed, text)
+	if len(final) > 512<<10 {
+		return "", nil
+	}
+	if err = reg.BindNativeObservation(scope, resultZip, catalogRefs, uce.ObservationBinding{ObservationSHA256: uce.DigestString(final), CatalogSHA256: uce.DigestString(text)}); err != nil {
+		return "", err
+	}
+	return text, nil
 }

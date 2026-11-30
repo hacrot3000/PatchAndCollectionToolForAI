@@ -90,6 +90,9 @@ func (s *Server) agentQueueUCECommand(owner, sessionID, callID, name string, pro
 	if err != nil {
 		return agentUCEResult{}, err
 	}
+	if err = s.validateAgentNimGatewayProposal(agentPatchArguments{PatchManifest: manifest}, identity.ID); err != nil {
+		return agentUCEResult{}, err
+	}
 	request, err := json.Marshal(patchPasteRequest{Kind: "patch-manifest", Name: name, Text: manifest})
 	if err != nil {
 		return agentUCEResult{}, err
@@ -116,4 +119,3 @@ func (s *Server) agentQueueUCECommand(owner, sessionID, callID, name string, pro
 		SessionID: sessionID,
 	}, nil
 }
-

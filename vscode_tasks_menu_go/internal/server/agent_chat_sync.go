@@ -45,28 +45,37 @@ func (s *Server) agentChatSyncAPI(w http.ResponseWriter, r *http.Request, id str
 		http.Error(w, "workspace mismatch", 403)
 		return
 	}
-	if recovered,handled,recoveryErr:=s.recoverAgentReceivedResponseLocked(store,x,true);handled{
-		if recoveryErr!=nil{http.Error(w,"Local response recovery failed ("+agentchat.ProviderResponseSaveErrorCode(recoveryErr)+")",409);return}
-		x=recovered
+	if recovered, handled, recoveryErr := s.recoverAgentReceivedResponseLocked(store, x, true); handled {
+		if recoveryErr != nil {
+			http.Error(w, "Local response recovery failed ("+agentchat.ProviderResponseSaveErrorCode(recoveryErr)+")", 409)
+			return
+		}
+		x = recovered
 	}
 	// The same turn lease used by approval is held. A leftover QUEUING
 	// marker cannot still be owned by a live approval handler.
 	changed := agentRecoverAcknowledgedCollection(&x)
-	if !s.agentConversationRequiresRunContinuation(owner,id) {
-		if agentRestoreRejectedSession(&x, "") {changed=true}
+	if !s.agentConversationRequiresRunContinuation(owner, id) {
+		if agentRestoreRejectedSession(&x, "") {
+			changed = true
+		}
 	}
-	if agentParkInterruptedQueue(&x) { changed = true }
+	if agentParkInterruptedQueue(&x) {
+		changed = true
+	}
 	for i, record := range x.ToolCalls {
 		if (record.Status != "running" && record.Status != "unknown" && record.Status != "dispatching") || record.PatchSessionID == "" {
 			continue
 		}
-		view := agentToolReconcileView{Record: record}
+		view := agentToolReconcileView{Record: record, Owner: owner, SessionID: id}
 		s.agentReconcilePatchRecord(&view)
 		if view.Changed {
 			x.ToolCalls[i] = view.Record
 			if view.Record.Status == "done" || view.Record.Status == "error" {
 				x.Status = "waiting_tool"
-			}else if view.Record.Status=="unknown"{x.Status="tool_unknown"}
+			} else if view.Record.Status == "unknown" {
+				x.Status = "tool_unknown"
+			}
 			x.AppendEvent("tool_final", view.Record.Status, record.CallID, "")
 			changed = true
 		}
@@ -83,12 +92,11 @@ func (s *Server) agentChatSyncAPI(w http.ResponseWriter, r *http.Request, id str
 			}
 		}
 	}
-	s.agentRecoverUCEPins(store,x)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{
 		"session_id": id, "status": x.Status, "revision": x.Revision,
 		"automation_revision": x.AutomationRevision,
-		"tool_calls": x.ToolCalls, "execution_enabled": false,
+		"tool_calls":          x.ToolCalls, "execution_enabled": false,
 	})
 }
 
@@ -98,16 +106,24 @@ func (s *Server) agentChatSyncAPI(w http.ResponseWriter, r *http.Request, id str
 // unknown or ambiguous case is left untouched for explicit manual recovery.
 // Runs are bounded so a large journal cannot stall daemon start.
 func (s *Server) agentReconcilePendingOnStartup(ctx context.Context) {
- if s == nil || s.Workspace == "" { return }
- store, err := s.agentChatStore()
- if err != nil { return }
- // Only the single-user local owner is scheduled on daemon start.
- sessions, err := store.List("local")
- if err != nil { return }
- for _,candidate := range sessions {
-  if ctx.Err()!=nil{return}
-  s.agentReconcileOneStartupSession(ctx,store,candidate.ID)
- }
+	if s == nil || s.Workspace == "" {
+		return
+	}
+	store, err := s.agentChatStore()
+	if err != nil {
+		return
+	}
+	// Only the single-user local owner is scheduled on daemon start.
+	sessions, err := store.List("local")
+	if err != nil {
+		return
+	}
+	for _, candidate := range sessions {
+		if ctx.Err() != nil {
+			return
+		}
+		s.agentReconcileOneStartupSession(ctx, store, candidate.ID)
+	}
 }
 
 // Reconcile only after obtaining the SAME nonblocking, cross-process
@@ -118,49 +134,66 @@ func (s *Server) agentReconcilePendingOnStartup(ctx context.Context) {
 //
 // The OS lease only coordinates daemons sharing one supported local state
 // filesystem; it is not a provider acknowledgement or a distributed lock.
-func (s *Server) agentReconcileOneStartupSession(ctx context.Context,store *agentchat.Store,id string){
- if ctx.Err()!=nil{return}
- release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),"local",id)
- if !ok{return} // live worker owns it or lock unavailable: fail closed
- defer release()
- sess,err:=store.Get(id,"local")
- if err!=nil||sess.Workspace!=s.Workspace||sess.Archived{return}
- if ctx.Err()!=nil{return}
- if recovered,handled,_:=s.recoverAgentReceivedResponseLocked(store,sess,false);handled{s.agentRecoverUCEPins(store,recovered);return}
- s.agentRecoverUCEPins(store,sess)
-	changed := agentRecoverAcknowledgedCollection(&sess)
-	if !s.agentConversationRequiresRunContinuation("local",id) {
-		if agentRestoreRejectedSession(&sess, "") {changed=true}
+func (s *Server) agentReconcileOneStartupSession(ctx context.Context, store *agentchat.Store, id string) {
+	if ctx.Err() != nil {
+		return
 	}
-	if agentParkInterruptedQueue(&sess) { changed = true }
+	release, ok := lockAgentTurn(s.agentOwnerWorkspace(), "local", id)
+	if !ok {
+		return
+	} // live worker owns it or lock unavailable: fail closed
+	defer release()
+	sess, err := store.Get(id, "local")
+	if err != nil || sess.Workspace != s.Workspace || sess.Archived {
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if recovered, handled, _ := s.recoverAgentReceivedResponseLocked(store, sess, false); handled {
+		s.agentRecoverUCEPins(store, recovered)
+		return
+	}
+	s.agentRecoverUCEPins(store, sess)
+	changed := agentRecoverAcknowledgedCollection(&sess)
+	if !s.agentConversationRequiresRunContinuation("local", id) {
+		if agentRestoreRejectedSession(&sess, "") {
+			changed = true
+		}
+	}
+	if agentParkInterruptedQueue(&sess) {
+		changed = true
+	}
 	// The per-session lease proves no other local daemon currently owns
 	// this turn. A crashed worker may leave requesting_ai SENDING behind.
 	// Do not leave it stuck or blindly replay an ambiguous provider request.
-	if sess.Status=="requesting_ai" {
-		if sess.ProviderRun!=nil && sess.ProviderRun.Phase=="prepared" {
+	if sess.Status == "requesting_ai" {
+		if sess.ProviderRun != nil && sess.ProviderRun.Phase == "prepared" {
 			// Exact payload was durably staged but the journal has no
 			// SENDING mark. The scheduler can safely continue this run.
 			// It must still verify the payload checksum and provider before
 			// crossing the network boundary.
 		} else {
-			sess.Status="failed"
+			sess.Status = "failed"
 			agentCloseInterruptedCollection(&sess)
 			// A crashed worker with an acknowledged response may have
 			// lost local processing, not provider delivery. In all
 			// interrupted cases discard opaque continuation references;
 			// future explicitly authorized turns must rebase.
-			sess.PreviousResponseID=""
-			sess.ConversationID=""
-			markAgentProviderOutcome(&sess,"unknown")
-			detail:="provider_egress_after_restart_unknown"
-			if sess.ProviderRun!=nil&&(sess.ProviderRun.Phase=="acknowledged"||sess.ProviderRun.Phase=="completed"){detail="acknowledged_response_local_processing_interrupted"}
-			sess.AppendEvent("turn_interrupted","failed","",detail)
-			for j:=range sess.ToolCalls{
-				if sess.ToolCalls[j].FeedbackStatus=="sending"{
-					sess.ToolCalls[j].FeedbackStatus="unknown"
+			sess.PreviousResponseID = ""
+			sess.ConversationID = ""
+			markAgentProviderOutcome(&sess, "unknown")
+			detail := "provider_egress_after_restart_unknown"
+			if sess.ProviderRun != nil && (sess.ProviderRun.Phase == "acknowledged" || sess.ProviderRun.Phase == "completed") {
+				detail = "acknowledged_response_local_processing_interrupted"
+			}
+			sess.AppendEvent("turn_interrupted", "failed", "", detail)
+			for j := range sess.ToolCalls {
+				if sess.ToolCalls[j].FeedbackStatus == "sending" {
+					sess.ToolCalls[j].FeedbackStatus = "unknown"
 				}
 			}
-			changed=true
+			changed = true
 		}
 	}
 	for j, record := range sess.ToolCalls {
@@ -169,11 +202,15 @@ func (s *Server) agentReconcileOneStartupSession(ctx context.Context,store *agen
 		}
 		// Persisting after disconnect must not extend an expired approval
 		// or bypass owner/project checks; reconciliation only reads state.
-		view := agentToolReconcileView{Record: record}
+		view := agentToolReconcileView{Record: record, Owner: sess.Owner, SessionID: id}
 		s.agentReconcilePatchRecord(&view)
 		if view.Changed {
 			sess.ToolCalls[j] = view.Record
-			if view.Record.Status=="done" || view.Record.Status=="error" {sess.Status="waiting_tool"}else if view.Record.Status=="unknown"{sess.Status="tool_unknown"}
+			if view.Record.Status == "done" || view.Record.Status == "error" {
+				sess.Status = "waiting_tool"
+			} else if view.Record.Status == "unknown" {
+				sess.Status = "tool_unknown"
+			}
 			changed = true
 		}
 	}
@@ -351,12 +388,18 @@ func (s *Server) agentChatEventsAPI(w http.ResponseWriter, r *http.Request, id s
 // QUEUING was persisted before native I/O. An abandoned marker does not prove
 // that no package was created. Never resubmit or send a fabricated result.
 func agentParkInterruptedQueue(x *agentchat.Session) bool {
-	if x.Archived || x.Status != "tool_queuing" { return false }
-	if x.ProviderRun != nil && (x.ProviderRun.Phase == "prepared" || x.ProviderRun.Phase == "sending" || x.ProviderRun.Phase == "unknown") { return false }
+	if x.Archived || x.Status != "tool_queuing" {
+		return false
+	}
+	if x.ProviderRun != nil && (x.ProviderRun.Phase == "prepared" || x.ProviderRun.Phase == "sending" || x.ProviderRun.Phase == "unknown") {
+		return false
+	}
 	changed := false
 	for i := range x.ToolCalls {
 		call := &x.ToolCalls[i]
-		if call.Status != "queuing" || call.Name != "taskdeck_submit_patch" || call.AgentRunID != "" || call.FeedbackSent { continue }
+		if call.Status != "queuing" || call.Name != "taskdeck_submit_patch" || call.AgentRunID != "" || call.FeedbackSent {
+			continue
+		}
 		call.Status = "unknown"
 		call.Result = "Native Patch queue handoff interrupted; inspect the exact queue package and Patch History. Execution is not confirmed. No automatic requeue or feedback was sent."
 		call.AutoRunOnce = false
@@ -364,6 +407,8 @@ func agentParkInterruptedQueue(x *agentchat.Session) bool {
 		x.AppendEvent("tool_queue_interrupted", "tool_unknown", call.CallID, "queue_outcome_unconfirmed")
 		changed = true
 	}
-	if changed { x.Status = "tool_unknown" }
+	if changed {
+		x.Status = "tool_unknown"
+	}
 	return changed
 }

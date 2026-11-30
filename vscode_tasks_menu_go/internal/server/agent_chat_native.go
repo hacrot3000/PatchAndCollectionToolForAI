@@ -114,11 +114,12 @@ func (s *Server) agentVerifyQueuedPackage(receipt patchUploadResult) error {
 }
 
 func agentExactPatchSelection(state session.ProtocolState, name string) (patchPromptResponseRequest, string, int, error) {
- return agentExactQueueSelection(state,name,"PATCH")
+	return agentExactQueueSelection(state, name, "PATCH")
 }
 
 // Internal dispatch marker; never accepted from browser JSON.
 type agentNativeRunOriginKey struct{}
+
 const agentNativeRunLabelSuffix = " · AI Agent"
 
 // agentStartNativePatch launches the PREEXISTING /api/sessions kind=patch
@@ -161,8 +162,10 @@ func (s *Server) agentSelectNativeQueue(ctx context.Context, r *http.Request, se
 	}
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
-	selectionTimeout:=16*time.Second
-	if kind=="COLLECT" {selectionTimeout=60*time.Second} // large project queue inspection may take longer
+	selectionTimeout := 16 * time.Second
+	if kind == "COLLECT" {
+		selectionTimeout = 60 * time.Second
+	} // large project queue inspection may take longer
 	timeout, cancel := context.WithTimeout(ctx, selectionTimeout)
 	defer cancel()
 	for {
@@ -200,7 +203,7 @@ func (s *Server) agentSelectNativeQueue(ctx context.Context, r *http.Request, se
 }
 
 func (s *Server) agentSelectNativePatch(ctx context.Context, r *http.Request, sessionID, name string) (string, int, error) {
- return s.agentSelectNativeQueue(ctx,r,sessionID,name,"PATCH")
+	return s.agentSelectNativeQueue(ctx, r, sessionID, name, "PATCH")
 }
 
 // agentPatchExpectation binds a final protocol observation to the exact queue
@@ -215,11 +218,15 @@ type agentPatchExpectation struct {
 // credential redaction. The last lines often hold nested test exit codes,
 // which can differ from the enclosing Patch rc=0.
 func agentPatchLogExcerpt(raw string, maxBytes int) string {
- if maxBytes < 1 || strings.TrimSpace(raw)=="" { return "" }
- clean := scrubAIContext(raw, len(raw)+1)
- if len(clean) <= maxBytes { return clean }
- tail := strings.ToValidUTF8(clean[len(clean)-maxBytes:], "")
- return "[EARLIER LOG TRUNCATED; LAST OUTPUT FOLLOWS]\n" + tail
+	if maxBytes < 1 || strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	clean := scrubAIContext(raw, len(raw)+1)
+	if len(clean) <= maxBytes {
+		return clean
+	}
+	tail := strings.ToValidUTF8(clean[len(clean)-maxBytes:], "")
+	return "[EARLIER LOG TRUNCATED; LAST OUTPUT FOLLOWS]\n" + tail
 }
 
 // agentPatchFeedbackLimit matches agentDeliverToolResult admission.
@@ -228,27 +235,43 @@ const agentPatchFeedbackLimit = 4000
 // agentBoundPatchFeedback reduces optional diagnostics before shortening
 // mandatory diagnostic text. Never change native status or run identity.
 func agentBoundPatchFeedback(out map[string]any) ([]byte, bool) {
- b, err := json.Marshal(out)
- if err != nil { return nil, false }
- if len(b) <= agentPatchFeedbackLimit { return b, true }
- out["diagnostics_truncated"] = true
- for {
-  if commands, ok := out["commands"].([]map[string]any); ok && len(commands)>0 {
-   out["commands"] = commands[:len(commands)/2]
-  } else if tail, ok := out["stdout_tail"].(string); ok && len(tail)>0 {
-   out["stdout_tail"] = agentPatchLogExcerpt(tail,len(tail)/2)
-   if len(out["stdout_tail"].(string)) >= len(tail) { out["stdout_tail"] = "" }
-  } else if reason, ok := out["failure_reason"].(string); ok && len(reason)>32 {
-   out["failure_reason"] = scrubAIContext(reason,len(reason)/2)
-   if len(out["failure_reason"].(string)) >= len(reason) { out["failure_reason"] = "Inspect native History." }
-  } else if kind, ok := out["diagnosis_kind"].(string); ok && len(kind)>32 {
-   out["diagnosis_kind"] = scrubAIContext(kind,len(kind)/2)
-   if len(out["diagnosis_kind"].(string)) >= len(kind) { out["diagnosis_kind"] = "unknown" }
-  } else { return nil,false }
-  b,err = json.Marshal(out)
-  if err != nil { return nil,false }
-  if len(b)<=agentPatchFeedbackLimit { return b,true }
- }
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, false
+	}
+	if len(b) <= agentPatchFeedbackLimit {
+		return b, true
+	}
+	out["diagnostics_truncated"] = true
+	for {
+		if commands, ok := out["commands"].([]map[string]any); ok && len(commands) > 0 {
+			out["commands"] = commands[:len(commands)/2]
+		} else if tail, ok := out["stdout_tail"].(string); ok && len(tail) > 0 {
+			out["stdout_tail"] = agentPatchLogExcerpt(tail, len(tail)/2)
+			if len(out["stdout_tail"].(string)) >= len(tail) {
+				out["stdout_tail"] = ""
+			}
+		} else if reason, ok := out["failure_reason"].(string); ok && len(reason) > 32 {
+			out["failure_reason"] = scrubAIContext(reason, len(reason)/2)
+			if len(out["failure_reason"].(string)) >= len(reason) {
+				out["failure_reason"] = "Inspect native History."
+			}
+		} else if kind, ok := out["diagnosis_kind"].(string); ok && len(kind) > 32 {
+			out["diagnosis_kind"] = scrubAIContext(kind, len(kind)/2)
+			if len(out["diagnosis_kind"].(string)) >= len(kind) {
+				out["diagnosis_kind"] = "unknown"
+			}
+		} else {
+			return nil, false
+		}
+		b, err = json.Marshal(out)
+		if err != nil {
+			return nil, false
+		}
+		if len(b) <= agentPatchFeedbackLimit {
+			return b, true
+		}
+	}
 }
 
 // agentPatchResultFromProtocol is strictly evidence-based: only a matching
@@ -284,26 +307,30 @@ func agentPatchResultFromProtocol(state session.ProtocolState, expect agentPatch
 			}
 			out := map[string]any{
 				"status": status, "name": item.Name, "run_id": item.RunID,
-				"failure_reason":  scrubAIContext(item.FailureReason, 400),
-				"diagnosis_kind":  scrubAIContext(item.DiagnosisKind, 128),
-                "mutation_state": "UNKNOWN",
-                "failure_evidence": "native_protocol_excerpt",
-				"elapsed_seconds": item.ElapsedSeconds,
-				"commands":        commands,
-				"stdout_tail":     agentPatchLogExcerpt(item.OutputTail, 1800),
+				"failure_reason":    scrubAIContext(item.FailureReason, 400),
+				"diagnosis_kind":    scrubAIContext(item.DiagnosisKind, 128),
+				"mutation_state":    "UNKNOWN",
+				"failure_evidence":  "native_protocol_excerpt",
+				"elapsed_seconds":   item.ElapsedSeconds,
+				"commands":          commands,
+				"stdout_tail":       agentPatchLogExcerpt(item.OutputTail, 1800),
 				"test_verification": "Patch PASS / rc=0 only establishes that the Patch wrapper succeeded. Independently executed scripts can fail: inspect stdout_tail and any nested exit codes before asserting tests passed.",
-				"project_unchanged": status=="PREFLIGHT_FAIL",
-				"automatic_retry": false,
+				"project_unchanged": status == "PREFLIGHT_FAIL",
+				"automatic_retry":   false,
 			}
-			if status=="PREFLIGHT_FAIL" && item.DiagnosisKind=="insufficient_disk_space" {
-				out["remediation"]="Free space in the project and temporary directories, then request a fresh Patch. The current Patch was NOT applied."
+			if status == "PREFLIGHT_FAIL" && item.DiagnosisKind == "insufficient_disk_space" {
+				out["remediation"] = "Free space in the project and temporary directories, then request a fresh Patch. The current Patch was NOT applied."
 			}
 			if item.RC != nil {
 				out["rc"] = *item.RC
 			}
-			if status == "PREFLIGHT_FAIL" { out["mutation_state"] = "UNCHANGED" }
-            b, fit := agentBoundPatchFeedback(out)
-            if !fit { return "", "", "", false }
+			if status == "PREFLIGHT_FAIL" {
+				out["mutation_state"] = "UNCHANGED"
+			}
+			b, fit := agentBoundPatchFeedback(out)
+			if !fit {
+				return "", "", "", false
+			}
 			if status == "PASS" {
 				return "done", string(b), item.RunID, true
 			}
@@ -317,97 +344,122 @@ func agentPatchResultFromProtocol(state session.ProtocolState, expect agentPatch
 // Match ONLY a final PREFLIGHT_FAIL for this exact immutable package in this
 // native session. This cannot establish PASS or authorize a new execution.
 func (s *Server) agentVerifiedPreflight(record agentchat.ToolCallRecord, state session.ProtocolState) (string, string, string, bool) {
- if s.agentVerifyFinalPackage(record)!=nil {return "","","",false}
- name:=filepath.Base(record.QueuePath)
- var matched *session.ProtocolItemState
- for i:=range state.Items {
-  item:=&state.Items[i]
-  if item.Name!=name || strings.ToUpper(item.Kind)!="PATCH" {continue}
-  if matched!=nil {return "","","",false} // duplicate names are ambiguous
-  matched=item
- }
- if matched==nil || strings.ToUpper(matched.Status)!="PREFLIGHT_FAIL" ||
-   strings.TrimSpace(matched.RunID)=="" ||
-   (record.SelectedIndex>0 && record.SelectedIndex!=matched.Index) ||
-   (record.RunID!="" && record.RunID!=matched.RunID) ||
-   (strings.TrimSpace(matched.DiagnosisKind)=="" && strings.TrimSpace(matched.FailureReason)=="") {
-  return "","","",false
- }
- status,result,runID,ok:=agentPatchResultFromProtocol(state,agentPatchExpectation{
-  Name:name,ItemIndex:matched.Index,
- })
- if !ok || status!="error" || runID!=matched.RunID {return "","","",false}
- return status,result,runID,true
+	if s.agentVerifyFinalPackage(record) != nil {
+		return "", "", "", false
+	}
+	name := filepath.Base(record.QueuePath)
+	var matched *session.ProtocolItemState
+	for i := range state.Items {
+		item := &state.Items[i]
+		if item.Name != name || strings.ToUpper(item.Kind) != "PATCH" {
+			continue
+		}
+		if matched != nil {
+			return "", "", "", false
+		} // duplicate names are ambiguous
+		matched = item
+	}
+	if matched == nil || strings.ToUpper(matched.Status) != "PREFLIGHT_FAIL" ||
+		strings.TrimSpace(matched.RunID) == "" ||
+		(record.SelectedIndex > 0 && record.SelectedIndex != matched.Index) ||
+		(record.RunID != "" && record.RunID != matched.RunID) ||
+		(strings.TrimSpace(matched.DiagnosisKind) == "" && strings.TrimSpace(matched.FailureReason) == "") {
+		return "", "", "", false
+	}
+	status, result, runID, ok := agentPatchResultFromProtocol(state, agentPatchExpectation{
+		Name: name, ItemIndex: matched.Index,
+	})
+	if !ok || status != "error" || runID != matched.RunID {
+		return "", "", "", false
+	}
+	return status, result, runID, true
 }
 
 // Callers may present status but MUST NOT invent success when the process
 // terminates without a final per-item protocol state.
 func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
- if x==nil || x.Record.PatchSessionID=="" {return}
- switch x.Record.Status {
- case "running","dispatching","unknown":
- default: return
- }
- var status,result,runID string
- complete,missingSession,terminalSession:=false,false,false
- if s.Sessions!=nil {
-  if meta,ok:=s.Sessions.Metadata(x.Record.PatchSessionID); !ok {
-   missingSession=true
-  } else if provider,ok:=s.Sessions.(session.ProtocolStateProvider); ok {
-   terminalSession=meta.Status=="exited"||meta.Status=="stopped"
-   if state,err:=provider.ProtocolState(x.Record.PatchSessionID); err==nil {
-    // A previously selected item can finish with PASS or FAIL; a failed
-    // batch preflight before selection can ONLY produce PREFLIGHT_FAIL.
-    if (x.Record.Status=="running" || x.Record.Status=="unknown") && x.Record.SelectedIndex>0 && x.Record.PromptID!="" {
-     status,result,runID,complete=agentPatchResultFromProtocol(state,agentPatchExpectation{
-      Name:filepath.Base(x.Record.QueuePath),PromptID:x.Record.PromptID,ItemIndex:x.Record.SelectedIndex,
-     })
-    }
-    if !complete {
-     status,result,runID,complete=s.agentVerifiedPreflight(x.Record,state)
-    }
-   }
-  }
- }
- if !complete {status,result,runID,complete=s.agentFinalResultFromHistory(x.Record)}
- // Live protocol excerpts have no per-file proof. Prefer same-run History
- // only when an independently verified UCE archive and proof are available.
- if complete && status=="done" {
-  if identity,e:=patchtool.ReadProjectIdentity(s.Workspace);e==nil {
-   if _,ok:=s.readUCEPostPackage(x.Record,identity);ok {
-    candidate:=x.Record;candidate.RunID=runID
-    hs,hr,hid,found:=s.agentFinalResultFromHistory(candidate)
-    if found&&hs=="done"&&hid==runID{
-     var v struct{Verified bool `json:"uce_post_state_verified"`}
-     if json.Unmarshal([]byte(hr),&v)==nil&&v.Verified{result=hr}
-    }
-   }
-  }
- }
- if !complete {
-  if (missingSession||terminalSession) && x.Record.Status!="unknown" {
-   x.Record.Status="unknown"
-   x.Record.Result="Native session is absent or has exited without unique project-bound final evidence. Check Patch History; never rerun automatically."
-   x.Changed=true
-  }
-  return
- }
- if err:=s.agentVerifyFinalPackage(x.Record); err!=nil && !agentDuplicateSkipResult(result) {
-  if x.Record.Status!="unknown" {
-   x.Record.Status="unknown"
-   x.Record.Result="Native Patch evidence could not be matched to approved queue/archive SHA-256. Inspect existing run; do not retry automatically."
-   x.Changed=true
-  }
-  return
- }
- if x.Record.RunID!="" && runID!=x.Record.RunID {return}
- x.Record.Status=status
- x.Record.Result=result
- x.Record.RunID=runID
- x.Changed=true
+	if x == nil || x.Record.PatchSessionID == "" {
+		return
+	}
+	switch x.Record.Status {
+	case "running", "dispatching", "unknown":
+	default:
+		return
+	}
+	var status, result, runID string
+	complete, missingSession, terminalSession := false, false, false
+	if s.Sessions != nil {
+		if meta, ok := s.Sessions.Metadata(x.Record.PatchSessionID); !ok {
+			missingSession = true
+		} else if provider, ok := s.Sessions.(session.ProtocolStateProvider); ok {
+			terminalSession = meta.Status == "exited" || meta.Status == "stopped"
+			if state, err := provider.ProtocolState(x.Record.PatchSessionID); err == nil {
+				// A previously selected item can finish with PASS or FAIL; a failed
+				// batch preflight before selection can ONLY produce PREFLIGHT_FAIL.
+				if (x.Record.Status == "running" || x.Record.Status == "unknown") && x.Record.SelectedIndex > 0 && x.Record.PromptID != "" {
+					status, result, runID, complete = agentPatchResultFromProtocol(state, agentPatchExpectation{
+						Name: filepath.Base(x.Record.QueuePath), PromptID: x.Record.PromptID, ItemIndex: x.Record.SelectedIndex,
+					})
+				}
+				if !complete {
+					status, result, runID, complete = s.agentVerifiedPreflight(x.Record, state)
+				}
+			}
+		}
+	}
+	if !complete {
+		status, result, runID, complete = s.agentFinalResultFromHistory(x.Record)
+	}
+	// Live protocol excerpts have no per-file proof. Prefer same-run History
+	// only when an independently verified UCE archive and proof are available.
+	if complete && status == "done" {
+		if identity, e := patchtool.ReadProjectIdentity(s.Workspace); e == nil {
+			if _, ok := s.readUCEPostPackage(x.Record, identity); ok {
+				candidate := x.Record
+				candidate.RunID = runID
+				hs, hr, hid, found := s.agentFinalResultFromHistory(candidate)
+				if found && hs == "done" && hid == runID {
+					var v struct {
+						Verified bool `json:"uce_post_state_verified"`
+					}
+					if json.Unmarshal([]byte(hr), &v) == nil && v.Verified {
+						result = hr
+					}
+				}
+			}
+		}
+	}
+	if !complete {
+		if (missingSession || terminalSession) && x.Record.Status != "unknown" {
+			x.Record.Status = "unknown"
+			x.Record.Result = "Native session is absent or has exited without unique project-bound final evidence. Check Patch History; never rerun automatically."
+			x.Changed = true
+		}
+		return
+	}
+	if err := s.agentVerifyFinalPackage(x.Record); err != nil && !agentDuplicateSkipResult(result) {
+		if x.Record.Status != "unknown" {
+			x.Record.Status = "unknown"
+			x.Record.Result = "Native Patch evidence could not be matched to approved queue/archive SHA-256. Inspect existing run; do not retry automatically."
+			x.Changed = true
+		}
+		return
+	}
+	if x.Record.RunID != "" && runID != x.Record.RunID {
+		return
+	}
+	x.Record.Status = status
+	x.Record.Result = result
+	x.Record.RunID = runID
+	x.Changed = true
+	if x.Owner != "" && x.SessionID != "" {
+		s.agentSyncUCELifecycleFromPatchRecord(x.Owner, x.SessionID, x.Record)
+	}
 }
 
 type agentToolReconcileView struct {
-	Record  agentchat.ToolCallRecord
-	Changed bool
+	Record    agentchat.ToolCallRecord
+	Changed   bool
+	Owner     string
+	SessionID string
 }

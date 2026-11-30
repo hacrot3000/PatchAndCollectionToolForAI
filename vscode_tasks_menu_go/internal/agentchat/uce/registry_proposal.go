@@ -6,96 +6,219 @@ import (
 	"time"
 )
 
-func proposalDependencies(p *Proposal)[]Ref{
-	seen:=map[Ref]bool{}
+func proposalDependencies(p *Proposal) []Ref {
+	seen := map[Ref]bool{}
 	var refs []Ref
-	add:=func(ref Ref){if ref.ID!=""&&!seen[ref]{seen[ref]=true;refs=append(refs,ref)}}
-	if p.Revision!=nil{add(*p.Revision)}
-	if p.Command!=nil{for _,ref:=range p.Command.Refs{add(ref)}}
+	add := func(ref Ref) {
+		if ref.ID != "" && !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
+	}
+	if p.Revision != nil {
+		add(*p.Revision)
+	}
+	if p.Command != nil {
+		for _, ref := range p.Command.Refs {
+			add(ref)
+		}
+	}
 	var walk func([]Operation)
-	walk=func(ops []Operation){for _,op:=range ops{
-		for _,ref:=range op.Refs{add(ref)}
-		if op.Target!=nil{add(op.Target.Ref)}
-		if op.Source!=nil{add(op.Source.Ref)}
-		walk(op.Ops)
-	}}
-	walk(p.Ops);return refs
+	walk = func(ops []Operation) {
+		for _, op := range ops {
+			for _, ref := range op.Refs {
+				add(ref)
+			}
+			if op.Target != nil {
+				add(op.Target.Ref)
+			}
+			if op.Source != nil {
+				add(op.Source.Ref)
+			}
+			walk(op.Ops)
+		}
+	}
+	walk(p.Ops)
+	return refs
 }
 
 // RegisterProposal preserves immutable package binding, including when
 // another owner/session uses the same canonical proposal ID.
-func(r *Registry) RegisterProposal(scope RegistryScope,stored *StoredProposal,pin bool)(Ref,error){
-	if stored==nil||scope.Contract!=ContractVersion{return Ref{},errors.New("invalid UCE proposal registration")}
-	ref,ok:=ParseRef(stored.ID);if !ok||ref.Kind!=RefProposal{return Ref{},errors.New("invalid stored proposal id")}
-	b,err:=json.Marshal(stored);if err!=nil{return Ref{},err}
-	if len(b)>maxRegistryArtifact{return Ref{},errors.New("UCE proposal artifact exceeds limit")}
-	digest:=digestBytes(b)
-	done,err:=r.begin();if err!=nil{return Ref{},err};defer done()
-	k:=keyFor(scope,ref)
-	if prior,exists:=r.refs[k];exists{
-		if prior.Kind!="proposal"||prior.FullSHA256!=digest{return Ref{},errors.New("UCE proposal identity already bound to a different immutable package")}
-		if _,err=r.readArtifactLocked(digest);err!=nil{return Ref{},err}
-		if prior.TerminalReceipt!="" {return Ref{},errors.New("UCE proposal already terminal")}
-		if pin&&!prior.Pinned{prior.Pinned=true;r.refs[k]=prior;if err=r.saveLocked();err!=nil{return Ref{},err}}
-		return ref,nil
+func (r *Registry) RegisterProposal(scope RegistryScope, stored *StoredProposal, pin bool) (Ref, error) {
+	if stored == nil || scope.Contract != ContractVersion {
+		return Ref{}, errors.New("invalid UCE proposal registration")
 	}
-	now:=time.Now().UTC()
-	entry:=RegisteredRef{Ref:ref,Scope:scope,Kind:"proposal",FullSHA256:digest,Bytes:len(b),Coverage:Coverage{Full:true,Digest:stored.Digest},Origin:"uce_proposal",CreatedAt:now,ExpiresAt:now.Add(r.ttl),Pinned:pin,TouchedAt:now,Dependencies:proposalDependencies(&stored.Proposal),PackageDigest:stored.PackageDigest}
-	if !r.makeRoomLocked(digest,len(b),r.dependencies(entry)){return Ref{},errors.New("UCE registry capacity exhausted by pinned references")}
-	if err=r.storeArtifactLocked(b,digest);err!=nil{return Ref{},err}
-	r.refs[k]=entry
-	if err=r.saveLocked();err!=nil{return Ref{},err};r.pruneLocked();return ref,nil
+	if err := stored.ValidateIdentity(); err != nil {
+		return Ref{}, err
+	}
+	ref, ok := ParseRef(stored.ID)
+	if !ok || ref.Kind != RefProposal {
+		return Ref{}, errors.New("invalid stored proposal id")
+	}
+	b, err := json.Marshal(stored)
+	if err != nil {
+		return Ref{}, err
+	}
+	if len(b) > maxRegistryArtifact {
+		return Ref{}, errors.New("UCE proposal artifact exceeds limit")
+	}
+	digest := digestBytes(b)
+	done, err := r.begin()
+	if err != nil {
+		return Ref{}, err
+	}
+	defer done()
+	k := keyFor(scope, ref)
+	if prior, exists := r.refs[k]; exists {
+		if prior.Kind != "proposal" || prior.FullSHA256 != digest {
+			return Ref{}, errors.New("UCE proposal identity already bound to a different immutable package")
+		}
+		if _, err = r.readArtifactLocked(digest); err != nil {
+			return Ref{}, err
+		}
+		if prior.TerminalReceipt != "" {
+			return Ref{}, errors.New("UCE proposal already terminal")
+		}
+		if pin && !prior.Pinned {
+			prior.Pinned = true
+			r.refs[k] = prior
+			if err = r.saveLocked(); err != nil {
+				return Ref{}, err
+			}
+		}
+		return ref, nil
+	}
+	now := time.Now().UTC()
+	entry := RegisteredRef{Ref: ref, Scope: scope, Kind: "proposal", FullSHA256: digest, Bytes: len(b), Coverage: Coverage{Full: true, Digest: stored.Digest}, Origin: "uce_proposal", CreatedAt: now, ExpiresAt: now.Add(r.ttl), Pinned: pin, TouchedAt: now, Dependencies: proposalDependencies(&stored.Proposal), PackageDigest: stored.PackageDigest}
+	if !r.makeRoomLocked(digest, len(b), r.dependencies(entry)) {
+		return Ref{}, errors.New("UCE registry capacity exhausted by pinned references")
+	}
+	if err = r.storeArtifactLocked(b, digest); err != nil {
+		return Ref{}, err
+	}
+	r.refs[k] = entry
+	if err = r.saveLocked(); err != nil {
+		return Ref{}, err
+	}
+	r.pruneLocked()
+	return ref, nil
 }
 
-func(r *Registry) LoadProposal(scope RegistryScope,ref Ref)(*StoredProposal,error){
-	if ref.Kind!=RefProposal||ref.ID==""{return nil,newError(CodeBadReference,0,ref.String(),"requires a P reference")}
-	done,err:=r.begin();if err!=nil{return nil,err};defer done()
-	entry,b,err:=r.lookupLocked(scope,ref);if err!=nil{return nil,err}
-	if entry.Kind!="proposal"{return nil,newError(CodeBadReference,0,ref.String(),"proposal record unavailable")}
+// ReplaceProposalLocked replaces lifecycle metadata under the caller's active
+// registry transaction. Immutable proposal identity and package binding are
+// checked against the currently committed artifact before replacement.
+func (r *Registry) ReplaceProposalLocked(scope RegistryScope, ref Ref, previous, updated *StoredProposal) error {
+	if previous == nil || updated == nil || previous.ID != ref.String() || updated.ID != ref.String() ||
+		previous.Digest != updated.Digest || previous.Canonical != updated.Canonical ||
+		previous.PackageDigest != updated.PackageDigest || previous.InvocationID != updated.InvocationID ||
+		previous.ArgumentsSHA256 != updated.ArgumentsSHA256 {
+		return errors.New("UCE proposal identity changed during lifecycle update")
+	}
+	k := keyFor(scope, ref)
+	entry, ok := r.refs[k]
+	if !ok || entry.Kind != "proposal" || entry.FullSHA256 != digestMustJSON(previous) {
+		return errors.New("UCE committed proposal changed during lifecycle update")
+	}
+	b, err := json.Marshal(updated)
+	if err != nil {
+		return err
+	}
+	digest := digestBytes(b)
+	if err = r.storeArtifactLocked(b, digest); err != nil {
+		return err
+	}
+	entry.FullSHA256 = digest
+	entry.Bytes = len(b)
+	r.refs[k] = entry
+	return r.saveLocked()
+}
+
+func digestMustJSON(v any) string { b, _ := json.Marshal(v); return digestBytes(b) }
+
+func (r *Registry) LoadProposal(scope RegistryScope, ref Ref) (*StoredProposal, error) {
+	if ref.Kind != RefProposal || ref.ID == "" {
+		return nil, newError(CodeBadReference, 0, ref.String(), "requires a P reference")
+	}
+	done, err := r.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	entry, b, err := r.lookupLocked(scope, ref)
+	if err != nil {
+		return nil, err
+	}
+	if entry.Kind != "proposal" {
+		return nil, newError(CodeBadReference, 0, ref.String(), "proposal record unavailable")
+	}
 	var stored StoredProposal
-	if json.Unmarshal(b,&stored)!=nil{return nil,newError(CodeBadReference,0,ref.String(),"proposal artifact corrupt")}
-	if stored.ID!=ref.String(){return nil,newError(CodeDrift,0,ref.String(),"proposal id mismatch")}
-	if entry.TerminalReceipt!=""{stored.Terminal=true;stored.MutationState="COMPLETE"}
-	return &stored,nil
+	if json.Unmarshal(b, &stored) != nil {
+		return nil, newError(CodeBadReference, 0, ref.String(), "proposal artifact corrupt")
+	}
+	if stored.ID != ref.String() {
+		return nil, newError(CodeDrift, 0, ref.String(), "proposal id mismatch")
+	}
+	return &stored, nil
 }
-
 
 // ReleaseSuccessfulProposal records a terminal outcome separately from the
 // immutable P artifact. Only a server caller that has committed the exact
 // native success and provider acknowledgement may invoke it. No native
 // mutation, retry or provider acknowledgement is performed here.
-func(r *Registry) ReleaseSuccessfulProposal(scope RegistryScope,packageDigest,runID,receiptDigest string)error{
- if !validDigest(packageDigest)||!validDigest(receiptDigest)||runID==""||len(runID)>128{return errors.New("invalid UCE terminal receipt binding")}
- done,err:=r.begin();if err!=nil{return err};defer done()
- var key registryKey
- found:=false
- for k,e:=range r.refs{
-  if e.Kind!="proposal"||!sameScope(e.Scope,scope){continue}
-  if e.PackageDigest!=""&&e.PackageDigest!=packageDigest{continue}
-  // Older proposal records do not have a package index; inspect only the
-  // verified immutable proposal artifact. Never infer from P ID alone.
-  raw,err:=r.readArtifactLocked(e.FullSHA256);if err!=nil{continue}
-  var stored StoredProposal
-  if json.Unmarshal(raw,&stored)!=nil||stored.ID!=e.Ref.String()||stored.PackageDigest!=packageDigest{continue}
-  if found{return errors.New("ambiguous UCE terminal package binding")}
-  key=k;found=true
- }
- if !found{return nil}
- e:=r.refs[key]
- if e.TerminalReceipt!=""{
-  if e.TerminalReceipt==receiptDigest&&e.TerminalRunID==runID{return nil}
-  return errors.New("conflicting UCE terminal receipt")
- }
- e.PackageDigest=packageDigest
- e.TerminalReceipt=receiptDigest
- e.TerminalRunID=runID
- e.Pinned=false
- // Dependencies are protected by the closure of any other still-pinned P.
- // Do not clear independent explicit pins left by previous versions.
- e.TouchedAt=time.Now().UTC()
- e.ExpiresAt=e.TouchedAt.Add(r.ttl)
- r.refs[key]=e
- return r.saveLocked()
+func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest, runID, receiptDigest string) error {
+	if !validDigest(packageDigest) || !validDigest(receiptDigest) || runID == "" || len(runID) > 128 {
+		return errors.New("invalid UCE terminal receipt binding")
+	}
+	done, err := r.begin()
+	if err != nil {
+		return err
+	}
+	defer done()
+	var key registryKey
+	found := false
+	for k, e := range r.refs {
+		if e.Kind != "proposal" || !sameScope(e.Scope, scope) {
+			continue
+		}
+		if e.PackageDigest != "" && e.PackageDigest != packageDigest {
+			continue
+		}
+		// Older proposal records do not have a package index; inspect only the
+		// verified immutable proposal artifact. Never infer from P ID alone.
+		raw, err := r.readArtifactLocked(e.FullSHA256)
+		if err != nil {
+			continue
+		}
+		var stored StoredProposal
+		if json.Unmarshal(raw, &stored) != nil || stored.ID != e.Ref.String() || stored.PackageDigest != packageDigest {
+			continue
+		}
+		if found {
+			return errors.New("ambiguous UCE terminal package binding")
+		}
+		key = k
+		found = true
+	}
+	if !found {
+		return nil
+	}
+	e := r.refs[key]
+	if e.TerminalReceipt != "" {
+		if e.TerminalReceipt == receiptDigest && e.TerminalRunID == runID {
+			return nil
+		}
+		return errors.New("conflicting UCE terminal receipt")
+	}
+	e.PackageDigest = packageDigest
+	e.TerminalReceipt = receiptDigest
+	e.TerminalRunID = runID
+	e.Pinned = false
+	// Dependencies are protected by the closure of any other still-pinned P.
+	// Do not clear independent explicit pins left by previous versions.
+	e.TouchedAt = time.Now().UTC()
+	e.ExpiresAt = e.TouchedAt.Add(r.ttl)
+	r.refs[key] = e
+	return r.saveLocked()
 }
 
 

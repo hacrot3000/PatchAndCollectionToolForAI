@@ -1,6 +1,7 @@
 package agentchat
 
 import (
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -24,13 +25,13 @@ const (
 // SessionEvent is one durable transition marker. Detail is a short machine
 // code (never prompt text, tool arguments or provider output).
 type SessionEvent struct {
-	Seq    uint64    `json:"seq"`
-	At     time.Time `json:"at"`
-	Kind   string    `json:"kind"`
-	Status string    `json:"status,omitempty"`
-	CallID string    `json:"call_id,omitempty"`
-	Detail string    `json:"detail,omitempty"`
-	HistoryIndex int `json:"history_index,omitempty"` // insertion point for durable activity in conversation transcript
+	Seq          uint64    `json:"seq"`
+	At           time.Time `json:"at"`
+	Kind         string    `json:"kind"`
+	Status       string    `json:"status,omitempty"`
+	CallID       string    `json:"call_id,omitempty"`
+	Detail       string    `json:"detail,omitempty"`
+	HistoryIndex int       `json:"history_index,omitempty"` // insertion point for durable activity in conversation transcript
 }
 
 // AppendEvent records a bounded transition. The journal is trimmed
@@ -62,14 +63,14 @@ var (
 	ErrNotFound       = errors.New("agent session not found")
 	ErrStaleRevision  = errors.New("agent session revision mismatch")
 	ErrInvalidSession = errors.New("invalid agent session")
- // A canonical journal name was atomically renamed but directory fsync
- // failed. It may already be committed. NEVER interpret this as proof the
- // transaction did not occur, or as permission to retry external egress.
- ErrJournalDurabilityUnknown = errors.New("agent journal commit durability is unconfirmed")
- // A deletion/garbage-collection unlink already happened, but its directory
- // metadata could not be synced. This never invalidates an already committed
- // canonical journal, nor proves that provider egress has not occurred.
- ErrCleanupDurabilityUnknown = errors.New("agent cleanup unlink durability is unconfirmed")
+	// A canonical journal name was atomically renamed but directory fsync
+	// failed. It may already be committed. NEVER interpret this as proof the
+	// transaction did not occur, or as permission to retry external egress.
+	ErrJournalDurabilityUnknown = errors.New("agent journal commit durability is unconfirmed")
+	// A deletion/garbage-collection unlink already happened, but its directory
+	// metadata could not be synced. This never invalidates an already committed
+	// canonical journal, nor proves that provider egress has not occurred.
+	ErrCleanupDurabilityUnknown = errors.New("agent cleanup unlink durability is unconfirmed")
 	// All Store instances in this daemon serialize journal mutation.
 	// Multi-process writers must use a shared database/lock before deployment.
 	agentJournalMu sync.Mutex
@@ -84,7 +85,7 @@ var (
 // be able to supply or refresh it. PromptID/SelectedIndex/RunID bind the
 // final native result to the exact queue item this call approved.
 type ToolCallRecord struct {
-	AgentRunID string `json:"agent_run_id,omitempty"` // provider-bound run, distinct from native Patch RunID
+	AgentRunID            string     `json:"agent_run_id,omitempty"` // provider-bound run, distinct from native Patch RunID
 	CallID                string     `json:"call_id"`
 	ModelTurnID           string     `json:"model_turn_id,omitempty"`
 	Name                  string     `json:"name"`
@@ -116,46 +117,53 @@ type ToolCallRecord struct {
 	FeedbackStatus string `json:"feedback_status,omitempty"`
 	// Previous manual executions are preserved when a user explicitly chooses
 	// a fresh Patch retry. Never discard the old native run/receipt evidence.
-	Attempts []ToolAttemptRecord `json:"attempts,omitempty"`
-	ManualRetryOnly bool `json:"manual_retry_only,omitempty"`
+	Attempts              []ToolAttemptRecord    `json:"attempts,omitempty"`
+	ManualRetryOnly       bool                   `json:"manual_retry_only,omitempty"`
 	FailedQueueRetirement *FailedQueueRetirement `json:"failed_queue_retirement,omitempty"`
 }
 
 // ToolAttemptRecord retains earlier execution attempts for audit. This is
 // separate from the active, exact SHA-256 native Patch receipt.
 type ToolAttemptRecord struct {
-	Status string `json:"status"`
-	Result string `json:"result,omitempty"`
-	QueuePath string `json:"queue_path,omitempty"`
-	PackageSHA256 string `json:"package_sha256,omitempty"`
-	PackageSize int64 `json:"package_size,omitempty"`
-	PatchSessionID string `json:"patch_session_id,omitempty"`
-	NativeStartedAt *time.Time `json:"native_started_at,omitempty"`
-	PromptID string `json:"prompt_id,omitempty"`
-	SelectedIndex int `json:"selected_index,omitempty"`
-	RunID string `json:"run_id,omitempty"`
+	Status                string                 `json:"status"`
+	Result                string                 `json:"result,omitempty"`
+	QueuePath             string                 `json:"queue_path,omitempty"`
+	PackageSHA256         string                 `json:"package_sha256,omitempty"`
+	PackageSize           int64                  `json:"package_size,omitempty"`
+	PatchSessionID        string                 `json:"patch_session_id,omitempty"`
+	NativeStartedAt       *time.Time             `json:"native_started_at,omitempty"`
+	PromptID              string                 `json:"prompt_id,omitempty"`
+	SelectedIndex         int                    `json:"selected_index,omitempty"`
+	RunID                 string                 `json:"run_id,omitempty"`
 	FailedQueueRetirement *FailedQueueRetirement `json:"failed_queue_retirement,omitempty"`
 }
 
 // FailedQueueRetirement is independent lifecycle metadata, never a change to
 // an acknowledged tool result or evidence that source was restored.
 type FailedQueueRetirement struct {
- Status string `json:"status"`
- RunID string `json:"run_id"`
- PackageSHA256 string `json:"package_sha256"`
- Archive string `json:"archive,omitempty"`
- ObservedAt time.Time `json:"observed_at"`
+	Status        string    `json:"status"`
+	RunID         string    `json:"run_id"`
+	PackageSHA256 string    `json:"package_sha256"`
+	Archive       string    `json:"archive,omitempty"`
+	ObservedAt    time.Time `json:"observed_at"`
 }
 
-func validFailedQueueRetirement(r *FailedQueueRetirement,status,runID,sha string) bool {
- if r==nil{return true}
- digest,err:=hex.DecodeString(sha)
- if status!="error"||runID==""||err!=nil||len(digest)!=32||r.RunID!=runID||r.PackageSHA256!=sha||r.ObservedAt.IsZero(){return false}
- switch r.Status {
- case "retired":return r.Archive=="patchs/ignore/agent-failed-"+sha+".zip"
- case "not_queued","retained","retirement_refused","unknown":return r.Archive==""
- default:return false
- }
+func validFailedQueueRetirement(r *FailedQueueRetirement, status, runID, sha string) bool {
+	if r == nil {
+		return true
+	}
+	digest, err := hex.DecodeString(sha)
+	if status != "error" || runID == "" || err != nil || len(digest) != 32 || r.RunID != runID || r.PackageSHA256 != sha || r.ObservedAt.IsZero() {
+		return false
+	}
+	switch r.Status {
+	case "retired":
+		return r.Archive == "patchs/ignore/agent-failed-"+sha+".zip"
+	case "not_queued", "retained", "retirement_refused", "unknown":
+		return r.Archive == ""
+	default:
+		return false
+	}
 }
 
 // RetryMode is an explicit user preference: off, limited (five retries),
@@ -163,8 +171,8 @@ func validFailedQueueRetirement(r *FailedQueueRetirement,status,runID,sha string
 type RetryMode string
 
 const (
-	RetryOff RetryMode = "off"
-	RetryLimited RetryMode = "limited"
+	RetryOff       RetryMode = "off"
+	RetryLimited   RetryMode = "limited"
 	RetryUnlimited RetryMode = "unlimited"
 )
 
@@ -173,10 +181,10 @@ const (
 // provider-reported where available; otherwise it is an approximate fallback.
 // Older sessions start tracking only after upgrading; no old usage is invented.
 type TokenUsage struct {
- InputTokens uint64 `json:"input_tokens"`
- OutputTokens uint64 `json:"output_tokens"`
- Requests uint64 `json:"requests"`
- EstimatedRequests uint64 `json:"estimated_requests,omitempty"`
+	InputTokens       uint64 `json:"input_tokens"`
+	OutputTokens      uint64 `json:"output_tokens"`
+	Requests          uint64 `json:"requests"`
+	EstimatedRequests uint64 `json:"estimated_requests,omitempty"`
 }
 
 // Session is persisted locally even when the provider offers server-side
@@ -197,13 +205,13 @@ type Session struct {
 	// default". It must be one of the model's advertised efforts.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// Owner-selected configuration for the next request, independent of active binding.
-	NextSelection *ProviderSelection `json:"next_selection,omitempty"`
+	NextSelection            *ProviderSelection            `json:"next_selection,omitempty"`
 	ProviderSelectionHistory []ProviderSelectionCheckpoint `json:"provider_selection_history,omitempty"`
-	RetryMode RetryMode `json:"retry_mode,omitempty"`
-	Title           string `json:"title,omitempty"`
-	Archived        bool   `json:"archived,omitempty"`
-	Target          string `json:"target,omitempty"` // "" or "local"; remote targets are not enabled
-	SchemaVersion   int    `json:"schema_version,omitempty"`
+	RetryMode                RetryMode                     `json:"retry_mode,omitempty"`
+	Title                    string                        `json:"title,omitempty"`
+	Archived                 bool                          `json:"archived,omitempty"`
+	Target                   string                        `json:"target,omitempty"` // "" or "local"; remote targets are not enabled
+	SchemaVersion            int                           `json:"schema_version,omitempty"`
 	// Durable idempotency for the last model turn: a retried browser request
 	// with the same key replays the recorded outcome instead of contacting the
 	// provider (or executing a tool) twice.
@@ -216,18 +224,18 @@ type Session struct {
 	// AutoFeedbackUntil. It never implies tool execution or patch approval.
 	// Events is a bounded, append-only journal used to resync a reconnected
 	// browser. It records state transitions, not prompt or result content.
-	Events            []SessionEvent   `json:"events,omitempty"`
-	EventSeq          uint64           `json:"event_seq,omitempty"`
+	Events   []SessionEvent `json:"events,omitempty"`
+	EventSeq uint64         `json:"event_seq,omitempty"`
 	// CollectionGuard is additive, bounded advisory metadata in the same CAS
 	// journal. Keep unknown versions opaque so legacy history remains readable.
 	CollectionGuard json.RawMessage `json:"collection_guard,omitempty"`
-	AutoFeedback      bool             `json:"auto_feedback,omitempty"`
+	AutoFeedback    bool            `json:"auto_feedback,omitempty"`
 	// Long-lived per-conversation provider-sharing opt-in via Automation.
 	// Legacy 30-minute grants still use AutoFeedbackUntil.
-	AutoFeedbackPersistent bool        `json:"auto_feedback_persistent,omitempty"`
-	AutoPatch         bool             `json:"auto_patch,omitempty"`
+	AutoFeedbackPersistent bool `json:"auto_feedback_persistent,omitempty"`
+	AutoPatch              bool `json:"auto_patch,omitempty"`
 	// Nil preserves automatic read-only Collection for existing sessions.
-	AutoCollection    *bool            `json:"auto_collection,omitempty"`
+	AutoCollection *bool `json:"auto_collection,omitempty"`
 	// Local-owner opt-in for unfinished conversations without a Task plan.
 	AutoContinueText bool `json:"auto_continue_text,omitempty"`
 	// Independent owner preferences generation; does not invalidate an admitted turn CAS.
@@ -235,30 +243,30 @@ type Session struct {
 	// Only explicit owner preference writes may change feedback after opt-in.
 	FeedbackPreferenceRevision uint64 `json:"feedback_preference_revision,omitempty"`
 	// Only an explicit owner Automation write changes this preference.
-	ContinuePreferenceRevision uint64 `json:"continue_preference_revision,omitempty"`
-	ContinueResetRevision uint64 `json:"continue_reset_revision,omitempty"`
-	AutoFeedbackUntil *time.Time       `json:"auto_feedback_until,omitempty"`
-	Status            string           `json:"status"`
- TokenUsage TokenUsage `json:"token_usage,omitempty"`
-	ProviderRun       *ProviderRun     `json:"provider_run,omitempty"`
-	CollectionResumeHistory []CollectionResumeCheckpoint `json:"collection_resume_history,omitempty"`
+	ContinuePreferenceRevision uint64                       `json:"continue_preference_revision,omitempty"`
+	ContinueResetRevision      uint64                       `json:"continue_reset_revision,omitempty"`
+	AutoFeedbackUntil          *time.Time                   `json:"auto_feedback_until,omitempty"`
+	Status                     string                       `json:"status"`
+	TokenUsage                 TokenUsage                   `json:"token_usage,omitempty"`
+	ProviderRun                *ProviderRun                 `json:"provider_run,omitempty"`
+	CollectionResumeHistory    []CollectionResumeCheckpoint `json:"collection_resume_history,omitempty"`
 	// TurnBinding pins the active turn's provider admission; nil when idle.
 	TurnBinding *TurnBinding `json:"turn_binding,omitempty"`
 	// PendingUserTurn holds the next user message while a turn is still active.
-	PendingUserTurn *PendingUserTurn `json:"pending_user_turn,omitempty"`
-	TaskPlan          *TaskPlan        `json:"task_plan,omitempty"`
-	Continuation *TurnContinuation `json:"continuation,omitempty"`
- TaskPlanSegments []TaskPlanSegmentRef `json:"task_plan_segments,omitempty"`
-	History           []HistoryItem    `json:"history"`
-	HistoryArchiveParts uint64 `json:"history_archive_parts,omitempty"`
-	ArchivedHistoryItems uint64 `json:"archived_history_items,omitempty"`
-	ToolCalls         []ToolCallRecord `json:"tool_calls,omitempty"`
- PatchArchiveParts uint64 `json:"patch_archive_parts,omitempty"`
- ArchivedPatchCalls uint64 `json:"archived_patch_calls,omitempty"`
- PatchArchiveSummaries []string `json:"patch_archive_summaries,omitempty"`
-	Revision          uint64           `json:"revision"`
-	CreatedAt         time.Time        `json:"created_at"`
-	UpdatedAt         time.Time        `json:"updated_at"`
+	PendingUserTurn       *PendingUserTurn     `json:"pending_user_turn,omitempty"`
+	TaskPlan              *TaskPlan            `json:"task_plan,omitempty"`
+	Continuation          *TurnContinuation    `json:"continuation,omitempty"`
+	TaskPlanSegments      []TaskPlanSegmentRef `json:"task_plan_segments,omitempty"`
+	History               []HistoryItem        `json:"history"`
+	HistoryArchiveParts   uint64               `json:"history_archive_parts,omitempty"`
+	ArchivedHistoryItems  uint64               `json:"archived_history_items,omitempty"`
+	ToolCalls             []ToolCallRecord     `json:"tool_calls,omitempty"`
+	PatchArchiveParts     uint64               `json:"patch_archive_parts,omitempty"`
+	ArchivedPatchCalls    uint64               `json:"archived_patch_calls,omitempty"`
+	PatchArchiveSummaries []string             `json:"patch_archive_summaries,omitempty"`
+	Revision              uint64               `json:"revision"`
+	CreatedAt             time.Time            `json:"created_at"`
+	UpdatedAt             time.Time            `json:"updated_at"`
 }
 
 func NewSession(owner, workspace, projectID, providerID, modelID string, mode ContextMode) (Session, error) {
@@ -291,12 +299,12 @@ type Store struct {
 	// It runs after an immutable-page status edit commits the authoritative
 	// journal but before post-commit cleanup, while withLock is still held.
 	afterSegmentStatusJournalCommit func()
- // Test-only failure injection for the directory-fsync boundaries. Clients
- // and provider requests never select the sync implementation.
- syncDirectoryOverride func()error
- // Test-only filesystem admission probe. Production uses kernel statfs.
- // Never configurable by client, provider or workspace files.
- filesystemCheckOverride func(dir string)error
+	// Test-only failure injection for the directory-fsync boundaries. Clients
+	// and provider requests never select the sync implementation.
+	syncDirectoryOverride func() error
+	// Test-only filesystem admission probe. Production uses kernel statfs.
+	// Never configurable by client, provider or workspace files.
+	filesystemCheckOverride func(dir string) error
 }
 
 func NewStore(dir string) (*Store, error) {
@@ -347,22 +355,24 @@ func (s *Store) ensureDir() error {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
 		return errors.New("unsafe agent session storage directory")
 	}
- // This runs BEFORE every Store.withLock read or write, including egress
- // admission, immutable segment mutation and startup orphan recovery.
- // Local flock alone is NOT a distributed filesystem protocol.
- if s.filesystemCheckOverride!=nil{
-  return s.filesystemCheckOverride(s.dir)
- }
- return validateAgentStateFilesystem(s.dir)
+	// This runs BEFORE every Store.withLock read or write, including egress
+	// admission, immutable segment mutation and startup orphan recovery.
+	// Local flock alone is NOT a distributed filesystem protocol.
+	if s.filesystemCheckOverride != nil {
+		return s.filesystemCheckOverride(s.dir)
+	}
+	return validateAgentStateFilesystem(s.dir)
 }
 func (s *Store) file(id string) string { return filepath.Join(s.dir, id+".json") }
 
 // syncDirectory is needed for POSIX persistence of atomic rename directory
 // entries. It is distinct from the fsync of file contents and MUST run
 // before the first network byte whenever the journal marks SENDING.
-func (s *Store) syncDirectory()error{
- if s.syncDirectoryOverride!=nil{return s.syncDirectoryOverride()}
- return syncAgentDirectory(s.dir)
+func (s *Store) syncDirectory() error {
+	if s.syncDirectoryOverride != nil {
+		return s.syncDirectoryOverride()
+	}
+	return syncAgentDirectory(s.dir)
 }
 
 // withLock serializes journal mutation both inside this daemon (Go mutex) and
@@ -382,30 +392,46 @@ func (s *Store) withLock(fn func() error) error {
 	defer unlock()
 	return fn()
 }
+
 // Static field labels only; never include the provider's text or identifiers.
 type sessionFieldError struct{ field string }
-func (e sessionFieldError) Error()string{return "invalid agent session: "+e.field}
-func (e sessionFieldError) Unwrap()error{return ErrInvalidSession}
-func invalidSessionField(field string)error{return sessionFieldError{field:field}}
+
+func (e sessionFieldError) Error() string    { return "invalid agent session: " + e.field }
+func (e sessionFieldError) Unwrap() error    { return ErrInvalidSession }
+func invalidSessionField(field string) error { return sessionFieldError{field: field} }
 
 func validateSession(x Session) error {
-	if !validProviderRun(x.ProviderRun) {return invalidSessionField("provider_run")}
-	if !ValidTurnBinding(x.TurnBinding) || !ValidPendingUserTurn(x.PendingUserTurn) || !validProviderSelection(x.NextSelection) || len(x.ProviderSelectionHistory)>maxProviderSelectionCheckpoints {
+	if !validProviderRun(x.ProviderRun) {
+		return invalidSessionField("provider_run")
+	}
+	if !ValidTurnBinding(x.TurnBinding) || !ValidPendingUserTurn(x.PendingUserTurn) || !validProviderSelection(x.NextSelection) || len(x.ProviderSelectionHistory) > maxProviderSelectionCheckpoints {
 		return ErrInvalidSession
 	}
- if x.TokenUsage.EstimatedRequests>x.TokenUsage.Requests||
-    x.TokenUsage.Requests>1000000000||
-    x.TokenUsage.InputTokens>100000000000000||
-    x.TokenUsage.OutputTokens>100000000000000{return ErrInvalidSession}
-	if err:=ValidateTaskPlan(x.TaskPlan);err!=nil{return err}
- if !ValidTurnContinuation(x.Continuation){return invalidSessionField("turn_continuation")}
+	if x.TokenUsage.EstimatedRequests > x.TokenUsage.Requests ||
+		x.TokenUsage.Requests > 1000000000 ||
+		x.TokenUsage.InputTokens > 100000000000000 ||
+		x.TokenUsage.OutputTokens > 100000000000000 {
+		return ErrInvalidSession
+	}
+	if err := ValidateTaskPlan(x.TaskPlan); err != nil {
+		return err
+	}
+	if !ValidTurnContinuation(x.Continuation) {
+		return invalidSessionField("turn_continuation")
+	}
 	if x.RetryMode != "" && x.RetryMode != RetryOff &&
 		x.RetryMode != RetryLimited && x.RetryMode != RetryUnlimited {
 		return ErrInvalidSession
 	}
 	for _, call := range x.ToolCalls {
-		if len(call.Attempts) > 8 || !validFailedQueueRetirement(call.FailedQueueRetirement,call.Status,call.RunID,call.PackageSHA256) { return ErrInvalidSession }
-        for _,attempt:=range call.Attempts {if !validFailedQueueRetirement(attempt.FailedQueueRetirement,attempt.Status,attempt.RunID,attempt.PackageSHA256){return ErrInvalidSession}}
+		if len(call.Attempts) > 8 || !validFailedQueueRetirement(call.FailedQueueRetirement, call.Status, call.RunID, call.PackageSHA256) {
+			return ErrInvalidSession
+		}
+		for _, attempt := range call.Attempts {
+			if !validFailedQueueRetirement(attempt.FailedQueueRetirement, attempt.Status, attempt.RunID, attempt.PackageSHA256) {
+				return ErrInvalidSession
+			}
+		}
 	}
 
 	if !validID(x.ID) || x.Owner == "" || len(x.Owner) > 256 || x.Workspace == "" || x.ProjectID == "" || x.ProviderID == "" || x.ModelID == "" {
@@ -437,40 +463,54 @@ func validateSession(x Session) error {
 			completed[item.CallID] = true
 		}
 	}
-	if !validCollectionResumeHistory(x.CollectionResumeHistory){return invalidSessionField("collection_resume_history")}
-	if len(x.ToolCalls) > 32 {return invalidSessionField("tool_record_limit")}
- if len(x.PatchArchiveSummaries)>24 {return ErrInvalidSession}
- for _,summary:=range x.PatchArchiveSummaries {if len(summary)>220{return ErrInvalidSession}}
+	if !validCollectionResumeHistory(x.CollectionResumeHistory) {
+		return invalidSessionField("collection_resume_history")
+	}
+	if len(x.ToolCalls) > 32 {
+		return invalidSessionField("tool_record_limit")
+	}
+	if len(x.PatchArchiveSummaries) > 24 {
+		return ErrInvalidSession
+	}
+	for _, summary := range x.PatchArchiveSummaries {
+		if len(summary) > 220 {
+			return ErrInvalidSession
+		}
+	}
 	seenCalls := make(map[string]bool, len(x.ToolCalls))
 	for _, call := range x.ToolCalls {
 		if call.CallID == "" || len(call.CallID) > 256 || call.Name == "" || len(call.Name) > 128 || seenCalls[call.CallID] || len(call.QueuePath) > 512 || len(call.PackageSHA256) > 64 || call.PackageSize < 0 || call.PackageSize > 2<<20 || len(call.PatchSessionID) > 256 || len(call.Result) > 4096 {
 			return ErrInvalidSession
 		}
 		// Non-Patch functions are NEVER executable: only a permanently
-        // rejected protocol feedback record can be persisted. Any native
-        // queue, approval, execution or retry fields invalidate the session.
-        if call.Name==AskUserToolName&&call.Status!="rejected" {
-            if !ValidAskUserRecord(call,x.History){return invalidSessionField("ask_user_record")}
-        } else if call.Name!="taskdeck_submit_patch" {
-            var feedback struct{
-                Status string `json:"status"`
-                ReasonCode string `json:"reason_code"`
-                PatchQueued bool `json:"patch_queued"`
-                PatchExecuted bool `json:"patch_executed"`
-            }
-            if call.Status!="rejected"||call.TextFallback||
-                call.QueuePath!=""||call.PackageSHA256!=""||call.PackageSize!=0||
-                call.PatchSessionID!=""||call.NativeStartedAt!=nil||call.AutoRunOnce||
-                call.SendAfterRetry||call.PromptID!=""||call.SelectedIndex!=0||call.RunID!=""||
-                call.ExpectedHead!=""||call.ExpectedBranch!=""||
-                call.WorkspaceStatusSHA256!=""||call.GitIsRepo||
-                call.ApprovalExpiresAt!=nil||call.ManualRetryOnly||len(call.Attempts)!=0||call.FailedQueueRetirement!=nil||
-                json.Unmarshal([]byte(call.Result),&feedback)!=nil||
-                feedback.Status!="REJECTED"||feedback.PatchQueued||feedback.PatchExecuted||
-                (feedback.ReasonCode!="UNSUPPORTED_TOOL"&&feedback.ReasonCode!="MULTIPLE_TOOL_CALLS"){
-                return ErrInvalidSession
-            }
-        }
+		// rejected protocol feedback record can be persisted. Any native
+		// queue, approval, execution or retry fields invalidate the session.
+		if call.Name == AskUserToolName && call.Status != "rejected" {
+			if !ValidAskUserRecord(call, x.History) {
+				return invalidSessionField("ask_user_record")
+			}
+		} else if call.Name != "taskdeck_submit_patch" {
+			var feedback struct {
+				Status        string `json:"status"`
+				ReasonCode    string `json:"reason_code"`
+				PatchQueued   bool   `json:"patch_queued"`
+				PatchExecuted bool   `json:"patch_executed"`
+			}
+			uceCall := call.Name == uce.ToolName
+			reasonOK := feedback.ReasonCode == "UNSUPPORTED_TOOL" || feedback.ReasonCode == "MULTIPLE_TOOL_CALLS" ||
+				(uceCall && (feedback.ReasonCode == "UCE_INVALID" || feedback.ReasonCode == "INVALID_PATCH_ARGUMENTS"))
+			if call.Status != "rejected" || call.TextFallback ||
+				(!uceCall && call.QueuePath != "") || call.PackageSHA256 != "" || call.PackageSize != 0 ||
+				call.PatchSessionID != "" || call.NativeStartedAt != nil || call.AutoRunOnce ||
+				call.SendAfterRetry || call.PromptID != "" || call.SelectedIndex != 0 || call.RunID != "" ||
+				call.ExpectedHead != "" || call.ExpectedBranch != "" ||
+				call.WorkspaceStatusSHA256 != "" || call.GitIsRepo ||
+				call.ApprovalExpiresAt != nil || call.ManualRetryOnly || len(call.Attempts) != 0 || call.FailedQueueRetirement != nil ||
+				json.Unmarshal([]byte(call.Result), &feedback) != nil ||
+				feedback.Status != "REJECTED" || feedback.PatchQueued || feedback.PatchExecuted || !reasonOK {
+				return ErrInvalidSession
+			}
+		}
 		seenCalls[call.CallID] = true
 		switch call.Status {
 		case "pending", "rejected", "queuing", "queued", "dispatching", "running", "done", "error", "unknown":
@@ -599,11 +639,17 @@ func (s *Store) readSessionManifestLocked(id string) (Session, error) {
 	return x, nil
 }
 func (s *Store) readLocked(id string) (Session, error) {
- x,err:=s.readSessionManifestLocked(id)
- if err!=nil{return Session{},err}
- if err=s.loadTaskPlanSegments(&x);err!=nil{return Session{},err}
- if err=validateSession(x);err!=nil{return Session{},err}
- return x,nil
+	x, err := s.readSessionManifestLocked(id)
+	if err != nil {
+		return Session{}, err
+	}
+	if err = s.loadTaskPlanSegments(&x); err != nil {
+		return Session{}, err
+	}
+	if err = validateSession(x); err != nil {
+		return Session{}, err
+	}
+	return x, nil
 }
 
 func (s *Store) Get(id, owner string) (Session, error) {
@@ -728,7 +774,9 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 		// history budget. Archive old completed reads before validating it.
 		// Other fields are still validated after the archival transformation.
 		if len(x.History) <= maxItems && len(x.ToolCalls) <= 32 {
-			if err := validateSession(x); err != nil {return err}
+			if err := validateSession(x); err != nil {
+				return err
+			}
 		}
 		if !s.matchesProject(x) {
 			return ErrInvalidSession
@@ -751,13 +799,13 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			x.Title = existing.Title
 			x.RefreshAutomation(existing)
 			x.NextSelection = existing.NextSelection
-			x.ProviderSelectionHistory=existing.ProviderSelectionHistory
+			x.ProviderSelectionHistory = existing.ProviderSelectionHistory
 			// Preserve explicit ON and OFF even in same-generation journal
 			// projections. ContinueResetRevision also identifies old opt-ins.
 			// Legacy ON sessions without a marker retain their saved grant.
-			if existing.ContinuePreferenceRevision!=0||existing.ContinueResetRevision!=0||existing.AutoContinueText{
-				x.AutoContinueText=existing.AutoContinueText
-				x.ContinuePreferenceRevision=existing.ContinuePreferenceRevision
+			if existing.ContinuePreferenceRevision != 0 || existing.ContinueResetRevision != 0 || existing.AutoContinueText {
+				x.AutoContinueText = existing.AutoContinueText
+				x.ContinuePreferenceRevision = existing.ContinuePreferenceRevision
 			}
 			// Protect the persisted grant (and explicit revocation) even from a
 			// journal projection carrying the same automation generation. Older
@@ -768,17 +816,21 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 				x.AutoFeedbackUntil = existing.AutoFeedbackUntil
 				x.FeedbackPreferenceRevision = existing.FeedbackPreferenceRevision
 			}
-			if existing.Owner != x.Owner || existing.Workspace != x.Workspace || existing.ProjectID != x.ProjectID || ((existing.ProviderID != x.ProviderID || existing.ModelID != x.ModelID) && messageOwner=="" && len(selectedAdmission)==0) || existing.Mode != x.Mode || !existing.CreatedAt.Equal(x.CreatedAt) ||
-				x.HistoryArchiveParts!=existing.HistoryArchiveParts || x.ArchivedHistoryItems!=existing.ArchivedHistoryItems ||
-            x.PatchArchiveParts!=existing.PatchArchiveParts || x.ArchivedPatchCalls!=existing.ArchivedPatchCalls {
+			if existing.Owner != x.Owner || existing.Workspace != x.Workspace || existing.ProjectID != x.ProjectID || ((existing.ProviderID != x.ProviderID || existing.ModelID != x.ModelID) && messageOwner == "" && len(selectedAdmission) == 0) || existing.Mode != x.Mode || !existing.CreatedAt.Equal(x.CreatedAt) ||
+				x.HistoryArchiveParts != existing.HistoryArchiveParts || x.ArchivedHistoryItems != existing.ArchivedHistoryItems ||
+				x.PatchArchiveParts != existing.PatchArchiveParts || x.ArchivedPatchCalls != existing.ArchivedPatchCalls {
 				return ErrInvalidSession
 			}
 		}
-		if len(selectedAdmission)>0 {
-            if e!=nil || !validSelectedProviderAdmission(existing,x){return ErrInvalidSession}
-            if err:=s.retainProviderSelectionCheckpoint(&x,existing);err!=nil{return err}
-        }
-        if messageOwner!=""&&(e!=nil||!validNewUserMessageAdmission(existing,x,messageOwner)){
+		if len(selectedAdmission) > 0 {
+			if e != nil || !validSelectedProviderAdmission(existing, x) {
+				return ErrInvalidSession
+			}
+			if err := s.retainProviderSelectionCheckpoint(&x, existing); err != nil {
+				return err
+			}
+		}
+		if messageOwner != "" && (e != nil || !validNewUserMessageAdmission(existing, x, messageOwner)) {
 			return ErrInvalidSession
 		}
 		// Generic Save must not discard or replace a queued message before an
@@ -789,7 +841,9 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			}
 			// A crash before the journal rename leaves only an unreferenced
 			// sidecar; a committed PREPARED journal always has staged bytes.
-			if err := s.stageProviderPayloadLocked(x, payload); err != nil { return err }
+			if err := s.stageProviderPayloadLocked(x, payload); err != nil {
+				return err
+			}
 		} else if e == nil && !preservesPendingUserTurn(existing.PendingUserTurn, x.PendingUserTurn) {
 			return ErrInvalidSession
 		}
@@ -797,46 +851,66 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 		// bytes, including updates that retain the same provider run ID.
 		if x.ProviderRun != nil && x.ProviderRun.Phase == "prepared" {
 			fi, err := os.Lstat(s.providerRunFile(x.ID))
-			if err != nil { return err }
-			if !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > 2*maxProviderRunPayload { return ErrInvalidSession }
+			if err != nil {
+				return err
+			}
+			if !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > 2*maxProviderRunPayload {
+				return ErrInvalidSession
+			}
 			raw, err := os.ReadFile(s.providerRunFile(x.ID))
-			if err != nil { return err }
+			if err != nil {
+				return err
+			}
 			var record providerPayloadRecord
 			if json.Unmarshal(raw, &record) != nil || record.Version != 1 ||
 				record.RunID != x.ProviderRun.ID || record.SHA256 != x.ProviderRun.PayloadSHA256 ||
 				len(record.Payload) == 0 || len(record.Payload) > maxProviderRunPayload ||
-				ProviderPayloadDigest(record.Payload) != record.SHA256 { return ErrInvalidSession }
+				ProviderPayloadDigest(record.Payload) != record.SHA256 {
+				return ErrInvalidSession
+			}
 		}
-		if e==nil {
+		if e == nil {
 			// Guard metadata follows the same CAS as actual Patch ledger
 			// transitions. Never drop an opaque future guard in a normal save.
-			if len(existing.CollectionGuard)>0 {
-				if _,ok:=existing.ReadCollectionGuard();!ok||len(x.CollectionGuard)==0 {
-					x.CollectionGuard=existing.CollectionGuard
+			if len(existing.CollectionGuard) > 0 {
+				if _, ok := existing.ReadCollectionGuard(); !ok || len(x.CollectionGuard) == 0 {
+					x.CollectionGuard = existing.CollectionGuard
 				}
 			}
-			if err:=s.retainCollectionResumeCheckpoint(&x,existing);err!=nil{return err}
-			s.reconcileCollectionGuardAttempts(&x,existing)
+			if err := s.retainCollectionResumeCheckpoint(&x, existing); err != nil {
+				return err
+			}
+			s.reconcileCollectionGuardAttempts(&x, existing)
 			x.recordCollectionGuardPatchTransitions(existing)
 		}
 		// Hydrate only pre-bind immutable archive parts, under this same CAS.
 		s.hydrateCollectionGuardArchiveLocked(&x)
-		if err:=s.archivePatchHistory(&x);err!=nil{return err}
-        if err:=s.archiveCollectionHistory(&x);err!=nil{return err}
-		if err:=validateSession(x);err!=nil{return err}
+		if err := s.archivePatchHistory(&x); err != nil {
+			return err
+		}
+		if err := s.archiveCollectionHistory(&x); err != nil {
+			return err
+		}
+		if err := validateSession(x); err != nil {
+			return err
+		}
 		// Immutable plan parts must be durable BEFORE the referencing session
 		// journal is atomically renamed. CAS and owner checks are complete.
 		var old *Session
-		if e==nil{old=&existing}
-		if err:=s.stageTaskPlanSegments(&x,old,expectedRevision+1);err!=nil{return err}
+		if e == nil {
+			old = &existing
+		}
+		if err := s.stageTaskPlanSegments(&x, old, expectedRevision+1); err != nil {
+			return err
+		}
 		x.Revision = expectedRevision + 1
 		x.UpdatedAt = time.Now().UTC()
 		// Persist the compact manifest, never duplicate segment-backed steps.
-		onDisk:=x
-		if len(x.TaskPlanSegments)>0{
-			planMeta:=*x.TaskPlan
-			planMeta.Steps=nil
-			onDisk.TaskPlan=&planMeta
+		onDisk := x
+		if len(x.TaskPlanSegments) > 0 {
+			planMeta := *x.TaskPlan
+			planMeta.Steps = nil
+			onDisk.TaskPlan = &planMeta
 		}
 		raw, e := json.Marshal(onDisk)
 		if e != nil {
@@ -866,26 +940,30 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			return e
 		}
 		// Archive / immutable page renames are staged first. Flush their
-        // directory entries before the canonical journal can reference them.
-        // A crash cannot leave a committed manifest referencing missing
-        // pages solely because the directory rename was not yet durable.
-        if e=s.syncDirectory();e!=nil{return e}
+		// directory entries before the canonical journal can reference them.
+		// A crash cannot leave a committed manifest referencing missing
+		// pages solely because the directory rename was not yet durable.
+		if e = s.syncDirectory(); e != nil {
+			return e
+		}
 		if e = os.Rename(temp.Name(), s.file(x.ID)); e != nil {
 			return e
 		}
-        // The journal's canonical name is the commit point. A failed fsync
-        // AFTER rename is ambiguous; the caller must re-read authoritative
-        // state and MUST NOT infer an unsent provider request.
-        if e=s.syncDirectory();e!=nil{
-         return fmt.Errorf("%w: %v",ErrJournalDurabilityUnknown,e)
-        }
+		// The journal's canonical name is the commit point. A failed fsync
+		// AFTER rename is ambiguous; the caller must re-read authoritative
+		// state and MUST NOT infer an unsent provider request.
+		if e = s.syncDirectory(); e != nil {
+			return fmt.Errorf("%w: %v", ErrJournalDurabilityUnknown, e)
+		}
 		// Do not fail or accidentally repeat a provider/native operation if
 		// this derived handoff write fails after the canonical commit.
 		// Handoff() can regenerate it from the journal on demand.
 		_ = s.writeHandoffLocked(x)
 		// Remove only old parts no longer referenced by the committed
 		// journal. A crash may leave unreferenced new parts, never lost data.
-		if e==nil{s.cleanupTaskPlanSegments(existing.TaskPlanSegments,x.TaskPlanSegments,x.ID)}
+		if e == nil {
+			s.cleanupTaskPlanSegments(existing.TaskPlanSegments, x.TaskPlanSegments, x.ID)
+		}
 		saved = x
 		return nil
 	}()
@@ -894,33 +972,49 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 	}
 	return saved, nil
 }
+
 // Rename updates only the display title, independently from an executing
 // model turn. It holds the same cross-process journal lock as Save but does
 // NOT advance the turn revision or touch history, tools, provider run, or
 // approvals. Save preserves this latest title during any later in-flight
 // model write. Never use Save for this metadata-only operation.
 func (s *Store) Rename(id, owner, title string, observedRevision uint64) (Session, error) {
- title = strings.TrimSpace(title)
- if title == "" || len(title) > 120 {
-  return Session{}, ErrInvalidSession
- }
- var updated Session
- err := s.withLock(func() error {
-  x, e := s.readLocked(id)
-  if e != nil { return e }
-  if x.Owner != owner || !s.matchesProject(x) { return ErrNotFound }
-  // A revision that is already older is normal while the Agent works;
-  // a future revision is impossible and must not be accepted as metadata.
-  if observedRevision > x.Revision { return ErrStaleRevision }
-  if x.Title == title { updated = x; return nil }
-  x.Title = title
-  if err := validateSession(x); err != nil { return err }
-  if err := s.writeSessionMetadataLocked(x); err != nil { return err }
-  updated = x
-  return nil
- })
- if err != nil { return Session{}, err }
- return updated, nil
+	title = strings.TrimSpace(title)
+	if title == "" || len(title) > 120 {
+		return Session{}, ErrInvalidSession
+	}
+	var updated Session
+	err := s.withLock(func() error {
+		x, e := s.readLocked(id)
+		if e != nil {
+			return e
+		}
+		if x.Owner != owner || !s.matchesProject(x) {
+			return ErrNotFound
+		}
+		// A revision that is already older is normal while the Agent works;
+		// a future revision is impossible and must not be accepted as metadata.
+		if observedRevision > x.Revision {
+			return ErrStaleRevision
+		}
+		if x.Title == title {
+			updated = x
+			return nil
+		}
+		x.Title = title
+		if err := validateSession(x); err != nil {
+			return err
+		}
+		if err := s.writeSessionMetadataLocked(x); err != nil {
+			return err
+		}
+		updated = x
+		return nil
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	return updated, nil
 }
 
 // HasUnresolvedWork identifies native work that would lose its ownership
@@ -945,43 +1039,73 @@ func HasUnresolvedWork(x Session) bool {
 func (s *Store) Delete(id, owner string, expectedRevision uint64) error {
 	return s.withLock(func() error {
 		x, err := s.readLocked(id)
-		if err != nil { return err }
-		if x.Owner != owner || !s.matchesProject(x) { return ErrNotFound }
-		if x.Revision != expectedRevision { return ErrStaleRevision }
+		if err != nil {
+			return err
+		}
+		if x.Owner != owner || !s.matchesProject(x) {
+			return ErrNotFound
+		}
+		if x.Revision != expectedRevision {
+			return ErrStaleRevision
+		}
 		if HasUnresolvedWork(x) {
 			return errors.New("conversation contains an active or unresolved Patch operation")
 		}
-		if err:=os.Remove(s.file(id));err!=nil{return err}
-		if err:=os.Remove(s.handoffFile(id));err!=nil&&!os.IsNotExist(err){return err}
-		if err:=os.Remove(s.providerRunFile(id));err!=nil&&!os.IsNotExist(err){return err}
-        // Response checkpoints are private conversation evidence. Explicit
-        // owner deletion must remove failed as well as committed run files.
-        checkpoints,err:=filepath.Glob(filepath.Join(s.dir,id+".response.*.json"))
-        if err!=nil{return err}
-        for _,path:=range checkpoints{
-         if err=os.Remove(path);err!=nil&&!os.IsNotExist(err){return err}
-        }
-        // Attempt IDs contain only metadata, but leaving an orphan owner
-        // support ledger after explicit session deletion is still incorrect.
-        if err:=os.Remove(s.providerAttemptsPath(id));err!=nil&&!os.IsNotExist(err){return err}
-        if err:=os.Remove(s.cacheEpochPath(id));err!=nil&&!os.IsNotExist(err){return err}
-        if err:=os.Remove(s.cacheObservationPath(id));err!=nil&&!os.IsNotExist(err){return err}
-		if err:=os.Remove(s.providerHeartbeatFile(id));err!=nil&&!os.IsNotExist(err){return err}
-  for _,ref:=range x.TaskPlanSegments{
-   if err:=os.Remove(s.taskPlanSegmentPath(id,ref));err!=nil&&!os.IsNotExist(err){return err}
-  }
-		for _,part:=range s.historyArchiveSequences(x){
-   if err:=os.Remove(s.historyArchivePath(id,part));err!=nil&&!os.IsNotExist(err){return err}
-  }
-  for part:=uint64(1);part<=x.PatchArchiveParts;part++{
-   if err:=os.Remove(s.patchArchivePath(id,part));err!=nil&&!os.IsNotExist(err){return err}
-  }
-        // Commit directory-entry removals before reporting completed owner
-        // deletion. Failure after journal unlink is explicitly uncertain.
-        if err:=s.syncDirectory();err!=nil{
-         return fmt.Errorf("%w: %v",ErrJournalDurabilityUnknown,err)
-        }
-        return nil
+		if err := os.Remove(s.file(id)); err != nil {
+			return err
+		}
+		if err := os.Remove(s.handoffFile(id)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.Remove(s.providerRunFile(id)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		// Response checkpoints are private conversation evidence. Explicit
+		// owner deletion must remove failed as well as committed run files.
+		checkpoints, err := filepath.Glob(filepath.Join(s.dir, id+".response.*.json"))
+		if err != nil {
+			return err
+		}
+		for _, path := range checkpoints {
+			if err = os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		// Attempt IDs contain only metadata, but leaving an orphan owner
+		// support ledger after explicit session deletion is still incorrect.
+		if err := os.Remove(s.providerAttemptsPath(id)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.Remove(s.cacheEpochPath(id)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.Remove(s.cacheObservationPath(id)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.Remove(s.providerHeartbeatFile(id)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		for _, ref := range x.TaskPlanSegments {
+			if err := os.Remove(s.taskPlanSegmentPath(id, ref)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		for _, part := range s.historyArchiveSequences(x) {
+			if err := os.Remove(s.historyArchivePath(id, part)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		for part := uint64(1); part <= x.PatchArchiveParts; part++ {
+			if err := os.Remove(s.patchArchivePath(id, part)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		// Commit directory-entry removals before reporting completed owner
+		// deletion. Failure after journal unlink is explicitly uncertain.
+		if err := s.syncDirectory(); err != nil {
+			return fmt.Errorf("%w: %v", ErrJournalDurabilityUnknown, err)
+		}
+		return nil
 	})
 }
 
@@ -1029,138 +1153,191 @@ func (s *Store) List(owner string) ([]Session, error) {
 	return result, nil
 }
 
-
 // RefreshAutomation merges only owner settings from a newer metadata
 // generation. A stale provider/native turn may commit its result without
 // undoing a toggle. It must not replace canonical history or tool receipts.
 func (x *Session) RefreshAutomation(latest Session) {
- if latest.AutomationRevision <= x.AutomationRevision {return}
- if latest.ContinueResetRevision > x.ContinueResetRevision && x.Continuation != nil &&
-    latest.Continuation != nil && x.Continuation.ResponseDigest == latest.Continuation.ResponseDigest {
-  x.Continuation.NoProgressTurns=latest.Continuation.NoProgressTurns
-  x.Continuation.LastWorkSignature=latest.Continuation.LastWorkSignature
-  x.Continuation.LastWorkSignatureVersion=latest.Continuation.LastWorkSignatureVersion
-  x.Continuation.LastContinuationKey=latest.Continuation.LastContinuationKey
-  x.Continuation.NextRetryAt=latest.Continuation.NextRetryAt
-  x.Continuation.RetryStreak=latest.Continuation.RetryStreak
-  if x.Continuation.Reason=="nonretryable_admission_failure"||x.Continuation.Reason=="stalled_without_verified_work"{
-   x.Continuation.Reason=latest.Continuation.Reason
-  }
- }
- x.AutoPatch=latest.AutoPatch
- x.AutoCollection=latest.AutoCollection
- x.AutoFeedback=latest.AutoFeedback
- x.AutoFeedbackPersistent=latest.AutoFeedbackPersistent
- x.AutoFeedbackUntil=latest.AutoFeedbackUntil
- x.FeedbackPreferenceRevision=latest.FeedbackPreferenceRevision
- x.NextSelection=latest.NextSelection
- x.AutoContinueText=latest.AutoContinueText
- x.ContinuePreferenceRevision=latest.ContinuePreferenceRevision
- x.RetryMode=latest.RetryMode
- x.AutomationRevision=latest.AutomationRevision
- x.ContinueResetRevision=latest.ContinueResetRevision
+	if latest.AutomationRevision <= x.AutomationRevision {
+		return
+	}
+	if latest.ContinueResetRevision > x.ContinueResetRevision && x.Continuation != nil &&
+		latest.Continuation != nil && x.Continuation.ResponseDigest == latest.Continuation.ResponseDigest {
+		x.Continuation.NoProgressTurns = latest.Continuation.NoProgressTurns
+		x.Continuation.LastWorkSignature = latest.Continuation.LastWorkSignature
+		x.Continuation.LastWorkSignatureVersion = latest.Continuation.LastWorkSignatureVersion
+		x.Continuation.LastContinuationKey = latest.Continuation.LastContinuationKey
+		x.Continuation.NextRetryAt = latest.Continuation.NextRetryAt
+		x.Continuation.RetryStreak = latest.Continuation.RetryStreak
+		if x.Continuation.Reason == "nonretryable_admission_failure" || x.Continuation.Reason == "stalled_without_verified_work" {
+			x.Continuation.Reason = latest.Continuation.Reason
+		}
+	}
+	x.AutoPatch = latest.AutoPatch
+	x.AutoCollection = latest.AutoCollection
+	x.AutoFeedback = latest.AutoFeedback
+	x.AutoFeedbackPersistent = latest.AutoFeedbackPersistent
+	x.AutoFeedbackUntil = latest.AutoFeedbackUntil
+	x.FeedbackPreferenceRevision = latest.FeedbackPreferenceRevision
+	x.NextSelection = latest.NextSelection
+	x.AutoContinueText = latest.AutoContinueText
+	x.ContinuePreferenceRevision = latest.ContinuePreferenceRevision
+	x.RetryMode = latest.RetryMode
+	x.AutomationRevision = latest.AutomationRevision
+	x.ContinueResetRevision = latest.ContinueResetRevision
 }
 
 // UpdateAutomation commits settings under the same cross-process journal lock
 // as Save and Rename, without taking the long-lived execution lease or
 // changing the turn revision. Only this bounded metadata is writable.
-func (s *Store) UpdateAutomation(id,owner,workspace string, observedRevision uint64, option string, enabled bool, mode RetryMode) (Session,error) {
- return s.updateAutomation(id,owner,workspace,observedRevision,option,enabled,mode,nil)
+func (s *Store) UpdateAutomation(id, owner, workspace string, observedRevision uint64, option string, enabled bool, mode RetryMode) (Session, error) {
+	return s.updateAutomation(id, owner, workspace, observedRevision, option, enabled, mode, nil)
 }
 
 // UpdateLegacyAutoFeedback retains the bounded legacy grant without allowing a
 // stale compatibility request to downgrade an already persistent opt-in.
-func (s *Store) UpdateLegacyAutoFeedback(id,owner,workspace string, observedRevision uint64, enabled bool, until *time.Time) (Session,error) {
- if enabled && (until==nil || !until.After(time.Now().UTC())) {return Session{},ErrInvalidSession}
- return s.updateAutomation(id,owner,workspace,observedRevision,"feedback_legacy",enabled,"",until)
+func (s *Store) UpdateLegacyAutoFeedback(id, owner, workspace string, observedRevision uint64, enabled bool, until *time.Time) (Session, error) {
+	if enabled && (until == nil || !until.After(time.Now().UTC())) {
+		return Session{}, ErrInvalidSession
+	}
+	return s.updateAutomation(id, owner, workspace, observedRevision, "feedback_legacy", enabled, "", until)
 }
 
-func (s *Store) updateAutomation(id,owner,workspace string, observedRevision uint64, option string, enabled bool, mode RetryMode, until *time.Time) (Session,error) {
- var updated Session
- err:=s.withLock(func()error{
-  x,e:=s.readLocked(id)
-  if e!=nil{return e}
-  if x.Owner!=owner||x.Workspace!=workspace||!s.matchesProject(x){return ErrNotFound}
-  if observedRevision==0||observedRevision>x.Revision{return ErrStaleRevision}
-  if x.Archived{return ErrInvalidSession}
-  if x.AutomationRevision==^uint64(0){return ErrInvalidSession}
-  x.AutomationRevision++
-  switch option{
-  case "patch":x.AutoPatch=enabled
-  case "collection":x.AutoCollection=&enabled
-  case "feedback":
-   x.AutoFeedback=enabled
-   x.AutoFeedbackPersistent=enabled
-   x.AutoFeedbackUntil=nil
-   x.FeedbackPreferenceRevision=x.AutomationRevision
-  case "feedback_legacy":
-   if observedRevision!=x.Revision{return ErrStaleRevision}
-   if !enabled || !x.AutoFeedbackPersistent {
-    x.AutoFeedback=enabled
-    x.AutoFeedbackPersistent=false
-    x.AutoFeedbackUntil=nil
-    if enabled{x.AutoFeedbackUntil=until}
-   }
-   x.FeedbackPreferenceRevision=x.AutomationRevision
-  case "continue":
-   if enabled&&x.TaskPlan!=nil{return ErrInvalidSession}
-   x.AutoContinueText=enabled
-   x.ContinuePreferenceRevision=x.AutomationRevision
-   if enabled{
-    x.ContinueResetRevision=x.AutomationRevision
-    if x.Continuation!=nil{
-     x.Continuation.NoProgressTurns=0
-     x.Continuation.LastWorkSignature=""
-     x.Continuation.LastWorkSignatureVersion=0
-     x.Continuation.LastContinuationKey=""
-     x.Continuation.NextRetryAt=nil
-     x.Continuation.RetryStreak=0
-     if x.Continuation.Reason=="nonretryable_admission_failure"||x.Continuation.Reason=="stalled_without_verified_work"{
-      x.Continuation.Reason="owner_continuation_reenabled"
-     }
-    }
-   }
-  case "retry":
-   if mode!=RetryOff&&mode!=RetryLimited&&mode!=RetryUnlimited{return ErrInvalidSession}
-   x.RetryMode=mode
-  default:return ErrInvalidSession
-  }
-  if e:=validateSession(x);e!=nil{return e}
-  if e:=s.writeSessionMetadataLocked(x);e!=nil{return e}
-  updated=x
-  return nil
- })
- if err!=nil{return Session{},err}
- return updated,nil
+func (s *Store) updateAutomation(id, owner, workspace string, observedRevision uint64, option string, enabled bool, mode RetryMode, until *time.Time) (Session, error) {
+	var updated Session
+	err := s.withLock(func() error {
+		x, e := s.readLocked(id)
+		if e != nil {
+			return e
+		}
+		if x.Owner != owner || x.Workspace != workspace || !s.matchesProject(x) {
+			return ErrNotFound
+		}
+		if observedRevision == 0 || observedRevision > x.Revision {
+			return ErrStaleRevision
+		}
+		if x.Archived {
+			return ErrInvalidSession
+		}
+		if x.AutomationRevision == ^uint64(0) {
+			return ErrInvalidSession
+		}
+		x.AutomationRevision++
+		switch option {
+		case "patch":
+			x.AutoPatch = enabled
+		case "collection":
+			x.AutoCollection = &enabled
+		case "feedback":
+			x.AutoFeedback = enabled
+			x.AutoFeedbackPersistent = enabled
+			x.AutoFeedbackUntil = nil
+			x.FeedbackPreferenceRevision = x.AutomationRevision
+		case "feedback_legacy":
+			if observedRevision != x.Revision {
+				return ErrStaleRevision
+			}
+			if !enabled || !x.AutoFeedbackPersistent {
+				x.AutoFeedback = enabled
+				x.AutoFeedbackPersistent = false
+				x.AutoFeedbackUntil = nil
+				if enabled {
+					x.AutoFeedbackUntil = until
+				}
+			}
+			x.FeedbackPreferenceRevision = x.AutomationRevision
+		case "continue":
+			if enabled && x.TaskPlan != nil {
+				return ErrInvalidSession
+			}
+			x.AutoContinueText = enabled
+			x.ContinuePreferenceRevision = x.AutomationRevision
+			if enabled {
+				x.ContinueResetRevision = x.AutomationRevision
+				if x.Continuation != nil {
+					x.Continuation.NoProgressTurns = 0
+					x.Continuation.LastWorkSignature = ""
+					x.Continuation.LastWorkSignatureVersion = 0
+					x.Continuation.LastContinuationKey = ""
+					x.Continuation.NextRetryAt = nil
+					x.Continuation.RetryStreak = 0
+					if x.Continuation.Reason == "nonretryable_admission_failure" || x.Continuation.Reason == "stalled_without_verified_work" {
+						x.Continuation.Reason = "owner_continuation_reenabled"
+					}
+				}
+			}
+		case "retry":
+			if mode != RetryOff && mode != RetryLimited && mode != RetryUnlimited {
+				return ErrInvalidSession
+			}
+			x.RetryMode = mode
+		default:
+			return ErrInvalidSession
+		}
+		if e := validateSession(x); e != nil {
+			return e
+		}
+		if e := s.writeSessionMetadataLocked(x); e != nil {
+			return e
+		}
+		updated = x
+		return nil
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	return updated, nil
 }
 
 func (s *Store) writeSessionMetadataLocked(x Session) error {
-  onDisk := x
-  // readLocked hydrates immutable plan segment steps; the canonical journal
-  // stores only segment references, as Store.Save does.
-  if len(x.TaskPlanSegments) > 0 {
-   if x.TaskPlan == nil { return ErrInvalidSession }
-   plan := *x.TaskPlan
-   plan.Steps = nil
-   onDisk.TaskPlan = &plan
-  }
-  raw, e := json.Marshal(onDisk)
-  if e != nil { return e }
-  if len(raw) > maxSessionBytes { return ErrSessionSizeLimit }
-  temp, e := os.CreateTemp(s.dir, ".agent-session-rename-*")
-  if e != nil { return e }
-  defer os.Remove(temp.Name())
-  if e = temp.Chmod(0600); e != nil { _ = temp.Close(); return e }
-  if _, e = temp.Write(raw); e != nil { _ = temp.Close(); return e }
-  if e = temp.Sync(); e != nil { _ = temp.Close(); return e }
-  if e = temp.Close(); e != nil { return e }
-  if e = s.syncDirectory(); e != nil { return e }
-  if e = os.Rename(temp.Name(), s.file(x.ID)); e != nil { return e }
-  if e = s.syncDirectory(); e != nil {
-   return fmt.Errorf("%w: %v", ErrJournalDurabilityUnknown, e)
-  }
-  // Derived handoff can always be regenerated; failure is not a rollback.
-  _ = s.writeHandoffLocked(x)
+	onDisk := x
+	// readLocked hydrates immutable plan segment steps; the canonical journal
+	// stores only segment references, as Store.Save does.
+	if len(x.TaskPlanSegments) > 0 {
+		if x.TaskPlan == nil {
+			return ErrInvalidSession
+		}
+		plan := *x.TaskPlan
+		plan.Steps = nil
+		onDisk.TaskPlan = &plan
+	}
+	raw, e := json.Marshal(onDisk)
+	if e != nil {
+		return e
+	}
+	if len(raw) > maxSessionBytes {
+		return ErrSessionSizeLimit
+	}
+	temp, e := os.CreateTemp(s.dir, ".agent-session-rename-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(temp.Name())
+	if e = temp.Chmod(0600); e != nil {
+		_ = temp.Close()
+		return e
+	}
+	if _, e = temp.Write(raw); e != nil {
+		_ = temp.Close()
+		return e
+	}
+	if e = temp.Sync(); e != nil {
+		_ = temp.Close()
+		return e
+	}
+	if e = temp.Close(); e != nil {
+		return e
+	}
+	if e = s.syncDirectory(); e != nil {
+		return e
+	}
+	if e = os.Rename(temp.Name(), s.file(x.ID)); e != nil {
+		return e
+	}
+	if e = s.syncDirectory(); e != nil {
+		return fmt.Errorf("%w: %v", ErrJournalDurabilityUnknown, e)
+	}
+	// Derived handoff can always be regenerated; failure is not a rollback.
+	_ = s.writeHandoffLocked(x)
 
- return nil
+	return nil
 }

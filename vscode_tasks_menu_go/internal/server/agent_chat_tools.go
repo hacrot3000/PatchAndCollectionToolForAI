@@ -97,9 +97,19 @@ func parseAgentPatchArguments(raw string) (agentPatchArguments, error) {
 	return args, nil
 }
 
+func agentPendingExecutablePatch(call agentchat.ToolCallRecord) bool {
+	if call.Status != "pending" {
+		return false
+	}
+	return call.Name == "taskdeck_submit_patch" || call.Name == uce.ToolName
+}
+
 func findAgentToolCall(history []agentchat.HistoryItem, callID string) (agentchat.HistoryItem, bool) {
 	for i := len(history) - 1; i >= 0; i-- {
-		if history[i].Type == "function_call" && history[i].CallID == callID && history[i].Name == "taskdeck_submit_patch" {
+		if history[i].Type != "function_call" || history[i].CallID != callID {
+			continue
+		}
+		if history[i].Name == "taskdeck_submit_patch" || history[i].Name == uce.ToolName {
 			return history[i], true
 		}
 	}
@@ -249,7 +259,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			break
 		}
 	}
-	if idx < 0 || x.ToolCalls[idx].Name != "taskdeck_submit_patch" || x.ToolCalls[idx].Status != "pending" {
+	if idx < 0 || !agentPendingExecutablePatch(x.ToolCalls[idx]) {
 		http.Error(w, "pending approved tool call not found", 409)
 		return
 	}
@@ -284,17 +294,30 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		return true
 	}
 	arguments, err := parseAgentPatchArguments(call.Arguments)
-	if err != nil {
+	if err != nil && x.ToolCalls[idx].Name != uce.ToolName {
 		if denyInvalidAutomatic() {
 			return
 		}
 		http.Error(w, "invalid original tool arguments", 400)
 		return
 	}
+	isUCECall := x.ToolCalls[idx].Name == uce.ToolName || arguments.UCE
 	// The exact model arguments are bound at proposal time. An approval must
 	// never apply to a different payload (e.g. a caller edited the transcript).
-	if digest := agentPatchPayloadSHA256(call.Arguments); x.ToolCalls[idx].ArgumentsSHA256 != "" && x.ToolCalls[idx].ArgumentsSHA256 != digest {
-		http.Error(w, "tool arguments changed since the model proposed the patch", 409)
+	rawArgumentsSHA := agentPatchPayloadSHA256(call.Arguments)
+	if x.ToolCalls[idx].ArgumentsSHA256 != "" && x.ToolCalls[idx].ArgumentsSHA256 != rawArgumentsSHA {
+		if x.ToolCalls[idx].Name != uce.ToolName {
+			http.Error(w, "tool arguments changed since the model proposed the patch", 409)
+			return
+		}
+		uceExec, parseErr := agentParseUCEExecution(agentchat.FunctionCall{CallID: callID, Name: uce.ToolName, Arguments: call.Arguments}, true)
+		if parseErr != nil || agentPatchPayloadSHA256(uceExec.Call.Arguments) != x.ToolCalls[idx].ArgumentsSHA256 {
+			http.Error(w, "UCE tool arguments changed since the model proposed the patch", 409)
+			return
+		}
+	}
+	if err != nil && !isUCECall {
+		http.Error(w, "invalid original tool arguments", 400)
 		return
 	}
 	if request.Action == "reject" {
@@ -315,20 +338,56 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 200, map[string]any{"session_id": sessionID, "status": "rejected", "revision": x.Revision, "execution_enabled": false})
 		return
 	}
-	// Native validation checks BOTH identity headers against this workspace.
-	if err = s.validateAgentNimGatewayProposal(arguments, identity.ID); err != nil {
-		if denyInvalidAutomatic(err.Error()) {
+	// UCE is validated by the native OPS compiler, never by the legacy
+	// Python/manifest package helper. Admission must bind the exact compiled
+	// package hash to this approval before any queue side effect.
+	var admittedPackageSHA string
+	var expanded *uce.Proposal
+	var expandErr error
+	var uceExec *agentUCEExecution
+	if isUCECall {
+		parsedExec, parseErr := agentParseUCEExecution(agentchat.FunctionCall{CallID: callID, Name: uce.ToolName, Arguments: call.Arguments}, true)
+		if parseErr != nil {
+			if denyInvalidAutomatic(parseErr.Error()) {
+				return
+			}
+			http.Error(w, "invalid UCE proposal: "+parseErr.Error(), 400)
 			return
 		}
-		http.Error(w, err.Error(), 400)
-		return
-	}
-	if _, err = agentPatchPackage(arguments, identity); err != nil {
-		if denyInvalidAutomatic() {
+		uceExec = parsedExec
+		expanded, expandErr = s.agentExpandUCEProposal(owner, sessionID, parsedExec.Proposal)
+		if expandErr != nil {
+			if denyInvalidAutomatic(expandErr.Error()) {
+				return
+			}
+			http.Error(w, "UCE revision failed: "+expandErr.Error(), 400)
 			return
 		}
-		http.Error(w, "Patch Tool contract validation failed: "+err.Error(), 400)
-		return
+		packageSHA, compileErr := s.agentValidateUCEAdmission(owner, sessionID, callID, expanded, identity)
+		if compileErr != nil {
+			if denyInvalidAutomatic(compileErr.Error()) {
+				return
+			}
+			http.Error(w, "UCE native package validation failed: "+compileErr.Error(), 400)
+			return
+		}
+		admittedPackageSHA = packageSHA
+	} else {
+		// Native validation checks BOTH identity headers against this workspace.
+		if err = s.validateAgentNimGatewayProposal(arguments, identity.ID); err != nil {
+			if denyInvalidAutomatic(err.Error()) {
+				return
+			}
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		if _, err = agentPatchPackage(arguments, identity); err != nil {
+			if denyInvalidAutomatic() {
+				return
+			}
+			http.Error(w, "Patch Tool contract validation failed: "+err.Error(), 400)
+			return
+		}
 	}
 	// Reserve the canonical workspace for the whole queue/launch/select sequence
 	// so two Agent approvals cannot mutate the same worktree concurrently.
@@ -446,6 +505,15 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), 409)
 		return
 	}
+	if admittedPackageSHA != "" {
+		if err = s.agentVerifyUCENativePackage(owner, sessionID, callID, expanded, admittedPackageSHA, identity); err != nil {
+			if denyInvalidAutomatic(err.Error()) {
+				return
+			}
+			http.Error(w, "UCE proposal changed during admission: "+err.Error(), 409)
+			return
+		}
+	}
 	// Commit a non-retryable QUEUING marker BEFORE the file-side effect.
 	// A crash after this point is explicitly UNKNOWN; no duplicate package or
 	// execution is permitted through the same call_id.
@@ -484,25 +552,9 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var receipt patchUploadResult
-	if arguments.UCE {
-		proposal, uceErr := agentUCEProposal(arguments)
-		if uceErr != nil {
-			x.ToolCalls[idx].Status = "rejected"
-			x.ToolCalls[idx].Result = agentUCERejectionFeedback(uceErr)
-			x.Status = "tool_rejected"
-			_, _ = store.Save(x, x.Revision)
-			http.Error(w, "invalid UCE proposal: "+uceErr.Error(), 400)
-			return
-		}
-		proposal, uceErr = s.agentExpandUCEProposal(owner, sessionID, proposal)
-		if uceErr != nil {
-			x.ToolCalls[idx].Status = "rejected"
-			x.ToolCalls[idx].Result = agentUCERejectionFeedback(uceErr)
-			x.Status = "tool_rejected"
-			_, _ = store.Save(x, x.Revision)
-			http.Error(w, "UCE revision failed: "+uceErr.Error(), 400)
-			return
-		}
+	if isUCECall {
+		proposal := expanded
+		var uceErr error
 		var uceResult agentUCEResult
 		if uceCommandOnly(proposal) {
 			uceResult, uceErr = s.agentQueueUCECommand(owner, sessionID, callID, arguments.Name, proposal, identity)
@@ -527,7 +579,15 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			return
 		}
 		receipt = uceResult.Receipt
-		if _, persistErr := s.agentPersistUCEProposal(owner, sessionID, proposal, receipt.SHA256); persistErr != nil {
+		if admittedPackageSHA != "" && receipt.SHA256 != admittedPackageSHA {
+			x.ToolCalls[idx].Status = "unknown"
+			x.ToolCalls[idx].Result = "UCE native queue receipt does not match the approved compiled package; inspect Patch Tool."
+			x.Status = "tool_unknown"
+			_, _ = store.Save(x, x.Revision)
+			http.Error(w, "UCE queue receipt/package mismatch; call marked UNKNOWN", 502)
+			return
+		}
+		if _, persistErr := s.agentPersistBoundUCEProposal(owner, sessionID, proposal, receipt.SHA256, callID, rawArgumentsSHA, agentPatchPayloadSHA256(uceExec.Call.Arguments)); persistErr != nil {
 			x.AppendEvent("uce_proposal_persist_failed", "waiting_tool", callID, persistErr.Error())
 		}
 	} else {

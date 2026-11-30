@@ -186,12 +186,12 @@ func TestUCEPayloadBenchmark(t *testing.T) {
 		rows = append(rows, benchRow{"command profile", ucePayload, legacy})
 	})
 
-	t.Logf("UCE payload benchmark — heuristic estimate = ceil(bytes/4), NOT billed tokens")
-	t.Logf("%-18s %10s %12s %14s %16s", "category", "UCE bytes", "legacy bytes", "UCE est*", "legacy est*")
+	t.Logf("UCE payload benchmark — payload bytes vs synthetic legacy bytes; estimate = ceil(bytes/4); provider usage is NOT measured here")
+	t.Logf("%-18s %10s %12s %14s %16s", "category", "UCE bytes", "legacy bytes", "UCE estimate*", "legacy estimate*")
 	for _, row := range rows {
 		t.Logf("%-18s %10d %12d %14d %16d", row.category, len(row.uce), len(row.legacy), benchEstimate(len(row.uce)), benchEstimate(len(row.legacy)))
 	}
-	t.Logf("* heuristic estimate only; exact billing depends on provider tokenizer")
+	t.Logf("* tokenizer-independent heuristic, not a billed token count. Real KPI requires paired provider usage (ResponsesResult.InputTokens/OutputTokens and cache usage) from owner acceptance; this harness does not claim it.")
 
 	for _, row := range rows {
 		if len(row.uce) >= len(row.legacy) {
