@@ -489,11 +489,23 @@ func agentFailureRunIDInText(text string) bool {return agentFailureRunTextPatter
 
 func agentFailureSHA(data []byte) string {sum:=sha256.Sum256(data);return hex.EncodeToString(sum[:])}
 
-// Registry proof can reconstruct older native retirements, but only when the
-// exact package archive, History row and registry's latest run all match.
-func (s *Server) agentFailureRegistryRetired(call agentchat.ToolCallRecord) bool {
+// Registry and journal retirement evidence are independent. Missing/pruned
+// registry entries permit a matching durable historical receipt, but an
+// explicitly unresolved, newer, requeued or corrupt registry cannot be
+// overridden by that old receipt. This resolver never mutates native state.
+type agentFailureRegistryState string
+
+const (
+ agentFailureRegistryAbsent agentFailureRegistryState = "absent"
+ agentFailureRegistryRetirement agentFailureRegistryState = "retired"
+ agentFailureRegistryConflict agentFailureRegistryState = "conflicting"
+ agentFailureRegistryInvalid agentFailureRegistryState = "invalid"
+)
+
+func (s *Server) agentFailureRegistryDisposition(call agentchat.ToolCallRecord) agentFailureRegistryState {
  raw,err:=agentFailureReadFile(s.Workspace,"artifacts/patch_tool/UNRESOLVED_FAILURES.json",agentFailureHistoryLimit)
- if err!=nil{return false}
+ if errors.Is(err,os.ErrNotExist){return agentFailureRegistryAbsent}
+ if err!=nil{return agentFailureRegistryInvalid}
  var reg struct {
   Format string `json:"format"`
   Version int `json:"format_version"`
@@ -501,19 +513,37 @@ func (s *Server) agentFailureRegistryRetired(call agentchat.ToolCallRecord) bool
    RunID string `json:"last_run_id"`
    Resolved bool `json:"resolved"`
    Resolution string `json:"resolution"`
-   Row agentFailureHistoryRow `json:"row"`
+   Row struct {
+    Name string `json:"name"`
+    Kind string `json:"kind"`
+    Status string `json:"status"`
+    RequeuedAs string `json:"requeued_as"`
+    BatchRolledBack bool `json:"batch_rolled_back"`
+    PatchResult json.RawMessage `json:"patch_result"`
+   } `json:"row"`
   } `json:"entries"`
  }
- if json.Unmarshal(raw,&reg)!=nil||reg.Format!="python-patch-tool-unresolved-failures"||reg.Version!=1||len(reg.Entries)>1000{return false}
+ if json.Unmarshal(raw,&reg)!=nil||reg.Format!="python-patch-tool-unresolved-failures"||reg.Version!=1||reg.Entries==nil||len(reg.Entries)>agentHistoryReconcileMaxEntries{return agentFailureRegistryInvalid}
+ name:=filepath.Base(call.QueuePath)
  matched:=0
- retired:=false
+ state:=agentFailureRegistryAbsent
  for _,entry:=range reg.Entries {
+  row:=entry.Row
+  if row.Kind!="PATCH"||row.Name!=name{continue}
   var patch agentFailurePatchResult
-  if entry.Row.Kind!="PATCH"||entry.Row.Name!=filepath.Base(call.QueuePath)||json.Unmarshal(entry.Row.PatchResult,&patch)!=nil||patch.SHA256!=call.PackageSHA256{continue}
+  if json.Unmarshal(row.PatchResult,&patch)!=nil||patch.SHA256==""{
+   // Older/incomplete row with the same logical name is ambiguous,
+   // not proof of absence of an active predecessor.
+   return agentFailureRegistryConflict
+  }
+  if patch.SHA256!=call.PackageSHA256{continue}
   matched++
-  retired=entry.RunID==call.RunID&&entry.Resolved&&entry.Resolution=="agent_retired_failed_queue_item"&&agentFailureStatus(entry.Row.Status)
+  if entry.RunID==call.RunID&&entry.Resolved&&entry.Resolution=="agent_retired_failed_queue_item"&&agentFailureStatus(row.Status)&&row.RequeuedAs==""&&!row.BatchRolledBack{
+   state=agentFailureRegistryRetirement
+  }else{state=agentFailureRegistryConflict}
  }
- return matched==1&&retired
+ if matched>1{return agentFailureRegistryConflict}
+ return state
 }
 
 // Current queue state is separate from a past retirement receipt. Absence
@@ -525,7 +555,7 @@ func (s *Server) agentFailurePredecessor(call agentchat.ToolCallRecord) (string,
  if err!=nil||!queue.IsDir()||queue.Mode()&os.ModeSymlink!=0{return "unknown","unsafe_or_missing_queue_directory"}
  data,err:=agentFailureReadFile(s.Workspace,call.QueuePath,2<<20)
  if err==nil {
-  if agentFailureSHA(data)!=call.PackageSHA256{return "retained","queue_name_reused_or_changed"}
+  if int64(len(data))!=call.PackageSize||agentFailureSHA(data)!=call.PackageSHA256{return "unknown","queue_name_reused_or_changed"}
   if call.FailedQueueRetirement!=nil&&call.FailedQueueRetirement.Status=="retirement_refused"{return "retirement_refused","exact_package_still_queued"}
   return "retained","exact_package_still_queued"
  }
@@ -533,13 +563,18 @@ func (s *Server) agentFailurePredecessor(call agentchat.ToolCallRecord) (string,
  archive:="patchs/ignore/agent-failed-"+call.PackageSHA256+".zip"
  data,err=agentFailureReadFile(s.Workspace,archive,2<<20)
  if err==nil&&int64(len(data))==call.PackageSize&&agentFailureSHA(data)==call.PackageSHA256 {
-  if receipt:=call.FailedQueueRetirement;receipt!=nil&&receipt.Status=="retired"&&receipt.RunID==call.RunID&&receipt.PackageSHA256==call.PackageSHA256&&receipt.Archive==archive {
+  registry:=s.agentFailureRegistryDisposition(call)
+  switch registry{
+  case agentFailureRegistryConflict:return "unknown","native_registry_conflicts_with_historical_retirement"
+  case agentFailureRegistryInvalid:return "unknown","native_registry_integrity_unverified"
+  }
+  if receipt:=call.FailedQueueRetirement;receipt!=nil&&receipt.Status=="retired"&&receipt.RunID==call.RunID&&receipt.PackageSHA256==call.PackageSHA256&&receipt.Archive==archive&&!receipt.ObservedAt.IsZero() {
    return "retired","durable_native_retirement_and_archive"
   }
-  if s.agentFailureRegistryRetired(call){return "retired","native_registry_and_archive"}
+  if registry==agentFailureRegistryRetirement{return "retired","native_registry_and_archive"}
   return "not_queued","archive_verified_registry_disposition_unconfirmed"
  }
- if err!=nil&&!errors.Is(err,os.ErrNotExist){return "unknown","retirement_archive_integrity_unverified"}
+ if err==nil||!errors.Is(err,os.ErrNotExist){return "unknown","retirement_archive_integrity_unverified"}
  return "not_queued","queue_absent_retirement_not_proven"
 }
 
