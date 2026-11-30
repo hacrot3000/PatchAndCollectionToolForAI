@@ -215,7 +215,7 @@ func (s *Server) agentUCEProviderFeedback(owner, sessionID string, call agentcha
 	// A compact projection is not the authoritative ledger or wire proof.
 	var fields map[string]json.RawMessage
 	if json.Unmarshal([]byte(call.Result),&fields)!=nil||fields==nil{return call.Result}
-	if len(fields["uce_catalog"])>0{return call.Result}
+	if len(fields["uce_catalog"])>0||len(fields["uce_delta"])>0{return call.Result}
 	if proposalID!=""{fields["uce_proposal"],_=json.Marshal(proposalID)}
 	fields["uce_summary"],_=json.Marshal(agentUCECompactFeedbackFromNative(proposalID,call.Result))
 	if raw,e:=json.Marshal(fields);e==nil&&len(raw)<=agentPatchFeedbackLimit{return string(raw)}
