@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 38/72 subtask = 52,78%** (Lane A 21 + Lane B 17; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `c6086a44ee3798f1053584741a7747ff8276b889` (B33 bounded syntax regression and exact native package integrity). B32 native History PASS; core lifecycle/plan stage FAIL, later suite skipped; B33 technical verification pending.
+**Latest Lane B source checkpoint verified on main:** `5dbb9fc00bd3e4794afcbc9f85f7c240c776ad84` (B34 conservative boundary and exact text guards). B32 core lifecycle/plan failure unresolved; B33/B34 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -726,3 +726,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B34 — conservative boundary echo, closer hints, exact text rows (2026-11-30)
 
 - Parent `10f274148d9ad3045f7a0a6208713859786dabb3`. Existing original-coordinate overlap/bounds gate retained. Added narrow single-authored-edit exact adjacent echo detection (at least two distinct substantive rows, up to eight); explicit reuse and compound edits not classified, no auto-trimming. On already rejected single Go insert, bounded indentation/standalone-closer probes may offer one syntax-only parseable gap; never relocate. Equal-count replacement/whole write preserves mixed LF/CRLF per row, variable count preserves terminal delimiter and untouched bytes. Compose rejects ambiguous unterminated joins. Updated AI contract, compatibility, MAP-05/MAP-09. Focused tests authored, not run; no manual CI. OMP-06.1.1/.2 and 06.2.1 source credited with conservative scope; OMP-06 CODED not VERIFIED; 38/72 (52.78%), source 38/66 (57.58%). Next OMP-07 and open 03/04/05 verification gaps.
+
+- B34 source `5dbb9fc00bd3e4794afcbc9f85f7c240c776ad84` verified on main; scoped diff 9 paths. No manual CI or full suite. No verification claim.
