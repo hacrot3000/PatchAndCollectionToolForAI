@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 48/72 subtask = 66,67%** (Lane A 21 + Lane B 27; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `a913b0f03f619d040dbc6953e96c13677b0369c3` (B39 scoped mixed-version revision advisory). B32 core lifecycle/plan failure unresolved; B33–B39 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `d19eb584ffb5684ec750fba5ac708bdab5b495f9` (B40 independent preflight evidence and durable stale lineage). B32 core lifecycle/plan failure unresolved; B33–B40 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -762,3 +762,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B40 — independent preflight evidence and durable advisory lineage (2026-11-30)
 
 - Parent `67a04c2c3d0894ab8556e28bb9f724842c312088`. Narrow optional candidate gate to exact current conversation ledger + native History PREFLIGHT_FAIL/UNCHANGED, same invocation/normalized arguments/package/run and verified archive; no latest-match fallback. Suppress candidate on missing/ambiguous evidence, retired package unavailable to existing History selector, archived call or uncertain mutation. Existing revision/approval path unchanged; general predecessor reconciliation (08.2.2) remains open, not credited. Exact parent artifact hash checked inside registry transaction before and after History read; recompute candidate against immutable F artifacts, never authorize live source; normal native preflight protects later source changes. Store bounded candidate lineage (parent/revision/snapshot/receipt hashes and coordinates) in existing durable structured rejected result, not an executable proposal or pin. Focused tests authored, not run. 08.2.3 source credited, 48/72 (66.67%), source 48/66 (72.73%). Next OMP-09 and open gaps. No manual CI; no verification claim.
+
+- B40 source `d19eb584ffb5684ec750fba5ac708bdab5b495f9` verified on main; scoped diff 8 paths. No manual CI or full suite. No verification claim.
