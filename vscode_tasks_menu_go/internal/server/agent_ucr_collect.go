@@ -121,3 +121,39 @@ func agentUCRRecordManifestLedger(root string, scope ucm.Scope, manifest ucr.Man
 		_ = ledger.NoteDelivered(scope, f.Path, strings.ToLower(f.SHA256))
 	}
 }
+
+// agentUCRRecallFromZip returns a bounded source excerpt from a verified receipt.
+func agentUCRRecallFromZip(root, zipRel string, identity patchtool.ProjectIdentity, req ucr.RecallRequest) (string, bool, error) {
+	if _, err := agentNativeCollectionManifest(root, zipRel, identity); err != nil {
+		return "", false, err
+	}
+	path, err := agentNativeCollectionArtifactPath(root, zipRel, ".zip")
+	if err != nil {
+		return "", false, err
+	}
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return "", false, err
+	}
+	defer z.Close()
+	for _, entry := range z.File {
+		if entry.Name != "COLLECTION_MANIFEST.json" {
+			continue
+		}
+		rc, err := entry.Open()
+		if err != nil {
+			return "", false, err
+		}
+		raw, err := io.ReadAll(io.LimitReader(rc, (1<<20)+1))
+		_ = rc.Close()
+		if err != nil {
+			return "", false, err
+		}
+		manifest, err := ucr.ParseManifestJSON(raw)
+		if err != nil {
+			return "", false, err
+		}
+		return ucr.RecallExcerpt(z, manifest, req)
+	}
+	return "", false, io.EOF
+}

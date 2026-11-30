@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -86,6 +87,19 @@ func (s *Server) agentChatRunAIManifest(
 		payload, err := patchtool.ReadAIDoc(s.Workspace, executable, name, part)
 		if err != nil {
 			return result, err
+		}
+		boundIdentity, bindErr := patchtool.ReadProjectIdentity(s.Workspace)
+		if bindErr == nil {
+			scope := ucm.Scope{Workspace: s.Workspace, ProjectKey: boundIdentity.Key, ProjectID: boundIdentity.ID, SessionID: x.ID}
+			docName := name
+			if name == "full_sync" && payload.Name != "" {
+				docName = payload.Name
+			}
+			if ledger, ledgerErr := ucm.OpenDocSync(s.Workspace); ledgerErr == nil {
+				_ = ledger.Note(scope, ucm.DocSyncState{
+					Name: docName, Status: payload.Status, Part: payload.Part, Parts: payload.Parts, Fingerprint: payload.Fingerprint,
+				})
+			}
 		}
 		observed, err := json.Marshal(payload)
 		if err != nil {

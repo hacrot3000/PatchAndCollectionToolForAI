@@ -7,7 +7,7 @@
 
 **Status:** TECHNICALLY_COMPLETE · **Next:** Owner E2E (UCP-11.2.3) · **Code progress:** 58/66 (87.9%) · **Technical verification:** 5/5 (100% targeted) · **Owner acceptance:** PENDING (not counted in technical progress).
 
-**Evidence:** `bafa23ee0` on `main`; `go test ./internal/agentchat/ucc ./internal/agentchat/ucm ./internal/agentchat/ucp ./internal/agentchat/ucr ./internal/agentchat/uct ./internal/agentchat/uce` PASS; targeted `./internal/server` UCP/AI-pack tests PASS.
+**Evidence:** batch-8 pending; prior `67a04c2c3`; `go test` ucc/ucm/ucr/uct/uce + server UCR/manifest PASS.
 
 **Blocker:** none for source. Full repo `./...` matrix and production provider benchmarks deferred to owner workload per HANDOFF policy.
 
@@ -279,7 +279,7 @@ Proposed targets for representative matched workloads (not measured):
   - [x] 07.1.2 Preserve complete raw native JSON/ZIP/TXT/log locally; only deliver useful requested source, short handles, diagnostics and explicit truncation/coverage.
   - [x] 07.1.3 Integrate native COLLECT, PATCH, command and database result projection with provenance; do not derive mutation NONE from FAIL.
 - [x] UCP-07.2 — Recall/delta
-  - [x] 07.2.1 Implement bounded on-demand artifact/log/document/result recall with evidence ID + exact ranges, native permission and no secret exposure.
+  - [x] 07.2.1 Implement bounded on-demand artifact/log/document/result recall with evidence ID + exact ranges, native permission and no secret exposure. (server `agentUCRRecallFromZip`)
   - [x] 07.2.2 Send source delta only when base is actually available in current model context and exact bytes proven; otherwise targeted excerpt.
   - [ ] 07.2.3 Keep active-context ledger, compaction/restart/provider switch and pending recovery in coordination with OMP; truthful partial/UNKNOWN states and no lost errors.
 
@@ -287,11 +287,11 @@ Proposed targets for representative matched workloads (not measured):
 - [ ] UCP-08.1 — Stable short tool schema
   - [x] 08.1.1 Introduce compact tool descriptions/schema with one string c/e; retain necessary safety/usage and stable serialization across requests.
   - [ ] 08.1.2 Separate UCP prompts from legacy Python/manifest instructions; remove obsolete AI Pack examples from active mode; keep full native docs local.
-  - [ ] 08.1.3 Implement compact capability catalog/help with per-feature version/fingerprint, avoid duplicate schema and cache prefix churn.
+  - [x] 08.1.3 Implement compact capability catalog/help with per-feature version/fingerprint, avoid duplicate schema and cache prefix churn.
 - [ ] UCP-08.2 — AI Pack and document delivery
   - [x] 08.2.1 Reconcile urgent AI Pack fix: inventory authoritative docs, packaging/checksums/install/self-update and actual model delivery; DATABASE_SELECT_ACTIVE_BUILDER.md required.
-  - [ ] 08.2.2 Implement help/docs by allowlisted name or capability, numbered chunks with digest/total/next; explicit full sync overrides suppression, never pretend truncated document delivered.
-  - [ ] 08.2.3 Track prepared/queued/sent/acknowledged or uncertain and active availability per scoped context; no model-generated sync token, preserve manual handshake compatibility.
+  - [x] 08.2.2 Implement help/docs by allowlisted name or capability, numbered chunks with digest/total/next; explicit full sync overrides suppression, never pretend truncated document delivered.
+  - [x] 08.2.3 Track prepared/queued/sent/acknowledged or uncertain and active availability per scoped context; no model-generated sync token, preserve manual handshake compatibility.
 
 ### UCP-09 — Compact task orchestration, progress và repair [TODO]
 - [x] UCP-09.1 — TaskPlan metadata
@@ -310,7 +310,7 @@ Proposed targets for representative matched workloads (not measured):
   - [ ] 10.1.3 Expose usage counters, exact/estimated provenance, tool schema bytes, result bytes and profile/ref diagnostics in existing UI without bloating model context.
 - [ ] UCP-10.2 — Source integration
   - [ ] 10.2.1 Reconcile HANDOFF 22/23 and urgent sync fix, ensure no duplicate module/engine or concurrent overwrite; document final call-site mapping.
-  - [ ] 10.2.2 Implement deterministic paired benchmark harness and fixture manifests for all target workloads; defer broad test execution.
+  - [x] 10.2.2 Implement deterministic paired benchmark harness and fixture manifests for all target workloads; defer broad test execution.
   - [ ] 10.2.3 Review all 66 source subtasks, compile minimally as needed, resolve known correctness gaps, commit SOURCE_COMPLETE and update dashboard.
 
 ### UCP-11 — Consolidated verification, delivery và acceptance [TODO]
