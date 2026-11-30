@@ -169,7 +169,7 @@ func Serve(ctx context.Context, input io.Reader, output io.Writer, handler Handl
 			if requestCtx.Err() != nil {
 				protocolErr = &ProtocolError{Code: "CANCELED", Message: "database operation canceled"}
 			} else {
-				payload, protocolErr = handler.Handle(requestCtx, request)
+				payload, protocolErr = handleSafely(handler, requestCtx, request)
 				if requestCtx.Err() != nil {
 					protocolErr = &ProtocolError{Code: "CANCELED", Message: "database operation canceled"}
 					payload = nil
@@ -183,9 +183,24 @@ func Serve(ctx context.Context, input io.Reader, output io.Writer, handler Handl
 			} else {
 				response, err = NewResponse(request, payload)
 			}
+			// Encoding or size errors must complete this request rather than
+			// poison the adapter and leave its caller waiting.
+			if err == nil {
+				err = ValidateResponsePayload(response)
+			}
+			if err == nil {
+				var data []byte
+				data, err = json.Marshal(response)
+				if err == nil && len(data)+1 > MaxMessageBytes {
+					err = fmt.Errorf("database adapter response exceeds %d bytes", MaxMessageBytes)
+				}
+			}
 			if err != nil {
-				setAsyncErr(err)
-				return
+				response, err = NewErrorResponse(request, "RESULT_FAILED", err.Error())
+				if err != nil {
+					setAsyncErr(err)
+					return
+				}
 			}
 			if err := writeResponse(response); err != nil {
 				setAsyncErr(err)
@@ -231,4 +246,14 @@ func encodeEnvelope(encoder *json.Encoder, env Envelope) error {
 		return fmt.Errorf("write database adapter response: %w", err)
 	}
 	return nil
+}
+
+func handleSafely(handler Handler, ctx context.Context, request Envelope) (payload interface{}, protocolErr *ProtocolError) {
+	defer func() {
+		if recover() != nil {
+			payload = nil
+			protocolErr = &ProtocolError{Code: "INTERNAL_ERROR", Message: "database adapter operation failed unexpectedly"}
+		}
+	}()
+	return handler.Handle(ctx, request)
 }

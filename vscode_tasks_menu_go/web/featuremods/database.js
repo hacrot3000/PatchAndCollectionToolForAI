@@ -2557,16 +2557,19 @@ async function executeQuery(view,{discardPending=false}={}){
       return;
     }
     historyStatus='failed';historyError=String(error?.message||error);
+    if(statements.length===1||!owner.queryResultContexts.length)renderQueryResultError(owner,error,Math.round(performance.now()-historyStarted));
     throw error;
   }finally{
-    recordQueryHistory(owner,{
-      statement:script,
-      durationMS:performance.now()-historyStarted,
-      status:historyStatus,
-      error:historyError
-    });
     if(owner.queryAbortController===controller)owner.queryAbortController=null;
     owner.run.disabled=false;owner.run.textContent='Run';owner.explain.disabled=false;owner.explainAnalyze.disabled=false;
+    try{
+      recordQueryHistory(owner,{
+        statement:script,
+        durationMS:performance.now()-historyStarted,
+        status:historyStatus,
+        error:historyError
+      });
+    }catch(error){console.warn('Cannot record database query history',error);}
   }
 }
 

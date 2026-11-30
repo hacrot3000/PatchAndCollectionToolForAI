@@ -154,7 +154,7 @@ func NewErrorResponse(request Envelope, code, message string) (Envelope, error) 
 		return Envelope{}, errors.New("database adapter error response requires a request envelope")
 	}
 	code = strings.TrimSpace(code)
-	message = strings.TrimSpace(message)
+	message = NormalizeErrorMessage(message)
 	if err := validateToken("error code", code, 64, true); err != nil {
 		return Envelope{}, err
 	}
@@ -428,4 +428,28 @@ func validateText(label, value string, max int, required bool) error {
 		}
 	}
 	return nil
+}
+
+// NormalizeErrorMessage keeps database diagnostics valid on the wire even when
+// a client returns multiline SQL, NUL, or an oversized diagnostic.
+func NormalizeErrorMessage(message string) string {
+	message = strings.TrimSpace(strings.Map(func(r rune) rune {
+		switch r {
+		case '\r', '\n', 0:
+			return ' '
+		default:
+			return r
+		}
+	}, message))
+	if len(message) > 4096 {
+		end := 4096
+		for end > 0 && (message[end]&0xc0) == 0x80 {
+			end--
+		}
+		message = message[:end]
+	}
+	if message == "" {
+		return "database operation failed"
+	}
+	return message
 }
