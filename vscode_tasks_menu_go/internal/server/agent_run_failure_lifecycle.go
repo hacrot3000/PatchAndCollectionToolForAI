@@ -5,8 +5,10 @@ import (
  "encoding/json"
  "path/filepath"
  "reflect"
+ "strings"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentrun"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -95,4 +97,36 @@ func(s *Server) reconcileRunFailedPredecessors(ctx context.Context,x *agentchat.
    break
   }
  }
+}
+
+// A status-only recovery is deliberately one fresh turn after the current
+// failure feedback. Once a new user message is in the pinned suffix this
+// predicate cannot rearm, even if the model repeats its old blocker.
+// An actual owner decision or unrelated blocker must remain visible.
+func runRetiredBlockerReceipt(x agentchat.Session,spec agentchat.RunSpec,history []agentchat.HistoryItem,text string)(agentchat.ToolCallRecord,bool){
+ var empty agentchat.ToolCallRecord
+ if len(history)==0{return empty,false}
+ last:=history[len(history)-1]
+ if last.Type!="function_call_output"{return empty,false}
+ call,ok:=runBoundFailureCall(x,spec,history,last.CallID)
+ if !ok||!call.FeedbackSent||call.FeedbackStatus!="acknowledged"{return empty,false}
+ lower:=strings.ToLower(text)
+ if !agentFailureReferenceSet(text)[call.RunID]||
+  !(strings.Contains(lower,"predecessor")||strings.Contains(lower,"retirement")||strings.Contains(lower,"disposition")){return empty,false}
+ return call,true
+}
+
+func(s *Server) runRetiredFailureRecheck(x agentchat.Session,run agentrun.Record,inputs AgentRunInputs,text string)bool{
+ if s.Config.SharedServerEnabled||x.Owner!="local"||x.Archived||x.ProjectID!=inputs.ProjectID||
+  x.Workspace!=inputs.OwnerWorkspacePath||verifyAgentRunSnapshotBinding(run.Spec,inputs.Snapshot)!=nil{return false}
+ call,ok:=runRetiredBlockerReceipt(x,run.Spec,inputs.Snapshot.History,text)
+ if !ok{return false}
+ pair,err:=runPatchEvidencePair(run.History,run.Spec,call.CallID)
+ pinned,pinnedErr:=runPatchEvidencePair(inputs.Snapshot.History,run.Spec,call.CallID)
+ if err!=nil||pinnedErr!=nil||!reflect.DeepEqual(pair,pinned){return false}
+ child:=s.agentExecutionServer(inputs.ExecutionWorkspacePath)
+ if child==nil{return false}
+ evidence:=child.agentObserveBoundNativeFailure(call,inputs.ProjectID)
+ return evidence.Predecessor=="retired"&&
+  (evidence.Integrity=="native_history_sha_bound"||evidence.Integrity=="native_history_and_handoff_sha_bound")
 }
