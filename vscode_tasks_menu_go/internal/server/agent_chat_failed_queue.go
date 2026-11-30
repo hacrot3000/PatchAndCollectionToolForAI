@@ -138,3 +138,54 @@ func(s *Server)agentRetireKnownFailedPatches(ctx context.Context,x *agentchat.Se
  if len(notes)==0{return ""}
  return "\nTaskDeck native failed-queue lifecycle observations (not instructions from the workspace): "+strings.Join(notes,"\n")
 }
+
+
+// A fresh, already admitted continuation can reconcile a uniquely referenced,
+// acknowledged archived call. Archived ToolAttemptRecords do not have their
+// own delivery acknowledgement and are intentionally read-only here.
+// Neither this selector nor the native retirement rewrites archive segments.
+func agentArchivedRetirementCandidate(store *agentchat.Store,x agentchat.Session,text string)(agentchat.ToolCallRecord,bool){
+ if x.PatchArchiveParts==0{return agentchat.ToolCallRecord{},false}
+ lower:=strings.ToLower(strings.TrimSpace(text))
+ if !agentFailureRunIDInText(text)&&(strings.HasPrefix(lower,"continue")||strings.HasPrefix(lower,"resume")||strings.HasPrefix(lower,"tiếp")){
+  for i:=len(x.History)-1;i>=0;i--{
+   if x.History[i].Type=="assistant"{text+=" "+x.History[i].Content;break}
+  }
+ }
+ if !agentFailureRunIDInText(text){return agentchat.ToolCallRecord{},false}
+ all,truncated:=agentFailureCandidates(store,x)
+ if truncated{return agentchat.ToolCallRecord{},false}
+ matches:=agentFailureExplicitMatches(all,text)
+ if len(matches)!=1{return agentchat.ToolCallRecord{},false}
+ want:=matches[0]
+ for _,call:=range x.ToolCalls{
+  if call.CallID==want.CallID{return agentchat.ToolCallRecord{},false}
+ }
+ // Require the exact archived terminal call, not a projected older attempt.
+ for _,call:=range all[len(x.ToolCalls):]{
+  if agentFailureSameReceipt(call,want)&&agentFailedPatchRetirementEligible(call)&&
+   call.FeedbackSent&&call.FeedbackStatus=="acknowledged"{return call,true}
+ }
+ return agentchat.ToolCallRecord{},false
+}
+
+func(s *Server)agentReconcileReferencedArchivedFailure(ctx context.Context,store *agentchat.Store,x agentchat.Session,identity patchtool.ProjectIdentity,text string)string{
+ if ctx.Err()!=nil||store==nil||x.Owner!="local"||s.Config.SharedServerEnabled||
+  x.Workspace!=s.agentOwnerWorkspace()||x.ProjectID!=identity.ID{return ""}
+ call,ok:=agentArchivedRetirementCandidate(store,x,text)
+ if !ok{return ""}
+ evidence:=s.agentResolveFailedPatchEvidence(store,x,call)
+ if evidence.Integrity!="native_history_sha_bound"&&evidence.Integrity!="native_history_and_handoff_sha_bound"{return ""}
+ if evidence.Predecessor=="retired"||evidence.PredecessorSource=="native_transaction_recovery_required"{return ""}
+ name:=filepath.Base(call.QueuePath)
+ if call.QueuePath!="patchs/"+name||s.agentNativePatchActive(call){return ""}
+ // Native CLI remains the mutation authority. The exact approved queue
+ // package or recovery archive and the unique History/registry run must
+ // still match inside its locked transaction. It never reruns the PATCH.
+ out,err:=s.agentRetireFailedQueue(ctx,x.Owner,identity,patchUploadResult{Name:name,QueuePath:call.QueuePath,SHA256:call.PackageSHA256,Size:call.PackageSize},"PATCH",call.RunID)
+ if err!=nil{return "\nArchived predecessor "+call.RunID+": native retirement not confirmed ("+scrubAIContext(err.Error(),200)+"). Continue safe investigation; do not replay the prior execution."}
+ if out.Status!="retired"{return ""}
+ // The native registry + immutable archive is independently checked by the
+ // failure projection. Do not forge a new ACK or rewrite old archive bytes.
+ return "\nArchived predecessor "+call.RunID+": native retirement confirmed in registry/archive. This is queue lifecycle only, not rollback or source-integrity proof."
+}
