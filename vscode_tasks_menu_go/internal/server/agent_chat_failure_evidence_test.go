@@ -263,3 +263,50 @@ func TestAgentConfirmedRetirementSurvivesHistoryCleanup(t *testing.T){
  e=f.s.agentResolveFailedPatchEvidence(f.store,x,x.ToolCalls[0])
  if e.Predecessor=="retired"{t.Fatal("accepted changed archive")}
 }
+
+
+func TestAgentHistoricalRetirementCannotOverrideCurrentRegistry(t *testing.T){
+ for _,tc:=range []string{"newer_run","unresolved","requeued","rolled_back","ambiguous","invalid","queue_replaced","archive_replaced","missing_row","pruned"}{
+  t.Run(tc,func(t *testing.T){
+   f:=newCLP10FailureFixture(t)
+   x:=f.x
+   agentRecordFailedRetirement(&x.ToolCalls[0],"retired","patchs/ignore/agent-failed-"+f.call.PackageSHA256+".zip")
+   x,err:=f.store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+   row:=map[string]any{}
+   for k,v:=range f.row{row[k]=v}
+   entry:=map[string]any{"last_run_id":f.call.RunID,"resolved":true,"resolution":"agent_retired_failed_queue_item","row":row}
+   entries:=[]any{entry}
+   switch tc{
+   case "newer_run":entry["last_run_id"]="newer-native-run"
+   case "unresolved":entry["resolved"]=false
+   case "requeued":row["requeued_as"]="RETRY-original.zip"
+   case "rolled_back":row["batch_rolled_back"]=true
+   case "ambiguous":entries=append(entries,entry)
+   case "queue_replaced":
+    if err=os.WriteFile(filepath.Join(f.s.Workspace,f.call.QueuePath),[]byte("different package"),0600);err!=nil{t.Fatal(err)}
+   case "archive_replaced":
+    if err=os.WriteFile(f.archivePath,[]byte("different archive"),0600);err!=nil{t.Fatal(err)}
+   case "missing_row":f.report["results"]=[]any{};writeCLP10JSON(t,f.reportPath,f.report)
+   case "pruned":entries=[]any{}
+   }
+   writeCLP10JSON(t,f.registryPath,map[string]any{"format":"python-patch-tool-unresolved-failures","format_version":1,"entries":entries})
+   if tc=="invalid"{if err=os.WriteFile(f.registryPath,[]byte("invalid registry"),0600);err!=nil{t.Fatal(err)}}
+   e:=f.s.agentResolveFailedPatchEvidence(f.store,x,x.ToolCalls[0])
+   if tc=="pruned"{
+    if e.Predecessor!="retired"||e.PredecessorSource!="durable_native_retirement_and_archive"{t.Fatalf("pruned registry should retain confirmed receipt: %+v",e)}
+   }else if e.Predecessor=="retired"{t.Fatalf("historical receipt overrode live contradiction: %+v",e)}
+   if tc=="missing_row"&&e.Availability!="native_history_integrity_or_limit_refused"{t.Fatalf("contradictory report treated as pruned: %+v",e)}
+  })
+ }
+}
+
+func TestAgentExactFailureHistoryBeyondLegacyFileCount(t *testing.T){
+ f:=newCLP10FailureFixture(t)
+ // Unrelated retained History files must not suppress an exact known run.
+ // Their contents are never read by the exact-run resolver.
+ for i:=0;i<1001;i++{
+  if err:=os.WriteFile(filepath.Join(filepath.Dir(f.reportPath),fmt.Sprintf("unrelated-%04d.json",i)),[]byte("{}"),0600);err!=nil{t.Fatal(err)}
+ }
+ e:=f.s.agentResolveFailedPatchEvidence(f.store,f.x,f.call)
+ if e.Integrity!="native_history_and_handoff_sha_bound"||e.Predecessor!="retired"{t.Fatalf("exact run lost in large History: %+v",e)}
+}
