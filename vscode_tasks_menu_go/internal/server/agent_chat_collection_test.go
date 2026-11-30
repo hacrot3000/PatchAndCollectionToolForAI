@@ -243,3 +243,21 @@ func TestAgentCollectionReadsPagesOfSourceLargerThan128KiB(t *testing.T){
   t.Fatalf("last file page must terminate cleanly: %+v",last)
  }
 }
+
+
+// UCE replaces the legacy mutation schema, not interactive user decisions.
+func TestAgentChatUCEKeepsAskUserTool(t *testing.T) {
+ t.Setenv("TASKDECK_EDIT_MODE", "auto")
+ s,id:=newAgentConversationFixture(t,"stateless")
+ calls:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  calls++
+  var req map[string]any
+  if err:=json.Unmarshal(payload,&req);err!=nil{t.Fatal(err)}
+  assertAdvertisedTools(t,req["tools"],"taskdeck_collect_workspace","taskdeck_edit",agentchat.AskUserToolName)
+  return agentchat.ResponsesResult{ResponseID:"uce-question-capability",Text:"Ready."},nil
+ }
+ w:=invokeAI(t,s.agentChatSessionItemAPI,"POST","/api/agent/sessions/"+id+"/messages",
+  map[string]any{"message":"Inspect project root","confirm_external":true,"expected_revision":1})
+ if w.Code!=200||calls!=1{t.Fatalf("UCE request failed: %d, calls=%d, %s",w.Code,calls,w.Body)}
+}
