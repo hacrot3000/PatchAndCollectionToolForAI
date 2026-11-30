@@ -190,7 +190,7 @@ func TestAgentRunArchivedFailureAdvisoryProviderPayload(t *testing.T){
  name:="PATCH_CLEAR_TEXT_payload.zip"
  source:=agentchat.HistoryItem{Type:"function_call",CallID:"failed-payload",Name:"taskdeck_submit_patch",Arguments:`{"name":"fixture"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
  result:=agentchat.HistoryItem{Type:"function_call_output",CallID:source.CallID,Content:`{"status":"FAIL","run_id":"1795779890654600_1055702","rc":5,"receipt_marker":"exact-current-failure"}`,OriginRunID:spec.RunID,ProviderID:spec.ProviderID,ModelID:spec.ModelID,ParentTurnID:spec.ParentTurnID}
- call:=agentchat.ToolCallRecord{AgentRunID:spec.RunID,CallID:source.CallID,Name:source.Name,Status:"error",RunID:nativeID,QueuePath:"patchs/"+name,PackageSHA256:digest,PackageSize:int64(len(pkg)),ArgumentsSHA256:agentPatchPayloadSHA256(source.Arguments),Result:result.Content,FeedbackSent:true,FeedbackStatus:"acknowledged"}
+ call:=agentchat.ToolCallRecord{AgentRunID:spec.RunID,CallID:source.CallID,Name:source.Name,Status:"error",RunID:nativeID,QueuePath:"patchs/"+name,SelectedIndex:1,PackageSHA256:digest,PackageSize:int64(len(pkg)),ArgumentsSHA256:agentPatchPayloadSHA256(source.Arguments),Result:result.Content,FeedbackSent:true,FeedbackStatus:"acknowledged"}
  pinned:=append(append([]agentchat.HistoryItem(nil),initial.History...),source,result)
  snapshot,err:=snapshots.CreateWithPolicy(spec.OwnerWorkspaceID,id,x.ProjectID,pinned,initial.SourceRefs,initial.Policy);if err!=nil{t.Fatal(err)}
  spec.ContextSnapshotID=snapshot.ID
@@ -219,6 +219,7 @@ func TestAgentRunArchivedFailureAdvisoryProviderPayload(t *testing.T){
  provider,err:=registry.Get("local",spec.ProviderID);if err!=nil{t.Fatal(err)}
  model,ok:=provider.FindModel(spec.ModelID);if !ok{t.Fatal("model missing")}
  options:=serverAgentRunPromptOptions{server:restarted,owner:"local"}
+ if notes:=options.HistoryAdvisory(spec,pinned);len(notes)!=1||!strings.Contains(notes[0].Content,"verified fixture anchor mismatch"){t.Fatalf("native archive advisory missing: %+v",notes)}
  builder:=agentchat.CanonicalProviderPayloadBuilder{Options:options}
  body,err:=builder.Build(spec,provider,model,pinned);if err!=nil{t.Fatal(err)}
  var wire struct{Input []struct{Type,Role,Content,Output string;CallID string `json:"call_id"`} `json:"input"`}
