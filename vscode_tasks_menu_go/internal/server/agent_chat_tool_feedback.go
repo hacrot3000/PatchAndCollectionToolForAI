@@ -387,7 +387,10 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	defer stopHeartbeat()
 	releaseRequest := registerAgentRequest(agentRequestKey(s.Workspace, owner, x.ID), continuationCancel)
 	defer releaseRequest()
-	result, err, _ := s.agentChatCallForOwner(continuationCtx, owner, x.ID, p, string(secret), payload)
+	activeKey:=string(secret)
+    result, err, _, switched := s.agentChatBoundCall(continuationCtx,&x,&p,&model,&activeKey,&toolAvailable,payload)
+    if switched{mode=agentchat.Stateless}
+    secret=[]byte(activeKey)
 	if err != nil {
 		if errors.Is(continuationCtx.Err(), context.Canceled) {
 			s.recordAgentDebugEvent(owner, x.ID, call.CallID, "feedback", "feedback.unknown", "FEEDBACK_DELIVERY_UNKNOWN", "Provider acknowledgement was not confirmed; result will not be resent")
@@ -437,7 +440,8 @@ for _,i:=range indices{x.ToolCalls[i].FeedbackStatus="acknowledged"}
 		}
 		return agentDeliverResult{}, agentContinueError{code, "Collection continuation after Patch result stopped; inspect the Agent journal"}
 	}
-	appendAgentProviderResult(&x, result, toolAvailable)
+	toolAvailable=s.agentResponseToolAvailability(x,p,model,toolAvailable,result)
+    appendAgentProviderResult(&x, result, toolAvailable)
 	if mode==agentchat.Stateless || statelessCollection {
 		// The last Collection response was not persisted provider-side.
 		// Preserve local audit history without an unusable stateful reference.
