@@ -44,7 +44,16 @@ func agentApplyNextTurnSelection(x *agentchat.Session, providerID, modelID, effo
 
 // agentResolveTurnModel loads the configured provider/model for a message turn.
 func (s *Server) agentResolveTurnModel(owner string, x *agentchat.Session, providerID, modelID, effort string) (agentchat.ProviderConfig, agentchat.ModelConfig, string, error) {
-	if err := agentApplyNextTurnSelection(x, providerID, modelID, effort); err != nil {
+	// The server-side preference, not stale browser fields, is authoritative
+    // for an ordinary fresh turn. Unknown recovery retains its original
+    // binding until the existing recovery admission authorizes a new run.
+    if x!=nil&&x.NextSelection!=nil&&(x.ProviderRun==nil||x.ProviderRun.Phase=="completed"||x.ProviderRun.Phase=="acknowledged"){
+        p,m,_,e:=s.agentResolveSavedSelection(*x)
+        if e!=nil{return agentchat.ProviderConfig{},agentchat.ModelConfig{},"",e}
+        x.ProviderID=p.ID;x.ModelID=m.ID;x.ReasoningEffort=x.NextSelection.ReasoningEffort
+        return p,m,agentProviderReasoningEffort(p,x.ReasoningEffort,m),nil
+    }
+    if err := agentApplyNextTurnSelection(x, providerID, modelID, effort); err != nil {
 		return agentchat.ProviderConfig{}, agentchat.ModelConfig{}, "", err
 	}
 	registry, err := s.agentChatProviders()
