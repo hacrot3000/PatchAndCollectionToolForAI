@@ -611,3 +611,43 @@ func TestPriorityManifestRunMixedContinuation(t *testing.T){
  rec,_:=manager.Get(spec.RunID)
  t.Fatalf("mixed run did not reach approval: status=%s requests=%d reads=%d error=%s",rec.Status,requests.Load(),reads.Load(),rec.LastError)
 }
+
+
+// Dedicated command consent is pinned and live, independent of both Patch
+// consent and Patch workspace scopes. Legacy snapshots fail closed.
+func TestAgentRunCollectCommandGrantMatrix(t *testing.T) {
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ on,off:=true,false
+ spec:=agentchat.RunSpec{ConversationID:id}
+ for _,tc:=range []struct{
+  name string
+  patch,live,pinned,scope,shared bool
+  read *bool
+  want bool
+ }{
+  {"patch alone",true,false,false,false,false,&on,false},
+  {"new grant without patch",false,true,true,true,false,&on,true},
+  {"grant not pinned",false,true,false,true,false,&on,false},
+  {"grant revoked",true,false,true,true,false,&on,false},
+  {"old binding",true,true,true,false,false,&on,false},
+  {"read disabled",true,true,true,true,false,&off,false},
+  {"read not pinned",false,true,true,true,false,nil,false},
+  {"shared",false,true,true,true,true,&on,false},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   var e error
+   x.AutoPatch=tc.patch;x.AutoExecuteCollection=tc.live;x.AutoCollection=tc.read
+   x,e=store.Save(x,x.Revision);if e!=nil{t.Fatal(e)}
+   scope:=[]string{"files.read"}
+   if tc.patch{scope=append(scope,"patch.propose","patch.execute.approval_required")}
+   if tc.scope{scope=append(scope,"collection.execute.approval_required")}
+   inputs:=AgentRunInputs{ProjectID:x.ProjectID,Binding:agentrun.WorkspaceBinding{PermissionScope:scope},
+    Snapshot:agentrun.ContextSnapshot{Policy:&agentrun.ContextSnapshotPolicy{Automation:agentrun.AutomationSnapshot{AutoPatch:tc.patch,AutoExecuteCollection:tc.pinned,AutoCollection:tc.read}}}}
+   s.Config.SharedServerEnabled=tc.shared
+   if got:=s.agentRunCollectScriptAllowed("local",spec,inputs);got!=tc.want{t.Fatalf("grant got %v want %v",got,tc.want)}
+   if s.agentRunCollectScriptAllowed("foreign",spec,inputs){t.Fatal("foreign owner authorized")}
+  })
+ }
+}

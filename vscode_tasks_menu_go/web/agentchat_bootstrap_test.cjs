@@ -487,6 +487,7 @@ assert.equal(automationGroup.open,true,'clicking Automation must open its dropdo
 assert.equal(conversationGroup.open,false,'only one header dropdown opens at a time');
 assert.ok(automationGroup.children[1].children.some(node=>node.textContent.startsWith('Auto apply Patch')),
  'Automation dropdown has actual settings');
+assert.ok(automationGroup.children[1].children.some(node=>node.textContent==='Auto execute COLLECT commands: OFF'),'independent command permission must start OFF');
 const automationToggle=automationGroup.children[1].children.find(node=>node.textContent.startsWith('Auto apply Patch'));
 for(const listener of automationGroup.children[1].listeners.click||[])listener({target:automationToggle});
 assert.equal(automationGroup.open,true,'Automation stays open when a toggle is clicked');
