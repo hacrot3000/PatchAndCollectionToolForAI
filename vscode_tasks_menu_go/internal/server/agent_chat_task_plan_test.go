@@ -13,6 +13,11 @@ import (
 
 func TestAgentTaskPlanAPIRequiresNativeOrExplicitManualEvidence(t *testing.T){
  s,id:=newAgentConversationFixture(t,"stateless")
+ providerCalls:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
+  providerCalls++
+  return agentchat.ResponsesResult{},nil
+ }
  path:="/api/agent/sessions/"+id+"/plan"
  create:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,path,map[string]any{
   "action":"create","expected_revision":1,
@@ -92,6 +97,7 @@ func TestAgentTaskPlanAPIRequiresNativeOrExplicitManualEvidence(t *testing.T){
  if reopened.Code!=200{t.Fatalf("explicit plan reopen refused: %d %s",reopened.Code,reopened.Body)}
  x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
  if x.TaskPlan.State!="paused"||x.TaskPlan.AutoContinue{t.Fatal("reopened plan did not become paused")}
+ if providerCalls!=0{t.Fatalf("deterministic TaskPlan bookkeeping caused %d extra provider calls",providerCalls)}
 }
 
 func TestAgentTaskPlanPausePreservesGoalAndStopsScheduler(t *testing.T) {
