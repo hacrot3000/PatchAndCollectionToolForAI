@@ -1,5 +1,7 @@
 # TaskDeck Ultra-Compact Edit Protocol (UCE v1) — AI contract
 
+**COLLECT FIRST: all supported read-only evidence (source, search, logs, Git, database, commands and Nim gateway status/log/receipt/results) MUST use native COLLECT; prefer dedicated actions over command. Never substitute a command-only, Python or OPS PATCH, or UCE run, or bypass COLLECT restrictions. Use PATCH/UCE only for authorized edits or eligible existing scripts/build/test/commands not served by COLLECT. If COLLECT is disabled or denied, repair/narrow the request or report the limitation; do not evade it.** Existing PATCH runtime capabilities remain supported for compatibility; this is an AI routing rule, not a schema or permission change.
+
 UCE is the default mutation lane. The model emits ONE short string `e` in
 `taskdeck_edit`. TaskDeck resolves immutable references, compiles a data-only
 native OPS package, previews it, requests the existing approval and executes

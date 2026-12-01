@@ -1,10 +1,12 @@
 # CODE COLLECTION GUIDE — v6.20.2 AUTHORITATIVE CONTRACT
 
+**COLLECT FIRST: all supported read-only evidence (source, search, logs, Git, database, commands and Nim gateway status/log/receipt/results) MUST use native COLLECT; prefer dedicated actions over command. Never substitute a command-only, Python or OPS PATCH, or UCE run, or bypass COLLECT restrictions. Use PATCH/UCE only for authorized edits or eligible existing scripts/build/test/commands not served by COLLECT. If COLLECT is disabled or denied, repair/narrow the request or report the limitation; do not evade it.** Existing PATCH runtime capabilities remain supported for compatibility; this is an AI routing rule, not a schema or permission change.
+
 ## COLLECT read-only command action (local and SSH)
 
 When COLLECT runs in TaskDeck, **Task Run** lists each planned `command` action as a nested **QUEUE** row, then **RUNNING**, followed by **DONE** or **FAIL**, including elapsed time. Read-only local commands and saved-profile SSH both flush their bounded stdout/stderr to a run-owned console log while executing. **View console / Hide console / Copy console** operate during the run and command evidence remains available in **History** after the collection has finished. The normal COLLECT result ZIP/TXT still includes its own command report;  A run-owned `command_states.json` journal lets the current Task Run recover command rows during execution if a transient protocol event is missed. this live presentation is additional evidence, not shell access.
 
-COLLECT accepts `{"type":"command", "transport":"local"|"ssh", "argv":[...]}` as an **evidence-producing** action. AI must provide one literal argv array per action, not a shell script or command string. The collector executes a whitelisted read-only command, captures merged console stdout/stderr in a bounded report `reports/NNN_command.md`, records the exit status, and includes the report in the usual COLLECT ZIP and TXT. Multiple independent command actions may be included in one COLLECT request. No project source payload is run or modified.
+For diagnostics not covered by a dedicated action, COLLECT accepts `{"type":"command", "transport":"local"|"ssh", "argv":[...]}` as an **evidence-producing** action. AI must provide one literal argv array per action, not a shell script or command string. The collector executes a whitelisted read-only command, captures merged console stdout/stderr in a bounded report `reports/NNN_command.md`, records the exit status, and includes the report in the usual COLLECT ZIP and TXT. Multiple independent command actions may be included in one COLLECT request. No project source payload is run or modified.
 
 **Local example:**
 

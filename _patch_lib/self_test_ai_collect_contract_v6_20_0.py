@@ -28,4 +28,16 @@ for name in ['python_patch_runner.py','python_patch_utils.py','python_patch_read
 assert '[PRIMARY - UPLOAD THIS FILE]' in ai
 assert 'database_select' in ai and 'DATABASE_SELECT_ACTIVE_BUILDER.md' in ai
 assert 'raw sql' in ai.lower() and 'password' in ai.lower()
+prompts=json.loads((docs/'AI_STANDARD_PROMPTS.json').read_text(encoding='utf-8'))
+for lang in ('vi','en','ru'):
+    prompt=prompts[lang]
+    assert 'COLLECT FIRST' in prompt and 'nim gateway' in prompt.lower() and 'OPS' in prompt,lang
+    ssh=next(line for line in prompt.splitlines() if line.startswith(('SSH REMOTE','REMOTE SSH')))
+    assert 'COLLECT' in ssh and 'profile_name' in ssh and 'argv' in ssh,lang
+    assert 'remote_ssh:{' not in ssh and 'remote_ssh {' not in ssh,lang
+for name in ('AI_USAGE_CONTRACT.md','CODE_COLLECTION_GUIDE.md','PATCH_PACKAGE_GUIDE.md','UCE_AI_CONTRACT.md','AI_TOOL_SYNC_CONTRACT.md'):
+    assert 'COLLECT FIRST' in (docs/name).read_text(encoding='utf-8'),name
+sync=(HERE/'python_patch_ai_sync.py').read_text(encoding='utf-8')
+for name in ('AI_USAGE_CONTRACT.md','CODE_COLLECTION_GUIDE.md','PATCH_PACKAGE_GUIDE.md','AI_TOOL_SYNC_CONTRACT.md'):
+    assert 'tools/_patch_lib/docs/'+name in sync,name
 print('PASS: v6.20.2 exact self-contained AI COLLECT/PATCH documentation contract')

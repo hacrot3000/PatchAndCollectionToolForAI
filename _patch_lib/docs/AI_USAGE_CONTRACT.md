@@ -1,5 +1,7 @@
 # AI / ChatGPT usage contract — Python Patch Tool v6.20.2
 
+**COLLECT FIRST: all supported read-only evidence (source, search, logs, Git, database, commands and Nim gateway status/log/receipt/results) MUST use native COLLECT; prefer dedicated actions over command. Never substitute a command-only, Python or OPS PATCH, or UCE run, or bypass COLLECT restrictions. Use PATCH/UCE only for authorized edits or eligible existing scripts/build/test/commands not served by COLLECT. If COLLECT is disabled or denied, repair/narrow the request or report the limitation; do not evade it.** Existing PATCH runtime capabilities remain supported for compatibility; this is an AI routing rule, not a schema or permission change.
+
 ## COLLECT command evidence and PATCH per-command console History
 
 **LIVE TASK RUN COMMAND STATUS:** Inside the running PATCH/COLLECT item, planned commands are emitted as child rows with status `QUEUE`, then `RUNNING`, then `PASS` (shown as **DONE**), `FAIL`, `INTERRUPTED`, or `SKIPPED`; the GUI shows elapsed time plus **View/Hide console** and **Copy console** whenever a per-command log exists. Logs are streamed and flushed while commands execute, including the TaskDeck saved-profile SSH bridge; expanded consoles survive polling updates. Finished rows and their run-owned logs remain inspectable under **History**. This live event protocol requires the bundled `python_patch_protocol.py` module and a TaskDeck session that supports the command-state channel; standalone executions still work without the GUI.
@@ -8,11 +10,11 @@
 
 **PATCH COMMAND EVIDENCE:** PATCH execution through TaskDeck stores **one console log per executed command**, including local `post_patch.commands`, failure-only commands, trusted validation profiles/diagnostic reruns and remote SSH command-only patches. Each command records stage/name/argv/cwd/status/exit code plus a bounded log in `artifacts/patch_tool/runs/<run>/command_items/<item>/command_logs/`. The native GUI shows **Executed commands** with **View console** / **Copy console** for each command in **Current run** and **History**. Logs remain linked to their run and follow History retention/cleanup; do not claim past runs have a command log retroactively. The aggregate foreground terminal log is still available. Do not put passwords, bearer tokens or secrets into command arguments or print them in diagnostics.
 
-## Remote SSH read-only command PATCH (TaskDeck saved SSH profile)
+## Remote SSH read-only command PATCH (legacy compatibility; COLLECT FIRST)
 
-**AI MUST ask for the exact saved TaskDeck SSH profile NAME before producing a remote command PATCH if the user has not supplied it.** Do not guess a hostname, SSH alias, profile name/ID, username, key path or password from project evidence. Ask the user to choose or provide the **exact unique name** from TaskDeck → Connections → SSH. Never copy credentials into a PATCH, COLLECT or AI Pack.
+**AI MUST use COLLECT command for supported remote read-only evidence and ask for the exact saved TaskDeck SSH profile NAME if missing.** Do not guess a hostname, SSH alias, profile name/ID, username, key path or password from project evidence. Ask the user to choose or provide the **exact unique name** from TaskDeck → Connections → SSH. Never copy credentials into a PATCH, COLLECT or AI Pack.
 
-Use **one dedicated manifest-only remote SSH PATCH** containing **only** `PATCH_TOOL_MANIFEST.json`; no Python entrypoint, OPS file, resources, post_patch/on_failure, local validation, recovery or scripts may be included. The manifest field is `remote_ssh: {profile_name, argv, timeout_seconds}`. It supports **one command per PATCH**, not a shell script or raw command string; `timeout_seconds` defaults to 30 and must be 1–120. Both `project.key` and `project.id` must match the current AI Pack.
+For existing legacy packages only, the runtime accepts **one dedicated manifest-only remote SSH PATCH** containing **only** `PATCH_TOOL_MANIFEST.json`; no Python entrypoint, OPS file, resources, post_patch/on_failure, local validation, recovery or scripts may be included. The manifest field is `remote_ssh: {profile_name, argv, timeout_seconds}`. It supports **one command per PATCH**, not a shell script or raw command string; `timeout_seconds` defaults to 30 and must be 1–120. Both `project.key` and `project.id` must match the current AI Pack.
 
 **Strict SSH read-only whitelist** (independent of the local `current` profile):
 
@@ -24,7 +26,7 @@ Use **one dedicated manifest-only remote SSH PATCH** containing **only** `PATCH_
   
 Example SSH `argv` arrays: `["grep","-nriF","--include=*.go","--","func main","src"]`; `["rg","-n","-g","*.py","--","class User","src"]`; `["find",".","-maxdepth","3","-name","*.py"]`; `["sed","-n","20,40p","src/main.go"]`. No arbitrary shell string is accepted. Relative SSH operands run from the remote login directory; absolute operands use the fixed whitelist above; the **portable Python-only** runner has no SSH bridge.
 
-Example **complete manifest** (replace identity/name with facts obtained from the user/current AI Pack; do not copy placeholders into a real package):
+Legacy compatibility example **complete manifest** (not a new AI request route) (replace identity/name with facts obtained from the user/current AI Pack; do not copy placeholders into a real package):
 
 ```json
 {
@@ -45,7 +47,7 @@ The Python runner asks the local **TaskDeck executable** to validate the saved p
 
 **MANDATORY RULE — no create-and-execute in one PATCH:** A PATCH must NEVER create a new script file and then execute that same file in its payload, `post_patch.commands`, `on_failure.commands`, validation profiles, or command wrappers. Referenced automatic-command script files must already exist at the start of that PATCH. Runtime enforces the directly identifiable script-path rule at preflight and immediately before the automatic command runs; violations fail with `new_script_execution_forbidden` (or the existing `command_missing` preflight for direct executables). If a new script is required, use **two separately completed PATCHes**: PATCH A creates the script without running it; PATCH B references that existing script after PATCH A succeeded. AI must not hide the script behind `env`, inline shell snippets, a Python payload's subprocess, or an opaque build wrapper. **Scope:** static and runtime command-path checks are not a substitute for OS sandboxing of arbitrary Python payloads or opaque executables; do not claim such indirect execution is technically impossible until a separate sandbox is implemented.
 
-PATCH **can execute commands**; do not incorrectly claim that every build/test/script must use `manual_execution`. Choose the correct lane, and never confuse PATCH commands with COLLECT, which does not offer arbitrary shell execution:
+After applying COLLECT FIRST, PATCH **can execute commands**; do not incorrectly claim that every build/test/script must use `manual_execution`. Choose the correct lane, and never confuse PATCH commands with COLLECT, which does not offer arbitrary shell execution:
 
 1. **Command-only PATCH** (manifest-only ZIP, no Python/OPS payload): `post_patch.commands` must contain **exactly one** command, `post_patch.run_when_no_changes=true`, and `post_patch.no_change_reason` must contain 20–500 non-whitespace characters. This lane **always** enforces `legacy_strict`, even if a manifest requests another profile.
 2. **Source-changing PATCH**: `post_patch.commands` is a sequence of automatic commands run **after** the payload. Its default `safety_profile` is `current`; select `safety_profile=legacy_strict` explicitly when strict limits are required. By default the sequence is skipped if the payload produced no detected project delta; `run_when_no_changes=true` enables execution even for an idempotent/no-op PATCH.
