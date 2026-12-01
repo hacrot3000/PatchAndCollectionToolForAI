@@ -57,3 +57,20 @@ func TestDatabaseWriteJournalInterruptedAndUnknown(t *testing.T){
   })
  }
 }
+
+func TestDatabaseWriteContinuationCannotFabricateUnexecutedReceipt(t *testing.T){
+ m,r:=databaseJournalFixture(t)
+ for _,status:=range []string{"PASS","UNKNOWN"}{
+  result:=agentchat.HistoryItem{Type:"function_call_output",CallID:"write",Content:`{"status":"`+status+`"}`}
+  if e:=m.guardDatabaseWriteContinuation(r,[]agentchat.HistoryItem{result},true);e==nil{t.Fatal("unexecuted write receipt accepted",status)}
+ }
+ if e:=m.guardDatabaseWriteContinuation(r,[]agentchat.HistoryItem{{Type:"function_call_output",CallID:"write",Content:`{"status":"REJECTED"}`}},false);e!=nil{t.Fatal("machine denial blocked",e)}
+}
+func TestDatabaseWriteReviewFencesSiblingConversationRuns(t *testing.T){
+ m,r:=databaseJournalFixture(t)
+ if _,e:=m.ExecuteDatabaseWrite(context.Background(),r.Spec.RunID,r.Spec.AttemptID,r.Spec.ContextSnapshotID,"write",func(context.Context,agentchat.HistoryItem)string{return `{"status":"UNKNOWN"}`});e!=nil{t.Fatal(e)}
+ sibling:=r;sibling.Spec.RunID="sibling"
+ if !m.DatabaseWriteReviewRequired(sibling,true){t.Fatal("sibling bypassed uncertain write")}
+ sibling.Spec.ConversationID="different"
+ if m.DatabaseWriteReviewRequired(sibling,true){t.Fatal("different conversation inherited fence")}
+}

@@ -155,6 +155,8 @@ func(m *Manager) guardDatabaseWriteRetry(record Record)error{
  return nil
 }
 func(m *Manager) guardDatabaseWriteContinuation(record Record,results []agentchat.HistoryItem,terminal bool)error{
+ newOutputs:=map[string]string{}
+ for _,it:=range results{if it.Type=="function_call_output"{newOutputs[it.CallID]=it.Content}}
  outputs:=map[string]string{}
  for _,it:=range record.History{if it.Type=="function_call_output"{outputs[it.CallID]=it.Content}}
  for _,it:=range results{if it.Type=="function_call_output"{outputs[it.CallID]=it.Content}}
@@ -163,6 +165,44 @@ func(m *Manager) guardDatabaseWriteContinuation(record Record,results []agentcha
   exists,output,e:=m.databaseSidecars(record,it)
   if e!=nil{return e}
   if exists&&(output==""||outputs[it.CallID]!=output||(!terminal&&databaseOutputStatus(output)=="UNKNOWN")){return ErrDatabaseWriteReview}
+  // Machine denials for an unadvertised tool have no native intent. A
+  // generic continuation must never synthesize an actual write receipt.
+  if !exists{if out,ok:=newOutputs[it.CallID];ok&&(databaseOutputStatus(out)=="PASS"||databaseOutputStatus(out)=="UNKNOWN"){return ErrDatabaseWriteReview}}
  }
  return nil
+}
+
+// PendingDatabaseWrite returns a single unclosed write call with exact run
+// provenance, never a mixed batch or a historical provider call.
+func PendingDatabaseWrite(record Record)(agentchat.HistoryItem,bool){
+ for i:=len(record.History)-1;i>=0;i--{
+  it:=record.History[i]
+  if it.Type=="function_call"&&it.Name==agentdb.ExecuteTool{
+   if c,ok:=databaseWriteCall(record,it.CallID);ok{return c,true}
+  }
+ }
+ return agentchat.HistoryItem{},false
+}
+
+// DatabaseWriteReviewRequired checks conversation-wide native write evidence.
+// A different run may only move on after a terminal uncertain predecessor and
+// a new owner-originated turn created after its finish. A sibling of the same
+// parent turn, or an already-existing concurrent run, cannot bypass the fence.
+// The caller verifies ownerTurn against the immutable snapshot, holds the
+// conversation lease and still needs a fresh live grant.
+func(m *Manager) DatabaseWriteReviewRequired(current Record, ownerTurn bool)bool{
+ m.mu.Lock();defer m.mu.Unlock()
+ for _,other:=range m.runs{
+  if other.Spec.ConversationID!=current.Spec.ConversationID{continue}
+  if ownerTurn&&other.Spec.RunID!=current.Spec.RunID&&other.Spec.ParentTurnID!=current.Spec.ParentTurnID&&other.FinishedAt!=nil&&
+   current.CreatedAt.After(*other.FinishedAt)&&(other.Status==Completed||other.Status==Failed||other.Status==Stopped||other.Status==Interrupted){continue}
+  outputs:=map[string]string{}
+  for _,it:=range other.History{if it.Type=="function_call_output"{outputs[it.CallID]=it.Content}}
+  for _,it:=range other.History{
+   if it.Type!="function_call"||it.Name!=agentdb.ExecuteTool||it.OriginRunID!=other.Spec.RunID{continue}
+   exists,out,err:=m.databaseSidecars(other,it)
+   if err!=nil||exists&&(out==""||databaseOutputStatus(out)=="UNKNOWN"||outputs[it.CallID]!=out){return true}
+  }
+ }
+ return false
 }

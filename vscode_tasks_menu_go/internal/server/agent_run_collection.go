@@ -120,6 +120,11 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		}
 		seen[item.CallID] = true
 	}
+	if agentRunDatabaseToolsEnabled {
+		if handled, results, snapshot, err := e.resolveRunDatabaseTool(ctx, run, true); handled {
+			return results, snapshot, err
+		}
+	}
 	call, ok := pendingRunCollection(run.History)
 	if !ok {
 		return e.resolveRunDeniedTools(ctx, run) // Native Patch approval remains manual.

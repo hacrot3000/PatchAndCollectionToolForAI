@@ -35,13 +35,7 @@ func agentRunDBPermissionBinding(run agentrun.Record, inputs AgentRunInputs, req
   agentchat.BodyDigest([]byte(call.Arguments))!=req.ArgumentsSHA256{
   return agentchat.HistoryItem{},errors.New("database permission call binding changed")
  }
- if err:=verifyAgentRunSnapshotBinding(run.Spec,inputs.Snapshot);err!=nil{return agentchat.HistoryItem{},err}
- if len(inputs.Snapshot.History)>len(run.History){return agentchat.HistoryItem{},errors.New("run history differs from immutable input")}
- for i,item:=range inputs.Snapshot.History{
-  if item!=run.History[i]||item.Type=="function_call"&&item.CallID==callID{
-   return agentchat.HistoryItem{},errors.New("run history differs from immutable input or already contains permission call")
-  }
- }
+ if err:=agentRunDBInputBinding(run,inputs,callID);err!=nil{return agentchat.HistoryItem{},err}
  return call,nil
 }
 
@@ -80,7 +74,10 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  if err!=nil||x.Archived||x.Workspace!=s.agentOwnerWorkspace()||x.ProjectID!=inputs.ProjectID||x.Revision!=req.ExpectedRevision{
   http.Error(w,"conversation changed; refresh",409);return
  }
- if !s.agentRunCollectionAllowed(owner,run.Spec,inputs){http.Error(w,"run native tool capability unavailable",403);return}
+ if !s.agentRunDatabaseAvailable(owner,run.Spec,inputs,x,enabled){http.Error(w,"run native tool capability unavailable",403);return}
+ if (req.Action=="prepare"||len(req.Selected)>0)&&manager.DatabaseWriteReviewRequired(run,agentRunDBOwnerTurn(run,inputs)){
+  http.Error(w,"uncertain native database write; inspect database state before granting again",409);return
+ }
  permission,err:=agentdb.ParsePermission(call.Arguments)
  if err!=nil{http.Error(w,"invalid saved permission request",409);return}
  scope:=agentDBScope(x)

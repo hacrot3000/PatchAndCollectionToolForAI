@@ -37,6 +37,12 @@ func agentDBInterruptedReceipt()string{return (agentDBReceipt{Status:"UNKNOWN",C
 // requests, restores grants, accepts SQL text or retries a DB write.
 func(s *Server) agentDBExecuteObservation(ctx context.Context,x agentchat.Session,raw string)string{
  if !s.agentDatabaseToolsAvailable(x){return agentDBRejected("DB_TOOL_UNAVAILABLE","Agent database execution unavailable in this mode")}
+ return s.agentDBExecuteAuthorizedObservation(ctx,x,raw)
+}
+
+// Internal shared adapter path. Callers must establish their own lane
+// availability, exact durable write intent and owner-conversation lease.
+func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentchat.Session,raw string)string{
  req,err:=agentdb.ParseExecute(raw)
  if err!=nil{return agentDBRejected("DB_INVALID_ARGUMENTS",err.Error())}
  receipt:=agentDBReceipt{Status:"REJECTED",ProfileID:req.ProfileID,Database:req.Database,Table:req.Table}
