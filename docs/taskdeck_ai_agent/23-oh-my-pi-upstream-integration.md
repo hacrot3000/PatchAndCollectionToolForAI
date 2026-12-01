@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 56/72 subtask = 77,78%** (Lane A 21 + Lane B 35; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `6f472402b08bebcf3a680f0e6e63b390b38a7d38` (B48 compact post-state binding and Legacy delivery recovery). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `b9cbb8ed6af2f7681aa1af8a1bc12c3912186c97` (B49 Unified successful-wire checkpoint recovery; OMP-03 source coded). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -816,3 +816,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B49 — Unified successful-wire checkpoint recovery (2026-12-01)
 
 - Parent `2424511eb5ab239920ebd7f409f3ad80b9cc2f59`. After complete successful transport and final UCE call fence, Unified observer stages exact scoped hash-only delivery checkpoint with outer attempt identity before final run event publication; second atomic registry metadata replacement promotes matching prior bindings and retires checkpoint. Registry reload automatically completes interrupted checkpoint under existing process/OS lock, invalid checksum discarded, no provider/native replay, no ACK or active context inference. Existing post-router confirmation remains fallback and idempotent. No source/prompt data, no new execution lane or provider request; checkpoint failure diagnostic only, registry access fails closed on recovery persistence failure. B48 Legacy and compact post-state binding retained. Focused tests simulate first-write crash, reopen/hot-switch, invalid/unbound evidence, repeated confirmation and post-state active exclusion. Source credit 03.2.3, OMP-03 CODED; 56/72 (77.78%), source 56/66 (84.85%). Tests authored, not run; no manual CI. Full Unified and restart integration verification pending OMP-11. Missing checkpoint from earlier versions or storage failure cannot be reconstructed by guessing.
+
+- B49 source `b9cbb8ed6af2f7681aa1af8a1bc12c3912186c97` verified on main; scoped diff 8 paths. No manual CI; tests authored but not executed.
