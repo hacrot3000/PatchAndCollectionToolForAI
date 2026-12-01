@@ -1,0 +1,42 @@
+package agentdb
+
+import (
+ "errors"
+ "testing"
+)
+
+func TestConversationPermissionLifecycle(t *testing.T){
+ m:=NewManager()
+ s:=Scope{"local","/workspace","p","c1"}
+ t1:=Target{"db1","config_tool","fingerprint1"}
+ req:=PermissionRequest{ProfileID:t1.ProfileID,Database:t1.Database,Reason:"test data",Tables:[]TablePermission{{"items",[]Operation{Insert,Update,Delete}},{"new_table",[]Operation{Create}}}}
+ p,err:=m.Begin(s,t1,"call1",req);if err!=nil{t.Fatal(err)}
+ if got,ok:=m.Pending(s);!ok||got.ID!=p.ID{t.Fatal("reload lost pending")}
+ if _,err=m.Decide(s,t1,p.ID,"call1",[]Choice{{"other",Insert}});!errors.Is(err,ErrDenied){t.Fatal("unrequested grant accepted")}
+ choices:=[]Choice{{"items",Insert},{"new_table",Create}}
+ if _,err=m.Decide(s,t1,p.ID,"call1",choices);err!=nil{t.Fatal(err)}
+ if _,err=m.Decide(s,t1,p.ID,"call1",choices);!errors.Is(err,ErrStale){t.Fatal("approval replay accepted")}
+ calls:=0
+ run:=func()error{calls++;return nil}
+ if err=m.WithAuthorization(s,t1,choices,run);err!=nil{t.Fatal(err)}
+ for _,c:=range []struct{s Scope;t Target;needed []Choice}{
+  {Scope{"local","/workspace","p","c2"},t1,choices},
+  {Scope{"other","/workspace","p","c1"},t1,choices},
+  {Scope{"local","/workspace","p2","c1"},t1,choices},
+  {s,Target{"db1","other_db","fingerprint1"},choices},
+  {s,Target{"db1","config_tool","fingerprint2"},choices},
+  {s,t1,[]Choice{{"items",Delete}}},
+  {s,t1,[]Choice{{"new_table",Insert}}},
+ }{if err=m.WithAuthorization(c.s,c.t,c.needed,run);!errors.Is(err,ErrDenied){t.Fatal("scope/operation escaped")}}
+ if err=NewManager().WithAuthorization(s,t1,choices,run);!errors.Is(err,ErrDenied){t.Fatal("restart restored rights")}
+ if calls!=1{t.Fatal("denied callback executed")}
+ m.Revoke(s,Grant{"db1","config_tool","items",Insert})
+ if err=m.WithAuthorization(s,t1,choices,run);!errors.Is(err,ErrDenied){t.Fatal("revocation ineffective")}
+ m.InvalidateProfile("db1")
+ if len(m.List(s))!=0{t.Fatal("profile invalidation ineffective")}
+ p,err=m.Begin(s,t1,"call2",req);if err!=nil{t.Fatal(err)}
+ if _,err=m.Decide(s,t1,p.ID,"call2",nil);err!=nil{t.Fatal(err)}
+ if len(m.List(s))!=0{t.Fatal("empty selection granted rights")}
+ m.Clear(s)
+ if _,ok:=m.Pending(s);ok{t.Fatal("clear retained pending")}
+}

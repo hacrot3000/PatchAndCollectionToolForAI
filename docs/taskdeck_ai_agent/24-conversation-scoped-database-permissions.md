@@ -1,0 +1,36 @@
+# HANDOFF 24 — Conversation-scoped database permissions
+
+Status: IN_PROGRESS — foundation implemented; NOT exposed to production tools yet.
+Branch: main. Independent from HANDOFF 22/23. Read latest main and preserve other coders' changes.
+
+## Accepted requirements
+
+- Agent Chat only: exact saved DB profile + database + table + independent CREATE TABLE / INSERT / UPDATE / DELETE rights.
+- Ask before granting, real owner checkbox approval, all unchecked by default, partial approval and denial supported. Creation of a named nonexisting table never grants DML.
+- Rights live only in daemon RAM. Reload/browser reconnect/provider/model change retain them in the same conversation. Other conversations, owners, projects or workspaces never inherit. Restart/self-update clears all rights. Archived/deleted sessions revoke. Profile/credential/transport changes invalidate rights; reverting configuration must not resurrect grants.
+- Owner can list/revoke individual or all rights. Persist bounded audit decisions/receipts, not authority. After restart a stale pending approval needs a new challenge; historical answer is not authorization.
+- Manual PATCH/COLLECT schemas and behavior unchanged. Existing database SELECT and Workbench unchanged. Native write tools cannot accept raw SQL or widen database privileges.
+- Existing general scripts may have DB side effects outside native SQL tools. This is not a script sandbox; do not claim it is. Use separate restricted DB credentials for hard isolation.
+
+## Scope and implementation
+
+First release local Agent Chat, MySQL and SQLite. Shared/remote mode, production-tagged profiles and SSH profiles remain disabled until their existing authority/transport approval can be enforced. Preserve profile read_only. Only base tables; reject views, temporary/system tables, triggers/cascades with unapproved indirect writes (fail closed if metadata cannot establish safety). For SQLite bind main catalog and canonical file identity; for MySQL use exact catalog/table case and adapter metadata. DML uses existing typed MutateRows with full primary/unique row identity, scalar values, bounded rows; no arbitrary WHERE or unbounded delete. CREATE compiler allows only named columns and safe types/PK, not raw SQL/expressions/foreign keys. No ALTER/DROP/TRUNCATE/GRANT/REVOKE, CREATE AS SELECT, inline SQL, replace/upsert or multi-statement execution. No changes to manual paths.
+
+## Batch 1 — foundation
+
+- [x] Added internal/agentdb permission request / execution contract, strict duplicate-key rejection, identifier/operation allowlists, scalar DML validation, safe CREATE TABLE compiler and existing adapter MutateRows payload.
+- [x] In-memory Manager: owner/workspace/project/conversation scopes, exact profile/database/config fingerprint, one-time random pending challenge, partial selection, no grant replay, list/revoke/clear/profile invalidation, per-scope admission/revocation serialization.
+- [x] Focused unit regression source: isolation, partial denial, restart, changed profile, stale approvals, injection/precision, CREATE vs DML.
+- [ ] Run focused Go regression (source added; results not yet verified).
+
+## Remaining implementation (in order)
+
+- [ ] Batch 2: bind one daemon-owned manager into Server; profile+secret+SQLite file identity fingerprint and invalidation hooks; server-only pending and approval binding to authenticated owner, call ID, arguments digest, current revision and session status. No generic questionnaire result may grant authority. Revocation/archive/delete and restart test.
+- [ ] Batch 3: dedicated Agent Chat permission card (table rows, independent checkboxes, all unchecked; allow deny all), pending and active grants projections, management in Automation. Reload retains RAM state; stale challenge explicitly denied. Implement UI/API test.
+- [ ] Batch 4: native DB execution backend on private isolated connection (not a browser Workbench session); recheck live scope/profile/read_only/adapter/catalog/table metadata/production gate under authorization; reject indirect writes and unsafe objects, commit/rollback and unknown outcome receipts as applicable. Exact generated SQL only. Never rerun uncertain native DB mutation. Ensure credential values excluded from output/audit.
+- [ ] Batch 5: wire both native tools to advertisement and dispatch in legacy Agent Chat and Run Manager, as supported. Coordinate HANDOFF 23 unified dispatcher; advertise only if entire lifecycle supported. Persist intent before DB egress, exact terminal receipt before provider continuation; crash/timeout => unknown, no auto replay. All continuation/hot-switch/Retry Unlimited must never replay a DB write. Denied or expired grants return structured repairable error; AI requests missing permissions, does not ask repeatedly after denial. Add compact help/catalog and prompt, leave PATCH/COLLECT unchanged.
+- [ ] Batch 6: focused end-to-end integration/regression: same conversation reuse, second conversation denial, reload, restart, replay of old approval, partial grants, user cancellation, revoke, profile edit/delete, cross-owner/workspace/project, read-only/production/shared restrictions, DML exact identity, CREATE isolation, injected identifiers/SQL, view/trigger/cascade rejection, ambiguous operation and provider feedback retry, manual schema unchanged. Real MySQL/SQLite verification if environment available.
+
+## Continuation
+
+Read this handoff and current main. Implement next unchecked batch directly, commit and push using expected parent/ref (no force/reverts). Update this file each batch with commit refs, evidence and explicit remaining blockers. Minimize CI to focused regressions, batch broader verification after integration; never claim production ready before full gates and dispatch work. No feature exposure until admission and execution are both complete.
