@@ -4,11 +4,11 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-10.2.1 rerun migration/native focused evidence after fixture correction; legacy package/dependency index reconciliation coded; 10.2.2 selected verification harness coded; legacy migration/native full verification pending; 09.1.3 measurement and 07.1.1 production evidence pending; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-07.1.1 production denial inventory and OMP-09.1.3 matched measurement; 10.2.1 scoped migration/native boundary verified on B62; full cross-pipeline migration and mandatory CI remain OMP-11 gates; milestone-only CI.
 
-**Tiến độ tổng thể: 62/72 subtask = 86,11%** (Lane A 21 + Lane B 41; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 63/72 subtask = 87,50%** (Lane A 21 + Lane B 42; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `6316cb10ce3a139b31ca5faa0a59547899deea39` (B57 port-map reconciliation and shared reference closure). B56 automatic CI UCE/contextcompact PASS; core integration FAIL; B57 new fixture not executed. B58 harness committed at `131e6665a4ccb86470b75507e9ea7c7c32538612`; B59 package fallback committed at `a78ea23d72509a49bb841e21c7390da6db240a30`; B60 dependency reconciliation committed at `1a9ab81cb38c91843a60bf489c068ea494d1a52b`; B61 final queue binding committed at `7a03c92b3ebe18a126ccd68ba766b506c328afe2`; B62 corrects the migration fixture and integrates two focused server tests into the existing automatic CI step.
+**Latest Lane B source checkpoint verified on main:** `6316cb10ce3a139b31ca5faa0a59547899deea39` (B57 port-map reconciliation and shared reference closure). B56 automatic CI UCE/contextcompact PASS; core integration FAIL; B57 new fixture not executed. B58 harness committed at `131e6665a4ccb86470b75507e9ea7c7c32538612`; B59 package fallback committed at `a78ea23d72509a49bb841e21c7390da6db240a30`; B60 dependency reconciliation committed at `1a9ab81cb38c91843a60bf489c068ea494d1a52b`; B61 final queue binding committed at `7a03c92b3ebe18a126ccd68ba766b506c328afe2`; B62 `b8a40c783dca3c4abef21616163a6a6f3d613041` focused migration and native boundary PASS ([46578860865](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46578860865)); overall CLP20/provider gates FAIL. B63 closes 10.2.1 and adds local parser inventory tooling.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 8 | 12 | 66,67% |
 | Task hoàn tất | 19 | 24 | 79,17% |
-| Subtask đã hoàn tất theo scope | 62 | 72 | 86,11% |
-| Preparation + construction (OMP-00..10) | 62 | 66 | 93,94% |
+| Subtask đã hoàn tất theo scope | 63 | 72 | 87,50% |
+| Preparation + construction (OMP-00..10) | 63 | 66 | 95,45% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -34,12 +34,12 @@
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-08 | Stale snapshot recovery và revision | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 4/6 | 66,67% | IN_PROGRESS |
+| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 41/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 42/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -396,7 +396,7 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 10.1.2 Add optional manual/weekly read-only CI report (no auto merge/execute; issue write only authorized); dedupe and document.
   - [x] 10.1.3 Document update, offline, rollback, dependency/license and maintainer workflow; CLI first, UI optional.
 - [ ] OMP-10.2 — Final source integration (lane B).
-  - [ ] 10.2.1 Reconcile all port mappings, remove duplicate/stub paths, verify native boundary and UCE migration.
+  - [x] 10.2.1 Reconcile all port mappings, remove duplicate/stub paths, verify native boundary and UCE migration. B57–B62; B62 UCE race suite and both named server boundary tests PASS; full conversation migration and mandatory integration gate remain OMP-11.
   - [x] 10.2.2 Implement benchmark/verification harness hooks and fixture inventory; defer mass testing. B58 selected hook inventory and receipt runner coded; not executed.
   - [ ] 10.2.3 Review 66 source/preparation subtasks and evidence, update dashboard, commit SOURCE_COMPLETE checkpoint.
 
@@ -886,3 +886,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B62 — automatic CI evidence and fixture correction (2026-12-01)
 
 - Parent `566ab5749fc3e7d81931684c7cf8623f7e5b4121`. Reviewed existing automatic CI (no manual rerun): B60 core run [46577695549](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46577695549), B61 core run [46578283888](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46578283888), subsequent run [46578405480](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46578405480). In all three, `go test -race -count=1 ./internal/agentchat/...` failed on `TestOMPLegacyProposalDependencyReconciliation` at line 28: UCE_COMMAND_DENIED (fixture used bare go executable, outside existing allowlist). Other agentchat packages including contextcompact/UCP passed. Corrected fixture to an existing supported script profile shape (`bash scripts/regression.sh`); no runtime policy change and no weakened assertions. B59 package-index test did not report a failure in these nonverbose runs, but UCE package as a whole failed, so no individual PASS receipt claimed. B61 final-queue and predecessor tests were not selected by prior server CI regex; include both in the existing early autonomous lifecycle test step, not a separate workflow or manual dispatch. Existing independent live-provider-selection failure (`TestAgentLiveProviderSelectionChangesNextCollectionRequest`, line 99) remains open; compact COLLECT fixture/selection requires coordination with HANDOFF 24, no concurrent modification. Local checkout unavailable: git ls-remote fails DNS in this environment. Corrected test results not yet verified. 10.2.1 stays open, 62/72 (86.11%), source 62/66 (93.94%). Next inspect automatic CI receipt for corrected migration and final queue tests, resolve remaining failures without loosening native guards.
+
+### Batch B63 — scoped migration/native verification and production inventory hook (2026-12-01)
+
+- Parent `4a8cac62a5f5bed348d29d718798973cc0342293` (concurrent non-overlapping commits preserved). B62 automatic CI [46578860865](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46578860865), core job 142408065947: `TestOMPUCEFinalQueueApprovalBinding` PASS (0.04s), `TestOMPUCEPredecessorExactNativeEvidence` PASS, `go test -race -count=1 ./internal/agentchat/...` PASS including UCE (2.427s), contextcompact and all UCP/UCM packages; agentrun race suite PASS. This verifies B59/B60 migration fixtures as part of passing UCE suite and B61 final queue boundary; close 10.2.1 in conjunction with B57 port-map/source reconciliation. Overall CLP20 receipt/upgrade/schema/AI Pack tests FAIL; independent live provider selection FAIL at B62, concurrent coder changed provider test afterward, no claim current resolved. Full migration/integration and real native runtime campaign remain OMP-11. Added offline aggregate-only `omp_slip_inventory.py` for explicitly selected local Session JSON snapshots, accepts complete canonical/compact server denial shapes with no native attempt, counts bounded classes/ACK separately, excludes archives and refuses duplicate sessions/calls. Does not prove provenance or count actual production cases until real inputs provided. Add synthetic projection byte test to existing automatic CI step (no new workflow/manual run). New tool and measurement not executed here. 07.1.1 and 09.1.3 remain open for actual evidence. Progress 63/72 (87.50%), source 63/66 (95.45%), Lane B 42/45. No claim SOURCE_COMPLETE or consolidated PASS.
