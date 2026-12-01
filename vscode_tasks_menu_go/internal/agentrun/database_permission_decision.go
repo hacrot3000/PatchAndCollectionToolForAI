@@ -1,6 +1,8 @@
 package agentrun
 
 import (
+ "crypto/sha256"
+ "encoding/hex"
  "encoding/json"
  "errors"
 
@@ -22,7 +24,7 @@ type databasePermissionDecision struct{
  grants *agentdb.Manager
  scope agentdb.Scope
  target agentdb.Target
- callID,challenge string
+ challengeKey,challenge string
  revision uint64
  selected []agentdb.Choice
 }
@@ -57,6 +59,14 @@ func databasePermissionResult(record Record,call agentchat.HistoryItem,selected 
  return agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:output,OriginRunID:record.Spec.RunID,ProviderID:record.Spec.ProviderID,ModelID:record.Spec.ModelID,ParentTurnID:record.Spec.ParentTurnID},nil
 }
 
+// DatabasePermissionChallengeKey namespaces process-local challenges by
+// immutable run provenance, not the provider's possibly repeated call ID.
+func DatabasePermissionChallengeKey(record Record,callID string)string{
+ raw,_:=json.Marshal([]string{record.Spec.RunID,record.Spec.AttemptID,record.Spec.ContextSnapshotID,callID})
+ digest:=sha256.Sum256(raw)
+ return "run-db-"+hex.EncodeToString(digest[:])
+}
+
 // DatabasePermissionResult prepares the exact canonical result for building
 // the successor context snapshot. It does not install rights or queue work.
 func DatabasePermissionResult(record Record,selected []agentdb.Choice)(agentchat.HistoryItem,error){
@@ -70,23 +80,26 @@ func DatabasePermissionResult(record Record,selected []agentdb.Choice)(agentchat
 // attempt under its mutex before committing the owner decision and RAM grant.
 func(m *Manager) ContinueWithDatabasePermissionDecision(runID,newSnapshotID string,req DatabasePermissionDecision,grants *agentdb.Manager,scope agentdb.Scope,target agentdb.Target)(Record,error){
  if grants==nil||req.Challenge==""||req.AttemptID==""||req.InputSnapshotID==""||req.CallID==""{return Record{},errDatabaseDecision}
+ release,err:=AcquireRunFence(m.dir,runID);if err!=nil{return Record{},err};defer release()
  record,ok:=m.Get(runID);if !ok{return Record{},errDatabaseDecision}
  c,ok:=PendingDatabasePermission(record);if !ok{return Record{},errDatabaseDecision}
  selected:=append([]agentdb.Choice(nil),req.Selected...)
  result,err:=databasePermissionResult(record,c,selected);if err!=nil{return Record{},err}
  req.Selected=selected
- decision:=&databasePermissionDecision{DatabasePermissionDecision:req,grants:grants,scope:scope,target:target,callID:req.CallID,challenge:req.Challenge,revision:req.Revision,selected:selected}
+ decision:=&databasePermissionDecision{DatabasePermissionDecision:req,grants:grants,scope:scope,target:target,challengeKey:DatabasePermissionChallengeKey(record,c.CallID),challenge:req.Challenge,revision:req.Revision,selected:selected}
  return m.continueWithToolResults(runID,[]agentchat.HistoryItem{result},newSnapshotID,req.AttemptID,nil,decision)
 }
 
 func guardRunDatabasePermissionContinuation(record Record,results []agentchat.HistoryItem,decision *databasePermissionDecision,epoch string,waiting bool)error{
  c,ok:=PendingDatabasePermission(record)
  if decision==nil{
-  if !ok{return nil}
-  // Unsupported-mode/tool denial is still allowed, but even a generic
-  // native-result path cannot manufacture a GRANTED decision receipt.
+  // Unsupported-mode/tool denial is still allowed, but a generic native
+  // result path cannot manufacture an owner decision even in a multi-call
+  // response which is ineligible for a legitimate permission challenge.
+  calls:=map[string]bool{}
+  for _,it:=range record.History{if it.Type=="function_call"&&it.Name==agentdb.PermissionTool{calls[it.CallID]=true}}
   for _,result:=range results{
-   if result.CallID!=c.CallID{continue}
+   if !calls[result.CallID]{continue}
    var obj struct{Status string `json:"status"`}
    if json.Unmarshal([]byte(result.Content),&obj)==nil&&(obj.Status=="GRANTED"||obj.Status=="DENIED"){return errDatabaseDecision}
   }
@@ -95,7 +108,7 @@ func guardRunDatabasePermissionContinuation(record Record,results []agentchat.Hi
  if !ok||!waiting||record.WorkerEpoch!=epoch||record.Spec.AttemptID!=decision.AttemptID||
   record.Spec.ContextSnapshotID!=decision.InputSnapshotID||c.CallID!=decision.CallID||
   agentchat.BodyDigest([]byte(c.Arguments))!=decision.ArgumentsSHA256||
-  decision.scope.ConversationID!=record.Spec.ConversationID||decision.grants==nil||len(results)!=1{return errDatabaseDecision}
+  decision.scope.ConversationID!=record.Spec.ConversationID||decision.challengeKey!=DatabasePermissionChallengeKey(record,c.CallID)||decision.grants==nil||len(results)!=1{return errDatabaseDecision}
  req,err:=agentdb.ParsePermission(c.Arguments)
  if err!=nil||req.ProfileID!=decision.target.ProfileID||req.Database!=decision.target.Database{return errDatabaseDecision}
  expected,err:=databasePermissionResult(record,c,decision.selected)

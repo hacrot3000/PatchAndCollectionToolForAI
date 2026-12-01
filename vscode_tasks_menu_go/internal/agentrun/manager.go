@@ -393,6 +393,13 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	var decision *databasePermissionDecision
 	if len(databaseDecision)==1{decision=databaseDecision[0]}else if len(databaseDecision)>1{m.mu.Unlock();return Record{},errors.New("multiple database decisions")}
 	if err:=guardRunDatabasePermissionContinuation(record,results,decision,m.epoch,waitingActive);err!=nil{m.mu.Unlock();return Record{},err}
+	if decision!=nil{
+		disk,err:=readRunRecord(m.file(runID))
+		if err!=nil||disk.Status!=WaitingTool||disk.WorkerEpoch!=m.epoch||disk.Spec.AttemptID!=record.Spec.AttemptID||disk.Spec.ContextSnapshotID!=record.Spec.ContextSnapshotID||
+			guardRunDatabasePermissionContinuation(disk,results,decision,m.epoch,true)!=nil{
+			m.mu.Unlock();return Record{},errDatabaseDecision
+		}
+	}
 	if err:=m.guardDatabaseWriteContinuation(record,results,terminalErr!=nil);err!=nil{
 		m.mu.Unlock()
 		return Record{},err
@@ -452,7 +459,7 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	// transaction. Holding the manager mutex prevents provider continuation
 	// until that transaction has installed the selected rights in RAM.
 	if decision!=nil{
-		if _,err:=decision.grants.DecideAtRevision(decision.scope,decision.target,decision.challenge,decision.callID,decision.revision,decision.selected,func(_ []agentdb.Grant)error{return m.saveLocked(record)});err!=nil{
+		if _,err:=decision.grants.DecideAtRevision(decision.scope,decision.target,decision.challenge,decision.challengeKey,decision.revision,decision.selected,func(_ []agentdb.Grant)error{return m.saveLocked(record)});err!=nil{
 			m.mu.Unlock();return Record{},err
 		}
 	}else if err := m.saveLocked(record); err != nil {

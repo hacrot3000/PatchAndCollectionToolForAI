@@ -16,7 +16,11 @@ func TestDatabasePermissionDecisionCommitsBeforeWake(t *testing.T){
  scope:=agentdb.Scope{Owner:"local",Workspace:"/fixture",ProjectID:"project",ConversationID:r.Spec.ConversationID}
  target:=agentdb.Target{ProfileID:"db",Database:"main",Fingerprint:"fixture"}
  permission,e:=agentdb.ParsePermission(r.History[0].Arguments);if e!=nil{t.Fatal(e)}
- pending,e:=grants.BeginAtRevision(scope,target,"write",permission,7);if e!=nil{t.Fatal(e)}
+ pending,e:=grants.BeginAtRevision(scope,target,DatabasePermissionChallengeKey(r,"write"),permission,7);if e!=nil{t.Fatal(e)}
+ otherRun:=r;otherRun.Spec.RunID="other-run"
+ if DatabasePermissionChallengeKey(otherRun,"write")==DatabasePermissionChallengeKey(r,"write"){t.Fatal("challenge reused across runs")}
+ otherAttempt:=r;otherAttempt.Spec.AttemptID="other-attempt"
+ if DatabasePermissionChallengeKey(otherAttempt,"write")==DatabasePermissionChallengeKey(r,"write"){t.Fatal("challenge reused across attempts")}
  req:=DatabasePermissionDecision{AttemptID:r.Spec.AttemptID,InputSnapshotID:r.Spec.ContextSnapshotID,CallID:"write",ArgumentsSHA256:agentchat.BodyDigest([]byte(r.History[0].Arguments)),Challenge:pending.ID,Revision:7,Selected:[]agentdb.Choice{{Table:"items",Operation:agentdb.Insert}}}
  result,e:=DatabasePermissionResult(r,req.Selected);if e!=nil{t.Fatal(e)}
  if _,e=m.ContinueWithToolResults(r.Spec.RunID,[]agentchat.HistoryItem{result},"next");e==nil{t.Fatal("generic continuation fabricated approval")}
