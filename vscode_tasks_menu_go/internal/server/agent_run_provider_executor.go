@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentdb"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
@@ -15,6 +16,7 @@ type ownerBoundAgentRunExecutor struct {
 	server  *Server
 	owner   string
 	options agentchat.ProviderPromptOptions
+	databaseEnabled bool
 }
 
 func (e ownerBoundAgentRunExecutor) router(spec agentchat.RunSpec) (*agentchat.ProviderRouter, error) {
@@ -92,16 +94,22 @@ func (e ownerBoundAgentRunExecutor) Cancel(ctx context.Context, spec agentchat.R
 // provider owner. PLAN 01 should call this from its per-owner executor factory;
 // sharing the result across owners would cross the provider-secret boundary.
 func (s *Server) NewAgentRunProviderExecutor(owner string) (agentrun.Executor, error) {
-	options := serverAgentRunPromptOptions{server: s, owner: owner}
+	return s.newAgentRunProviderExecutor(owner, agentRunDatabaseToolsEnabled)
+}
+
+// Backend-only override for isolated integration fixtures.
+func (s *Server) newAgentRunProviderExecutor(owner string, databaseEnabled bool) (agentrun.Executor, error) {
+	options := serverAgentRunPromptOptions{server: s, owner: owner, databaseEnabled: databaseEnabled}
 	if _, err := s.NewAgentRunProviderRouter(owner, options); err != nil {
 		return nil, err
 	}
-	return ownerBoundAgentRunExecutor{server: s, owner: owner, options: options}, nil
+	return ownerBoundAgentRunExecutor{server: s, owner: owner, options: options, databaseEnabled: databaseEnabled}, nil
 }
 
 type serverAgentRunPromptOptions struct {
 	server *Server
 	owner  string
+	databaseEnabled bool
 }
 
 func (o serverAgentRunPromptOptions) inputs(spec agentchat.RunSpec) (AgentRunInputs, error) {
@@ -171,6 +179,13 @@ func (o serverAgentRunPromptOptions) ToolSupport(spec agentchat.RunSpec, provide
 	// The run worker resolves it through the existing native COLLECT backend.
 	support.CollectionTool = o.server.agentRunCollectionAllowed(o.owner, spec, inputs)
 	support.CompactCollection = support.CollectionTool && agentUCPCompactCollectEnabled()
+	if o.databaseEnabled && support.CollectionTool {
+		if store, err := o.server.agentChatStore(); err == nil {
+			if x, err := store.Get(spec.ConversationID, o.owner); err == nil {
+				support.DatabaseTools = o.server.agentRunDatabaseAvailable(o.owner, spec, inputs, x, o.databaseEnabled)
+			}
+		}
+	}
 	if scopeIncludes(inputs.Binding.PermissionScope, "patch.propose") &&
 		scopeIncludes(inputs.Binding.PermissionScope, "patch.execute.approval_required") {
 		support.PatchTool = agentLegacyPatchToolEnabled()
@@ -239,8 +254,11 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	} else {
 		instructions += " CURRENT RUN CAPABILITY (overrides older snapshot tool guidance): this Run Manager worker has no authorized Patch tool. Legacy text-only Patch proposals are not an execution route for this worker. Do not fabricate execution or request manual execution merely because direct shell is unavailable; report the actual missing run capability if it prevents progress."
 	}
+	if support.DatabaseTools {
+		instructions += " " + agentdb.Instructions
+	}
 	reasoning := agentProviderReasoningEffort(provider, policy.ReasoningEffort, model)
-	limit := agentInitialOutputBudget(model, reasoning, support.PatchTool || support.EditTool || support.CollectionTool)
+	limit := agentInitialOutputBudget(model, reasoning, support.PatchTool || support.EditTool || support.CollectionTool || support.DatabaseTools)
 	return agentchat.RequestConfig{
 		Instructions: instructions, Mode: agentchat.Stateless, MaxOutputTokens: limit,
 		ReasoningEffort:          reasoning,

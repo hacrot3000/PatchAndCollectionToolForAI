@@ -41,6 +41,7 @@ type ToolSupport struct {
 	// read-only workspace inspection.
 	CollectionTool    bool
 	CompactCollection   bool
+	DatabaseTools bool
 }
 
 type ProviderToolSupportProvider interface {
@@ -89,7 +90,8 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	options.EnableEditTool = tools.EditTool
 	options.EnableCollectionTool = tools.CollectionTool
 	options.EnableCompactCollectionTool = tools.CompactCollection
-	if !model.ToolCalling && (options.EnablePatchTool || options.EnableEditTool || options.EnableCollectionTool || historyRequiresTools(history) || historyRequiresTools(options.Next)) {
+	options.EnableDatabaseTools = tools.DatabaseTools
+	if !model.ToolCalling && (options.EnablePatchTool || options.EnableEditTool || options.EnableCollectionTool || options.EnableDatabaseTools || historyRequiresTools(history) || historyRequiresTools(options.Next)) {
 		return nil, ErrProviderCapabilityMismatch
 	}
 	options.Model = model.ID

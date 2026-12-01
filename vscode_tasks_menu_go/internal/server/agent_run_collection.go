@@ -120,8 +120,8 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		}
 		seen[item.CallID] = true
 	}
-	if agentRunDatabaseToolsEnabled {
-		if handled, results, snapshot, err := e.resolveRunDatabaseTool(ctx, run, true); handled {
+	if e.databaseEnabled {
+		if handled, results, snapshot, err := e.resolveRunDatabaseTool(ctx, run, e.databaseEnabled); handled {
 			return results, snapshot, err
 		}
 	}
@@ -154,7 +154,15 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		if !s.agentRunCollectionAllowed(e.owner,run.Spec,inputs){
 			observed=runCollectionDiagnostic("AI_MANIFEST_NOT_AUTHORIZED","Manifest is outside the current approved run scope. No document was read.",false)
 		}else{
-			observed,_,_,repair,err=agentManifestObservation(inputs.ExecutionWorkspacePath,call.Arguments)
+			databaseAvailable:=false
+			if e.databaseEnabled {
+				if sessions,sessionErr:=s.agentChatStore();sessionErr==nil{
+					if x,sessionErr:=sessions.Get(run.Spec.ConversationID,e.owner);sessionErr==nil{
+						databaseAvailable=s.agentRunDatabaseAvailable(e.owner,run.Spec,inputs,x,e.databaseEnabled)
+					}
+				}
+			}
+			observed,_,_,repair,err=agentManifestObservation(inputs.ExecutionWorkspacePath,call.Arguments,databaseAvailable)
 			if err!=nil{return nil,"",err}
 			if repair{code,message,ok:=agentCollectionRepairError(observed);if !ok{return nil,"",errors.New("invalid manifest repair diagnostic")};observed=agentCollectionRepairFeedback(code,message,repairCount+1)}
 		}
