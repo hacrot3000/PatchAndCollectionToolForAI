@@ -103,3 +103,31 @@ func TestAgentDatabaseObservedSymlinkSwitchCannotReviveIdentity(t *testing.T){
   _,next,e:=agentDBSQLiteIdentity(link);if e!=nil||next==first{t.Fatal("observed file identity revived",e)}
  }
 }
+
+func TestAgentDatabaseObservedUnavailableSQLiteIdentityCannotRevive(t *testing.T){
+ dir:=t.TempDir()
+ file,link:=filepath.Join(dir,"db.sqlite"),filepath.Join(dir,"current.sqlite")
+ if e:=os.WriteFile(file,nil,0600);e!=nil{t.Fatal(e)}
+ if e:=os.Symlink(file,link);e!=nil{t.Skip("symlink unavailable")}
+ _,nonce,e:=agentDBSQLiteIdentity(link);if e!=nil{t.Fatal(e)}
+ scope:=agentdb.Scope{Owner:"local",Workspace:dir,ProjectID:"fixture",ConversationID:"conversation"}
+ target:=agentdb.Target{ProfileID:"db",Database:"main",Fingerprint:nonce}
+ req:=agentdb.PermissionRequest{ProfileID:"db",Database:"main",Reason:"fixture",Tables:[]agentdb.TablePermission{{Table:"items",Operations:[]agentdb.Operation{agentdb.Insert}}}}
+ choices:=[]agentdb.Choice{{Table:"items",Operation:agentdb.Insert}}
+ grants:=agentdb.NewManager()
+ p,e:=grants.Begin(scope,target,"approved",req);if e!=nil{t.Fatal(e)}
+ if _,e=grants.Decide(scope,target,p.ID,p.CallID,choices);e!=nil{t.Fatal(e)}
+ pending,e:=grants.Begin(scope,target,"pending",req);if e!=nil{t.Fatal(e)}
+ for _,kind:=range []string{"missing","directory"}{
+  if e=os.Remove(link);e!=nil{t.Fatal(e)}
+  if kind=="directory"{if e=os.Symlink(dir,link);e!=nil{t.Fatal(e)}}
+  if _,_,e=agentDBSQLiteIdentity(link);e==nil{t.Fatal("invalid target resolved",kind)}
+  if kind=="directory"{if e=os.Remove(link);e!=nil{t.Fatal(e)}}
+  if e=os.Symlink(file,link);e!=nil{t.Fatal(e)}
+  _,fresh,e:=agentDBSQLiteIdentity(link);if e!=nil||fresh==nonce{t.Fatal("old identity revived",kind,e)}
+  current:=target;current.Fingerprint=fresh
+  if e=grants.WithAuthorization(scope,current,choices,func()error{t.Fatal("old grant revived");return nil});e==nil{t.Fatal("old grant accepted")}
+  if _,e=grants.Decide(scope,current,pending.ID,pending.CallID,choices);e==nil{t.Fatal("old challenge revived")}
+  nonce=fresh
+ }
+}
