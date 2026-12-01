@@ -57,6 +57,77 @@
   runsMount.append(heading,status);
   let providers=[],currentSession=null,runs=[],ucePreviews={},toolCalls=[],toolCallLoadError='',timer=0,loading=false;
   const pendingSpecs=new Map(),attemptedRunIDs=new Set();
+  const databaseDrafts=new Map();
+  let databaseToolsEnabled=false,sessionRevision=null;
+  function pendingDatabaseCall(run){
+   const pending=new Map(),seen=new Set();
+   for(const item of run.history||[]){
+    if(item.type==='function_call'){
+     if(!item.call_id||seen.has(item.call_id))return null;
+     seen.add(item.call_id);pending.set(item.call_id,item);
+    }else if(item.type==='function_call_output'){
+     if(!pending.has(item.call_id))return null;
+     pending.delete(item.call_id);
+    }
+   }
+   if(pending.size!==1)return null;
+   const call=pending.values().next().value;
+   if(call.name!=='taskdeck_database_permission'&&call.name!=='taskdeck_database_execute')return null;
+   return call.origin_run_id===run.spec.run_id&&call.provider_id===run.spec.provider_id&&call.model_id===run.spec.model_id&&call.parent_turn_id===run.spec.parent_turn_id?call:null;
+  }
+  function databaseKey(run,call){return JSON.stringify([run.spec.run_id,run.spec.attempt_id,run.spec.context_snapshot_id,call.call_id]);}
+  async function databaseDecision(run,call,draft,action,deny=false){
+   if(draft.busy||currentSession?.id!==run.spec.conversation_id||sessionRevision===null)return;
+   if(action==='decide'&&!deny&&(!draft.challenge||!draft.selected.size))return;
+   draft.busy=true;render();
+   let failure=null;
+   try{
+    if(!root.crypto?.subtle)throw new Error('Secure local browser context is required for database permission review.');
+    const digest=Array.from(new Uint8Array(await root.crypto.subtle.digest('SHA-256',encoder().encode(call.arguments||''))),b=>b.toString(16).padStart(2,'0')).join('');
+    if(currentSession?.id!==run.spec.conversation_id||sessionRevision!==draft.revision)throw new Error('Conversation changed; review again.');
+    const live=runs.find(item=>item.spec.run_id===run.spec.run_id);
+    const liveCall=live&&pendingDatabaseCall(live);
+    if(!liveCall||databaseKey(live,liveCall)!==databaseKey(run,call)||liveCall.arguments!==call.arguments||live.status!=='waiting_tool')throw new Error('Run changed; review again.');
+    const selected=deny?[]:[...draft.selected].map(v=>{const [table,operation]=JSON.parse(v);return {table,operation};});
+    const body={action,attempt_id:run.spec.attempt_id,input_snapshot_id:run.spec.context_snapshot_id,expected_revision:draft.revision,arguments_sha256:digest};
+    if(action==='decide'){body.confirm_external=true;body.challenge=deny?'':draft.challenge;body.selected=selected;}
+    const data=await options.jsonFetch('/api/agent/runs/'+encodeURIComponent(run.spec.run_id)+'/tools/'+encodeURIComponent(call.call_id)+'/database-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(currentSession?.id!==run.spec.conversation_id)return;
+    if(action==='prepare'){
+     if(!data.challenge||data.review_revision!==draft.revision||data.attempt_id!==run.spec.attempt_id||data.input_snapshot_id!==run.spec.context_snapshot_id)throw new Error('Review binding changed.');
+     if(draft.challenge!==data.challenge)draft.selected.clear();
+     draft.challenge=data.challenge;draft.request=data.request;draft.profileName=data.profile_name||'';
+    }else{databaseDrafts.delete(databaseKey(run,call));}
+    await refresh();
+   }catch(error){draft.challenge='';draft.request=null;draft.selected.clear();failure=error;}
+   finally{draft.busy=false;if(currentSession?.id===run.spec.conversation_id){render();if(failure)showError(failure);}}
+  }
+  function appendDatabasePermission(card,run,call){
+   const section=doc.createElement('section');section.className='agentchat-run-patch';
+   const title=doc.createElement('strong');title.textContent='Database permissions · this conversation only';section.append(title);
+   const key=databaseKey(run,call);
+   let draft=databaseDrafts.get(key);
+   if(!draft||draft.revision!==sessionRevision){
+    draft={revision:sessionRevision,challenge:'',selected:new Set(),request:null,profileName:'',busy:false};databaseDrafts.set(key,draft);
+   }
+   let request=draft.request;if(!request){try{request=JSON.parse(call.arguments||'{}');}catch{request={};}}
+   const desc=doc.createElement('div');desc.textContent='Profile: '+String(draft.profileName?draft.profileName+' ('+request?.profile_id+')':request?.profile_id||'unknown')+' · Database: '+String(request?.database||'unknown');section.append(desc);
+   const reason=doc.createElement('div');reason.textContent=String(request?.reason||'').slice(0,2000);section.append(reason);
+   const controls=doc.createElement('div');controls.className='agentchat-run-actions';
+   const review=doc.createElement('button');review.type='button';review.textContent='Review exact request';review.disabled=draft.busy||sessionRevision===null;review.onclick=()=>databaseDecision(run,call,draft,'prepare');
+   const grant=doc.createElement('button');grant.type='button';grant.textContent='Grant selected';grant.disabled=draft.busy||!draft.challenge||draft.selected.size===0||sessionRevision===null;grant.onclick=()=>databaseDecision(run,call,draft,'decide');
+   const deny=doc.createElement('button');deny.type='button';deny.textContent='Deny all';deny.disabled=draft.busy||sessionRevision===null;deny.onclick=()=>databaseDecision(run,call,draft,'decide',true);
+   for(const table of (Array.isArray(request?.tables)?request.tables:[]).slice(0,64)){
+    for(const operation of (Array.isArray(table?.operations)?table.operations:[]).slice(0,4)){
+     const label=doc.createElement('label'),check=doc.createElement('input');
+     const value=JSON.stringify([table.table,operation]);
+     check.type='checkbox';check.checked=draft.selected.has(value);check.disabled=!draft.challenge||draft.busy||sessionRevision===null;
+     check.onchange=()=>{if(check.disabled)return;if(check.checked)draft.selected.add(value);else draft.selected.delete(value);grant.disabled=draft.busy||draft.selected.size===0;};
+     label.append(check);const text=doc.createElement('span');text.textContent=' '+String(table.table)+' · '+String(operation).toUpperCase();label.append(text);section.append(label);
+    }
+   }
+   controls.append(review,grant,deny);section.append(controls);card.append(section);
+  }
   const preferencePrefix='taskdeck.agent.next-provider.v1.';
   function notifySelection(userChanged=false){if(typeof options.onSelectionChange==='function')options.onSelectionChange(currentValue(),currentSession,userChanged);}
   function onSelectionChange(value){
@@ -179,7 +250,12 @@
     const collectPending=history.some(item=>item.type==='function_call'&&item.name==='taskdeck_collect_workspace'&&item.origin_run_id===run.spec.run_id&&!history.some(out=>out.type==='function_call_output'&&out.call_id===item.call_id));
     const nativeCalls=toolCalls.filter(call=>runCallIDs.has(call.call_id));
     for(const call of nativeCalls)appendNativePatch(card,run,call);
-    if(run.status==='waiting_tool'&&collectPending){
+    const databaseCall=databaseToolsEnabled?pendingDatabaseCall(run):null;
+    if(run.status==='waiting_tool'&&databaseCall?.name==='taskdeck_database_permission'){
+     appendDatabasePermission(card,run,databaseCall);
+    }else if(run.status==='waiting_tool'&&databaseCall?.name==='taskdeck_database_execute'){
+     const note=doc.createElement('div');note.className='agentchat-run-info';note.textContent='Native database write · waiting for durable receipt. Do not retry the write.';card.append(note);
+    }else if(run.status==='waiting_tool'&&collectPending){
      const note=doc.createElement('div');note.className='agentchat-run-info';note.textContent='Native Collection: waiting for read-only result or review. No Patch approval is implied.';card.append(note);
     }else if(run.status==='waiting_tool'&&!nativeCalls.length){
      const warning=doc.createElement('div');warning.className='agentchat-run-warning';
@@ -228,20 +304,23 @@
     if(currentSession?.id!==requestedSessionID){
      stale=true;
     }else{
-     runs=Array.isArray(data.runs)?data.runs:[];ucePreviews=data.uce_previews||{};
+     runs=Array.isArray(data.runs)?data.runs:[];ucePreviews=data.uce_previews||{};databaseToolsEnabled=data.database_tools_enabled===true;
+     const activeKeys=new Set(runs.map(run=>{const call=pendingDatabaseCall(run);return call?databaseKey(run,call):'';}));
+     for(const key of databaseDrafts.keys()){if(!activeKeys.has(key))databaseDrafts.delete(key);}
      try{
       const sessionData=await options.jsonFetch('/api/agent/sessions/'+encodeURIComponent(requestedSessionID));
       if(currentSession?.id!==requestedSessionID){
        stale=true;
       }else{
        toolCalls=Array.isArray(sessionData.session?.tool_calls)?sessionData.session.tool_calls:[];
+       sessionRevision=Number.isSafeInteger(sessionData.session?.revision)?sessionData.session.revision:null;
        toolCallLoadError='';
       }
      }catch(error){
       if(currentSession?.id!==requestedSessionID){
        stale=true;
       }else{
-       toolCalls=[];toolCallLoadError='Native Patch ledger unavailable: '+String(error?.message||error);
+       toolCalls=[];sessionRevision=null;toolCallLoadError='Native Patch ledger unavailable: '+String(error?.message||error);
       }
      }
      if(!stale)render();
@@ -259,7 +338,7 @@
    if(hasActive&&currentSession)timer=root.setTimeout(()=>refresh().catch(showError),650);
   }
   async function selectConversation(session){
-   currentSession=session||null;stopPolling();
+   currentSession=session||null;sessionRevision=null;stopPolling();
    if(currentSession){selector.update(providers,preferenceFor(currentSession));notifySelection();await refresh();}
    else{notifySelection();runs=[];toolCalls=[];toolCallLoadError='';render();}
   }

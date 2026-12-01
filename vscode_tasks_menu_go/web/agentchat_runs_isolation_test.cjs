@@ -48,3 +48,50 @@ test('a poll started for one conversation never renders another conversation dat
   const rendered=runsMount.children.filter(node=>node.className==='agentchat-run-card');
   assert.equal(rendered.length,0,'a stale conversation poll painted run cards');
 });
+
+
+test('Run Manager database review uses independent unchecked checkboxes and exact partial selection',async()=>{
+ if(!globalThis.crypto?.subtle)globalThis.crypto=require('node:crypto').webcrypto;
+ const request={profile_id:'db',database:'main',reason:'fixture',tables:[{table:'items',operations:['insert','delete']}]};
+ const spec={run_id:'run-db',conversation_id:'conv-db',attempt_id:'attempt-1',context_snapshot_id:'snapshot-1',provider_id:'gpt',model_id:'model',parent_turn_id:'turn-1'};
+ const call={type:'function_call',call_id:'call-db',name:'taskdeck_database_permission',arguments:JSON.stringify(request),origin_run_id:spec.run_id,provider_id:spec.provider_id,model_id:spec.model_id,parent_turn_id:spec.parent_turn_id};
+ let run={spec,status:'waiting_tool',history:[call],events:[]},challenge='review-1',decision;
+ const jsonFetch=async(url,opts)=>{
+  if(url==='/api/agent/runs')return {runs:[run],database_tools_enabled:true};
+  if(url==='/api/agent/sessions/conv-db')return {session:{revision:7,tool_calls:[]}};
+  if(url.endsWith('/database-permission')){
+   const body=JSON.parse(opts.body);
+   assert.equal(body.attempt_id,spec.attempt_id);
+   assert.equal(body.input_snapshot_id,spec.context_snapshot_id);
+   assert.equal(body.expected_revision,7);
+   assert.equal(body.arguments_sha256,require('node:crypto').createHash('sha256').update(call.arguments).digest('hex'));
+   if(body.action==='prepare')return {challenge,review_revision:7,attempt_id:spec.attempt_id,input_snapshot_id:spec.context_snapshot_id,profile_name:'Fixture',request};
+   decision=body;run={...run,status:'completed',history:[call,{type:'function_call_output',call_id:call.call_id,content:'{}'}]};
+   return {run};
+  }
+  throw new Error('unexpected '+url);
+ };
+ const {ui,runsMount}=buildUI({jsonFetch});
+ const walk=node=>[node,...node.children.flatMap(walk)];
+ const nodes=()=>walk(runsMount);
+ const button=text=>nodes().find(n=>n.tag==='button'&&n.textContent===text);
+ const checks=()=>nodes().filter(n=>n.type==='checkbox');
+ try{
+  await ui.selectConversation({id:'conv-db',provider_id:'gpt',model_id:'model'});
+  assert.equal(checks().length,2);
+  assert.ok(checks().every(n=>!n.checked&&n.disabled));
+  await button('Review exact request').onclick();
+  assert.ok(checks().every(n=>!n.checked&&!n.disabled));
+  checks()[0].checked=true;checks()[0].onchange();
+  await ui.refresh();
+  assert.equal(checks()[0].checked,true);
+  assert.equal(checks()[1].checked,false);
+  challenge='review-2';await button('Review exact request').onclick();
+  assert.ok(checks().every(n=>!n.checked),'new challenge clears selections');
+  checks()[0].checked=true;checks()[0].onchange();
+  await button('Grant selected').onclick();
+  assert.deepEqual(decision.selected,[{table:'items',operation:'insert'}]);
+  assert.equal(decision.challenge,'review-2');
+  assert.equal(decision.confirm_external,true);
+ }finally{await ui.selectConversation(null);}
+});

@@ -138,3 +138,8 @@ Batch 5b.3 commit 26d23c7ae92b658ad7b7e9e02a93589eb4579577. CI 46616123868 faile
 - Parent 0effcdedd88ec71f97c03d50136d1e9d002c8890; Batch 5b.5 c9d8f70983d993e80eb2cd7f0f7100b2f05d0717. Dedicated database CI 46618134900 both jobs SUCCESS, real MariaDB and Legacy lifecycle regression passed. Core 46618134967 autonomous lifecycle step PASS; remainder pending. Concurrent HANDOFF 23 changes retained.
 - Added a separate Run Manager database ToolSupport bit, canonical payload schema, matching scoped Manifest help and instructions, GET run UI availability projection. Same backend-only availability gate controls provider options and worker. Isolated fixtures can use the real executor with an internal override; production gate remains OFF. Existing Legacy and manual paths unchanged.
 - Next: checkbox card, explicit recovery after restart or known receipt, Run Manager full provider/SQLite/API fixture and UI regression. Do not activate yet.
+
+## Batch 5b.7 — Run Manager permission checkbox card
+
+- Parent 85a299918804caea6bc73ce653aa7b9f389d8ed5; provider capability checkpoint 85a299918804caea6bc73ce653aa7b9f389d8ed5. Dedicated Run UI consumes the gated backend projection, renders independent unchecked table/operation boxes, explicitly reviews the canonical request, binds digest/attempt/snapshot/revision, preserves selection across same-challenge polling and clears on new challenge or rejection. Deny all is explicit. No permission state saved to browser storage.
+- Added DOM/HTTP fixture for review, partial grant and challenge reset. Legacy Agent Chat card and manual PATCH/COLLECT untouched. Gate remains OFF. Next: interrupted approval fresh-challenge recovery, exact known-receipt recovery, full worker+API+SQLite end-to-end fixture and actual CI evidence.
