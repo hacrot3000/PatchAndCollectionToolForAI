@@ -155,7 +155,7 @@ function trackInputEcho(view,data){
  if(raw==='\x15'){
   expected='';
  }
- s.echoPending={expected,origin:prior?prior.origin:actual,ambiguous:expected===null&&Boolean(prior)};
+ s.echoPending={expected,origin:prior?prior.origin:actual,ambiguous:expected===null&&Boolean(prior),awaitPrompt:raw==='\r'||raw==='\n'||raw==='\x03'};
 }
 function renderedInput(view){
  const s=state(view),pending=s.echoPending;
@@ -163,7 +163,9 @@ function renderedInput(view){
  const actual=suggestionLine(view);
  // Unknown edits must not authorize a destructive fuzzy replacement on
  // stale output. Resume on a changed rendered line, or a confirmed prompt.
- if(actual!==null&&(pending.expected!==null?actual===pending.expected:!pending.ambiguous&&actual!==pending.origin)){
+ // A plain remote Bash prompt may have no OSC 133 markers. After Enter or
+ // Ctrl+C, an actually rendered empty prompt also ends the old input epoch.
+ if(actual!==null&&((pending.awaitPrompt&&actual==='')||(pending.expected!==null?actual===pending.expected:!pending.ambiguous&&actual!==pending.origin))){
   s.echoPending=null;s.deferredCandidate=null;
  }
 }
@@ -347,7 +349,7 @@ function render(view){
  if(s.deferredTab){
   const intent=s.deferredTab;s.deferredTab=null;
   const index=s.items.findIndex(item=>item.command===intent.command);
-  if(intent.socket===view.ws&&intent.expected===text&&index>=0){s.selected=index;if(accept(view))return;}
+  if(Date.now()<=intent.expires&&intent.socket===view.ws&&intent.expected===text&&index>=0){s.selected=index;if(accept(view))return;}
  }
  trace(view,'guides-ranked',{count:guides.length});
  trace(view,'render-ranked',{line:text,total:s.items.length,paths:paths.length,history:others.length,
@@ -534,7 +536,7 @@ function navigation(view,event){
  if(event.isComposing||event.keyCode===229||event.key==='Process'||s.composing||s.compositionSettling)return true;
  if(event.key==='Tab'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&s.echoPending&&s.deferredCandidate&&s.echoPending.expected!==null&&writable(view)){
   consumeKey(event);
-  s.deferredTab={command:s.deferredCandidate,expected:s.echoPending.expected,socket:view.ws};
+  s.deferredTab={command:s.deferredCandidate,expected:s.echoPending.expected,socket:view.ws,expires:Date.now()+3000};
   return false;
  }
  // xterm normally sends modified-arrow escape sequences for Ctrl+Up/Down.

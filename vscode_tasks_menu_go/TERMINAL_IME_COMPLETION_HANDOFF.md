@@ -34,3 +34,10 @@ Base: 6321de89dbc7153ddcd5700803f5ac48e8e862fb
 - [x] C2 add native input tests for composition, exact single send, newline rejection and stale socket.
 - [ ] Run checkpoint 3 focused regressions and record evidence.
 - [ ] Real browser/macOS validation remains open; upstream xterm direct-input defect is not claimed fixed.
+
+## Checkpoint 4
+Base: 4f855fc22f542c04150d5ac8b66826989516475c
+- [x] Checkpoint 3: focused mock keyboard/path tests 49/49 passed (connector JS harness, not Node CI).
+- [x] A3d fallback Bash without OSC: restore autocomplete on a rendered empty prompt after Enter/Ctrl+C; bound deferred Tab intent to 3 seconds, while never timing out the underlying echo guard into an unsafe acceptance.
+- [ ] Execute updated tests, record evidence.
+- [ ] E1 real macOS browser/IME and SSH integration. No speculative vendor modification.

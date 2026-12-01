@@ -342,3 +342,21 @@ test('native IME insert rejects newlines and a reconnected target',()=>{
  h.view.ws={readyState:1,send(){}};
  insert.onclick();assert.deepEqual(delivered,[]);
 });
+
+
+test('remote Bash without OSC resumes completion after an empty prompt is rendered',()=>{
+ const prompt='user@host:/tmp$ ';
+ const h=harness({oscMarkers:false,terminalLine:prompt+'ls',forcedSuggestion:'ls -la'});
+ h.input('x');h.input('\r');h.setLine(prompt);
+ h.input('ls');h.setLine(prompt+'ls');
+ assert.equal(h.menu.classList.contains('visible'),true);
+ h.key('Tab');assert.deepEqual(h.sent,[' -la']);
+});
+test('Ctrl+C restores the fallback shell prompt after ambiguous queued input',()=>{
+ const prompt='user@host:/tmp$ ';
+ const h=harness({oscMarkers:false,terminalLine:prompt+'ls',forcedSuggestion:'ls -la'});
+ h.input('x');h.input('\x03');h.setLine(prompt);
+ h.input('ls');h.setLine(prompt+'ls');
+ assert.equal(h.menu.classList.contains('visible'),true);
+ h.key('Tab');assert.deepEqual(h.sent,[' -la']);
+});
