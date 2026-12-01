@@ -29,6 +29,7 @@ func RepairDiagnostic(e *UCError) string {
  default:code=CodeSyntax
  }
  out:="code="+string(code)
+ if slip,repair:=parserSlipHint(e);slip!=""{out+=" slip="+slip;hint=repair}
  if repairOperationID.MatchString(e.Op){out+=" op="+e.Op
  }else if code==CodeRefExpired||code==CodeUnseen||code==CodeDrift{
   if ref,ok:=ParseRef(e.Op);ok&&(ref.Kind==RefFile||ref.Kind==RefHandle||ref.Kind==RefSearch||ref.Kind==RefProposal){

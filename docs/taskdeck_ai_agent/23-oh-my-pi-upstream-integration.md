@@ -4,7 +4,7 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-07.1.1 parser normalization; 08.2.2, 09.1.3 measurement, 10.2 integration remain; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-08.2.2 predecessor recovery; 07.1.1 slip inventory source/fixture covered, actual production samples pending; 09.1.3 measurement, 10.2 integration remain; milestone-only CI.
 
 **Tiến độ tổng thể: 60/72 subtask = 83,33%** (Lane A 21 + Lane B 39; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
@@ -842,3 +842,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `fe2c5ee456e617e7736ac2644bb4bffa9b3dd0bb`. B52 automatic core CI 46567402582 confirms `agentchat/uce` race PASS; core CLP20 receipt/ucp_binding/AI Pack and separate live provider selection fail, outside this batch. Reconcile existing Go AST/Markdown subset; select no new Tree-sitter dependency because verified language support is intentionally bounded, Nim numeric fallback. Share lowering in virtual resolver and staged register; adapter dispatch drives capability catalog; physical Go positions and bounded line scan. Extend fixtures for BOM/CRLF/line directive, cached/uncached lowering, body/placement, fenced Markdown and partial coverage. Update MAP-03 and compatibility. 05.2.2 source credited; OMP-05 CODED; 60/72 (83.33%), source 60/66 (90.91%). B53 tests authored not run. No manual CI rerun; full native and adapter verification pending.
 
 - B53 source `e878c354cad9c9180aa0e5493271ee483d5ecaef` verified on main; scoped diff 9 paths. No manual CI; B52 automatic CI inspected, B53 tests authored but not executed.
+
+### Batch B54 — parser slip inventory and explicit ambiguity rejection (2026-12-01)
+
+- Parent `7dd72a78c26f995fdda6a1d50034799a0f44fab3`. Pinned upstream parser.rs reviewed: bare range/snapshot auto-PUT, empty PUT auto-CUT, minus-row inference, bare prefix stripping, overlap normalization and tolerant streaming finish must not be imported as authoritative UCE repairs. Existing repository fixture cases are synthetic evidence, not production incidence. Reject bare CR (never strip an EOF CR), quoted edit coordinate/selection, empty revision blocks, nested check/guard; bound guard count. Preserve literal + rows and raw e identity. Fixed `slip=` hints in existing source-free denial feedback, no new raw logs or telemetry. Update MAP-06/compatibility and focused regressions. Actual production UCE denial samples unavailable in repo/context; 07.1.1 remains open; no checklist credit, 60/72 (83.33%), source 60/66 (90.91%). Tests authored not run; no manual CI. Continue 08.2.2 rather than block construction on production sample collection.

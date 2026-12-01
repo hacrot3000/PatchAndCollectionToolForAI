@@ -48,7 +48,15 @@ func Parse(raw string) (*Proposal, error) {
 
 	for i, rawLine := range lines {
 		lineNo := i + 1
-		line := strings.TrimSuffix(rawLine, "\r")
+		line := rawLine
+		if i < len(lines)-1 {
+			line = strings.TrimSuffix(line, "\r")
+		}
+		// Only CR immediately before an actual LF is framing. Never
+		// discard a bare CR from literal content at EOF or inside a row.
+		if strings.ContainsRune(line,'\r'){
+			return nil,newError(CodeSyntax,lineNo,"","bare carriage return; use LF or CRLF framing")
+		}
 		if line == "" {
 			continue
 		}
@@ -91,9 +99,11 @@ func Parse(raw string) (*Proposal, error) {
 			}
 		}
 		if tokens[0] == "guard" {
+			if nested!=nil||composeOpen{return nil,newError(CodeSyntax,lineNo,"guard","guard must be outside operation blocks")}
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, "guard", "guard requires at least one reference")
 			}
+			if len(tokens)-1>MaxOperations-len(p.Guards){return nil,newError(CodeLimit,lineNo,"guard","guard budget exceeded")}
 			for j := 1; j < len(tokens); j++ {
 				tok := tokens[j]
 				if quoted[j] {
@@ -122,6 +132,7 @@ func Parse(raw string) (*Proposal, error) {
 			if composeOpen {
 				composeOpen = false
 			} else {
+				if len(nested.Ops)==0{return nil,newError(CodeSyntax,nested.Line,nested.ID,"empty revision block")}
 				nested = nil
 			}
 			continue
@@ -150,7 +161,7 @@ func Parse(raw string) (*Proposal, error) {
 			composeOpen = true
 		}
 		if nested != nil {
-			if kind == OpSet || kind == OpAdd || kind == OpDrop || kind == OpRev || kind == OpRun {
+			if kind == OpSet || kind == OpAdd || kind == OpDrop || kind == OpRev || kind == OpRun || kind == OpCheck {
 				return nil, newError(CodeSyntax, lineNo, tokens[0], "nested revision/control operation")
 			}
 			if kind != OpSelect {
@@ -391,6 +402,7 @@ func parseCommandBase(op *Operation, tokens []string, quoted []bool, selected *R
 		if err := needArgs(tokens, 1, 2, lineNo, "@"); err != nil {
 			return err
 		}
+		for _,quoted:=range q{if quoted{return newError(CodeSyntax,lineNo,"@","reference and range must be unquoted")}}
 		ref, span, whole, err := parseTargetToken(args[0], lineNo)
 		if err != nil || (ref.Kind != RefFile && ref.Kind != RefHandle) {
 			return newError(CodeBadReference, lineNo, "@", "selection requires an F or H reference")
@@ -409,6 +421,7 @@ func parseCommandBase(op *Operation, tokens []string, quoted []bool, selected *R
 		if err := needArgs(tokens, 1, 1, lineNo, string(op.Kind)); err != nil {
 			return err
 		}
+		if q[0]{return newError(CodeSyntax,lineNo,string(op.Kind),"reference and range must be unquoted")}
 		ref, span, whole, err := parseTargetToken(args[0], lineNo)
 		if err != nil {
 			ref = *selected
@@ -432,6 +445,7 @@ func parseCommandBase(op *Operation, tokens []string, quoted []bool, selected *R
 		if err := needArgs(tokens, 3, 3, lineNo, "s"); err != nil {
 			return err
 		}
+		if q[0]{return newError(CodeSyntax,lineNo,"s","reference and range must be unquoted")}
 		ref, span, whole, err := parseTargetToken(args[0], lineNo)
 		if err != nil {
 			ref = *selected

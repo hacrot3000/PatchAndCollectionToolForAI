@@ -29,3 +29,25 @@ func TestOMPNoChangeAndRepairDiagnostic(t *testing.T){
  msg:=RepairDiagnostic(newError(CodeSyntax,3,"OP2","secret source text"))
  if !strings.Contains(msg,"op=OP2")||!strings.Contains(msg,"line=3")||strings.Contains(msg,"secret"){t.Fatal(msg)}
 }
+
+func TestOMPAmbiguousFramingAndBoundedSlipClasses(t *testing.T){
+ for _,tc:=range []struct{raw,class string}{
+  {"r F1:1\n+x\r","line_ending"},
+  {"r F1:1\n+x\ry","line_ending"},
+  {" d F1:1","indent_header"},
+  {"r F1:1","body_frame"},
+  {"d \"F1:1\"","quoted_control"},
+  {"@\"F1\"",""},
+  {"rev P1\nadd\ncheck X1\nend","control_block"},
+  {"rev P1\nadd\nend","control_block"},
+  {"compose \"x\"\nguard F1\nend","control_block"},
+  {"rev P1\nadd\nr F1:1\n+x","control_block"},
+  {"PUT 1:","unknown_op"},
+ }{
+  _,err:=Parse(tc.raw);if err==nil{t.Fatal("ambiguous framing accepted",tc.raw)}
+  e,ok:=err.(*UCError);if !ok{t.Fatal(err)}
+  if tc.class!=""&&!strings.Contains(RepairDiagnostic(e),"slip="+tc.class){t.Fatal(tc.class,RepairDiagnostic(e))}
+ }
+ p,e:=Parse("r F1:1\r\n++literal\t \r\n");if e!=nil{t.Fatal(e)}
+ if p.Ops[0].Content!="+literal\t "{t.Fatal("literal bytes changed")}
+}

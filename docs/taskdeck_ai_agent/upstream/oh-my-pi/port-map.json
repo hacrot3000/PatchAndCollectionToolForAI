@@ -114,7 +114,7 @@
       "symbol": "normalize_overlaps, resolve_minus_rows",
       "target_hint": "parser.go / contract.go",
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/parser_normalization.go",
-      "local_symbol": "Parse; FramingWarnings; RawProgramDigest; RepairDiagnostic",
+      "local_symbol": "Parse; FramingWarnings; RawProgramDigest; parserSlipHint; RepairDiagnostic",
       "local_commit": null,
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
@@ -122,10 +122,10 @@
         "V06",
         "parity_hashline_loop_guard.json"
       ],
-      "semantic_difference": "Only explicit transport BOM and existing CRLF framing accepted; raw e retained; no inferred body, cut, overlap repair or foreign syntax. Source-free diagnostic and typed no-op. Project-bound semantic no-change fingerprint, current repair-window repeat advisory, no native success inference.",
+      "semantic_difference": "Only explicit transport BOM and existing CRLF framing accepted; raw e retained; no inferred body, cut, overlap repair or foreign syntax. Source-free diagnostic and typed no-op. Project-bound semantic no-change fingerprint, current repair-window repeat advisory, no native success inference. Reject bare CR and ambiguous control nesting/quoted edit handles; static slip tags in existing denial receipts.",
       "state": "source_partial",
       "pending_changes": [],
-      "next_action": "Milestone denial, normalization, no-change verification; production slip evidence pending."
+      "next_action": "Review actual production denial slip samples; consolidate normalization/no-change tests."
     },
     {
       "mapping_id": "MAP-07",
