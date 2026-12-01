@@ -398,16 +398,18 @@ func TestAgentRunCollectionProjectionRequiresExactPendingCallAcrossSnapshots(t *
  if !ok||got.Counters!=g.Counters{t.Fatal("committed counters changed on reopen")}
  // An intervening Patch without authoritative scope must invalidate old
  // evidence even if the following Collection requests the identical file.
- mutationRun:=run
- mutationRun.History=append([]agentchat.HistoryItem(nil),committed...)
- mutationRun.History=append(mutationRun.History,agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_submit_patch",CallID:"mutation"},agentchat.HistoryItem{Type:"function_call_output",CallID:"mutation",Content:"unverified"})
- afterPatch:=call;afterPatch.CallID="after-mutation"
- mutationRun.History=append(mutationRun.History,afterPatch)
- mutationProjection:=runCollectionProgressUpdate("local",mutationRun,derived,identity,afterPatch,request,string(raw),true)
- var mutationState runCollectionProgress
- if json.Unmarshal(mutationProjection,&mutationState)!=nil||!mutationState.Evidence.Evicted{t.Fatal("unproven mutation retained old Unified evidence")}
- if mutationState.Coverage!=nil&&!mutationState.Coverage.Evicted{t.Fatal("unproven mutation retained old Unified coverage")}
- if mutationState.Counters.NativeReads!=g.Counters.NativeReads+1||mutationState.Counters.Observed!=g.Counters.Observed+1||mutationState.Counters.DuplicateEvidence!=g.Counters.DuplicateEvidence{t.Fatal("post-mutation observation not counted conservatively")}
+ for _,tool:=range []string{"taskdeck_submit_patch","taskdeck_edit"}{
+  mutationRun:=run
+  mutationRun.History=append([]agentchat.HistoryItem(nil),committed...)
+  mutationRun.History=append(mutationRun.History,agentchat.HistoryItem{Type:"function_call",Name:tool,CallID:"mutation"},agentchat.HistoryItem{Type:"function_call_output",CallID:"mutation",Content:"unverified"})
+  afterPatch:=call;afterPatch.CallID="after-mutation"
+  mutationRun.History=append(mutationRun.History,afterPatch)
+  mutationProjection:=runCollectionProgressUpdate("local",mutationRun,derived,identity,afterPatch,request,string(raw),true)
+  var mutationState runCollectionProgress
+  if json.Unmarshal(mutationProjection,&mutationState)!=nil||!mutationState.Evidence.Evicted{t.Fatal("unproven mutation retained old Unified evidence",tool)}
+  if mutationState.Coverage!=nil&&!mutationState.Coverage.Evicted{t.Fatal("unproven mutation retained old Unified coverage",tool)}
+  if mutationState.Counters.NativeReads!=g.Counters.NativeReads+1||mutationState.Counters.Observed!=g.Counters.Observed+1||mutationState.Counters.DuplicateEvidence!=g.Counters.DuplicateEvidence{t.Fatal("post-mutation observation not counted conservatively",tool)}
+ }
  // Advance two actual immutable projections for the same request, first
  // an exact duplicate with new receipt ID, then a changed source revision.
  session:=agentchat.Session{}

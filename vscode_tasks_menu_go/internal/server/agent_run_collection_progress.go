@@ -5,6 +5,7 @@ import (
  "strings"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
@@ -77,7 +78,7 @@ func runCollectionProgressUpdate(owner string,run agentrun.Record,inputs AgentRu
  // A possible intervening mutation invalidates historical source proof.
  // Never reuse evidence to skip reads, even when no mutation is observed.
  for _,it:=range run.History[g.LastHistorySize:]{
-  if it.Type=="function_call"&&it.Name=="taskdeck_submit_patch"{
+  if it.Type=="function_call"&&(it.Name=="taskdeck_submit_patch"||it.Name==uce.ToolName){
    g.Evidence=cp.InvalidateEvidence(g.Evidence,false)
    if g.Coverage!=nil{v:=cp.InvalidateCoverage(*g.Coverage,nil,false);g.Coverage=&v}
    g.Counters.Progress.DuplicateStreak=0
