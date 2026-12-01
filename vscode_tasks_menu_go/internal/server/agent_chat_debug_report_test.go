@@ -29,11 +29,19 @@ func TestAgentDebugReportAutoCaptureAndJournal(t *testing.T) {
  })
  s.recordAgentDebugEvent("local",id,"","collection","collection.failed",
   "COLLECTION_CONTINUATION_FAILED","round=2 provider request trace="+traceID)
+ s.recordAgentDebugEvent("local",id,"call-1","provider_retry","payload.budget","",
+  "tools_bytes=321 result_bytes=54 estimated_input_tokens=17")
+ s.recordAgentDebugEvent("local",id,"call-1","uce_feedback","projection.bytes","",
+  "before_feedback_bytes=200 after_feedback_bytes=80 saved_bytes=120 (not tokens)")
+ s.recordAgentDebugEvent("local",id,"","uce_coverage","wire.exact_input","",
+  "direct_files=1 handles=2 searches=0 (historical carry excluded)")
  w:=httptest.NewRecorder()
  s.agentChatDebugReportAPI(w,httptest.NewRequest("GET","/api/agent/debug/report",nil))
  if w.Code!=200{t.Fatalf("report %d: %s",w.Code,w.Body)}
  for _,v:=range []string{"taskdeck.agent.debug.report.v1",traceID,
-  "PROVIDER_HTTP_502","COLLECTION_CONTINUATION_FAILED",id,"history_items"} {
+  "PROVIDER_HTTP_502","COLLECTION_CONTINUATION_FAILED",id,"history_items",
+  "tools_bytes=321","result_bytes=54","estimated_input_tokens=17","projection.bytes",
+  "wire.exact_input","direct_files=1","historical carry excluded"} {
   if !strings.Contains(w.Body.String(),v) {t.Fatalf("report omitted %q: %s",v,w.Body)}
  }
  if strings.Contains(w.Body.String(),"TOP_SECRET")||strings.Contains(w.Body.String(),"private project prompt"){
