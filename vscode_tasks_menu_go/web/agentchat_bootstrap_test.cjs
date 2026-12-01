@@ -2493,8 +2493,8 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  const button=(n,prefix)=>nodes(n,x=>x.tagName==='button'&&x.textContent.startsWith(prefix))[0];
  let card=make(),inputs=nodes(card,n=>n.tagName==='input');
  assert.equal(inputs.length,2);assert.ok(inputs.every(n=>!n.checked));assert.ok(button(card,'Grant selected').disabled);assert.equal(posted.length,0);
- inputs[0].checked=true;inputs[0].dispatchEvent({type:'change'});
- let reason=nodes(card,n=>n.tagName==='textarea')[0];reason.value='Only decoder';reason.dispatchEvent({type:'input'});
+ inputs[0].checked=true;inputs[0].listeners.change[0]({target:inputs[0]});
+ let reason=nodes(card,n=>n.tagName==='textarea')[0];reason.value='Only decoder';reason.listeners.input[0]({target:reason});
  card=make();assert.ok(nodes(card,n=>n.tagName==='input')[0].checked);
  await button(card,'Grant selected').onclick();
  assert.equal(posted.length,1);assert.equal(posted[0].url,'/api/agent/sessions/autosession/tools/autocall/automation-permission');
