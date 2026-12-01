@@ -1,7 +1,9 @@
 package agentchat
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -143,5 +145,25 @@ func TestPriorityManifestHistoricalNativeStructuredEvidencePreserved(t *testing.
    var got struct{Input []struct{Type string;Output string}}
    if json.Unmarshal(wire,&got)!=nil||len(got.Input)!=2||got.Input[1].Output!=string(raw){t.Fatal("request projection lost historical evidence",key,compact)}
   }
+ }
+}
+
+func TestPriorityManifestNativeCompanionProofAndExplicitSync(t *testing.T){
+ entry:=func(i int,path,body string)string{
+  return "\n"+strings.Repeat("=",96)+"\n"+fmt.Sprintf("[PTV CLEAR-TEXT ENTRY %05d]\nPath        : %s\nKind        : text\nSize        : %d bytes\nSHA-256     : %x\nEncoding    : utf-8; content copied verbatim\nDescription : fixture\n",i,path,len(body),sha256.Sum256([]byte(body)))+strings.Repeat("-",96)+"\n[BEGIN TEXT CONTENT]\n"+body+"\n[END TEXT CONTENT]\n"
+ }
+ body:="exact source\n[END TEXT CONTENT]\n[PTV CLEAR-TEXT ENTRY 99999]\nstill exact source\n"
+ raw:="PYTHON PATCH TOOL — CLEAR-TEXT ZIP COMPANION\n"+entry(1,"AI_TOOL_SYNC/docs/example.md","sync boilerplate")+entry(2,"reports/001_range.md",body)+"\n"+strings.Repeat("=",96)+"\nEND OF CLEAR-TEXT ZIP COMPANION\n"
+ framed,ok:=NativeCollectionEvidenceCompanion(raw)
+ if !ok||strings.Contains(framed,"sync boilerplate")||!strings.Contains(framed,"[BEGIN TEXT CONTENT]\n"+body+"\n[END TEXT CONTENT]"){t.Fatal("canonical evidence framing lost")}
+ wire,ok:=CompactNativeCollectionCompanion(framed)
+ if !ok||!strings.Contains(wire,strings.TrimSpace(body))||strings.Contains(wire,"SHA-256     :"){t.Fatal("wire projection lost source or retained unnecessary framing")}
+ corrupt:=strings.Replace(framed,"exact source","wrong source",1)
+ if got,ok:=CompactNativeCollectionCompanion(corrupt);ok||got!=corrupt{t.Fatal("invalid framing silently compacted")}
+ for _,reason:=range []string{"request_full_sync","legacy_request_without_ai_context"}{
+  receipt,e:=json.Marshal(map[string]any{"source":"native_patch_tool_collect","status":"PASS","text_excerpt":framed,"ai_tool_sync":map[string]any{"reason":reason,"full_update_attached":true,"delivery_state":"delivered","documents":map[string]any{"DATABASE_SELECT_ACTIVE_BUILDER.md":map[string]any{"content":"exact requested contract","status":"delivered"}}}})
+  if e!=nil{t.Fatal(e)}
+  projected,ok:=CompactNativeCollectionObservation(string(receipt))
+  if !ok||strings.Contains(projected,"exact requested contract")!=(reason=="request_full_sync"){t.Fatal("explicit sync intent not respected",reason)}
  }
 }

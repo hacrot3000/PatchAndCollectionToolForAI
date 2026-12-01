@@ -4,7 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,12 +188,16 @@ func TestAgentNativeCollectionCompactsWrapperBeforeExcerptBudget(t *testing.T) {
 	root := t.TempDir()
 	identity := patchtool.ProjectIdentity{Key: "server-patching", ID: "4fb18d97-cbc2-433b-8234-538b32ed0189"}
 	_, txt := writeAgentNativeCollectionArtifacts(t, root, "CODE_COLLECTION_RESULT_compact_20261201", "PASS", identity)
-	companion := "PYTHON PATCH TOOL — CLEAR-TEXT ZIP COMPANION\n" +
-		"[PTV CLEAR-TEXT ENTRY 00001]\nPath        : AI_TOOL_SYNC/docs/DATABASE_SELECT_ACTIVE_BUILDER.md\n" +
-		"SHA-256     : document-hash\n[BEGIN TEXT CONTENT]\n" + strings.Repeat("sync boilerplate ", 12000) +
-		"\n[END TEXT CONTENT]\n[PTV CLEAR-TEXT ENTRY 00002]\nPath        : COLLECTION_MANIFEST.json\n" +
-		"[BEGIN TEXT CONTENT]\nproject identity " + identity.ID + "\n[END TEXT CONTENT]\n" +
-		"[PTV CLEAR-TEXT ENTRY 00003]\nPath        : reports/001_search.md\n[BEGIN TEXT CONTENT]\nsource-marker\n[END TEXT CONTENT]\n"
+	entry:=func(i int,path,body string)string{
+		sum:=sha256.Sum256([]byte(body))
+		return "\n"+strings.Repeat("=",96)+"\n"+fmt.Sprintf("[PTV CLEAR-TEXT ENTRY %05d]\nPath        : %s\nKind        : text\nSize        : %d bytes\nSHA-256     : %s\nEncoding    : utf-8; content copied verbatim\nDescription : fixture\n",i,path,len(body),hex.EncodeToString(sum[:]))+strings.Repeat("-",96)+"\n[BEGIN TEXT CONTENT]\n"+body+"\n[END TEXT CONTENT]\n"
+	}
+	source:="source-marker\n"
+	companion:="PYTHON PATCH TOOL — CLEAR-TEXT ZIP COMPANION\n"+
+		entry(1,"AI_TOOL_SYNC/docs/DATABASE_SELECT_ACTIVE_BUILDER.md",strings.Repeat("sync boilerplate ",12000))+
+		entry(2,"COLLECTION_MANIFEST.json","project identity "+identity.ID)+
+		entry(3,"reports/001_search.md",source)+
+		"\n"+strings.Repeat("=",96)+"\nEND OF CLEAR-TEXT ZIP COMPANION\n"
 	if len(companion) <= agentNativeCollectionTextBudget {
 		t.Fatal("fixture must exceed the excerpt budget before metadata removal")
 	}
@@ -201,6 +208,8 @@ func TestAgentNativeCollectionCompactsWrapperBeforeExcerptBudget(t *testing.T) {
 	if err != nil || truncated || !strings.Contains(got, "source-marker") || strings.Contains(got, identity.ID) || strings.Contains(got, "document-hash") || strings.Contains(got, "sync boilerplate") {
 		t.Fatalf("wrapper metadata consumed evidence budget: truncated=%t bytes=%d err=%v excerpt=%s", truncated, len(got), err, got)
 	}
+	sum:=sha256.Sum256([]byte(source))
+	if !uceCompanionContains(got,"reports/001_search.md",hex.EncodeToString(sum[:]),[]byte(source)){t.Fatal("pre-budget compression destroyed native proof framing")}
 }
 
 func TestAgentNativeCollectionProductionCannotFallbackToIndependentReader(t *testing.T) {

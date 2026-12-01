@@ -269,14 +269,14 @@ func agentNativeCollectionTextExcerpt(root, relative string) (string, bool, erro
 			return "", false, e
 		}
 		text := strings.ToValidUTF8(string(data), "")
-		text, _ = agentchat.CompactNativeCollectionCompanion(text)
+		text, _ = agentchat.NativeCollectionEvidenceCompanion(text)
 		if int64(len(text)) <= max {
 			return scrubAIContext(text, agentNativeCollectionTextBudget), false, nil
 		}
 		return compactNativeCollectionTextWindow(text), true, nil
 	}
-	// Very large companions remain bounded: retain both ends, then remove
-	// wrapper metadata from complete entries before sending the partial view.
+	// Very large companions remain bounded. Preserve partial raw framing;
+	// neither the proof reducer nor the wire projector may guess missing bytes.
 	prefix := make([]byte, max/2)
 	n, e := io.ReadFull(file, prefix)
 	if e != nil && e != io.EOF && e != io.ErrUnexpectedEOF {
@@ -288,7 +288,6 @@ func agentNativeCollectionTextExcerpt(root, relative string) (string, bool, erro
 		return "", false, e
 	}
 	combined := strings.ToValidUTF8(string(prefix[:n]), "") + "\n[TRUNCATED: native COLLECT TXT exceeds the bounded read window; full ZIP/TXT preserved in Patch Tool History]\n" + strings.ToValidUTF8(string(suffix[:k]), "")
-	combined, _ = agentchat.CompactNativeCollectionCompanion(combined)
 	return scrubAIContext(combined, agentNativeCollectionTextBudget+256), true, nil
 }
 

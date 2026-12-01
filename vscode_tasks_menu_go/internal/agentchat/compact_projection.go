@@ -1,7 +1,10 @@
 package agentchat
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"strings"
 )
 
@@ -266,6 +269,18 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 	copyFirst("u", "uce_catalog")
 	copyFirst("d", "uce_delta")
 	copyFirst("c", "ucr_compact")
+	// Explicit refresh is not ordinary wrapper metadata. Preserve exactly
+	// the bounded documents prepared by the native sync path, plus its
+	// honest continuation state. Normal one-shot sync stays compact.
+	var sync struct {
+		Reason string `json:"reason"`
+		Attached bool `json:"full_update_attached"`
+		State string `json:"delivery_state"`
+		Documents json.RawMessage `json:"documents"`
+	}
+	if json.Unmarshal(in["ai_tool_sync"], &sync)==nil && sync.Reason=="request_full_sync" {
+		out["sync"],_ = json.Marshal(map[string]any{"reason":sync.Reason,"attached":sync.Attached,"state":sync.State,"documents":sync.Documents,"next":"Use taskdeck_ai_manifest full_sync or exact name/part for any missing documents. Native artifact preparation is not provider ACK."})
+	}
 	if len(out) == 0 {
 		return "", false
 	}
@@ -280,6 +295,13 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 // while retaining each emitted evidence body. The original companion remains
 // unchanged in local Patch Tool History.
 func CompactNativeCollectionCompanion(raw string) (string, bool) {
+	// Current native framing includes sizes and hashes. Never fall back to
+	// delimiter guessing on a malformed/truncated current-format entry.
+	if strings.Contains(raw, "Kind        : ") {
+		_, projected, ok := verifiedNativeTextCompanion(raw)
+		if !ok { return raw,false }
+		return projected,true
+	}
 	const marker = "[PTV CLEAR-TEXT ENTRY "
 	if !strings.Contains(raw, marker) {
 		return raw, false
@@ -339,4 +361,84 @@ func nativeCollectionMetadataPath(path string) bool {
 		upper == "PROJECT_IDENTITY.JSON" ||
 		upper == "PROJECT_IDENTITY_INSTRUCTIONS.TXT" ||
 		upper == "COLLECTION_MANIFEST.JSON"
+}
+
+// NativeCollectionEvidenceCompanion keeps exact source entry headers and bodies
+// for canonical receipt/proof consumers, while removing known sync/manifest
+// metadata before the bounded evidence budget. The wire projector separately
+// removes headers. Unknown encodings, binary/nested entries, malformed or
+// partial framing return the original bytes rather than discarding evidence.
+func NativeCollectionEvidenceCompanion(raw string)(string,bool){
+ framed,_,ok:=verifiedNativeTextCompanion(raw)
+ if !ok{return raw,false}
+ return framed,true
+}
+
+func verifiedNativeTextCompanion(raw string)(string,string,bool){
+ const marker="[PTV CLEAR-TEXT ENTRY "
+ const begin="\n[BEGIN TEXT CONTENT]\n"
+ const end="\n[END TEXT CONTENT]\n"
+ const local="\n[LOCAL-ONLY UCE SNAPSHOT: BODY OMITTED; USE NUMBERED READ REPORT]\n"
+ fail:=func()(string,string,bool){return "","",false}
+ if len(raw)>16<<20{return fail()}
+ first:=strings.Index(raw,marker)
+ if first<0{return fail()}
+ prefix:=strings.TrimSpace(raw[:first])
+ if prefix!=""&&!strings.HasPrefix(prefix,"PYTHON PATCH TOOL — CLEAR-TEXT ZIP COMPANION"){return fail()}
+ rest:=raw[first:]
+ var framed,projected strings.Builder
+ count:=0
+ separator:=strings.Repeat("=",96)
+ for {
+  if !strings.HasPrefix(rest,marker){return fail()}
+  headerEnd:=strings.Index(rest,"\n"+strings.Repeat("-",96)+"\n")
+  if headerEnd<0||headerEnd>4096{return fail()}
+  header:=rest[:headerEnd]
+  dataStart:=headerEnd+98
+  fields:=map[string]string{}
+  for _,line:=range strings.Split(header,"\n")[1:]{
+   key,value,ok:=strings.Cut(line,":")
+   if !ok{continue}
+   key=strings.TrimSpace(key)
+   if _,exists:=fields[key];exists{return fail()}
+   fields[key]=strings.TrimSpace(value)
+  }
+  path,kind:=fields["Path"],fields["Kind"]
+  if path==""||strings.ContainsAny(path,"\r\n"){return fail()}
+  size,err:=strconv.Atoi(strings.TrimSuffix(fields["Size"]," bytes"))
+  digest:=fields["SHA-256"]
+  if err!=nil||size<0||size>16<<20||len(digest)!=64{return fail()}
+  if _,err=hex.DecodeString(digest);err!=nil{return fail()}
+  consumed:=0
+  body:=""
+  switch kind{
+  case "local_snapshot":
+   // No local-only snapshot body may be promoted to model evidence.
+   if !strings.HasPrefix(rest[dataStart:],"[LOCAL-ONLY UCE SNAPSHOT: BODY OMITTED; USE NUMBERED READ REPORT]\n"){return fail()}
+   consumed=dataStart+len(local)-1
+  case "text":
+   enc:=fields["Encoding"]
+   bom:=""
+   if enc=="utf-8-sig; content copied verbatim"{bom="\ufeff";size-=3}else if enc!="utf-8; content copied verbatim"{return fail()}
+   if size<0||!strings.HasPrefix(rest[dataStart:],"[BEGIN TEXT CONTENT]\n"){return fail()}
+   start:=dataStart+len(begin)-1
+   stop:=start+size
+   if stop>len(rest)||!strings.HasPrefix(rest[stop:],end){return fail()}
+   body=rest[start:stop]
+   sum:=sha256.Sum256([]byte(bom+body))
+   if hex.EncodeToString(sum[:])!=digest{return fail()}
+   consumed=stop+len(end)
+  default:return fail()
+  }
+  if kind=="text"&&!nativeCollectionMetadataPath(path){
+   framed.WriteByte('\n');framed.WriteString(rest[:consumed])
+   projected.WriteByte('\n');projected.WriteString(path);projected.WriteByte('\n');projected.WriteString(body);projected.WriteByte('\n')
+   count++
+  }
+  rest=strings.TrimLeft(rest[consumed:],"\r\n")
+  if strings.HasPrefix(rest,separator+"\n"){rest=strings.TrimPrefix(rest,separator+"\n")}
+  if strings.TrimSpace(rest)==""||strings.TrimSpace(rest)=="END OF CLEAR-TEXT ZIP COMPANION"{break}
+ }
+ if count==0{return fail()}
+ return framed.String(),strings.TrimSpace(projected.String()),true
 }
