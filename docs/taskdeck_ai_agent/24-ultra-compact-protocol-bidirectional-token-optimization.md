@@ -317,7 +317,7 @@ Proposed targets for representative matched workloads (not measured):
 - [ ] UCP-11.1 — One technical campaign
   - [x] 11.1.1 Run mandatory Go/Python/JS build/regression and native end-to-end matrix with synthetic workspaces, fake provider and sync truncation scenarios; record SHA/commands/exit codes.
   - [ ] 11.1.2 Run paired baseline/UCP benchmarks with exact tokenizer when available, provider usage separately, semantic equality, retries, latency and cache; report unmet thresholds honestly.
-  - [x] 11.1.3 Fix failures and rerun impacted tests; current server/agentchat/native package campaign and relevant selectors pass without weakening tests. Full server campaign PASS on `6d6aa7adf` with 15m timeout.
+  - [x] 11.1.3 Fix failures and rerun impacted tests; current server/agentchat/native package campaign and relevant selectors pass without weakening tests. Final B101 full server campaign PASS on `6d756756c` in 661.944s with a 15m timeout.
 - [ ] UCP-11.2 — Delivery and acceptance
   - [x] 11.2.1 Verify security/lifecycle/manual compatibility and release artifact/self-update, no default generated Python, full capability mapping and docs delivery. Full server, agentchat, Patch runtime and Run Manager/database package tests pass; explicit legacy/manual identity and UCC/UCE on-demand docs remain covered.
   - [x] 11.2.2 Commit/push main, verify remote SHA, publish evidence and owner usage checklist; mark TECHNICALLY_COMPLETE/USER_ACCEPTANCE_PENDING only when technical gates met.
