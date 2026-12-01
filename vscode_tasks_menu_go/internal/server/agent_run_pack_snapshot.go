@@ -30,11 +30,22 @@ func agentRunWorkspacePackSourceRef(workspacePath, projectID string, customBuild
 	if pack.ProjectIdentity.ID != projectID {
 		return "", errors.New("execution workspace AI Pack identity mismatch")
 	}
-	if len(pack.TextContent) > 400<<10 {
-		return "", errors.New("execution workspace AI Pack exceeds run context limit")
+	content, err := agentRunProviderPackContent(pack)
+	if err != nil {
+		return "", err
 	}
-	content := scrubAIContext(pack.TextContent, 400<<10)
 	return agentRunWorkspacePackRef(content), nil
+}
+
+func agentRunProviderPackContent(pack patchtool.AIPackResult) (string, error) {
+	content := pack.ProviderTextContent
+	if content == "" {
+		content = pack.TextContent
+	}
+	if len(content) > 400<<10 {
+		return "", errors.New("provider-visible execution workspace AI Pack exceeds run context limit")
+	}
+	return scrubAIContext(content, 400<<10), nil
 }
 
 func agentRunWorkspacePackRef(content string) string {

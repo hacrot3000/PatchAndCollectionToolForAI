@@ -117,10 +117,11 @@ func (s *Server) BuildAgentRunWorkspacePack(ctx context.Context, spec agentchat.
 	if pack.ProjectIdentity.ID != inputs.ProjectID {
 		return patchtool.AIPackResult{}, errors.New("execution workspace AI Pack identity mismatch")
 	}
-	if len(pack.TextContent) > 400<<10 {
-		return patchtool.AIPackResult{}, errors.New("execution workspace AI Pack exceeds run context limit")
+	providerText, err := agentRunProviderPackContent(pack)
+	if err != nil {
+		return patchtool.AIPackResult{}, err
 	}
-	pack.TextContent = scrubAIContext(pack.TextContent, 400<<10)
+	pack.ProviderTextContent = providerText
 	return pack, nil
 }
 

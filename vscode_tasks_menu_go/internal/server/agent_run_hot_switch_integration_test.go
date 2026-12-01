@@ -116,7 +116,7 @@ func TestComposerRunCanOverlapGPTRunRetryAndStopIndependently(t *testing.T) {
 		}
 	}
 	submit := func(spec agentchat.RunSpec) *httptest.ResponseRecorder {
-		return invokeAI(t, s.agentRunAPI, http.MethodPost, "/api/agent/runs", map[string]any{"spec": spec, "confirm_external": true})
+		return invokeAI(t, func(w http.ResponseWriter, r *http.Request) { s.agentRunAPIWithCreationPolicy(w, r, true) }, http.MethodPost, "/api/agent/runs", map[string]any{"spec": spec, "confirm_external": true})
 	}
 	spec101 := makeSpec("run-101", composer, "Request #101 via Composer")
 	if response := submit(spec101); response.Code != http.StatusAccepted {

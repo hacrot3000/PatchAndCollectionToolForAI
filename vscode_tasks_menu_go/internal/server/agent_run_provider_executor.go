@@ -216,7 +216,11 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	if err != nil {
 		return agentchat.RequestConfig{}, err
 	}
-	if err := verifyAgentRunWorkspacePackSnapshot(inputs.Snapshot.SourceRefs, agentRunWorkspacePackRef(pack.TextContent)); err != nil {
+	packText, err := agentRunProviderPackContent(pack)
+	if err != nil {
+		return agentchat.RequestConfig{}, err
+	}
+	if err := verifyAgentRunWorkspacePackSnapshot(inputs.Snapshot.SourceRefs, agentRunWorkspacePackRef(packText)); err != nil {
 		return agentchat.RequestConfig{}, err
 	}
 	support, err := o.ToolSupport(spec, provider, model)
@@ -227,7 +231,6 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	if policy == nil {
 		return agentchat.RequestConfig{}, errors.New("context snapshot is missing pinned prompt policy")
 	}
-	packText := pack.ProviderTextContent
 	if support.CompactCollection {
 		packText = agentCompactProviderPack()
 	}

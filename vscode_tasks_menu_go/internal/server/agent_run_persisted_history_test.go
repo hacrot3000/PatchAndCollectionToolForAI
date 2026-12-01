@@ -132,7 +132,7 @@ func TestChildWorkspaceSnapshotResponseCanSubmitBoundRun(t *testing.T) {
 	spec.ContextSnapshotID = snapshot.ID
 	spec.ExcludedPendingRunIDs = strings.Join(snapshot.ExcludedPendingRunIDs, ",")
 	spec.RetryMode = agentchat.RetryMode(snapshot.RetryMode)
-	response := invokeAI(t, s.agentRunAPI, http.MethodPost, "/api/agent/runs", map[string]any{"spec": spec, "confirm_external": true})
+	response := invokeAI(t, func(w http.ResponseWriter, r *http.Request) { s.agentRunAPIWithCreationPolicy(w, r, true) }, http.MethodPost, "/api/agent/runs", map[string]any{"spec": spec, "confirm_external": true})
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("submit using snapshot response: HTTP %d: %s", response.Code, response.Body)
 	}

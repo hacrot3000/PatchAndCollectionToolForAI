@@ -47,7 +47,7 @@ func TestRunPromptUsesPinnedSnapshotAndExecutionWorkspacePack(t *testing.T) {
 	packText := "PINNED EXECUTION WORKSPACE PACK"
 	s.AgentChatPack = func(workspace, _ string) (patchtool.AIPackResult, error) {
 		packedWorkspace = workspace
-		return patchtool.AIPackResult{TextContent: packText, ProjectIdentity: patchtool.ProjectIdentity{ID: session.ProjectID, Key: "project"}}, nil
+		return patchtool.AIPackResult{TextContent: packText, ProviderTextContent: packText, ProjectIdentity: patchtool.ProjectIdentity{ID: session.ProjectID, Key: "project"}}, nil
 	}
 	packRef, err := agentRunWorkspacePackSourceRef(s.Workspace, session.ProjectID, s.AgentChatPack)
 	if err != nil {
@@ -140,6 +140,25 @@ func TestRunPromptUsesPinnedSnapshotAndExecutionWorkspacePack(t *testing.T) {
 	packText = "DRIFTED EXECUTION WORKSPACE PACK"
 	if _, err := options.Options(spec, provider, model); err == nil || !strings.Contains(err.Error(), "changed after the run snapshot") {
 		t.Fatalf("workspace-pack drift was not rejected against the confirmed snapshot: %v", err)
+	}
+}
+
+func TestRunPackSnapshotPinsProviderProjectionOnly(t *testing.T) {
+	providerPack := "compact authoritative-document catalog"
+	fullPack := strings.Repeat("local-only authoritative document bytes ", 16000)
+	pack := patchtool.AIPackResult{
+		TextContent:         fullPack,
+		ProviderTextContent: providerPack,
+		ProjectIdentity:     patchtool.ProjectIdentity{ID: "project"},
+	}
+	ref, err := agentRunWorkspacePackSourceRef(t.TempDir(), "project", func(string, string) (patchtool.AIPackResult, error) {
+		return pack, nil
+	})
+	if err != nil {
+		t.Fatalf("large local pack blocked its small provider projection: %v", err)
+	}
+	if ref != agentRunWorkspacePackRef(providerPack) || ref == agentRunWorkspacePackRef(fullPack) {
+		t.Fatalf("snapshot ref is not bound to provider-visible bytes: %s", ref)
 	}
 }
 

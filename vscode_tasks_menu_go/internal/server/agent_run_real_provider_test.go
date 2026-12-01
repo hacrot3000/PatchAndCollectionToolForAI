@@ -287,7 +287,7 @@ func TestRealProviderTransportRunsAgentRunOverHTTPS(t *testing.T) {
 		CredentialFingerprint: agentchat.RunCredentialFingerprint([]byte("STUB-KEY")),
 		ParentTurnID:          snapshot.ParentTurnID, RetryMode: agentchat.RetryOff,
 		ContextSnapshotID: snapshot.ID, AttemptID: "real-provider-run-a1", IdempotencyKey: "real-provider-run"}
-	response := invokeAI(t, s.agentRunAPI, http.MethodPost, "/api/agent/runs", map[string]any{"spec": spec, "confirm_external": true})
+	response := invokeAI(t, func(w http.ResponseWriter, r *http.Request) { s.agentRunAPIWithCreationPolicy(w, r, true) }, http.MethodPost, "/api/agent/runs", map[string]any{"spec": spec, "confirm_external": true})
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("submit run: HTTP %d %s", response.Code, response.Body)
 	}
@@ -368,7 +368,7 @@ func TestRealProviderTransportFailsClosedOnUntrustedAddress(t *testing.T) {
 		CredentialFingerprint: agentchat.RunCredentialFingerprint([]byte("STUB-KEY")),
 		ParentTurnID:          snapshot.ParentTurnID, RetryMode: agentchat.RetryOff,
 		ContextSnapshotID: snapshot.ID, AttemptID: "untrusted-provider-run-a1", IdempotencyKey: "untrusted-provider-run"}
-	response := invokeAI(t, s.agentRunAPI, http.MethodPost, "/api/agent/runs", map[string]any{"spec": spec, "confirm_external": true})
+	response := invokeAI(t, func(w http.ResponseWriter, r *http.Request) { s.agentRunAPIWithCreationPolicy(w, r, true) }, http.MethodPost, "/api/agent/runs", map[string]any{"spec": spec, "confirm_external": true})
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("submit run: HTTP %d %s", response.Code, response.Body)
 	}
