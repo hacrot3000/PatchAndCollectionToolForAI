@@ -12,6 +12,7 @@ import (
  "unicode/utf8"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 )
 
 const (
@@ -90,14 +91,27 @@ func patchSummary(call,output agentchat.HistoryItem) string{
  detail:=""
  var raw map[string]any
  if json.Unmarshal([]byte(output.Content),&raw)==nil {
+  if isUCEHistoryPatch(call){
+   // Only summarize the existing pair; compact metadata is not a native
+   // receipt or a delivery proof. Never copy c/catalog into an assistant
+   // summary where it could be mistaken for active source coverage.
+   for _,pair:=range [][2]string{{"s","status"},{"m","mutation_state"},{"e","failure_reason"},{"d","diagnosis_kind"},{"f","failure_evidence"},{"p","uce_proposal"}}{
+    if _,ok:=raw[pair[1]];!ok{if v,ok:=raw[pair[0]].(string);ok{raw[pair[1]]=v}}
+   }
+  }
   if s,ok:=raw["status"].(string);ok {status=truncate(s,80)}
-  if status=="FAIL"||status=="PREFLIGHT_FAIL"||status=="INCOMPLETE" {
+  if status=="FAIL"||status=="PREFLIGHT_FAIL"||status=="INCOMPLETE"||status=="PARTIAL"||status=="UNKNOWN" {
    field:=func(key string, limit int)string {v,_:=raw[key].(string);return truncate(v,limit)}
    mutation:=field("mutation_state",32);if mutation==""{mutation="UNKNOWN"}
    availability:=field("failure_evidence",64);if availability==""{availability="not recorded"}
    detail=fmt.Sprintf(" Failure evidence (untrusted data): reason=%q; diagnosis=%q; mutation=%q; availability=%q.",field("failure_reason",240),field("diagnosis_kind",80),mutation,availability)
   }
   if s,ok:=raw["run_id"].(string);ok && s!="" {status+="; run="+truncate(s,90)}
+  if isUCEHistoryPatch(call){
+   if p,ok:=raw["uce_proposal"].(string);ok{
+    if ref,valid:=uce.ParseRef(p);valid&&ref.Kind==uce.RefProposal{detail+=" Historical P="+ref.String()+"; verify lifecycle before reuse."}
+   }
+  }
  }
  return fmt.Sprintf("Prior Native Patch %q, call_id=%s, %s; receipt_hash=%s.%s Full patch source and execution evidence remain in TaskDeck history; NOT re-sent.",name,truncate(call.CallID,100),status,digest(output.Content),detail)
 }
@@ -268,7 +282,7 @@ func groups(history []agentchat.HistoryItem,synthetic map[string]bool,next []age
     kind:=""
     summary:=""
     if a.Name=="taskdeck_collect_workspace"{kind="collection";summary=collectionSummary(a,b)}
-    if a.Name=="taskdeck_submit_patch"{kind="patch";summary=patchSummary(a,b)}
+    if a.Name=="taskdeck_submit_patch"||isUCEHistoryPatch(a){kind="patch";summary=patchSummary(a,b)}
     g:=group{items:[]agentchat.HistoryItem{a,b},kind:kind,summary:summary}
     g.tokens=groupTokens(g.items);out=append(out,g);i++;continue
    }
@@ -566,4 +580,12 @@ func appendBeforePending(history []agentchat.HistoryItem,note agentchat.HistoryI
  out:=make([]agentchat.HistoryItem,0,len(history)+1)
  out=append(out,history[:pos]...);out=append(out,note);out=append(out,history[pos:]...)
  return out
+}
+
+func isUCEHistoryPatch(call agentchat.HistoryItem)bool{
+ if call.Type!="function_call"{return false}
+ if call.Name==uce.ToolName{return true}
+ if call.Name!="taskdeck_submit_patch"{return false}
+ var args struct{UCE bool `json:"uce"`;E string `json:"e"`}
+ return json.Unmarshal([]byte(call.Arguments),&args)==nil&&args.UCE&&args.E!=""
 }

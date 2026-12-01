@@ -234,7 +234,9 @@ func (s *Server) agentUCEProviderFeedback(owner, sessionID string, call agentcha
 		return ""
 	}
 	if agentUCPCompactCollectEnabled() {
-		return s.agentBindCompactUCEPostState(owner,sessionID,call,agentCompactUCEProviderFeedback(call.Result))
+		final:=s.agentBindCompactUCEPostState(owner,sessionID,call,agentCompactUCEProviderFeedback(call.Result))
+		if final!=call.Result{s.agentRecordUCEProjectionSize(owner,sessionID,call.CallID,"compact_feedback",call.Result,final)}
+		return final
 	}
 	proposalID := ""
 	if ref, ok := s.agentUCEProposalRefForPackage(owner, sessionID, call.PackageSHA256); ok {

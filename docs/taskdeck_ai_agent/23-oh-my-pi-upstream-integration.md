@@ -4,7 +4,7 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-09.1.3 measurement and 10.2 final integration; 07.1.1 production slip samples pending; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-10.2.1 final source integration; 09.1.3 paired measurement harness coded, execution/provider usage pending; 07.1.1 production slip samples pending; milestone-only CI.
 
 **Tiến độ tổng thể: 61/72 subtask = 84,72%** (Lane A 21 + Lane B 40; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
@@ -854,3 +854,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `a2b8a1bf2e58df2b6fcb30604eaf6e2156e1d925`. Route revision through existing exact native History/failed queue observation and authenticated active/archived ledger lookup. Require acknowledged exact invocation/package/normalized arguments, unchanged failure and verified retirement archive + registry/durable disposition, no active native work. PARTIAL/UNKNOWN/PASS/weak no-partial reports never replay retained ops; typed pre-queue denial asks reconciliation, fresh targeted COLLECT/new proposal as appropriate. Reproject native evidence in memory, reject contradictory cached terminal metadata, recheck P artifact after History read, re-expand under workspace lease before QUEUING and compare exact expanded digest plus existing package approval check. No new cleanup/retirement, execution or consent lane; existing scoped native retirement mechanism remains authoritative. Stale candidate stays advisory; its receipt digest now binds the independently verified evidence projection. Focused unit fixtures added; existing stale fixture uses retired disposition. 08.2.2 source credited; 61/72 (84.72%), source 61/66 (92.42%). Tests not run; no manual CI. Full Legacy/Unified native integration and reapproval verification still pending OMP-11.
 
 - B55 source `b521344589515d3a204638cd2470b54def225eb8` verified as remote main HEAD. No manual CI; new tests not executed.
+
+### Batch B56 — paired projection measurement and compact history compatibility (2026-12-01)
+
+- Parent `0cc61b5a5411b5c488093747d49bc9b1dd41393b`. Correct B42 baseline from full native History proof to actual incoming feedback; measure post-state and final compact binding as distinct local byte stages (not token usage). Reuse DeliveredSnapshot for exact full delta base. Compact history recognizes raw UCE/normalized UCE pairs and short status/mutation/failure/P fields, omits source catalog from assistant summaries; no change to canonical journal or active delivery grants. Add paired Responses/Chat Completions wire-template fixture benchmark using existing builder/measurement, same context/tools/instructions; existing provider usage accounting is separate. Tests authored, not run; actual paired provider input/output usage and benchmark execution remain pending, no 09.1.3 credit. 61/72 (84.72%), source 61/66 (92.42%). No manual CI, no invented token savings. Next final integration.

@@ -109,12 +109,12 @@ func (s *Server) agentPrepareUCEPostState(owner, sessionID string, call agentcha
 	if len(refs) == 0 {
 		// No new catalog means no new observation binding. Keep exact proof
 		// locally in History; all other native/test/lifecycle fields survive.
-		s.agentRecordUCEProjectionSize(owner, sessionID, call.CallID, raw, string(final))
+		s.agentRecordUCEProjectionSize(owner, sessionID, call.CallID, "post_state", original, string(final))
 		return string(final)
 	}
 	if e = reg.BindNativeObservation(scope, receipt, refs, uce.ObservationBinding{ObservationSHA256: uce.DigestString(string(final)), CatalogSHA256: uce.DigestString(text)}); e != nil {
 		return raw
 	}
-	s.agentRecordUCEProjectionSize(owner, sessionID, call.CallID, raw, string(final))
+	s.agentRecordUCEProjectionSize(owner, sessionID, call.CallID, "post_state", original, string(final))
 	return string(final)
 }

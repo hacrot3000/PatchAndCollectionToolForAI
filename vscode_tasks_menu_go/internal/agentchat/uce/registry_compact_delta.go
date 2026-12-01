@@ -15,8 +15,9 @@ func(r *Registry) DeliveredDeltaBase(scope RegistryScope,path,sha string,size in
    (!now.Before(e.ExpiresAt)&&!protected[k]){continue}
   raw,err:=r.readArtifactLocked(sha)
   if err!=nil||len(raw)!=size||digestBytes(raw)!=sha{return nil,false}
-  if _,err=NormalizeCoverage(e.Coverage,len(rawLines(raw)));err!=nil{return nil,false}
-  return raw,true
+  snapshot,err:=DeliveredSnapshot(e,raw)
+  if err!=nil||!snapshot.Coverage.Full{return nil,false}
+  return snapshot.Bytes,true
  }
  return nil,false
 }
