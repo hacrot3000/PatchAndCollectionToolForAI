@@ -90,7 +90,7 @@ func TestCompactCommandExecutionFilters(t *testing.T) {
 		t.Fatalf("expected one command action: %#v", p.Actions)
 	}
 	a := p.Actions[0]
-	if a["execution"] != "run" || a["tail_lines"] != 30 || a["grep"] != "FAIL" {
+	if a["execution"] != "run" || a["tail_lines"] != int64(30) || a["grep"] != "FAIL" {
 		t.Fatalf("unexpected console selection: %#v", a)
 	}
 	if err := ValidateNativeActions(p.Actions); err != nil {
