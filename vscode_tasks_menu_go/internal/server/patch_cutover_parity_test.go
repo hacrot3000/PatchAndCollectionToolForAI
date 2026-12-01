@@ -82,7 +82,9 @@ func TestPatchProtocolParityAndHeadlessBackingGate(t *testing.T) {
 		"if(meta?.kind==='patch')return true;",
 		"return String(meta?.label||'').startsWith('Patch Tool · ');",
 		"return !isHeadlessPatchSession(meta);",
-		"else if(autoAttachSession(meta))attach(meta,false);",
+		"else if(autoAttachSession(meta)&&",
+		"attach(meta,false);",
+		"some(view=>view.retargeting&&view.meta?.task_id===meta.task_id)",
 		"function materializeSession(meta,activate=true)",
 	} {
 		if !strings.Contains(uiSrc, want) {
@@ -141,7 +143,9 @@ func TestPatchNativeProductAcceptanceGate(t *testing.T) {
 		"if(meta?.kind==='patch')return true;",
 		"return String(meta?.label||'').startsWith('Patch Tool · ');",
 		"return !isHeadlessPatchSession(meta);",
-		"else if(autoAttachSession(meta))attach(meta,false);",
+		"else if(autoAttachSession(meta)&&",
+		"attach(meta,false);",
+		"some(view=>view.retargeting&&view.meta?.task_id===meta.task_id)",
 	} {
 		source := ui
 		if want=="ID:        -1," { source=server }
@@ -205,7 +209,9 @@ func TestPatchNativeProductAcceptanceGate(t *testing.T) {
 
 	// Reload/session polling must keep headless Patch sessions out of normal tabs.
 	if !strings.Contains(ui,"setInterval(()=>{if(!browserLeaseLost)syncSessions().catch(()=>{});},1000);") ||
-		!strings.Contains(ui,"else if(autoAttachSession(meta))attach(meta,false);") {
+		!strings.Contains(ui,"else if(autoAttachSession(meta)&&") ||
+		!strings.Contains(ui,"attach(meta,false);") ||
+		!strings.Contains(ui,"some(view=>view.retargeting&&view.meta?.task_id===meta.task_id)") {
 		t.Fatal("reload/session synchronization does not preserve headless Patch backing sessions")
 	}
 }

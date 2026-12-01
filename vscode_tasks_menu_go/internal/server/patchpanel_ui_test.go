@@ -1560,7 +1560,7 @@ func TestPatchForegroundRunStaysAboveBackgroundActiveRuns(t *testing.T) {
 	data, err := webassets.Files.ReadFile("featuremods/patchpanel.js")
 	if err != nil { t.Fatal(err) }
 	js := string(data)
-	order := "body.append(note,summary,actionResultBox,promptBox,resumeBox,historyBox,planBox,healthBox,runningHead,runBox,artifactBox,parallelCollectBox,actions)"
+	order := "body.append(note,summary,actionResultBox,promptBox,resumeBox,historyBox,planBox,healthBox,runningHead,runBox,changesBox,artifactBox,parallelCollectBox,actions)"
 	if !strings.Contains(js,order) {
 		t.Fatal("foreground run/result must be ordered before background Active runs")
 	}
