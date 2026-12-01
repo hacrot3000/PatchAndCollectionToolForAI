@@ -93,3 +93,10 @@ Base: 131e6665a4ccb86470b75507e9ea7c7c32538612
 - [ ] Mac Space real-event cause not yet established; implement a more robust opt-in native inline entry path or targeted correction based on traces. Linux must remain unchanged.
 
 - Checkpoint 10 follow-up: initial extracted UI parse caught an extra closing brace after protocol routing helper; removed before runtime validation.
+
+## Checkpoint 11 — macOS native Space ownership
+Base: a78ea23d72509a49bb841e21c7390da6db240a30
+- Linux reported working; macOS still loses the first Space. The previous patch only opened the gate at Space keydown. It did not handle input-before-keydown with a stale preceding printable keydown/keypress, or stale _keyPressHandled.
+- [x] Route unmodified macOS Space outside active/sending composition through actual browser insertText; ordinary Space keypress no longer sends a second copy. Bypass stale flags only for an actual committed single Space. Modified Space and non-Mac unchanged. Never synthesize a missing character. Real IME can still consume a Space as candidate confirmation without delivering an insertText event; that case requires physical event evidence.
+- [x] Add input-first, stale keypress, repeated Space, and 229 sequences to existing vendor tests.
+- [ ] Verify regression suite and current browser asset syntax. Physical Mac test pending.

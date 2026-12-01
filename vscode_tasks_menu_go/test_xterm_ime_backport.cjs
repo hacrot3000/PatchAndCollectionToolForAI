@@ -110,3 +110,31 @@ test('macOS modified space retains native keydown gate',()=>{
   assert.deepEqual(sent,[]);
  }
 });
+
+test('macOS native space commit ignores previous printable keydown and stale keypress flag',()=>{
+ const {term,sent}=terminal();
+ term._keyDown({key:'t',keyCode:84});
+ term._keyPress({key:'t',keyCode:84,charCode:116});
+ // Some IMEs send input before the space's own keydown/keyup.
+ term._inputEvent({data:' ',inputType:'insertText',composed:true,isComposing:false});
+ assert.deepEqual(sent,['t',' ']);
+ term._keyDown({key:' ',keyCode:32});
+ term._keyPress({key:' ',keyCode:32,charCode:32});
+ assert.deepEqual(sent,['t',' '],'keypress must not duplicate the native space');
+ term._keyUp({key:' ',keyCode:32});
+});
+test('macOS repeated native Space commits are not deduped by character value',()=>{
+ const {term,sent}=terminal();
+ for(let i=0;i<2;i++){
+  term._keyDown({key:' ',keyCode:32});
+  term._keyPress({key:' ',keyCode:32,charCode:32});
+  term._inputEvent({data:' ',inputType:'insertText',composed:true});
+ }
+ assert.deepEqual(sent,[' ',' ']);
+});
+test('macOS 229 Space direct input is committed once even after an earlier keypress',()=>{
+ const h=directCommitHarness();
+ h.term._keyPressHandled=true;h.term._keyDownSeen=true;
+ h.input(' ');h.down(' ');h.flush();
+ assert.deepEqual(h.sent,[' ']);
+});

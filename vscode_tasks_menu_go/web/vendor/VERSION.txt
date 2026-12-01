@@ -25,3 +25,5 @@ Local reviewed backports (base xterm 6.0.0):
 - TaskDeck-local macOS ordinary Space fix: plain Space keydown (32) outside active composition does not arm _keyDownSeen because xterm 6.0.0 does not encode it on that path. The existing _keyPressHandled gate still prevents duplicate ordinary Space; modifier chords remain unchanged.
 
 - TaskDeck-local CoreService data-origin bridge: expose taskdeckDataIsUserInput only during synchronous onData delivery, restored with try/finally. Used to distinguish parser replies from user keystrokes; no change to public onData string argument.
+
+- TaskDeck-local macOS native Space ownership: unmodified Space keypress outside active/sending composition is left to browser default, then exactly one insertText event is forwarded even if an earlier keydown/keypress set stale deduplication flags. Modified Space, other platforms, active composition, and screen-reader mode retain their original ownership; see handoff and targeted tests.
