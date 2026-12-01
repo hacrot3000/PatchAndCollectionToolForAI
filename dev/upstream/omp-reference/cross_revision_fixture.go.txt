@@ -23,6 +23,11 @@ func TestOMPCrossRevisionFixture(t *testing.T) {
 		return hex.EncodeToString(h[:])
 	}
 	line := "retained long source row with deterministic synthetic content and no private data"
+	// The pinned parser requires @ selection even for explicitly qualified d/a.
+	// Its content-body copy is also historically lossy. Use the supported
+	// quoted substitution form for the baseline literal append, not a modified
+	// baseline parser or injected IR. JSON quoting preserves the newline.
+	quote := func(s string) string { b, _ := json.Marshal(s); return string(b) }
 	fixtures := []struct {
 		id, goal, baseline, candidate string
 		input, want map[string]string
@@ -30,7 +35,7 @@ func TestOMPCrossRevisionFixture(t *testing.T) {
 		{"common_substitution", "Change Timeout from 5 to 10.", "@F1\ns 1 \"5\" \"10\"", "@F1\ns 1 \"5\" \"10\"",
 			map[string]string{"1.txt":"Timeout=5\n"}, map[string]string{"1.txt":"Timeout=10\n"}},
 		{"move_and_reuse", "Remove the second row of F1 and append its exact bytes to F2 and F3.",
-			"d F1:2\na F2:1\n+"+line+"\na F3:1\n+"+line, "cut F1:2 @h\npaste @h F2:end\npaste @h F3:end",
+			"@F1\nd 2\n@F2\ns 1 \"B\" "+quote("B\n"+line)+"\n@F3\ns 1 \"C\" "+quote("C\n"+line), "cut F1:2 @h\npaste @h F2:end\npaste @h F3:end",
 			map[string]string{"1.txt":"one\n"+line+"\nlast\n","2.txt":"B\n","3.txt":"C\n"},
 			map[string]string{"1.txt":"one\nlast\n","2.txt":"B\n"+line+"\n","3.txt":"C\n"+line+"\n"}},
 	}

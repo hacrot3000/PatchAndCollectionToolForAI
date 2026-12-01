@@ -66,6 +66,8 @@ def run_arm(arm, commit, target, output, fixture):
     passed = set()
     package_pass = False
     malformed = False
+    failed_tests = set()
+    failure_details = []
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             event = json.loads(line)
@@ -78,7 +80,13 @@ def run_arm(arm, commit, target, output, fixture):
                 passed.add(event["Test"])
             else:
                 package_pass = True
+        if event.get("Action") == "fail" and isinstance(event.get("Test"), str):
+            failed_tests.add(event["Test"])
         value = event.get("Output", "")
+        # Only synthetic fixture diagnostics; no live source or provider data.
+        if (isinstance(value, str) and "omp_cross_revision_fixture_test.go:" in value
+                and "OMP_PAIR " not in value and len(failure_details) < 8):
+            failure_details.append(value.strip()[:500])
         if not isinstance(value, str) or "OMP_PAIR " not in value:
             continue
         try:
@@ -99,7 +107,8 @@ def run_arm(arm, commit, target, output, fixture):
     ok = code == 0 and package_pass and expected <= passed and set(rows) == CASES and not malformed
     return {"sha": commit, "argv": argv, "exit_code": code,
             "status": "PASS" if ok else "FAIL", "rows": rows,
-            "log": log.name, "log_sha256": sha(log.read_bytes())}
+            "failed_tests": sorted(failed_tests), "failure_details": failure_details,
+            "passed_tests": sorted(passed), "log": log.name, "log_sha256": sha(log.read_bytes())}
 
 
 def main():
@@ -125,14 +134,23 @@ def main():
         after = run_arm("candidate", args.candidate, Path(tmp) / "after", output, fixture)
     pairs = []
     matched = before["status"] == after["status"] == "PASS"
-    if matched:
-        for name in sorted(CASES):
-            b, a = before["rows"][name], after["rows"][name]
-            equal = all(b[k] == a[k] for k in ("source_sha256", "goal_sha256", "outcome_sha256"))
-            matched = matched and equal
-            pairs.append({"case": name, "matched_virtual_outcome": equal,
-                          "measurements": {k: {"before": b[k], "after": a[k],
-                                               "saved_bytes": b[k] - a[k]} for k in FIELDS}})
+    # A failed workload must not erase valid independent matched evidence.
+    # Overall PASS still requires every workload and both package passes.
+    for name in sorted(CASES):
+        key = "TestOMPCrossRevisionFixture/" + name
+        if (key not in before["passed_tests"] or key not in after["passed_tests"]
+                or name not in before["rows"] or name not in after["rows"]):
+            matched = False
+            pairs.append({"case": name, "matched_virtual_outcome": False,
+                          "status": "UNMATCHED", "measurements": None})
+            continue
+        b, a = before["rows"][name], after["rows"][name]
+        equal = all(b[k] == a[k] for k in ("source_sha256", "goal_sha256", "outcome_sha256"))
+        matched = matched and equal
+        pairs.append({"case": name, "matched_virtual_outcome": equal,
+                      "status": "MATCHED" if equal else "UNMATCHED",
+                      "measurements": {k: {"before": b[k], "after": a[k],
+                                           "saved_bytes": b[k] - a[k]} for k in FIELDS} if equal else None})
     unchanged = git("rev-parse", "HEAD") == args.candidate and not git("status", "--porcelain")
     receipt = {"schema_version": 1, "kind": "scripted virtual UCE cross-revision fixture",
                "upstream_sha": UPSTREAM, "fixture_sha256": sha(fixture),
