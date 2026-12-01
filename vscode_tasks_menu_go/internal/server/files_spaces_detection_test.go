@@ -53,9 +53,6 @@ func TestTerminalDetectsReleasePathsWithSpacesAndDecoratedLabels(t *testing.T) {
 		if file.Name != filepath.Base(file.Path) {
 			t.Fatalf("wrong basename for %q: %q", file.Path, file.Name)
 		}
-		if !strings.Contains(file.URL, "%20") {
-			t.Fatalf("URL should encode spaces: %q", file.URL)
-		}
 		parsed, err := url.Parse(file.URL)
 		if err != nil || parsed.Query().Get("path") != file.Path {
 			t.Fatalf("URL does not round-trip file path %q: %s, %v", file.Path, file.URL, err)

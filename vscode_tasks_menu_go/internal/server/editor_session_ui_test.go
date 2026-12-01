@@ -17,7 +17,7 @@ func TestEditorSessionPersistenceFrontendContract(t *testing.T) {
 		"const editorSessionPersistDelayMS=250",
 		"function localEditorViewsInTabOrder()",
 		"function editorSessionPayload()",
-		"content:view.dirty?view.cm.state.doc.toString():''",
+		"content:view.dirty&&!view.file?.streamed?view.cm.state.doc.toString():'',",
 		"source_sha256:String(view.file?.sha256||'')",
 		"selection:{anchor:selection.anchor,head:selection.head}",
 		"function persistEditorSessionNow()",

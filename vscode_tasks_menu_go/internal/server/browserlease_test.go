@@ -152,7 +152,7 @@ func TestBrowserLeaseUIClaimsControlAndStopsReconnectAfterRevocation(t *testing.
 		"showLeaseLost",
 		"Reload and take control",
 		"browserLeaseLost",
-		"?lease=",
+		"&lease=",
 		"if(view.closed||browserLeaseLost)return",
 		"browserLeaseHeartbeat=setInterval",
 	} {

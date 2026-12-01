@@ -138,7 +138,7 @@ func TestMobileTabContextCanBeOpenedWithoutRightClick(t *testing.T) {
   "button.className='mobile-tab-actions'",
   "button.setAttribute('aria-haspopup','menu')",
   "openContextMenu(current.view,rect.left,rect.bottom+4)",
-  "openEditorContextMenu(current.view,rect.left,rect.bottom+4)",
+  "openEditorContextMenu(current.view,rect.left,rect.bottom+4,current.view.cm?.state?.selection)",
   "openFeatureContextMenu(current,rect.left,rect.bottom+4)",
   "decorateMobileTabActions(descriptor)",
  } {

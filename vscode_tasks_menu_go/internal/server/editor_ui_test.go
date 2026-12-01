@@ -162,7 +162,7 @@ func TestEditorSmartEnterPreservesIndentAndSplitsPairs(t *testing.T) {
 	js := string(data)
 	for _, want := range []string{
 		"function editorLeadingIndent(text)",
-		"function editorIndentUnit(state,line)",
+		"function editorIndentUnit(state,line,pathValue)",
 		"function editorCompletionMenuOpen(view)",
 		"const editorSmartEnterPairs=new Map([['{','}'],['(',')'],['[',']']])",
 		"function smartEditorEnter(view)",
@@ -195,8 +195,8 @@ func TestEditorOpeningBraceKeepsCurrentIndent(t *testing.T) {
 		"event.key==='{'",
 		"if(smartEditorOpenBrace(view))",
 		"event.preventDefault();event.stopPropagation()",
-		"if(tabLines>0)return '\\t'",
-		"return '\\t'",
+		"changes:{from:pos,to:pos,insert}",
+		"selection:{anchor:pos+1}",
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("editor opening-brace indentation behavior missing %q", want)
@@ -224,7 +224,8 @@ func TestEditorDirtySaveShortcutsAndCloseFlow(t *testing.T) {
 		"function closeEditor(id)",
 		"function goToLine(view)",
 		"event.key==='Tab'",
-		"replaceSelection('\\t')",
+		"editorIndentSelection(view,event.shiftKey)",
+		"if(!event.shiftKey&&editorCompletionMenuOpen(view))return;",
 		"key==='s'",
 		"key==='g'",
 		"Discard unsaved changes and reload",
@@ -516,7 +517,7 @@ func TestEditorClosesCleanTabsForTrashedProjectPaths(t *testing.T) {
 	for _, want := range []string{
 		"function closeEditorsForTrashedPath(pathValue)",
 		"view.file.path===pathValue||view.file.path.startsWith(prefix)",
-		"if(view.dirty)continue",
+		"if(view.dirty||view.largeReplaceBusy)continue",
 		"destroyEditor(view.id)",
 		"taskmenu:project-path-trashed",
 	} {

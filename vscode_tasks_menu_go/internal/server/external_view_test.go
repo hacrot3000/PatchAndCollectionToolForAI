@@ -36,7 +36,7 @@ func TestViewActivationEventsDistinguishExplicitTabSwitches(t *testing.T) {
 	for _, want := range []string{
 		"detail:{kind:'terminal',id,explicit:Boolean(force)}",
 		"detail:{kind:'external',id:token,explicit:Boolean(force)}",
-		"tab.onclick=()=>activateView(meta.id,{force:true})",
+		"tab.onclick=()=>activateView(view.meta.id,{force:true})",
 	} {
 		if !strings.Contains(appJS, want) {
 			t.Fatalf("appJS missing explicit tab activation contract %q", want)
@@ -65,7 +65,7 @@ func TestExplicitTerminalAndTaskLaunchesBreakForegroundLock(t *testing.T) {
 		"hidden.delete(meta.id);attach(meta,true)",
 		"if(view){updateMeta(meta);if(activate)activateView(meta.id,{force:true});return view;}",
 		"connect(view,false);updateMeta(meta);if(activate)activateView(meta.id,{force:true});return view;",
-		"tab.onclick=()=>activateView(meta.id,{force:true})",
+		"tab.onclick=()=>activateView(view.meta.id,{force:true})",
 		"if(!foregroundViewLock||foregroundViewLock===target)return true",
 		"if(!force)return false",
 	} {
@@ -87,7 +87,7 @@ func TestExplicitForceBreaksForegroundLockWithoutDOMTrustHeuristics(t *testing.T
 	for _, want := range []string{
 		"if(!force)return false",
 		"foregroundViewLock=''",
-		"tab.onclick=()=>activateView(meta.id,{force:true})",
+		"tab.onclick=()=>activateView(view.meta.id,{force:true})",
 	} {
 		if !strings.Contains(appJS, want) {
 			t.Fatalf("core missing explicit foreground-break contract %q", want)
@@ -115,7 +115,9 @@ func TestExplicitWorkspaceOpenPathsForceForegroundWhileRestoreRemainsPassive(t *
 		"if(view){updateMeta(meta);if(activate)activateView(meta.id,{force:true});return view;}",
 		"connect(view,false);updateMeta(meta);if(activate)activateView(meta.id,{force:true});return view;",
 		"if(activate)activateView(meta.id,{force:true});",
-		"else if(autoAttachSession(meta))attach(meta,false);",
+		"else if(autoAttachSession(meta)&&",
+		"attach(meta,false);",
+		"some(view=>view.retargeting&&view.meta?.task_id===meta.task_id)",
 	} {
 		if !strings.Contains(appJS, want) {
 			t.Fatalf("core explicit-open activation contract missing %q", want)
@@ -176,7 +178,7 @@ func TestPatchForegroundLockCoversAllWorkspaceOpenPaths(t *testing.T) {
 		"async function startTask(t)",
 		"hidden.delete(meta.id);attach(meta,true)",
 		"async function startTerminal(cwd='')",
-		"tab.onclick=()=>activateView(meta.id,{force:true})",
+		"tab.onclick=()=>activateView(view.meta.id,{force:true})",
 		"function activationAllowed(target,force=false)",
 		"if(!force)return false",
 	} {

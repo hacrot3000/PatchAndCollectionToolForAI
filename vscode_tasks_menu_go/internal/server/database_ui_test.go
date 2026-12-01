@@ -1528,7 +1528,7 @@ func TestDatabaseQueryCancelAndExplainUI(t *testing.T) {
 		"explain.textContent=view.meta.adapter_kind==='sqlite'?'Explain Plan':'Explain'",
 		"explainAnalyze.textContent='Explain Analyze'",
 		"explainAnalyze.hidden=view.meta.adapter_kind!=='mysql'",
-		"renderQueryCanceled(ctx,elapsed)",
+		"renderQueryCanceled(view,elapsed)",
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("database.js missing query cancel/explain behavior %q", want)

@@ -63,8 +63,10 @@ func TestAuthenticationModeWizardLoadsBeforeSettingsMenu(t *testing.T) {
 	menu := string(menuData)
 	for _, want := range []string{
 		"document.querySelector('#auth-mode-settings')",
-		"if(authModeSettings&&has('project.admin'))",
-		"addSection(settings.pop,'SECURITY',[authModeSettings])",
+		"if(has('project.admin')){",
+		"addSection(settings.pop,'SECURITY',[",
+		"only(true,authModeSettings)",
+		"only(false,authModeSettings)",
 	} {
 		if !strings.Contains(menu, want) {
 			t.Fatalf("settings menu missing auth migration integration %q", want)
