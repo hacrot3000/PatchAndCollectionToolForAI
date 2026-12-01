@@ -69,10 +69,14 @@ func agentManifestObservation(workspace, arguments string) (string, patchtool.AI
  executable,err:=os.Executable()
  if err!=nil{return "",patchtool.AIPackDocResponse{},"",false,err}
  payload,ok:=agentUCPCapabilityHelp(workspace,name)
+ if ok&&part>1 {return runCollectionDiagnostic("AI_MANIFEST_INVALID","Grammar help has one part; omit part or use part=1.",true),patchtool.AIPackDocResponse{},name,true,nil}
  if !ok {
   payload,err=patchtool.ReadAIDoc(workspace,executable,name,part)
   if err!=nil{return runCollectionDiagnostic("AI_MANIFEST_UNAVAILABLE","Document unavailable; request catalog and exact part. No document delivered.",true),payload,name,true,nil}
  }
+ // The doc reader returns explicit semantic denials as values, not Go errors.
+ // They are not delivered documents and must consume the repair budget.
+ if payload.Status=="not_found"||payload.Status=="exhausted" {return runCollectionDiagnostic("AI_MANIFEST_INVALID",scrubAIContext(payload.Message,240),true),payload,name,true,nil}
  observed,err:=json.Marshal(payload)
  if err!=nil{return "",payload,name,false,err}
  if name=="full_sync"&&payload.Name!=""{name=payload.Name}
@@ -82,9 +86,13 @@ func agentManifestObservation(workspace, arguments string) (string, patchtool.AI
 // Note only the actual prepared document; this ledger never grants execution
 // or replaces the authoritative provider journal. Unknown egress stays unknown.
 func agentNoteManifest(workspace,sessionID,providerID,modelID string,identity patchtool.ProjectIdentity,name,status string,payload patchtool.AIPackDocResponse) {
- if name==""||payload.Status==""{return}
+ if name==""||!agentManifestDeliveryStatus(payload.Status){return}
  scope:=ucm.Scope{Workspace:workspace,ProjectKey:identity.Key,ProjectID:identity.ID,SessionID:sessionID,ProviderID:providerID+":"+modelID}
  if ledger,err:=ucm.OpenDocSync(workspace);err==nil{
   _=ledger.Note(scope,ucm.DocSyncState{Name:name,Status:status,Part:payload.Part,Parts:payload.Parts,SyncPart:payload.SyncPart,SyncParts:payload.SyncParts,Fingerprint:payload.Fingerprint,ContentSHA256:payload.ContentSHA256})
  }
+}
+
+func agentManifestDeliveryStatus(status string)bool{
+ switch status{case "help","catalog","delivered_part":return true};return false
 }

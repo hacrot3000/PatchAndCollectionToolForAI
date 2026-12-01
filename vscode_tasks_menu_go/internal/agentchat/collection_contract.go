@@ -83,11 +83,11 @@ const AIManifestToolName = "taskdeck_ai_manifest"
 
 func AIManifestToolSchema() map[string]any {
  return map[string]any{
-  "type":"function", "name":AIManifestToolName, "strict":true,
+  "type":"function", "name":AIManifestToolName, "strict":false,
   "description":"On-demand UCC/UCE grammar help or authoritative AI docs. name=UCC, UCE, catalog, full_sync or exact document; part is 1-based.",
   "parameters":map[string]any{
    "type":"object", "properties":map[string]any{
-    "name":map[string]string{"type":"string","description":"catalog, full_sync, or exact document name"},
+    "name":map[string]string{"type":"string","description":"UCC, UCE, catalog, full_sync, or exact document name"},
     "part":map[string]any{"type":"integer","minimum":1,"description":"1-based chunk"},
    }, "required":[]string{"name"}, "additionalProperties":false,
   },

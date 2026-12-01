@@ -73,3 +73,19 @@ func TestMatchedToolRoundTripWireShrinksSerializedProviderRequest(t *testing.T) 
 		t.Fatal("compact request lost or retained prohibited payload content")
 	}
 }
+
+
+func TestPriorityManifestAndCollectionDiagnosticKeepsRepairExample(t *testing.T){
+ raw:=""+
+ `{"status":"REJECTED","error":{"code":"AI_MANIFEST_INVALID","message":"invalid name","retry_allowed":true},"validation":{"example":"{\"name\":\"UCC\"}","error_fingerprint":"unused"},"repair_attempt":2,"queued":false,"executed":false}`
+ for _,name:=range []string{AIManifestToolName,"taskdeck_collect_workspace"}{
+  h:=[]HistoryItem{{Type:"function_call",CallID:"c",Name:name},{Type:"function_call_output",CallID:"c",Content:raw}}
+  once:=CompactProviderHistory(h)
+  twice:=CompactProviderHistory(once)
+  var got struct{S,R,E,H string;A,Q,X *bool;I int}
+  if json.Unmarshal([]byte(twice[1].Content),&got)!=nil||got.S!="REJECTED"||got.R!="AI_MANIFEST_INVALID"||got.H!="{\"name\":\"UCC\"}"||got.A==nil||!*got.A||got.Q==nil||*got.Q||got.X==nil||*got.X||got.I!=2{t.Fatal(twice[1].Content)}
+  if h[1].Content!=raw||once[1].Content!=twice[1].Content{t.Fatal("projection mutated canonical or was not idempotent")}
+ }
+ raw=`{"status":"PASS","results":[{"path":"a.go","text":"verified"}]}`
+ if _,ok:=CompactCollectionDiagnostic(raw);ok{t.Fatal("success evidence treated as diagnostic")}
+}

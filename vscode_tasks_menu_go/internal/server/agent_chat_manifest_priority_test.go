@@ -53,3 +53,11 @@ func TestPriorityManifestHelpCannotResetRepairWindow(t *testing.T){
  history:=[]agentchat.HistoryItem{{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"c"},{Type:"function_call_output",CallID:"c",Content:agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","UCC_UNKNOWN",1)},{Type:"function_call",Name:agentchat.AIManifestToolName,CallID:"m"},{Type:"function_call_output",CallID:"m",Content:"{\"status\":\"help\",\"name\":\"UCC\",\"content\":\"read file\"}"}}
  if agentConsecutiveNativeRepairOutputs(history)!=1||agentConsecutiveDenialOutputs(history)!=1{t.Fatal("help erased repair budget")}
 }
+
+
+func TestPriorityManifestSemanticDenial(t *testing.T){
+ raw,_,_,repair,err:=agentManifestObservation(t.TempDir(), "{\"name\":\"UCC\",\"part\":2}")
+ if err!=nil||!repair||!strings.Contains(raw,"AI_MANIFEST_INVALID"){t.Fatal("out-of-range grammar request accepted",raw,err)}
+ for _,status:=range []string{"not_found","exhausted",""}{if agentManifestDeliveryStatus(status){t.Fatal("denial marked delivered")}}
+ if !agentManifestSuccessfulHelp("{\"status\":\"delivered_part\",\"content\":\"exact\"}"){t.Fatal("document help resets repair window")}
+}

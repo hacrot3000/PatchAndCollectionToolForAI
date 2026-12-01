@@ -118,7 +118,7 @@ func agentConsecutiveMatchingCollectionReads(history []agentchat.HistoryItem,cal
 func agentManifestSuccessfulHelp(raw string)bool{
  var v struct{Status string;Name string;Content string;Catalog json.RawMessage}
  if json.Unmarshal([]byte(raw),&v)!=nil{return false}
- switch v.Status{case "help","catalog","ok","part","document","full_sync":return v.Content!=""||len(v.Catalog)>0}
+ switch v.Status{case "help","catalog","delivered_part","ok","part","document","full_sync":return v.Content!=""||len(v.Catalog)>0}
  return false
 }
 func agentConsecutiveNativeRepairOutputs(history []agentchat.HistoryItem)int{

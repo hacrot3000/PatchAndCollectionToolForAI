@@ -46,9 +46,13 @@ func CompactProviderHistory(history []HistoryItem) []HistoryItem {
 
 func CompactAIDocumentObservation(raw string) (string, bool) {
 	var in map[string]json.RawMessage
-	if json.Unmarshal([]byte(raw), &in) != nil || in == nil || len(in["status"]) == 0 {
+	if json.Unmarshal([]byte(raw), &in) != nil || in == nil {
 		return "", false
 	}
+	// Manifest denials use the common nested diagnostic envelope. Never
+	// reduce them to a bare status or lose the repair example.
+	if len(in["error"]) > 0 {return CompactCollectionDiagnostic(raw)}
+	if len(in["status"]) == 0 {return "",false}
 	out := map[string]json.RawMessage{}
 	for source, target := range map[string]string{
 		"status": "s", "name": "n", "part": "p", "parts": "q", "sync_part": "i",
@@ -96,6 +100,15 @@ func CompactCollectionDiagnostic(raw string) (string, bool) {
 	copyFirst("r", "code", "reason_code")
 	copyFirst("e", "message", "action")
 	copyFirst("a", "retry_allowed", "retryable_by_ai")
+	// Preserve the actionable example, explicit side-effect flags and retry
+	// attempt. Canonical storage retains verbose fingerprint and validation.
+	copyFirst("q","queued")
+	copyFirst("x","executed")
+	copyFirst("i","repair_attempt")
+	var validation map[string]json.RawMessage
+	if json.Unmarshal(in["validation"],&validation)==nil {
+		if value:=validation["example"];len(value)>0{out["h"]=value}
+	}
 	var nested map[string]json.RawMessage
 	if json.Unmarshal(in["error"], &nested) == nil {
 		for _, key := range []string{"code", "message", "action", "retry_allowed"} {
@@ -108,13 +121,12 @@ func CompactCollectionDiagnostic(raw string) (string, bool) {
 			}
 		}
 	}
-	if len(out) == 0 {
-		return "", false
-	}
+	// A success receipt is not a diagnostic. Keep complete unknown/legacy
+	// observation formats rather than dropping their evidence fields.
+	if len(out["r"])==0 && len(in["error"])==0 {return "",false}
+	if len(out) == 0 {return "", false}
 	encoded, err := json.Marshal(out)
-	if err != nil {
-		return "", false
-	}
+	if err != nil {return "", false}
 	return string(encoded), true
 }
 
