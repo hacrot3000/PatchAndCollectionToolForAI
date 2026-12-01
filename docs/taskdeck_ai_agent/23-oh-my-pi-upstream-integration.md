@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 61/72 subtask = 84,72%** (Lane A 21 + Lane B 40; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `3ef27d16783e3e9f0b6390c3e6833c8c24937258` (B54 parser slip inventory and ambiguity rejection; actual production sample pending). B52 automatic CI UCE package race PASS; CLP20/provider selection core failures remain; B54 tests not yet executed.
+**Latest Lane B source checkpoint verified on main:** `b521344589515d3a204638cd2470b54def225eb8` (B55 exact predecessor reconciliation; OMP-08 source coded). B55 tests authored, not executed; consolidated verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -852,3 +852,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B55 — native-bound predecessor reconciliation and admission recheck (2026-12-01)
 
 - Parent `a2b8a1bf2e58df2b6fcb30604eaf6e2156e1d925`. Route revision through existing exact native History/failed queue observation and authenticated active/archived ledger lookup. Require acknowledged exact invocation/package/normalized arguments, unchanged failure and verified retirement archive + registry/durable disposition, no active native work. PARTIAL/UNKNOWN/PASS/weak no-partial reports never replay retained ops; typed pre-queue denial asks reconciliation, fresh targeted COLLECT/new proposal as appropriate. Reproject native evidence in memory, reject contradictory cached terminal metadata, recheck P artifact after History read, re-expand under workspace lease before QUEUING and compare exact expanded digest plus existing package approval check. No new cleanup/retirement, execution or consent lane; existing scoped native retirement mechanism remains authoritative. Stale candidate stays advisory; its receipt digest now binds the independently verified evidence projection. Focused unit fixtures added; existing stale fixture uses retired disposition. 08.2.2 source credited; 61/72 (84.72%), source 61/66 (92.42%). Tests not run; no manual CI. Full Legacy/Unified native integration and reapproval verification still pending OMP-11.
+
+- B55 source `b521344589515d3a204638cd2470b54def225eb8` verified as remote main HEAD. No manual CI; new tests not executed.
