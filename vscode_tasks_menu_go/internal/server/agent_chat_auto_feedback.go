@@ -202,6 +202,8 @@ func (s *Server) processAgentAutoFeedbackSession(ctx context.Context, store *age
 	// Auto Patch uses exactly the existing revision-fenced native approval
 	// gateway; it must not reexecute an ambiguous native Patch.
 	s.recoverLegacyStalePatch(ctx, store, id)
+	// Restore safe stale labels before evaluating independent Patch consent.
+	s.reconcileAgentSession(ctx, store, id)
 	s.autoPatchOne(ctx, store, id)
 	// Adopt verified native final results without requiring a browser poll.
 	s.reconcileAgentSession(ctx, store, id)
@@ -233,6 +235,7 @@ func agentAutoFeedbackNeedsWork(x agentchat.Session) bool {
 	if _, ok := agentAutoPatchCandidate(x); ok { return true }
 	if _, ok := agentAutoFeedbackCandidate(x); ok { return true }
 	if _, ok := agentRecoverableRejection(x, ""); ok { return true }
+	if agentStrandedToolStatus(x)!=""{return true}
  // A copy prevents the readiness predicate from mutating the journal.
  if x.ProviderRun!=nil{run:=*x.ProviderRun;x.ProviderRun=&run;x.Events=append([]agentchat.SessionEvent(nil),x.Events...);if agentRecoverAcknowledgedCollection(&x){return true}}
 	// A native operation can finish while the GUI is closed; it still
@@ -422,6 +425,7 @@ func (s *Server) reconcileAgentSession(ctx context.Context, store *agentchat.Sto
 		return
 	}
 	changed := agentRecoverAcknowledgedCollection(&x)
+	if !s.Config.SharedServerEnabled && !s.agentConversationRequiresRunContinuation(x.Owner,id) && agentRestoreStrandedToolStatus(&x){changed=true}
 	if agentRestoreRejectedSession(&x, "") {changed=true}
 	if agentParkInterruptedQueue(&x) { changed = true }
 	for i, record := range x.ToolCalls {

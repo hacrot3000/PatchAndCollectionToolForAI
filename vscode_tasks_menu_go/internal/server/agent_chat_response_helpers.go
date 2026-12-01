@@ -100,7 +100,7 @@ func agentChatInstructionsWithAutomationParts(x agentchat.Session, toolsEnabled 
 		if x.AutoCollection == nil || *x.AutoCollection {
 			ucePolicy += " This conversation allows TaskDeck to run read-only native COLLECT without another confirmation."
 		} else {
-			ucePolicy += " Collection has been disabled for this conversation; do not claim workspace inspection."
+			ucePolicy += " Collection has been disabled for this conversation; do not claim workspace inspection. Request collection with taskdeck_automation_permission if advertised and needed; wait for owner decision."
 		}
 		if x.AutoPatch {
 			ucePolicy += " Auto apply Patch is enabled for this conversation only; native approval still governs every compiled package."
@@ -117,7 +117,7 @@ func agentChatInstructionsWithAutomationParts(x agentchat.Session, toolsEnabled 
 	if x.AutoCollection == nil || *x.AutoCollection {
 		instructions += " This conversation allows TaskDeck to run read-only Collection without another confirmation. Inspect the workspace when needed."
 	} else {
-		instructions += " Collection has been disabled for this conversation. Do not claim you inspected the workspace."
+		instructions += " Collection has been disabled for this conversation. Do not claim you inspected the workspace. Request collection with taskdeck_automation_permission if advertised and needed; wait for owner decision."
 	}
 	if x.AutoPatch {
 		instructions += " The user has already enabled Auto apply Patch for THIS conversation. Submit a project-bound Patch proposal normally; native TaskDeck will approve/apply it under its validation and drift rules without asking for approval again. Never claim success until verified native result arrives."

@@ -403,10 +403,20 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	if len(runRecords) != 0 {
 		session.History = completedAgentRunHistory(session.History, runRecords, id)
 	}
+	// Recover only proved local status drift under the same turn lease.
+	if session.Status=="tool_unknown" && !s.Config.SharedServerEnabled && owner=="local" && len(runRecords)==0 && !s.agentConversationRequiresRunContinuation(owner,id) {
+		if agentRestoreStrandedToolStatus(&session) {
+			if session,err=store.Save(session,session.Revision);err!=nil{http.Error(w,"cannot persist verified tool state recovery; refresh conversation",409);return}
+			if session.Status=="tool_rejected" {
+				http.Error(w,"Conversation requires tool recovery: a definite pre-queue refusal was recovered. Send rejection to AI; no Patch was replayed. Your new message was not sent.",409);return
+			}
+		}
+	}
 	// failed/cancelled turns are recoverable by an explicit new message: no tool
 	// was executed and the user turn is retained. waiting_tool and terminal tool
 	// states still require the approval/reconciliation flow instead.
 	if !agentSessionAcceptsUserMessage(session.Status) {
+		if notice:=agentBlockedMessageNotice(session);notice!=""{http.Error(w,notice,http.StatusConflict);return}
 		// Admission must not advertise a queued turn that cannot be dispatched
 		// safely. Retain any already-durable pending turn for owner review.
 		if !agentPendingDispatchHandoffReady {

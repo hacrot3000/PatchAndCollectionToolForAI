@@ -57,6 +57,7 @@ func (s *Server) agentChatSyncAPI(w http.ResponseWriter, r *http.Request, id str
 	changed := agentRecoverConfirmedMessageRejection(store, &x)
 	if agentRecoverAcknowledgedCollection(&x){changed=true}
 	if !s.agentConversationRequiresRunContinuation(owner, id) {
+		if !s.Config.SharedServerEnabled && agentRestoreStrandedToolStatus(&x){changed=true}
 		if agentRestoreRejectedSession(&x, "") {
 			changed = true
 		}
@@ -159,6 +160,7 @@ func (s *Server) agentReconcileOneStartupSession(ctx context.Context, store *age
 	changed := agentRecoverConfirmedMessageRejection(store, &sess)
 	if agentRecoverAcknowledgedCollection(&sess){changed=true}
 	if !s.agentConversationRequiresRunContinuation("local", id) {
+		if !s.Config.SharedServerEnabled && agentRestoreStrandedToolStatus(&sess){changed=true}
 		if agentRestoreRejectedSession(&sess, "") {
 			changed = true
 		}

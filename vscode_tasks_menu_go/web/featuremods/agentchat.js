@@ -763,6 +763,10 @@ function agentTurnAdmissionBusy(error){
  const message=String(error?.message||error).trim();
  return (!status||status===409)&&/^(?:another model turn is running in this session|Agent (?:conversation|session) is busy|conversation is busy; queued turn handoff is unavailable; retry after the active turn finishes|Conversation is busy\. Retry after the active turn finishes; your draft is preserved\.)$/i.test(message);
 }
+function agentTurnAdmissionRecovery(error){
+ const status=Number(error?.httpStatus||0);
+ return (!status||status===409)&&String(error?.message||error).trim().startsWith("Conversation requires tool recovery:");
+}
 function agentDiscardRefusedTurn(id,turn){
  if(agentLiveTurns.get(id)!==turn)return;
  if(turn.optimisticNode)turn.optimisticNode.remove();
@@ -780,7 +784,9 @@ let agentMonitorTimer=0,agentMonitorGeneration=0;
 function showAgentError(error){
  let message=String(error?.message||error);
  try{const parsed=JSON.parse(message);const detail=parsed?.error;if(detail)message='FAILED · '+String(detail.code||'UNKNOWN')+' · '+String(detail.stage||'unknown stage')+' · '+String(detail.message||'No safe provider message')+(detail.http_status?' · HTTP '+detail.http_status:'')+(detail.trace_id?' · Trace '+detail.trace_id:'')+(detail.ambiguous?' · outcome may be ambiguous':'');}catch{}
- if(agentTurnAdmissionBusy(error)){
+ if(agentTurnAdmissionRecovery(error)){
+  setAgentStatusNotice(message+' Your draft is preserved.');
+ }else if(agentTurnAdmissionBusy(error)){
   setAgentStatusNotice('Another AI request is active · this action was not admitted. Your message draft is retained.');
  }else{
   setAgentStatusNotice('Error: '+message);
@@ -2994,7 +3000,7 @@ async function continueAgentTool(session,callID){
   return result;
  }catch(error){
   turn.error=String(error?.message||error).slice(0,450);
-  if(agentTurnAdmissionBusy(error))agentDiscardRefusedTurn(session.id,turn);
+  if(agentTurnAdmissionBusy(error)||agentTurnAdmissionRecovery(error))agentDiscardRefusedTurn(session.id,turn);
   if(agentActive===session.id){
    try{await selectAgentSession(session.id);}catch{}
    if(agentCurrentSession?.id===session.id)agentUpdateLiveRow(agentCurrentSession);
@@ -3192,7 +3198,7 @@ const useRunManager=false;
   turn.error=String(error?.message||error).slice(0,450);
   // A confirmed admission refusal never reached the provider. Keep the
   // draft, not a misleading failed bubble or a competing live status.
-  if(agentTurnAdmissionBusy(error))agentDiscardRefusedTurn(sessionID,turn);
+  if(agentTurnAdmissionBusy(error)||agentTurnAdmissionRecovery(error))agentDiscardRefusedTurn(sessionID,turn);
   else if(turn.optimisticNode)turn.optimisticNode.append(agentEl('div','agentchat-info','(Not confirmed sent)'));
   agentAttachmentDrafts.set(sessionID,attachments);
   if(agentActive===sessionID){

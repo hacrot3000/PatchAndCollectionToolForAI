@@ -69,6 +69,21 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
   }else{
    unifiedRuns,runErr:=s.agentDebugUnifiedRuns(owner,sessions,marker.At)
    if runErr!=nil{report["unified_run_error"]="Unable to read scoped Unified run metadata"}
+		// Clear hides historical diagnostics, not the current operational blocker.
+		// Export bounded current state only, no pre-clear events or content.
+		blocked:=make([]map[string]any,0,16)
+		for _,x:=range sessions{
+		 if x.Archived||len(blocked)>=16||(x.Status!="tool_unknown"&&x.Status!="waiting_tool"&&x.Status!="tool_queuing"){continue}
+		 row:=map[string]any{"session_id":x.ID,"status":x.Status,"revision":x.Revision,"auto_collection":x.AutoCollection==nil||*x.AutoCollection,"auto_execute_collection":x.AutoExecuteCollection,"auto_patch":x.AutoPatch,"auto_feedback":x.AutoFeedback,"safe_status_recovery_available":agentStrandedToolStatus(x)!=""}
+		 if x.ProviderRun!=nil{row["provider_phase"]=x.ProviderRun.Phase}
+		 active:=make([]map[string]any,0,8)
+		 for i:=len(x.ToolCalls)-1;i>=0&&len(active)<8;i--{c:=x.ToolCalls[i]
+		  if c.FeedbackSent{continue}
+		  active=append(active,map[string]any{"call_id":c.CallID,"status":c.Status,"feedback_status":c.FeedbackStatus,"has_queue_receipt":c.QueuePath!=""&&len(c.PackageSHA256)==64,"has_native_session":c.PatchSessionID!="","has_run_id":c.RunID!="","has_saved_result":c.Result!=""})
+		 }
+		 row["pending_tool_state"]=active;blocked=append(blocked,row)
+		}
+		if len(blocked)>0{report["current_blockers"]=blocked;report["current_blockers_scope"]="Current operational state only; not historical events after Clear."}
    visible:=make([]agentchat.Session,0,len(sessions))
    // Attempt sidecars advance independently from the session CAS. A live
    // retry after Clear must be visible even without a new journal event.
@@ -204,7 +219,7 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
  }
  if len(traces)==0 {
   if !marker.At.IsZero(){
-   report["diagnostic_note"]="No new provider traces since AI Debug was cleared. Continue using the Agent to capture fresh diagnostics."
+   report["diagnostic_note"]="No new provider traces since AI Debug was cleared. Inspect current_blockers for tool-state admission failures before provider egress."
   }else{
    report["diagnostic_note"]="No in-memory provider traces available. Durable Agent session transitions appear under sessions; reproduce the failure to capture new provider HTTP diagnostics."
   }

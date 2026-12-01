@@ -91,6 +91,9 @@ func (s *Server) agentChatToolContinueAPI(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	if x.Status=="tool_unknown" && !s.Config.SharedServerEnabled && !s.agentConversationRequiresRunContinuation(owner,id) && agentStrandedToolStatus(x)=="waiting_tool" {
+		if agentRestoreStrandedToolStatus(&x){x,err=store.Save(x,x.Revision);if err!=nil{http.Error(w,"cannot persist recovered tool state",409);return}}
+	}
 	if x.Status != "waiting_tool" && x.Status != "tool_rejected" {
 		if s.agentConversationRequiresRunContinuation(owner, id) ||
 			!agentRestoreRejectedSession(&x, callID) {
