@@ -25,8 +25,18 @@ import (
 // native Python COLLECT worker with a real large source file. The provider
 // boundary below is inspected locally, not sent to an external endpoint.
 func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
-	// This fixture asserts the exact verbose legacy wire contract, not UCP.
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+ testAgentCLP20NativeTargeted150MiBSourceReceipt(t,false)
+}
+
+// Exercise the actual UCC compiler, native worker, compact provider wire,
+// durable UNKNOWN checkpoint and explicit continuation in the same fixture.
+func TestAgentCLP20NativeCompactTargeted150MiBSourceReceipt(t *testing.T){
+ testAgentCLP20NativeTargeted150MiBSourceReceipt(t,true)
+}
+
+func testAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T,compact bool){
+ mode:="legacy";if compact{mode="uce"}
+ t.Setenv("TASKDECK_EDIT_MODE",mode)
  s,id:=newAgentConversationFixture(t,"stateless")
  s.AgentCollectionCall=nil // real native worker, not protocol fixture
  _,testFile,_,ok:=runtime.Caller(0);if !ok{t.Fatal("cannot locate runtime")}
@@ -55,6 +65,13 @@ func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
  before:=fmt.Sprintf("%x",hash.Sum(nil))
  req,err:=agentNativeCollectionRequest(fmt.Sprintf(`{"id":"clp20-target","actions":[{"type":"search","paths":["large_source.c"],"query":%q,"context_lines":0,"max_matches":2,"report_coverage":true,"must_find":true}],"limits":{"max_search_file_bytes":200000000}}`,marker),identity,false)
  if err!=nil{t.Fatal(err)}
+ callArgs:=string(req)
+ if compact{
+  raw,e:=json.Marshal(map[string]any{"c":"search large_source.c ctx=0 max=2 coverage must\n"+marker,"limits":map[string]int{"max_search_file_bytes":200000000}})
+  if e!=nil{t.Fatal(e)}
+  callArgs=string(raw)
+  if _,e=agentNativeCollectionRequest(callArgs,identity,false);e!=nil{t.Fatal(e)}
+ }
  // Exercise the whole real native read -> provider UNKNOWN -> restart path.
  // The provider alone is simulated; no second local collector is installed.
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
@@ -76,7 +93,7 @@ func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
   calls++
   switch calls{
-  case 1:return agentchat.ResponsesResult{ResponseID:"before-read",Calls:[]agentchat.FunctionCall{{CallID:"large-read",Name:"taskdeck_collect_workspace",Arguments:string(req)}}},nil
+  case 1:return agentchat.ResponsesResult{ResponseID:"before-read",Calls:[]agentchat.FunctionCall{{CallID:"large-read",Name:"taskdeck_collect_workspace",Arguments:callArgs}}},nil
   case 2:receipt=readReceipt(payload);return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"RESPONSE_HEADER_TIMEOUT",Retryable:true,Ambiguous:true}
   default:t.Fatal("unexpected provider replay");return agentchat.ResponsesResult{},nil
   }
@@ -85,7 +102,15 @@ func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
  w:=invokeAI(t,s.agentChatSessionItemAPI,"POST",endpoint,map[string]any{"message":"Inspect the exact target without collecting the whole source","confirm_external":true,"expected_revision":initial.Revision})
  if w.Code<400||calls!=2||receipt==""{t.Fatalf("expected failed continuation after actual native read: HTTP %d calls %d %s",w.Code,calls,w.Body)}
  saved,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
- if saved.Status!="failed"||saved.ProviderRun==nil||saved.ProviderRun.Kind!="collection"||saved.ProviderRun.Phase!="unknown"||saved.ProviderRun.CallID!="large-read"||saved.History[len(saved.History)-1].Content!=receipt{t.Fatal("actual native receipt not durable at UNKNOWN checkpoint")}
+ if saved.Status!="failed"||saved.ProviderRun==nil||saved.ProviderRun.Kind!="collection"||saved.ProviderRun.Phase!="unknown"||saved.ProviderRun.CallID!="large-read"{t.Fatal("actual native receipt not durable at UNKNOWN checkpoint")}
+ canonical:=saved.History[len(saved.History)-1]
+ if canonical.Type!="function_call_output"||canonical.CallID!="large-read"{t.Fatal("wrong durable receipt binding")}
+ wireReceipt:=receipt
+ if compact{
+  projected,ok:=agentchat.CompactNativeCollectionObservation(canonical.Content)
+  if !ok||projected!=wireReceipt||canonical.Content==wireReceipt||!strings.Contains(wireReceipt,marker){t.Fatal("compact wire lost native source or canonical binding")}
+  receipt=canonical.Content
+ }else if canonical.Content!=receipt{t.Fatal("legacy receipt not byte exact")}
  var obs struct{Status string;EvidenceVerified bool `json:"evidence_verified"`;Text string `json:"text_excerpt"`;Zip string `json:"result_zip"`;TXT string `json:"result_text"`;RunID string `json:"run_id"`}
  if err=json.Unmarshal([]byte(receipt),&obs);err!=nil{t.Fatal(err)}
  if obs.Status!="PASS"||!obs.EvidenceVerified||obs.RunID==""||obs.Zip==""||obs.TXT==""||!strings.Contains(obs.Text,marker)||len(receipt)>256<<10{t.Fatalf("native targeted receipt not verified/bounded: status=%s verified=%t bytes=%d run=%s excerpt=%s",obs.Status,obs.EvidenceVerified,len(receipt),obs.RunID,obs.Text)}
@@ -94,23 +119,23 @@ func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
  source,err:=os.Open(path);if err!=nil{t.Fatal(err)}
  hash.Reset();n,err:=io.Copy(hash,source);source.Close()
  if err!=nil||n!=size||fmt.Sprintf("%x",hash.Sum(nil))!=before{t.Fatal("native COLLECT modified source")}
- x:=agentchat.Session{History:[]agentchat.HistoryItem{{Type:"user",Content:"Inspect the exact target without collecting the whole source"},{Type:"function_call",CallID:"large-read",Name:"taskdeck_collect_workspace",Arguments:string(req)}}}
+ x:=agentchat.Session{History:[]agentchat.HistoryItem{{Type:"user",Content:"Inspect the exact target without collecting the whole source"},{Type:"function_call",CallID:"large-read",Name:"taskdeck_collect_workspace",Arguments:callArgs}}}
  result:=agentchat.HistoryItem{Type:"function_call_output",CallID:"large-read",Content:receipt}
  for _,api:=range []string{"responses","chat_completions"}{
-  cfg:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"Current native policy",Next:[]agentchat.HistoryItem{result},EnableCollectionTool:true,MaxOutputTokens:8192}
+  cfg:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"Current native policy",Next:[]agentchat.HistoryItem{result},EnableCollectionTool:true,EnableCompactCollectionTool:compact,MaxOutputTokens:8192}
   provider:=agentchat.ProviderConfig{APIType:api}
   model:=agentchat.ModelConfig{MaxInputTokens:65536}
   body,e:=agentBuildContextRequest(x,model,provider,cfg);if e!=nil{t.Fatal(e)}
   var wire struct{Input []map[string]any}
   if json.Unmarshal(body,&wire)!=nil{t.Fatal("bad canonical payload")}
   count:=0
-  for _,it:=range wire.Input{if it["type"]=="function_call_output"&&it["call_id"]=="large-read"{count++;if it["output"]!=receipt{t.Fatal("native receipt changed")}}}
+  for _,it:=range wire.Input{if it["type"]=="function_call_output"&&it["call_id"]=="large-read"{count++;if it["output"]!=wireReceipt{t.Fatal("native receipt projection changed")}}}
   if count!=1{t.Fatal("native receipt omitted/duplicated")}
   if api=="chat_completions"{
    converted,e:=agentchat.BuildChatCompletionsRequest(body);if e!=nil{t.Fatal(e)}
    var target struct{Messages []map[string]any}
    if json.Unmarshal(converted,&target)!=nil{t.Fatal("bad target format")}
-   count=0;for _,it:=range target.Messages{if it["tool_call_id"]=="large-read"{count++;if it["content"]!=receipt{t.Fatal("target wire changed native receipt")}}}
+   count=0;for _,it:=range target.Messages{if it["tool_call_id"]=="large-read"{count++;if it["content"]!=wireReceipt{t.Fatal("target wire changed native receipt projection")}}}
    if count!=1{t.Fatal("target wire lost receipt")}
   }
   cfg.Next[0].Content=strings.Repeat("x",(512<<10)+1)
@@ -120,7 +145,7 @@ func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
  restarted:=&Server{Workspace:s.Workspace,Config:s.Config,ConnectionSecrets:s.ConnectionSecrets,AgentChatPack:s.AgentChatPack,Sessions:native}
  restarted.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
   calls++
-  if calls!=3||readReceipt(payload)!=receipt||!strings.Contains(string(payload),"NEW continuation"){t.Fatal("restart did not use exact saved native receipt as a new continuation")}
+  if calls!=3||readReceipt(payload)!=wireReceipt||!strings.Contains(string(payload),"NEW continuation"){t.Fatal("restart did not use exact saved native receipt as a new continuation")}
   return agentchat.ResponsesResult{Text:"Targeted observation verified; no further read required.",ResponseID:"after-resume"},nil
  }
  reopened,err:=restarted.agentChatStore();if err!=nil{t.Fatal(err)}
