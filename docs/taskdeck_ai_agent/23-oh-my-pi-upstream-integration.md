@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 57/72 subtask = 79,17%** (Lane A 21 + Lane B 36; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `b9cbb8ed6af2f7681aa1af8a1bc12c3912186c97` (B49 Unified successful-wire checkpoint recovery; OMP-03 source coded). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `09aa6a8e14daf7aa4e24825882959144de3e7ef3` (B50 staged register provenance and native publication proof). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -822,3 +822,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B50 — staged register provenance and authoritative publication (2026-12-01)
 
 - Parent `3375d319911bd26473e3438387d7f48ad1458fb9`. Reconcile existing batch-local cut/keep exports and P receipt/ACK gate. Validate exact staged name set, original program canonical/digest, delivered F/H source, raw span and byte equality under registry transaction before new P storage and first publication; no live reader. Require independent native post-state digest in publication binding in addition to exact invocation/args/package and ACK from existing server gate; retain stable feedback digest and separate native proof hash; deny conflicting terminal status/run. Already published legacy P remains readable, pending legacy exports must revalidate. Updated focused fixture with real scoped delivered F records and negative forged bytes/missing proof checks. 04.2.1 source credited; retention and revision still open. 57/72 (79.17%), source 57/66 (86.36%). No manual CI, tests not run; full native round trip pending.
+
+- B50 source `09aa6a8e14daf7aa4e24825882959144de3e7ef3` verified on main; scoped diff 7 paths. No manual CI; tests authored but not executed.
