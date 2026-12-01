@@ -57,10 +57,13 @@
       "agentchat/uce_stream_fence_test.go:TestOMPUCEApprovalExactEnvelope",
       "uce/registry_legacy_package_test.go:TestOMPLegacyPackageIndexRecovery",
       "uce/registry_legacy_dependencies_test.go:TestOMPLegacyProposalDependencyReconciliation",
-      "server/agent_uce_final_queue_binding_test.go:TestOMPUCEFinalQueueApprovalBinding"
+      "server/agent_uce_final_queue_binding_test.go:TestOMPUCEFinalQueueApprovalBinding",
+      "uce/register_published_test.go:TestSavedRegisterReceiptGateAndReopen",
+      "server/agent_uce_predecessor_test.go:TestOMPUCEPredecessorExactNativeEvidenceLifecycleCache"
     ],
     "projection_measurement": [
-      "server/agent_uce_projection_benchmark_test.go:TestOMPUCEPairedProjectionMeasurement"
+      "server/agent_uce_projection_benchmark_test.go:TestOMPUCEPairedProjectionMeasurement",
+      "agentchat/uce_prompt_composition_test.go:TestOMPCompactUCEPolicyRetainsSafetyAndGrammar"
     ]
   },
   "external_gates": [

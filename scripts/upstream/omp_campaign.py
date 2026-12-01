@@ -71,6 +71,7 @@ def step(output, name, argv, cwd, expected=()):
     # go test -run can succeed with zero matching tests. Require every
     # selected top-level test to actually pass, not just package exit zero.
     outcomes = {}
+    skipped_children = set()
     package_pass = False
     if expected:
         with log.open(encoding="utf-8", errors="replace") as stream:
@@ -88,8 +89,10 @@ def step(output, name, argv, cwd, expected=()):
                         outcomes[test] = action
                     elif not test and action == "pass":
                         package_pass = True
+                    elif action == "skip" and isinstance(test, str) and test.split("/", 1)[0] in expected:
+                        skipped_children.add(test)
     missing = sorted(set(expected) - {k for k, v in outcomes.items() if v == "pass"})
-    ok = code == 0 and error is None and not missing and (not expected or package_pass)
+    ok = code == 0 and error is None and not missing and not skipped_children and (not expected or package_pass)
     digest = hashlib.sha256()
     with log.open("rb") as stream:
         for chunk in iter(lambda: stream.read(65536), b""):
@@ -98,6 +101,7 @@ def step(output, name, argv, cwd, expected=()):
             "exit_code": code, "error": error, "seconds": round(time.monotonic() - start, 3),
             "status": "PASS" if ok else "FAIL", "expected_tests": list(expected),
             "test_outcomes": outcomes, "missing_or_not_passed": missing,
+            "skipped_selected_subtests": sorted(skipped_children),
             "log": log.name, "log_sha256": digest.hexdigest()}
 
 
@@ -130,6 +134,9 @@ def main():
     output.mkdir(parents=False, exist_ok=False)
     receipt["steps"].append(step(output, "fixture-integrity",
         [sys.executable, "scripts/upstream/omp_fixtures.py", "verify"], ROOT))
+    for name in ("slip_inventory", "usage_intervals"):
+        receipt["steps"].append(step(output, name,
+            [sys.executable, "-B", "scripts/upstream/test_omp_" + name + ".py"], ROOT))
     for package, tests in packages.items():
         selector = "^(" + "|".join(tests) + ")$"
         name = package.split("/")[-1]
