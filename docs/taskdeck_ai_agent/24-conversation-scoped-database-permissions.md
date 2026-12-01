@@ -80,3 +80,5 @@ Batch 6a commit: 9367537512b604e6f7ca2fb0d88ae621b5ada232. Focused run 466105578
 - Batch 6c commit 55774ca251c05d95a2d59d1eaaf9a9572dc2e169. Dedicated CI 46612297004 pending at this edit.
 - Grant challenge now binds exact canonical conversation revision in RAM as well as target/call/arguments. Review of a changed revision generates a fresh challenge; stale checkbox selections reset on new challenge or failed review. Profile name and exact ID remain visible.
 - Added focused manager revision test and actual permission-card interaction test using existing minimal DOM/HTTP fixture: initially unchecked, explicit review, independent choices, retained same-challenge draft, cleared changed-challenge draft, partial grant and deny all. Included in dedicated CI. Not a real Firefox browser test.
+
+Batch 6d checkpoint 909b1e468122114c44fec3267afac0cc16bfc55e. Run 46612297004: focused lifecycle including unknown-write fencing PASS; live MariaDB job FAILED before Go execution because the generated workflow shell command lost its closing regex quote. Fixed CI command; no real MariaDB result yet. Keep gate OFF.

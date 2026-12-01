@@ -72,5 +72,5 @@ jobs:
         working-directory: vscode_tasks_menu_go
         env:
           TASKDECK_TEST_DISPOSABLE_MARIADB: '1'
-        run: go test -v -count=1 ./internal/dbmysql -run '^TestAgentGuardedLiveMariaDB
+        run: go test -v -count=1 ./internal/dbmysql -run '^TestAgentGuardedLiveMariaDB$'
 
