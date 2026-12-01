@@ -4,11 +4,11 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-10.2.1 migration/native boundary audit; 10.2.2 selected verification harness coded; legacy migration/native full verification pending; 09.1.3 measurement and 07.1.1 production evidence pending; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-10.2.1 legacy dependency retention and native boundary audit; legacy package lookup fixed; 10.2.2 selected verification harness coded; legacy migration/native full verification pending; 09.1.3 measurement and 07.1.1 production evidence pending; milestone-only CI.
 
 **Tiến độ tổng thể: 62/72 subtask = 86,11%** (Lane A 21 + Lane B 41; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `6316cb10ce3a139b31ca5faa0a59547899deea39` (B57 port-map reconciliation and shared reference closure). B56 automatic CI UCE/contextcompact PASS; core integration FAIL; B57 new fixture not executed. B58 harness is in the atomic source/HANDOFF commit containing this entry; see Git history.
+**Latest Lane B source checkpoint verified on main:** `6316cb10ce3a139b31ca5faa0a59547899deea39` (B57 port-map reconciliation and shared reference closure). B56 automatic CI UCE/contextcompact PASS; core integration FAIL; B57 new fixture not executed. B58 harness committed at `131e6665a4ccb86470b75507e9ea7c7c32538612`; B59 legacy package fallback and fixture are in the atomic commit containing this entry.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -870,3 +870,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B58 — explicit verification campaign hooks (2026-12-01)
 
 - Parent `8cf912d6e306b4578f8675cdb664c60218610a8c`. Added developer-only `scripts/upstream/omp_campaign.py` and `dev/upstream/omp-reference/verification-inventory.json`: V01–V10 map to existing selected Go test hooks, exact pin/name inventory; explicit clean-SHA run, external receipt/logs with SHA-256, test-event validation rejects missing/skipped tests and zero-match success. Existing fixture integrity and B56 projection measurement reused; no provider or upstream fetch, no production execution lane, no automatic run. Inventory is related coverage, not differential parity. Separate full CI, migration, matched UCE baseline and provider usage remain open; Rust oracle optional. 10.2.2 source credited; 62/72 (86.11%), source 62/66 (93.94%). Static source review only; no execution/manual CI. Next 10.2.1 migration and native boundary audit; 07.1.1/09.1.3 evidence still pending.
+
+### Batch B59 — legacy package lookup reconciliation (2026-12-01)
+
+- Parent `33983cda84ede194af24e59279e1acd1dec521da` (reconciled concurrent commits; no overlapping paths). Found asymmetry: PendingProposalPackages had a weak CAS fallback for v1 P entries without package index, but ProposalForPackage excluded them entirely, breaking exact local native receipt lookup after upgrade. Share verified CAS fallback (size, bound ID, exact package digest and scope); fail closed on corrupt unindexed candidate or duplicate live ownership; expired unprotected P and foreign scope excluded. No metadata rewrite, TTL extension, native action or proof upgrade. Indexed pending enumeration remains cheap; native ledger/History/ACK admission stays authoritative. Added reopen/hot-switch/ambiguity/expiry/corruption and read-only metadata fixture and registered it in B58 inventory. 10.2.1 remains open for legacy dependency closure and native verification; no additional checklist credit (62/72, 86.11%; source 62/66, 93.94%). Tests authored, not run; no manual CI. Next audit legacy pinned dependencies and native boundary.

@@ -54,7 +54,8 @@
       "uce/boundary_guard_test.go:TestOMPCompilerRejectsInconsistentResolution",
       "server/agent_run_uce_bridge_test.go:TestRunUCEBridgeKeepsOriginalWireCall",
       "server/agent_uce_journal_test.go:TestUCEJournalAcceptsBoundPendingAndSingleSafeDenial",
-      "agentchat/uce_stream_fence_test.go:TestOMPUCEApprovalExactEnvelope"
+      "agentchat/uce_stream_fence_test.go:TestOMPUCEApprovalExactEnvelope",
+      "uce/registry_legacy_package_test.go:TestOMPLegacyPackageIndexRecovery"
     ],
     "projection_measurement": [
       "server/agent_uce_projection_benchmark_test.go:TestOMPUCEPairedProjectionMeasurement"

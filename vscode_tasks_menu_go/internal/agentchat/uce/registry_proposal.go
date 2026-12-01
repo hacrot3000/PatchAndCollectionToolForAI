@@ -281,24 +281,57 @@ func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest,
 }
 
 
+// verifiedPackageProposalLocked reads a bound P artifact without creating or
+// upgrading authority. Older v1 metadata may omit the package index; only the
+// exact content-addressed artifact can supply it. A contradictory index must
+// never be silently repaired from another record.
+func (r *Registry) verifiedPackageProposalLocked(entry RegisteredRef) (*StoredProposal, error) {
+	if entry.Kind != "proposal" || entry.Ref.Kind != RefProposal {
+		return nil, errors.New("invalid UCE package record")
+	}
+	raw, err := r.readArtifactLocked(entry.FullSHA256)
+	if err != nil {
+		return nil, err
+	}
+	var stored StoredProposal
+	if len(raw) != entry.Bytes || json.Unmarshal(raw, &stored) != nil ||
+		stored.ID != entry.Ref.String() || stored.ValidateIdentity() != nil ||
+		!validDigest(stored.PackageDigest) ||
+		(entry.PackageDigest != "" && entry.PackageDigest != stored.PackageDigest) {
+		return nil, errors.New("invalid UCE package ownership")
+	}
+	return &stored, nil
+}
+
 // PendingProposalPackages is a bounded exact package index for best-effort
 // receipt recovery. Legacy entries without an index are verified from CAS.
 // No proposal is created or released by enumerating this list.
-func(r *Registry) PendingProposalPackages(scope RegistryScope)(map[string]bool,error){
- done,err:=r.begin();if err!=nil{return nil,err};defer done()
- out:=map[string]bool{}
- for _,entry:=range r.refs{
-  if entry.Kind!="proposal"||!sameScope(scope,entry.Scope)||!entry.Pinned||entry.TerminalReceipt!=""{continue}
-  digest:=entry.PackageDigest
-  if digest==""{
-   raw,e:=r.readArtifactLocked(entry.FullSHA256);if e!=nil{continue}
-   var stored StoredProposal
-   if json.Unmarshal(raw,&stored)!=nil||stored.ID!=entry.Ref.String(){continue}
-   digest=stored.PackageDigest
-  }
-  if validDigest(digest){out[digest]=true}
- }
- return out,nil
+func (r *Registry) PendingProposalPackages(scope RegistryScope) (map[string]bool, error) {
+	done, err := r.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	out := map[string]bool{}
+	for _, entry := range r.refs {
+		if entry.Kind != "proposal" || !sameScope(scope, entry.Scope) || !entry.Pinned || entry.TerminalReceipt != "" {
+			continue
+		}
+		// Keep indexed enumeration cheap; the exact native receipt gate
+		// independently verifies ownership before release.
+		digest := entry.PackageDigest
+		if digest == "" {
+			stored, err := r.verifiedPackageProposalLocked(entry)
+			if err != nil {
+				continue
+			}
+			digest = stored.PackageDigest
+		}
+		if validDigest(digest) {
+			out[digest] = true
+		}
+	}
+	return out, nil
 }
 
 
@@ -326,20 +359,42 @@ func publishedRegisters(entry RegisteredRef,raw []byte)(map[string]SavedRegister
 
 // ProposalForPackage is an exact local lookup, not the bounded model
 // catalog. It fails closed on duplicate or corrupt package ownership.
-func(r *Registry) ProposalForPackage(scope RegistryScope,packageDigest string)(Ref,error){
- if !validDigest(packageDigest){return Ref{},errors.New("invalid UCE package digest")}
- done,err:=r.begin();if err!=nil{return Ref{},err};defer done()
- var found Ref
- now:=time.Now()
- protected:=r.protectedLocked(nil)
- for k,e:=range r.refs{
-  if e.Kind!="proposal"||!sameScope(scope,e.Scope)||e.PackageDigest!=packageDigest||(!now.Before(e.ExpiresAt)&&!protected[k]){continue}
-  raw,err:=r.readArtifactLocked(e.FullSHA256);if err!=nil{return Ref{},err}
-  var stored StoredProposal
-  if json.Unmarshal(raw,&stored)!=nil||stored.ID!=e.Ref.String()||stored.PackageDigest!=packageDigest||stored.ValidateIdentity()!=nil{return Ref{},errors.New("invalid UCE package ownership")}
-  if found.ID!=""{return Ref{},errors.New("ambiguous UCE package ownership")}
-  found=e.Ref
- }
- if found.ID==""{return Ref{},errors.New("UCE package proposal unavailable")}
- return found,nil
+// Missing legacy indexes are read-only fallbacks; no TTL, pin, receipt,
+// scope or stored proposal is changed by lookup.
+func (r *Registry) ProposalForPackage(scope RegistryScope, packageDigest string) (Ref, error) {
+	if !validDigest(packageDigest) {
+		return Ref{}, errors.New("invalid UCE package digest")
+	}
+	done, err := r.begin()
+	if err != nil {
+		return Ref{}, err
+	}
+	defer done()
+	var found Ref
+	now := time.Now()
+	protected := r.protectedLocked(nil)
+	for k, entry := range r.refs {
+		if entry.Kind != "proposal" || !sameScope(scope, entry.Scope) ||
+			(entry.PackageDigest != "" && entry.PackageDigest != packageDigest) ||
+			(!now.Before(entry.ExpiresAt) && !protected[k]) {
+			continue
+		}
+		stored, err := r.verifiedPackageProposalLocked(entry)
+		if err != nil {
+			// An unreadable unindexed P cannot be excluded from the
+			// candidate set. Do not guess or return a possibly ambiguous P.
+			return Ref{}, err
+		}
+		if stored.PackageDigest != packageDigest {
+			continue
+		}
+		if found.ID != "" {
+			return Ref{}, errors.New("ambiguous UCE package ownership")
+		}
+		found = entry.Ref
+	}
+	if found.ID == "" {
+		return Ref{}, errors.New("UCE package proposal unavailable")
+	}
+	return found, nil
 }
