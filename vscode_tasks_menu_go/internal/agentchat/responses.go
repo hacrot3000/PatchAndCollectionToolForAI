@@ -210,8 +210,10 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		c.Instructions += "\n\n" + guidance
 	}
 	c.Instructions += c.CurrentInstructions
-	if !c.EnableCollectionTool {
-		// Final capability boundary overrides stale policy/pack examples.
+	if !c.EnableCollectionTool && c.NativeCollectionContract != "" {
+		// An installed native contract indicates a TaskDeck workspace prompt,
+		// not a generic transport-only caller. Override stale policy/pack examples
+		// without altering exact instructions of callers with no native contract.
 		c.Instructions += "\nCURRENT CAPABILITY: taskdeck_collect_workspace and taskdeck_ai_manifest are unavailable in this request. Do not call or bypass them; use only verified existing evidence or report the missing scope."
 	}
 

@@ -128,3 +128,25 @@ func TestPriorityManifestCompactContextPreservesCanonicalReceipt(t *testing.T){
   }
  }
 }
+
+func TestPriorityManifestWireBindsRequestedDocumentAndPart(t *testing.T){
+ doc:=patchtool.AIPackDocResponse{Status:"delivered_part",Name:"DATABASE_SELECT_ACTIVE_BUILDER.md",Part:2,Parts:3,SyncPart:2,SyncParts:3,Content:"exact page"}
+ doc.ContentSHA256=agentchat.ProviderPayloadDigest([]byte(doc.Content))
+ for _,tc:=range []struct{args string;doc patchtool.AIPackDocResponse;ok bool}{
+  {`{"name":"DATABASE_SELECT_ACTIVE_BUILDER.md","part":2}`,doc,true},
+  {`{"name":"DATABASE_SELECT_ACTIVE_BUILDER.md"}`,doc,false},
+  {`{"name":"OTHER.md","part":2}`,doc,false},
+  {`{"name":"full_sync","part":2}`,doc,true},
+  {`{"name":"full_sync","part":3}`,doc,false},
+  {`{"name":"catalog"}`,doc,false},
+  {`{"name":"UCC"}`,patchtool.AIPackDocResponse{Status:"help",Name:"UCE",Content:"different grammar"},false},
+ }{
+  raw,e:=json.Marshal(tc.doc);if e!=nil{t.Fatal(e)}
+  x:=agentchat.Session{ProviderRun:&agentchat.ProviderRun{ID:"run",Kind:"ai_manifest",Phase:"sending",CallID:"m"},History:[]agentchat.HistoryItem{{Type:"function_call",Name:agentchat.AIManifestToolName,CallID:"m",Arguments:tc.args},{Type:"function_call_output",CallID:"m",Content:string(raw)}}}
+  compact,_:=agentchat.CompactAIDocumentObservation(string(raw))
+  for _,output:=range []string{string(raw),compact}{
+   wire,e:=json.Marshal(map[string]any{"input":[]any{map[string]string{"type":"function_call_output","call_id":"m","output":output}}});if e!=nil{t.Fatal(e)}
+   if _,_,ok:=agentManifestWireObservation(x,"run",wire);ok!=tc.ok{t.Fatalf("request %s: got %t want %t",tc.args,ok,tc.ok)}
+  }
+ }
+}

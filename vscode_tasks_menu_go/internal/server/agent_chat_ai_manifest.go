@@ -30,7 +30,7 @@ func agentUCPCapabilityHelp(workspace, name string) (patchtool.AIPackDocResponse
 	contract := agentInstalledCollectionContract(workspace)
 	sum := sha256.Sum256([]byte(contract))
 	content += " native_schema_sha256=" + hex.EncodeToString(sum[:])
-	return patchtool.AIPackDocResponse{Status: "help", Name: strings.ToUpper(name), Fingerprint: hex.EncodeToString(sum[:]), Content: content}, true
+	return patchtool.AIPackDocResponse{Status: "help", Name: strings.ToUpper(strings.TrimSpace(name)), Fingerprint: hex.EncodeToString(sum[:]), Content: content}, true
 }
 
 func parseAIManifestRequest(raw string) (name string, part int, err error) {
@@ -116,13 +116,21 @@ func agentManifestWireObservation(x agentchat.Session, runID string, wire []byte
   return doc,"",false
  }
  if call==nil||output==nil||output!=&x.History[len(x.History)-1]{return doc,"",false}
- name,_,err:=parseAIManifestRequest(call.Arguments)
+ name,part,err:=parseAIManifestRequest(call.Arguments)
  if err!=nil||json.Unmarshal([]byte(output.Content),&doc)!=nil||!agentManifestDeliveryStatus(doc.Status){return doc,"",false}
- if doc.Status=="catalog"&&len(doc.Catalog)==0{return doc,"",false}
- if doc.Status=="help"&&doc.Content==""{return doc,"",false}
- if doc.Status=="delivered_part"{
+ if part==0{part=1}
+ switch doc.Status{
+ case "catalog":
+  if name!="catalog"||len(doc.Catalog)==0{return doc,"",false}
+ case "help":
+  grammar:=strings.ToUpper(name)
+  if (grammar!="UCC"&&grammar!="UCE")||part!=1||doc.Name!=grammar||doc.Content==""{return doc,"",false}
+ case "delivered_part":
   sum:=sha256.Sum256([]byte(doc.Content))
   if doc.Name==""||doc.Part<1||doc.Part>doc.Parts||hex.EncodeToString(sum[:])!=doc.ContentSHA256{return doc,"",false}
+  if name=="full_sync"{
+   if doc.SyncPart!=part||doc.SyncPart>doc.SyncParts{return doc,"",false}
+  }else if doc.Name!=name||doc.Part!=part||doc.SyncPart!=doc.Part||doc.SyncParts!=doc.Parts{return doc,"",false}
  }
  var req struct{Input []struct{Type string;CallID string `json:"call_id"`;Output string}}
  if json.Unmarshal(wire,&req)!=nil{return doc,"",false}
