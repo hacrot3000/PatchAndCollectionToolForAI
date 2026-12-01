@@ -1,6 +1,9 @@
 package agentchat
 
-import "time"
+import (
+ "fmt"
+ "time"
+)
 
 
 // ProviderEgressReview describes the ambiguity of ONE durable egress marker.
@@ -13,6 +16,7 @@ type ProviderEgressReview struct {
  PayloadSHA256 string `json:"payload_sha256"`
  RequiresReconciliation bool `json:"requires_reconciliation"`
  AutomaticReplayAllowed bool `json:"automatic_replay_allowed"`
+ RejectionHTTPStatus int `json:"rejection_http_status,omitempty"`
  Guidance string `json:"guidance"`
 }
 
@@ -24,6 +28,11 @@ type ProviderEgressReview struct {
 func ProviderEgressReviewForSession(x Session)*ProviderEgressReview{
  if x.ProviderRun==nil{return nil}
  run:=x.ProviderRun
+ if run.Phase=="rejected"&&DefiniteProviderHTTPRejection(run.RejectionHTTPStatus){
+  return &ProviderEgressReview{RunID:run.ID,Kind:run.Kind,Phase:run.Phase,PayloadSHA256:run.PayloadSHA256,
+   RejectionHTTPStatus:run.RejectionHTTPStatus,RequiresReconciliation:false,AutomaticReplayAllowed:false,
+   Guidance:fmt.Sprintf("Provider returned HTTP %d and every recorded attempt was rejected. The original message is retained. Review the provider/model settings or request limits, then send a new message; no automatic replay or native execution is authorized.",run.RejectionHTTPStatus)}
+ }
  if run.Phase!="sending"&&run.Phase!="unknown"{return nil}
  review:=&ProviderEgressReview{
   RunID:run.ID,Kind:run.Kind,Phase:run.Phase,

@@ -2072,7 +2072,7 @@ function agentProviderDiagnosticReport(session,review,attemptAudit,integrityErro
   'Phase: '+String(review?.phase||'unavailable'),
   'Kind: '+String(review?.kind||'unavailable'),
   'Payload SHA-256: '+String(review?.payload_sha256||'unavailable'),
-  'Automatic replay: FORBIDDEN until authoritative provider reconciliation'
+  review?.phase==='rejected'?'Automatic replay: disabled — definitive HTTP rejection; a new explicit message is permitted':'Automatic replay: FORBIDDEN until authoritative provider reconciliation'
  ];
  if(integrityError){
   lines.push('Provider-attempt audit: INTEGRITY ERROR — do not rely on the local attempt ledger');
@@ -2090,6 +2090,8 @@ function agentProviderDiagnosticReport(session,review,attemptAudit,integrityErro
     ' · request payload SHA-256='+String(attempt.payload_sha256||'unavailable')+
     ' · header configured='+String(attempt.header_configured===true?'yes':'no')+
     (attempt.outcome?' · local outcome='+String(attempt.outcome):'')+
+    (Number.isSafeInteger(attempt.http_status)&&attempt.http_status>0?' · HTTP '+attempt.http_status:'')+
+    (attempt.definite_rejection===true?' · definitive rejection':'')+
     (Number.isSafeInteger(attempt.payload_bytes)?' · canonical bytes='+attempt.payload_bytes:'')+
     (Number.isSafeInteger(attempt.estimated_input_tokens)?' · estimated input tokens='+attempt.estimated_input_tokens:'')+
     (Number.isSafeInteger(attempt.output_budget)?' · output budget='+attempt.output_budget:'')+
@@ -2103,7 +2105,7 @@ function agentProviderDiagnosticReport(session,review,attemptAudit,integrityErro
   'IMPORTANT: every attempt was recorded before network I/O. A local ID, timestamp',
   'or configured header is NOT acknowledgement that the provider received or',
   'completed a request. Do not replay ambiguous SENDING/UNKNOWN requests.',
-  'Use the client request ID with the operator of the receiving API to investigate.'
+  'A local request ID is only useful for API correlation if its header was actually sent. If header configured=no, use the UTC time, provider and HTTP error details with the operator.'
  );
  return lines.join('\n');
 }
@@ -2114,21 +2116,22 @@ function renderAgentProviderEgressReview(session,review,attemptAudit=null,integr
   (review.phase==='sending'||review.phase==='unknown')&&
   review.automatic_replay_allowed===false;
  const localRun=session?.provider_run;
+ const rejected=review?.phase==='rejected'&&review?.requires_reconciliation===false&&review?.automatic_replay_allowed===false&&localRun?.id===review.run_id;
   const hasCollectionCheckpoint=localRun?.kind==='collection'||(session?.events||[]).some(e=>e.kind==='collect_response_checkpoint'&&e.detail===localRun?.id);
   const recoverableCollection=session?.status==='failed'&&hasCollectionCheckpoint&&localRun?.phase==='acknowledged'&&
    !agentConversationUnresolved(session)&&!session.archived;
-  const key=ambiguous?
+  const key=(ambiguous||rejected)?
    [session?.id,review.run_id,review.phase,review.payload_sha256].join('|'):
    recoverableCollection?[session.id,localRun.id,'local-collection-checkpoint'].join('|'):'';
  // The same unresolved run may acquire a new pre-send attempt during retry,
  // without becoming a different warning or clearing a prior dismissal.
  const audit=attemptAudit?.run_id===review?.run_id?attemptAudit:null;
  const latest=audit&&Array.isArray(audit.attempts)?audit.attempts[audit.attempts.length-1]:null;
- const viewKey=[key,audit?.total??'',latest?.client_request_id??'',latest?.outcome??'',Boolean(integrityError),Boolean(session?.collection_resume_eligible),session?.collection_auto_recovery||'',JSON.stringify(session?.receipt_resend||null)].join('|');
+ const viewKey=[key,audit?.total??'',latest?.client_request_id??'',latest?.outcome??'',latest?.http_status??'',review?.rejection_http_status??'',Boolean(integrityError),Boolean(session?.collection_resume_eligible),session?.collection_auto_recovery||'',JSON.stringify(session?.receipt_resend||null)].join('|');
  if(viewKey===agentProviderReviewKey)return;
  agentProviderReviewKey=viewKey;
  agentProviderEgressNotice.replaceChildren();
- if(!ambiguous){
+ if(!ambiguous&&!rejected){
    if(!recoverableCollection){agentProviderEgressNotice.hidden=true;return;}
    const resume=agentButton('Resume conversation',()=>{
     if(agentActive!==session.id||agentSessionBusy(session.id))return;
@@ -2145,8 +2148,8 @@ function renderAgentProviderEgressReview(session,review,attemptAudit=null,integr
   agentProviderEgressNotice.hidden=true;
   return;
  }
- const heading=review.phase==='unknown'?
-  'Provider acknowledgement UNKNOWN':'Provider request SENDING — not yet confirmed';
+ const heading=rejected?'Provider rejected request · HTTP '+String(review.rejection_http_status):
+  review.phase==='unknown'?'Provider acknowledgement UNKNOWN':'Provider request SENDING — not yet confirmed';
  const identity='Run '+String(review.run_id||'unknown')+
   ' · '+String(review.kind||'request')+
   ' · payload SHA-256 '+String(review.payload_sha256||'unavailable').slice(0,16)+'…';
@@ -2189,6 +2192,9 @@ function renderAgentProviderEgressReview(session,review,attemptAudit=null,integr
   details
  );
  if(latestLine)agentProviderEgressNotice.append(latestLine);
+ if(rejected){
+  agentProviderEgressNotice.append(agentEl('div','','Request rejected, not a lost response. Correct provider/model settings or send a fresh message; the original message remains in History. No old request or native tool will be replayed.'));
+ }
  const recoveryState=session?.collection_auto_recovery;
  const recoveryText={ready:'Automatic recovery pending · a new continuation will use the conversation provider/model.',retry_deferred:'Automatic recovery deferred · retrying admission after backoff.',retry_exhausted:'Automatic recovery retry limit reached · Send a new message to continue.',owner_grant_or_receipt_unavailable:'Automatic recovery unavailable · check Auto Continue and the native receipt.',manual_review_required:'Automatic recovery requires owner review.'}[recoveryState];
  if(recoveryText)agentProviderEgressNotice.append(agentEl('div','',recoveryText));

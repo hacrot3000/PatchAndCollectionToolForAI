@@ -66,3 +66,29 @@ func TestProviderAttemptFeedbackRevocationBetweenRetries(t *testing.T) {
   })
  }
 }
+
+func TestConfirmedMessageRejectionRequiresEveryAttempt(t *testing.T) {
+ for _,tc:=range []struct{name string;status int;ambiguous bool;want int}{
+  {"bad_request",400,false,400},{"rate_limit",429,false,429},
+  {"ambiguous_400",400,true,0},{"timeout",408,false,0},{"gateway_499",499,false,0},{"server_503",503,false,0},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   s,x,payload:=sendingAttemptFixture(t)
+   if _,err:=s.RecordProviderAttempt(x.ID,x.Owner,x.ProviderRun.ID,1,payload,false);err!=nil{t.Fatal(err)}
+   err:=parseProviderHTTPError(tc.status,"",nil);err.Ambiguous=tc.ambiguous
+   httpStatus,definite:=ProviderAttemptHTTPMetadata(nil,err)
+   if e:=s.RecordProviderAttemptHTTPOutcome(x.ID,x.Owner,x.ProviderRun.ID,1,ProviderPayloadDigest(payload),ClassifyProviderAttemptOutcome(nil,err),httpStatus,definite);e!=nil{t.Fatal(e)}
+   a,e:=s.ProviderAttempts(x.ID,x.Owner);if e!=nil{t.Fatal(e)}
+   if a.Attempts[0].HTTPStatus!=tc.status{t.Fatalf("HTTP code not retained: %+v",a)}
+   if got:=ConfirmedMessageRejection(x,a);got!=tc.want{t.Fatalf("got %d want %d",got,tc.want)}
+   if tc.want!=0{
+    a.Truncated=true
+    if ConfirmedMessageRejection(x,a)!=0{t.Fatal("truncated attempt history admitted")}
+    a.Truncated=false
+    a.Attempts=append([]ProviderAttempt{{Outcome:AttemptRequestTimeout,RecordedAt:a.Attempts[0].RecordedAt}},a.Attempts...)
+    a.Total=2
+    if ConfirmedMessageRejection(x,a)!=0{t.Fatal("earlier ambiguous attempt admitted")}
+   }
+  })
+ }
+}

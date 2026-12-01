@@ -21,6 +21,7 @@ func TestClassifyRunEgressStates(t *testing.T) {
 		{"completed", RunEgressCompleted},
 		{"acknowledged", RunEgressCompleted},
 		{"blocked", RunEgressBlocked},
+		{"rejected", RunEgressRejected},
 		{"unrecognized-phase", RunEgressUnknown},
 	}
 	for _, tc := range cases {
@@ -32,7 +33,7 @@ func TestClassifyRunEgressStates(t *testing.T) {
 }
 
 func TestClassifyRunEgressFailClosed(t *testing.T) {
-	for _, phase := range []string{"prepared", "sending", "unknown", "completed", "blocked"} {
+	for _, phase := range []string{"prepared", "sending", "unknown", "completed", "blocked", "rejected"} {
 		got := ClassifyRunEgress(egressStateTestSession(phase))
 		if got.AutomaticReplayAllowed {
 			t.Fatalf("phase %q granted automatic replay", phase)

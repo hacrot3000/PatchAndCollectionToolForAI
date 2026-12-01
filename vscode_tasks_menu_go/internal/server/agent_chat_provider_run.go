@@ -72,7 +72,8 @@ func markAgentProviderOutcome(x *agentchat.Session,phase string){
  switch phase{case "acknowledged","unknown","completed","blocked":default:return}
  // A successful response cannot become ambiguous merely because downstream
  // processing failed. New provider egress always gets a new run.
- if phase=="unknown"&&(x.ProviderRun.Phase=="acknowledged"||x.ProviderRun.Phase=="completed"){return}
+ if phase=="unknown"&&(x.ProviderRun.Phase=="acknowledged"||x.ProviderRun.Phase=="completed"||x.ProviderRun.Phase=="rejected"){return}
+ if x.ProviderRun.Phase=="rejected" {return}
  x.ProviderRun.Phase=phase
  x.ProviderRun.UpdatedAt=time.Now().UTC()
 }
