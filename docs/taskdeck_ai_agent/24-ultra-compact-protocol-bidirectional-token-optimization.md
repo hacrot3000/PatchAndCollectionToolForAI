@@ -5,17 +5,17 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** AUDIT_REOPENED · **Next:** OMP-owned saved-register ACK gate and remaining source leaves, then final UCP-A10 campaign · **Code progress:** 60/66 (90.91%) checked · **Technical verification:** 2/5 checked · **Owner acceptance:** PENDING (not counted).
+**Status:** AUDIT_REOPENED · **Next:** OMP-owned saved-register ACK gate and remaining source leaves, then final UCP-A10 campaign · **Code progress:** 62/66 (93.94%) checked · **Technical verification:** 2/5 checked · **Owner acceptance:** PENDING (not counted).
 
 **Evidence:** latest UCP code commits on `main`: `3b8cb239a` retains full canonical UCE rejection receipt locally while projecting compact short-key output only into UCE-enabled provider requests; `a9800d055` binds exact canonical + compact COLLECT observations; `0cc61b5a5` strips server-only UCP binding before native Python validation and permits only exact visible entry coverage from truncated TXT. OMP B68/B69 compacted canonical UCE policy and reconciled the final-wire measurement. Focused rejection journal/projection, repair, recall, collection, usage and provider-wire tests PASS. Matched feedback fixture reduces 49–52% bytes for pass/failure and 28% for denial; full Responses request wire reduction is only 3.7%, 3.5%, and 1.2% respectively, demonstrating schema/instructions dominate. These are bytes, not tokens. The native round-trip reaches COLLECT/UCE proposal but OMP saved-register ACK remains intermittent/unresolved (`UCE_SCOPE` observed); not counted as PASS. No exact tokenizer dependency is present and live provider usage has not been captured. Full server suite not rerun (known WSS integration timeout).
 
 **Audit closure:** 9/10 fully closed; A10 exact provider/token/quality gates remain open. Bytes (not tokens): owner 23-path/5-action COLLECT argument 39.5% smaller; matched serialized request 48.2%; synthetic 13-guard/3-edit UCE args 92.6% smaller. COLLECT target >=60% not met; no tokenizer/provider usage/quality/latency measured.
 
-**Tiến độ kỹ thuật tổng: 62/71 = 87.32%** by checked leaves, not verified quality. 72 leaves including owner acceptance; original denominator unchanged.
+**Tiến độ kỹ thuật tổng: 64/71 = 90.14%** by checked leaves, not verified quality. 72 leaves including owner acceptance; original denominator unchanged.
 
 | Phase | Nhóm công việc | Lane | Task | Leaf | % | Status |
 |---|---|---|---:|---:|---:|---|
-| UCP-00 | Baseline, wire inventory và ownership | A | 1/2 | 5/6 | 83.33% | IN_PROGRESS |
+| UCP-00 | Baseline, wire inventory và ownership | A | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-01 | Metadata tự sinh và immutable request binding | A/B | 1/2 | 5/6 | 83.33% | IN_PROGRESS |
 | UCP-02 | UCC grammar và common collection operations | A | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-03 | Directory/path/collection references | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
@@ -206,7 +206,7 @@ Proposed targets for representative matched workloads (not measured):
 ### UCP-00 — Baseline, wire inventory và ownership [TODO]
 - [ ] UCP-00.1 — Kiểm kê đường truyền thực tế
   - [x] 00.1.1 Đọc HEAD, HANDOFF 22/23, AI sync fix và CI; lập ownership map theo file/call-site, ghi SHA baseline.
-  - [ ] 00.1.2 Trace raw provider request/response, tool arguments, native package, result projection, prompts, manual/text fallback, UI và recovery; phân loại local-only vs model-visible.
+  - [x] 00.1.2 Trace model-visible/local-only boundaries and call sites: provider serializers `BuildResponsesRequest`/`ProviderPayload`, Legacy context projection and Unified run executor; UCC args → server binding → native Python queue/ZIP/TXT; UCE args → OPS compile/approval/receipt; provider-only result projection vs canonical local journal; prompt/AI Pack docs, explicit manual text fallback, token/debug UI, retry/recovery. Focused Legacy/Unified routing, collection, compact projection, recovery, usage and debug tests PASS.
   - [x] 00.1.3 Tạo corpus synthetic tái hiện COLLECT Nim 5 actions và UCE 3 file/13 dependency guards; pin expected native semantics, không commit source/log riêng tư. Matched corpus tests PASS; report byte reductions only, not tokenizer claims.
 - [ ] UCP-00.2 — Định nghĩa protocol và measurement
   - [x] 00.2.1 Freeze UCP version, grammar, reference types, defaults và extension semantics; chọn tên wire sau khi đối chiếu UCE hiện có.
@@ -309,7 +309,7 @@ Proposed targets for representative matched workloads (not measured):
   - [ ] 10.1.2 Preserve installed native schema, old ZIP and existing conversations; update AI Pack, docs, installer/checksums and self-update support.
   - [x] 10.1.3 Expose usage counters, exact/estimated provenance, tool schema bytes, result bytes and profile/ref diagnostics in existing UI without bloating model context. Focused token-usage persistence, safe debug-report/redaction, payload-budget and UCE projection tests PASS; Debug view displays the existing report without adding telemetry to provider context.
 - [ ] UCP-10.2 — Source integration
-  - [ ] 10.2.1 Reconcile HANDOFF 22/23 and urgent sync fix, ensure no duplicate module/engine or concurrent overwrite; document final call-site mapping.
+  - [x] 10.2.1 Reconcile HANDOFF 22/23 and urgent sync fix, ensure no duplicate module/engine or concurrent overwrite; document final call-site mapping. Reuses OMP-owned `uce.Registry`/compiler/lifecycle and H22 native engine; AI Pack docs/full-sync uses existing manifest/doc sync; UCP serializers/projections are provider-only. HANDOFF 23 remains owner for native UCE registry and saved-register ACK; no parallel ledger/engine added. Latest B68/B69 rebase and focused UCE/collection tests PASS.
   - [x] 10.2.2 Implement deterministic paired benchmark harness and fixture manifests for all target workloads; defer broad test execution.
   - [ ] 10.2.3 Review all 66 source subtasks, compile minimally as needed, resolve known correctness gaps, commit SOURCE_COMPLETE and update dashboard.
 
@@ -384,6 +384,7 @@ Read latest main version of docs/taskdeck_ai_agent/24-ultra-compact-protocol-bid
 | 2026-12-01 | UCP canonical UCE rejection retention (main 3b8cb239a) | Invalid UCE calls retain the full rejection receipt in the durable local tool ledger; UCE-enabled provider requests project `taskdeck_edit` feedback using an allowlisted short-key mapping. Regression test verifies canonical `reason_code=UCE_INVALID` remains local and serialized provider output uses `r`. Journal, typed repair, compact feedback and recall tests PASS. | OMP saved-register ACK gate; remaining source leaves and SOURCE_COMPLETE before final A10 |
 | 2026-12-01 | UCP final-wire UCE projection reconciliation (main 4e23e586b; OMP B68/B69) | Fixed the paired benchmark after final request builder began auto-projecting UCE history: it now compares an exact matched unprojected template with actual request-bound compact projection, including both API serializers and false lifecycle flags. Focused measurement PASS: feedback bytes −28–52%, full provider request −1.2–3.7%; no exact token claim. | A10 remains partial; request overhead dominates; collect live provider usage only after source gate and coordinate OMP saved-register ACK |
 | 2026-12-01 | UCP-00.1.3 matched synthetic corpora | Ran `go test ./internal/agentchat/ucc ./internal/agentchat/uce -run 'TestUCPBenchmarkOwnerFiveActionCorpus|TestUCPBenchmarkThirteenGuardsThreeEdits' -count=1 -v`; exact 23-path/five-action semantics and 3-target/13-guard semantics PASS. Measurements are bytes (UCC 39.5%, UCE args 92.6%), not tokenizer counts. Progress 60/66 source, 62/71 technical. | Exact provider benchmark remains A10; complete remaining source gates and OMP ACK blocker first |
+| 2026-12-01 | UCP-00.1.2 / 10.2.1 wire ownership map | Traced shared serializers, Legacy and Unified executors, UCC binding/native queue/artifacts, UCE compile/approval, provider-only projection, manual fallback, AI Pack/doc sync, usage/debug UI and recovery. Ownership: H22 native engine; H23 OMP registry/ACK lifecycle; H24 compact DSL/projections/recall and synthetic benchmark, reusing existing runtime. Latest B68/B69 retained after rebase; no parallel ledger or mutation engine. Progress 62/66 source, 64/71 technical. | Remaining A10-source leaves and OMP saved-register ACK; no final campaign until SOURCE_COMPLETE |
 
 Decisions: D01 remove fields before abbreviating; D02 readable compact DSL not opaque numbers by default; D03 native schema remains authoritative, explicit lossless advanced extension; D04 internal immutable binding, manual identity preserved; D05 reuse OMP registry and UCE compiler; D06 no model-generated Python default, native Python runtime preserved; D07 docs on demand + true full-sync delivery, not unconditional full prompt; D08 benchmark latest UCE/COLLECT not legacy-only, exact provider metrics separately; D09 owner acceptance excluded from technical progress; D10 code-first 2–3% construction testing. Provisional names/grammar/KPIs subject to measured reconciliation, document changes, do not weaken invariants. Test budget log: none yet. Dependencies: OMP shared runtime active; urgent sync fix not verified; independent Lane A starts now. Root cause of reported missing doc and actual token reduction not yet verified.
 
