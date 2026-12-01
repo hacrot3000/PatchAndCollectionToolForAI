@@ -25,6 +25,8 @@ import (
 // native Python COLLECT worker with a real large source file. The provider
 // boundary below is inspected locally, not sent to an external endpoint.
 func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
+	// This fixture asserts the exact verbose legacy wire contract, not UCP.
+	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
  s,id:=newAgentConversationFixture(t,"stateless")
  s.AgentCollectionCall=nil // real native worker, not protocol fixture
  _,testFile,_,ok:=runtime.Caller(0);if !ok{t.Fatal("cannot locate runtime")}
@@ -140,6 +142,8 @@ func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
  // Exercise real native line proofs after external writes between provider turns.
  // No replacement collector, no external provider, no implicit Patch approval.
 func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) {
+	// This fixture asserts the exact verbose legacy wire contract, not UCP.
+	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
  s, id := newAgentConversationFixture(t, "stateless")
  s.AgentCollectionCall = nil
  _, testFile, _, ok := runtime.Caller(0)
@@ -242,6 +246,8 @@ func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) 
  // Real Legacy approval, native Python PATCH, sync, feedback and native
  // COLLECT on both sides. Wrapper success or a partial write is not acceptance.
 func TestAgentCLP20NativePatchMutationGuardMatrix(t *testing.T) {
+	// This fixture asserts the exact verbose legacy wire contract, not UCP.
+	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
  for _, tc := range []struct {
   name, body, decision, nativeStatus, finalSource string
   executed bool

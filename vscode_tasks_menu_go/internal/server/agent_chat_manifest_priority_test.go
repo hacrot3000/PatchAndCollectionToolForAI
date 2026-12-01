@@ -97,3 +97,34 @@ func TestPriorityManifestRunWireProvenance(t *testing.T){
   if _,_,ok:=agentRunManifestWireObservation(spec,changed,wire);ok{t.Fatal("foreign provenance accepted")}
  }
 }
+
+
+// Current compact protocol must still retain the exact canonical receipt
+// while projecting a deterministic shorter wire result, including at a
+// restart with an acknowledged or UNKNOWN provider boundary.
+func TestPriorityManifestCompactContextPreservesCanonicalReceipt(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ raw:="{\"source\":\"native_patch_tool_collect\",\"status\":\"PASS\",\"native_status\":\"PASS\",\"evidence_verified\":true,\"text_excerpt\":\"verified-source\",\"run_id\":\"native-read\",\"result_zip\":\"private.zip\"}"
+ x:=agentchat.Session{Mode:agentchat.PreviousResponse,PreviousResponseID:"old",History:[]agentchat.HistoryItem{{Type:"user",Content:"Original goal"},{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"c",Arguments:"{\"c\":\"read a.go\"}"},{Type:"function_call_output",CallID:"c",Content:raw}}}
+ for _,name:=range []string{"taskdeck_edit",agentchat.AIManifestToolName,"taskdeck_ask_user"}{
+  probe:=agentchat.Session{Mode:agentchat.PreviousResponse,PreviousResponseID:"old",History:[]agentchat.HistoryItem{{Type:"user",Content:"goal"},{Type:"function_call",Name:name,CallID:"m"}}}
+  if agentContextRequestMode(probe,"responses",true)!=agentchat.Stateless{t.Fatal("tool exchange reused stale stateful lineage",name)}
+ }
+ projected,ok:=agentchat.CompactNativeCollectionObservation(raw);if !ok{t.Fatal("missing compact projection")}
+ for _,api:=range []string{"responses","chat_completions"}{
+  wire,err:=agentBuildContextRequest(x,agentchat.ModelConfig{MaxInputTokens:65536},agentchat.ProviderConfig{APIType:api},agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"Current UCC policy",EnableCollectionTool:true,EnableCompactCollectionTool:true,Next:[]agentchat.HistoryItem{{Type:"user",Content:"Continue original goal"}}})
+  if err!=nil{t.Fatal(err)}
+  var body struct{Input []struct{Type string;CallID string `json:"call_id"`;Output string}}
+  if json.Unmarshal(wire,&body)!=nil{t.Fatal("invalid wire")}
+  n:=0
+  for _,it:=range body.Input{if it.Type=="function_call_output"&&it.CallID=="c"{n++;if it.Output!=projected{t.Fatal("wrong compact projection")}}}
+  if n!=1||x.History[2].Content!=raw{t.Fatal("canonical receipt changed or projected twice")}
+  if api=="chat_completions"{
+   converted,e:=agentchat.BuildChatCompletionsRequest(wire);if e!=nil{t.Fatal(e)}
+   var target struct{Messages []struct{Role string;CallID string `json:"tool_call_id"`;Content string}}
+   if json.Unmarshal(converted,&target)!=nil{t.Fatal("invalid converted wire")}
+   n=0;for _,it:=range target.Messages{if it.Role=="tool"&&it.CallID=="c"{n++;if it.Content!=projected{t.Fatal("conversion changed receipt")}}}
+   if n!=1{t.Fatal("converted receipt missing or duplicate")}
+  }
+ }
+}

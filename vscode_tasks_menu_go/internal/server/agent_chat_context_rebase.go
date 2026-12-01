@@ -30,7 +30,7 @@ func agentContextNeedsRebase(x agentchat.Session) bool {
 		return true
 	}
 	for _, item := range x.History {
-		if item.Type == "function_call" && (item.Name == "taskdeck_collect_workspace" || item.Name == "taskdeck_submit_patch") {
+		if item.Type == "function_call" && (item.Name == "taskdeck_collect_workspace" || item.Name == "taskdeck_submit_patch" || item.Name == "taskdeck_edit" || item.Name == agentchat.AIManifestToolName || item.Name == "taskdeck_ask_user") {
 			return true
 		}
 	}

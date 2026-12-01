@@ -14,6 +14,8 @@ import (
 )
 
 func TestAgentCLP20HistoricalPackSchemaProjection(t *testing.T) {
+	// This fixture asserts the exact verbose legacy wire contract, not UCP.
+	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
 	old := `{"tool_version":"old","actions":{"grep":{"required":["query"]}}}`
 	current := `{"tool_version":"new","actions":{"search":{"required":["query"]}}}`
 	goal := "Original user goal\n\nAttachment: literal " + historicalCollectionBegin + " must remain exactly"
