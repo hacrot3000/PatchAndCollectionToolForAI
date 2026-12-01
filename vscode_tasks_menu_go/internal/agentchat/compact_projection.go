@@ -1,6 +1,9 @@
 package agentchat
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // CompactProviderHistory replaces verbose native COLLECT observation wrappers
 // only in the request projection. Canonical session history and local artifacts
@@ -141,6 +144,15 @@ func CompactUCEFeedback(raw string) (string, bool) {
 	if json.Unmarshal([]byte(raw), &in) != nil || in == nil {
 		return "", false
 	}
+	// Post-state catalogs are already bound to exact observation bytes by
+	// the native producer. Only that producer may rebind a new projection.
+	// Retain either bound format verbatim, including a verbose fallback.
+	for _, key := range []string{"uce_catalog", "c"} {
+		var catalog string
+		if json.Unmarshal(in[key], &catalog) == nil && strings.HasPrefix(catalog, "UCE post-state refs (historical carry only):\n") {
+			return "", false
+		}
+	}
 	out := map[string]json.RawMessage{}
 	for _, key := range []string{"s", "m", "q", "x", "r", "e", "f", "d", "u", "N", "a", "i", "l", "p", "c", "v", "z", "h", "k", "o", "j", "n"} {
 		if value := in[key]; len(value) > 0 && string(value) != "null" {
@@ -168,9 +180,7 @@ func CompactUCEFeedback(raw string) (string, bool) {
 	if len(out["m"]) == 0 && len(out["s"]) > 0 {
 		out["m"], _ = json.Marshal("UNKNOWN")
 	}
-	if len(out["x"]) == 0 && len(out["s"]) > 0 {
-		out["x"], _ = json.Marshal(false)
-	}
+	// Unknown execution is not false. Preserve x only from explicit evidence.
 	encoded, err := json.Marshal(out)
 	if err != nil {
 		return "", false
