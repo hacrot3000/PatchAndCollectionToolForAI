@@ -4,7 +4,6 @@ import (
  "encoding/json"
  "io"
  "net/http"
- "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
  "bletonfc/vscode_tasks_menu/internal/identity"
 )
