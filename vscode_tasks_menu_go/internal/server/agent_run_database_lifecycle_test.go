@@ -76,6 +76,12 @@ func TestAgentDatabaseRunManagerLifecycle(t *testing.T){
  waitForAgentRunStatus(t,manager,spec.RunID,agentrun.WaitingTool)
  run,_:=manager.Get(spec.RunID)
  call,ok:=agentrun.PendingDatabasePermission(run);if !ok{t.Fatal("permission missing")}
+ listed:=invokeAI(t,s.agentRunAPI,http.MethodGet,"/api/agent/runs",nil)
+ var list struct{DatabaseToolsEnabled bool `json:"database_tools_enabled"`;Bindings map[string]agentRunDBReviewBinding `json:"database_review_bindings"`}
+ if listed.Code!=200||json.Unmarshal(listed.Body.Bytes(),&list)!=nil||!list.DatabaseToolsEnabled{t.Fatalf("missing review projection: %d %s",listed.Code,listed.Body)}
+ expectedBinding:=agentRunDBReviewBinding{run.Spec.AttemptID,run.Spec.ContextSnapshotID,call.CallID,agentchat.BodyDigest([]byte(call.Arguments))}
+ if list.Bindings[spec.RunID]!=expectedBinding{t.Fatal("review binding differs from canonical call",list.Bindings)}
+ if len(agentRunDBReviewBindings([]agentrun.Record{run},false))!=0{t.Fatal("disabled mode leaked review binding")}
  decision:=func(action,challenge string,selected []agentdb.Choice,rev uint64)(int,string){
   w:=invokeAI(t,s.agentRunItemAPI,http.MethodPost,"/api/agent/runs/"+spec.RunID+"/tools/"+call.CallID+"/database-permission",map[string]any{"action":action,"challenge":challenge,"selected":selected,"expected_revision":rev,"arguments_sha256":agentchat.BodyDigest([]byte(call.Arguments)),"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID,"confirm_external":true})
   return w.Code,w.Body.String()

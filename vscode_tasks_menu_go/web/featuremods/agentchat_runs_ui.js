@@ -58,7 +58,7 @@
   let providers=[],currentSession=null,runs=[],ucePreviews={},toolCalls=[],toolCallLoadError='',timer=0,loading=false;
   const pendingSpecs=new Map(),attemptedRunIDs=new Set();
   const databaseDrafts=new Map();
-  let databaseToolsEnabled=false,sessionRevision=null;
+  let databaseToolsEnabled=false,sessionRevision=null,databaseReviewBindings={};
   function pendingDatabaseCall(run){
    const pending=new Map(),seen=new Set();
    for(const item of run.history||[]){
@@ -76,14 +76,18 @@
    return call.origin_run_id===run.spec.run_id&&call.provider_id===run.spec.provider_id&&call.model_id===run.spec.model_id&&call.parent_turn_id===run.spec.parent_turn_id?call:null;
   }
   function databaseKey(run,call){return JSON.stringify([run.spec.run_id,run.spec.attempt_id,run.spec.context_snapshot_id,call.call_id]);}
+  function databaseDigest(run,call){
+   const b=Object.hasOwn(databaseReviewBindings,run.spec.run_id)?databaseReviewBindings[run.spec.run_id]:null;
+   return b&&b.attempt_id===run.spec.attempt_id&&b.input_snapshot_id===run.spec.context_snapshot_id&&b.call_id===call.call_id&&/^[a-f0-9]{64}$/.test(b.arguments_sha256||'')?b.arguments_sha256:'';
+  }
   async function databaseDecision(run,call,draft,action,deny=false){
    if(draft.busy||currentSession?.id!==run.spec.conversation_id||sessionRevision===null)return;
    if(action==='decide'&&!deny&&(!draft.challenge||!draft.selected.size))return;
    draft.busy=true;render();
    let failure=null;
    try{
-    if(!root.crypto?.subtle)throw new Error('Secure local browser context is required for database permission review.');
-    const digest=Array.from(new Uint8Array(await root.crypto.subtle.digest('SHA-256',encoder().encode(call.arguments||''))),b=>b.toString(16).padStart(2,'0')).join('');
+    const digest=databaseDigest(run,call);
+    if(!digest||digest!==draft.digest)throw new Error('Database review binding unavailable or changed; refresh and review again.');
     if(currentSession?.id!==run.spec.conversation_id||sessionRevision!==draft.revision)throw new Error('Conversation changed; review again.');
     const live=runs.find(item=>item.spec.run_id===run.spec.run_id);
     const liveCall=live&&pendingDatabaseCall(live);
@@ -95,7 +99,7 @@
     const data=await options.jsonFetch('/api/agent/runs/'+encodeURIComponent(run.spec.run_id)+'/tools/'+encodeURIComponent(call.call_id)+'/database-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(currentSession?.id!==run.spec.conversation_id)return;
     if(action==='prepare'){
-     if(!data.challenge||data.review_revision!==draft.revision||data.attempt_id!==run.spec.attempt_id||data.input_snapshot_id!==run.spec.context_snapshot_id)throw new Error('Review binding changed.');
+     if(!data.challenge||data.review_revision!==draft.revision||data.attempt_id!==run.spec.attempt_id||data.input_snapshot_id!==run.spec.context_snapshot_id||data.arguments_sha256!==digest||sessionRevision!==draft.revision||databaseDigest(run,call)!==digest||databaseDrafts.get(databaseKey(run,call))!==draft)throw new Error('Review binding changed.');
      if(draft.challenge!==data.challenge)draft.selected.clear();
      draft.challenge=data.challenge;draft.request=data.request;draft.profileName=data.profile_name||'';
     }else{databaseDrafts.delete(databaseKey(run,call));}
@@ -108,21 +112,22 @@
    const title=doc.createElement('strong');title.textContent='Database permissions · this conversation only';section.append(title);
    const key=databaseKey(run,call);
    let draft=databaseDrafts.get(key);
-   if(!draft||draft.revision!==sessionRevision){
-    draft={revision:sessionRevision,challenge:'',selected:new Set(),request:null,profileName:'',busy:false};databaseDrafts.set(key,draft);
+   const digest=databaseDigest(run,call);
+   if(!draft||draft.revision!==sessionRevision||draft.digest!==digest){
+    draft={revision:sessionRevision,digest,challenge:'',selected:new Set(),request:null,profileName:'',busy:false};databaseDrafts.set(key,draft);
    }
    let request=draft.request;if(!request){try{request=JSON.parse(call.arguments||'{}');}catch{request={};}}
    const desc=doc.createElement('div');desc.textContent='Profile: '+String(draft.profileName?draft.profileName+' ('+request?.profile_id+')':request?.profile_id||'unknown')+' · Database: '+String(request?.database||'unknown');section.append(desc);
    const reason=doc.createElement('div');reason.textContent=String(request?.reason||'').slice(0,2000);section.append(reason);
    const controls=doc.createElement('div');controls.className='agentchat-run-actions';
-   const review=doc.createElement('button');review.type='button';review.textContent='Review exact request';review.disabled=draft.busy||sessionRevision===null;review.onclick=()=>databaseDecision(run,call,draft,'prepare');
-   const grant=doc.createElement('button');grant.type='button';grant.textContent='Grant selected';grant.disabled=draft.busy||!draft.challenge||draft.selected.size===0||sessionRevision===null;grant.onclick=()=>databaseDecision(run,call,draft,'decide');
-   const deny=doc.createElement('button');deny.type='button';deny.textContent='Deny all';deny.disabled=draft.busy||sessionRevision===null;deny.onclick=()=>databaseDecision(run,call,draft,'decide',true);
+   const review=doc.createElement('button');review.type='button';review.textContent='Review exact request';review.disabled=draft.busy||sessionRevision===null||!digest;review.onclick=()=>databaseDecision(run,call,draft,'prepare');
+   const grant=doc.createElement('button');grant.type='button';grant.textContent='Grant selected';grant.disabled=draft.busy||!draft.challenge||draft.selected.size===0||sessionRevision===null||!digest;grant.onclick=()=>databaseDecision(run,call,draft,'decide');
+   const deny=doc.createElement('button');deny.type='button';deny.textContent='Deny all';deny.disabled=draft.busy||sessionRevision===null||!digest;deny.onclick=()=>databaseDecision(run,call,draft,'decide',true);
    for(const table of (Array.isArray(request?.tables)?request.tables:[]).slice(0,64)){
     for(const operation of (Array.isArray(table?.operations)?table.operations:[]).slice(0,4)){
      const label=doc.createElement('label'),check=doc.createElement('input');
      const value=JSON.stringify([table.table,operation]);
-     check.type='checkbox';check.checked=draft.selected.has(value);check.disabled=!draft.challenge||draft.busy||sessionRevision===null;
+     check.type='checkbox';check.checked=draft.selected.has(value);check.disabled=!draft.challenge||draft.busy||sessionRevision===null||!digest;
      check.onchange=()=>{if(check.disabled)return;if(check.checked)draft.selected.add(value);else draft.selected.delete(value);grant.disabled=draft.busy||draft.selected.size===0;};
      label.append(check);const text=doc.createElement('span');text.textContent=' '+String(table.table)+' · '+String(operation).toUpperCase();label.append(text);section.append(label);
     }
@@ -256,7 +261,7 @@
      appendDatabasePermission(card,run,databaseCall);
     }else if(['stopped','interrupted','failed'].includes(run.status)&&databaseCall?.name==='taskdeck_database_execute'){
      const note=doc.createElement('div');note.textContent='Recover only an existing known receipt; otherwise inspect database state. Never repeat the write.';card.append(note);
-     const recover=doc.createElement('button');recover.type='button';recover.textContent='Recover existing database receipt';recover.disabled=sessionRevision===null;recover.onclick=()=>databaseDecision(run,databaseCall,{revision:sessionRevision,selected:new Set(),busy:false},'recover');card.append(recover);
+     const recover=doc.createElement('button');recover.type='button';recover.textContent='Recover existing database receipt';recover.disabled=sessionRevision===null||!databaseDigest(run,databaseCall);recover.onclick=()=>databaseDecision(run,databaseCall,{revision:sessionRevision,digest:databaseDigest(run,databaseCall),selected:new Set(),busy:false},'recover');card.append(recover);
     }else if(run.status==='waiting_tool'&&databaseCall?.name==='taskdeck_database_execute'){
      const note=doc.createElement('div');note.className='agentchat-run-info';note.textContent='Native database write · waiting for durable receipt. Do not retry the write.';card.append(note);
     }else if(run.status==='waiting_tool'&&collectPending){
@@ -308,7 +313,7 @@
     if(currentSession?.id!==requestedSessionID){
      stale=true;
     }else{
-     runs=Array.isArray(data.runs)?data.runs:[];ucePreviews=data.uce_previews||{};databaseToolsEnabled=data.database_tools_enabled===true;
+     runs=Array.isArray(data.runs)?data.runs:[];ucePreviews=data.uce_previews||{};databaseToolsEnabled=data.database_tools_enabled===true;databaseReviewBindings=data.database_review_bindings||{};
      const activeKeys=new Set(runs.map(run=>{const call=pendingDatabaseCall(run);return call?databaseKey(run,call):'';}));
      for(const key of databaseDrafts.keys()){if(!activeKeys.has(key))databaseDrafts.delete(key);}
      try{

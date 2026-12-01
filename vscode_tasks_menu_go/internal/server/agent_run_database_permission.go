@@ -18,6 +18,33 @@ import (
 // this does not enable public Unified run creation.
 const agentRunDatabaseToolsEnabled = true
 
+// Digest projection is derived from the same canonical records returned by
+// GET /runs. It is only a review binding, never an approval or grant token.
+type agentRunDBReviewBinding struct {
+ AttemptID string `json:"attempt_id"`
+ InputSnapshotID string `json:"input_snapshot_id"`
+ CallID string `json:"call_id"`
+ ArgumentsSHA256 string `json:"arguments_sha256"`
+}
+
+func agentRunDBReviewBindings(records []agentrun.Record,enabled bool)map[string]agentRunDBReviewBinding{
+ out:=map[string]agentRunDBReviewBinding{}
+ if !enabled||!agentdb.ToolsEnabled{return out}
+ for _,run:=range records{
+  var call agentchat.HistoryItem
+  var ok bool
+  switch run.Status{
+  case agentrun.WaitingTool,agentrun.Interrupted:
+   call,ok=agentrun.PendingDatabasePermission(run)
+  }
+  if !ok&&(run.Status==agentrun.Stopped||run.Status==agentrun.Interrupted||run.Status==agentrun.Failed){
+   call,ok=agentrun.PendingDatabaseWrite(run)
+  }
+  if ok{out[run.Spec.RunID]=agentRunDBReviewBinding{run.Spec.AttemptID,run.Spec.ContextSnapshotID,call.CallID,agentchat.BodyDigest([]byte(call.Arguments))}}
+ }
+ return out
+}
+
 type agentRunDBDecisionRequest struct {
  Action string `json:"action"`
  AttemptID string `json:"attempt_id"`
@@ -132,7 +159,7 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
    }
   }
   if err!=nil{http.Error(w,"another permission review is pending or request changed",409);return}
-  writeJSON(w,200,map[string]any{"challenge":pending.ID,"profile_name":profileName,"review_revision":x.Revision,"request":pending.Request,"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID})
+  writeJSON(w,200,map[string]any{"challenge":pending.ID,"profile_name":profileName,"review_revision":x.Revision,"request":pending.Request,"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID,"arguments_sha256":req.ArgumentsSHA256})
   return
  }
  result,err:=agentrun.DatabasePermissionResult(run,req.Selected)

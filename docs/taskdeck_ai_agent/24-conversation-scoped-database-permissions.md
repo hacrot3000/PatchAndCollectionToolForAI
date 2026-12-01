@@ -1,6 +1,6 @@
 # HANDOFF 24 — Conversation-scoped database permissions
 
-Status: IN_PROGRESS — verified local Legacy and Run Manager database lanes implemented; installed browser/daemon smoke and activation CI remain pending.
+Status: IN_PROGRESS — local Legacy and Run Manager database lanes activated and activation CI passed; installed browser/daemon smoke remains pending.
 Branch: main. Independent from HANDOFF 22/23. Read latest main and preserve other coders' changes.
 
 ## Accepted requirements
@@ -168,3 +168,9 @@ Batch 5b.3 commit 26d23c7ae92b658ad7b7e9e02a93589eb4579577. CI 46616123868 faile
 
 - Parent cc40c57cc24e4d830a9e133c6d7d28e90ce43d8c. Dedicated CI 46620840999 BOTH jobs SUCCESS (extended Run Manager/SQLite reuse and failed-feedback recovery, receipt persistence, stopped permission, concurrent revoke and stream finality regressions). Enabled only the local native Run Manager database capability after passing focused regression; the public Unified run creation policy stays suspended and untouched. Production route and executor now exercised by the existing lifecycle fixture, with explicit unsupported owner/shared/missing-adapter checks. Legacy Agent Chat and manual PATCH/COLLECT paths unchanged.
 - Activation CI pending; Batch 6 real installed browser/daemon restart smoke remains open. Test fixtures and disposable MariaDB/SQLite are not an installed daemon/browser test. No claim of full HANDOFF 24 completion.
+
+## Batch 6g — activation verification and review digest compatibility
+
+- Parent 0441edfbcd8418c3d00c0ce0fbe7859a2d37e3b5. Activation CI 46621116323 and core CI 46621116118 BOTH jobs in each SUCCESS. Run Manager production lane verified; public Unified creation suspension preserved.
+- Run UI no longer relies on Web Crypto secure-context availability to hash canonical provider arguments. GET /runs supplies a read-only review digest bound to exact run/attempt/snapshot/call; prepare echoes the verified digest. UI resets stale drafts and rejects missing/mismatched binding. Backend still independently verifies all consent/identity/digest/revision/challenge checks. No remote/shared availability or transport policy changed; no Legacy card or manual tool changes.
+- Added server projection and DOM stale-binding regression. New CI pending. Installed browser/daemon smoke remains open; next add actual process boundary regression and operator smoke checklist.
