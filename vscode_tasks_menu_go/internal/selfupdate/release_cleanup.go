@@ -298,47 +298,76 @@ func liveReleaseReferences(configured, resolved string) (map[string]bool, error)
 			noteReleaseReferences(unescape.Replace(fields[4]), roots, pinned)
 		}
 	}
+	// Pin by file identity as well as path. This catches executables reached
+	// through another symlink, bind mount, or hard link.
+	releases, err := os.ReadDir(resolved)
+	if err != nil {
+		return nil, err
+	}
+	binaries := make(map[string]os.FileInfo)
+	for _, entry := range releases {
+		if managedReleaseDirectory(resolved, entry.Name()) {
+			info, err := os.Stat(filepath.Join(resolved, entry.Name(), "taskdeck"))
+			if err != nil {
+				return nil, err
+			}
+			binaries[entry.Name()] = info
+		}
+	}
 	processes, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, fmt.Errorf("cannot inspect live TaskDeck processes: %w", err)
 	}
+	if _, err := os.Stat("/proc/self/exe"); err != nil {
+		return nil, fmt.Errorf("cannot verify Linux process inventory: %w", err)
+	}
 	uid := strconv.Itoa(os.Getuid())
 	for _, entry := range processes {
-		if _, err := strconv.Atoi(entry.Name()); err != nil || !entry.IsDir() {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
 			continue
 		}
 		base := filepath.Join("/proc", entry.Name())
-		status, err := os.ReadFile(filepath.Join(base, "status"))
-		if err != nil {
-			// A process may exit during enumeration; hidden other-user
-			// processes are not part of this per-user installation.
-			if os.IsNotExist(err) || os.IsPermission(err) {
-				continue
-			}
-			return nil, err
-		}
-		owned := false
-		for _, line := range strings.Split(string(status), "\n") {
-			if strings.HasPrefix(line, "Uid:") {
-				fields := strings.Fields(line)
-				owned = len(fields) > 2 && (fields[1] == uid || fields[2] == uid)
-				break
-			}
-		}
-		if !owned {
-			continue
-		}
+		// Collect readable path and inode evidence even if status is hidden,
+		// unavailable, or reports a different UID.
 		args, argsErr := os.ReadFile(filepath.Join(base, "cmdline"))
 		exe, exeErr := os.Readlink(filepath.Join(base, "exe"))
-		comm, _ := os.ReadFile(filepath.Join(base, "comm"))
-		if (os.IsPermission(argsErr) || os.IsPermission(exeErr)) &&
-			(strings.Contains(strings.ToLower(string(comm)), "taskdeck") || strings.Contains(strings.ToLower(string(args)), "taskdeck")) {
-			return nil, fmt.Errorf("cannot inspect live TaskDeck process %s; no releases removed", entry.Name())
-		}
 		noteReleaseReferences(string(args), roots, pinned)
 		noteReleaseReferences(exe, roots, pinned)
+		if info, err := os.Stat(filepath.Join(base, "exe")); err == nil {
+			for name, binary := range binaries {
+				if os.SameFile(info, binary) {
+					pinned[name] = true
+				}
+			}
+		}
+		status, err := os.ReadFile(filepath.Join(base, "status"))
+		owned := false
+		if err == nil {
+			for _, line := range strings.Split(string(status), "\n") {
+				if strings.HasPrefix(line, "Uid:") {
+					fields := strings.Fields(line)
+					owned = len(fields) > 2 && (fields[1] == uid || fields[2] == uid)
+					break
+				}
+			}
+		} else if !os.IsNotExist(err) && !os.IsPermission(err) {
+			return nil, err
+		}
+		comm, _ := os.ReadFile(filepath.Join(base, "comm"))
+		taskdeckProcess := strings.Contains(strings.ToLower(string(comm)), "taskdeck") ||
+			strings.Contains(strings.ToLower(string(args)), "taskdeck")
+		if owned && (os.IsPermission(argsErr) || os.IsPermission(exeErr)) && taskdeckProcess {
+			return nil, fmt.Errorf("cannot inspect live TaskDeck process %s; no releases removed", entry.Name())
+		}
 		if cwd, err := os.Readlink(filepath.Join(base, "cwd")); err == nil {
 			noteReleaseReferences(cwd, roots, pinned)
+		}
+		// Deeper inspection is for same-user or recognizably TaskDeck processes.
+		if !owned && !taskdeckProcess {
+			continue
+		}
+		if maps, err := os.ReadFile(filepath.Join(base, "maps")); err == nil {
+			noteReleaseReferences(string(maps), roots, pinned)
 		}
 		if fds, err := os.ReadDir(filepath.Join(base, "fd")); err == nil {
 			for _, fd := range fds {

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,11 +93,11 @@ func TestPruneGlobalReleasesPreservesActualRunningProcessAndRollback(t *testing.
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux process inventory")
 	}
-	sleep, err := exec.LookPath("sleep")
+	testBinary, err := os.Executable()
 	if err != nil {
-		t.Skip("sleep unavailable")
+		t.Fatal(err)
 	}
-	program, err := os.ReadFile(sleep)
+	program, err := os.ReadFile(testBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +126,9 @@ func TestPruneGlobalReleasesPreservesActualRunningProcessAndRollback(t *testing.
 	if err := os.WriteFile(live, program, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(live, "60")
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd := exec.Command(live, "-test.run=^TestReleaseCleanupHelperProcess$")
+	cmd.Env = append(os.Environ(), "TASKDECK_RELEASE_TEST_READY="+ready)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -135,12 +138,44 @@ func TestPruneGlobalReleasesPreservesActualRunningProcessAndRollback(t *testing.
 			_ = cmd.Wait()
 		}
 	})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("live release test process did not become ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Set the age after executing the binary so the retention order does
+	// not depend on filesystem behavior during startup/copy.
+	if err := os.Chtimes(filepath.Dir(live), time.Unix(3, 0), time.Unix(3, 0)); err != nil {
+		t.Fatal(err)
+	}
+	procExe := filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "exe")
+	info, err := os.Stat(procExe)
+	if err != nil {
+		t.Fatalf("read running executable: %v", err)
+	}
+	liveInfo, err := os.Stat(live)
+	if err != nil || !os.SameFile(info, liveInfo) {
+		t.Fatalf("child executable is not the live release: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := liveReleaseReferences(root, resolved)
+	if err != nil || !pinned[names[2]] {
+		t.Fatalf("live release not found in process inventory: pinned=%v err=%v", pinned, err)
+	}
 	removed, err := PruneGlobalReleases(filepath.Join(previous, "taskdeck"))
+	if _, statErr := os.Stat(live); statErr != nil {
+		t.Fatalf("live executable was removed: %v (removed=%d err=%v)", statErr, removed, err)
+	}
 	if err != nil || removed != 2 {
 		t.Fatalf("removed=%d err=%v; want 2", removed, err)
-	}
-	if _, err := os.Stat(live); err != nil {
-		t.Fatalf("live executable was removed: %v", err)
 	}
 	if got := releaseIDForPath(root, filepath.Join(app, previousReleaseLink)); got != names[1] {
 		t.Fatalf("wrong rollback marker: %q", got)
@@ -154,4 +189,18 @@ func TestPruneGlobalReleasesPreservesActualRunningProcessAndRollback(t *testing.
 	if _, err := os.Stat(filepath.Join(previous, "taskdeck")); err != nil {
 		t.Fatalf("rollback release was removed: %v", err)
 	}
+}
+
+// The parent launches a copy of this test binary from an older release and
+// waits for the readiness file, so this exercises a real live executable
+// without relying on the host's sleep implementation.
+func TestReleaseCleanupHelperProcess(t *testing.T) {
+	ready := os.Getenv("TASKDECK_RELEASE_TEST_READY")
+	if ready == "" {
+		return
+	}
+	if err := os.WriteFile(ready, []byte("ready"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Second)
 }
