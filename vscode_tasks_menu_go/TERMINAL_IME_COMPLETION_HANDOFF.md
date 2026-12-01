@@ -91,3 +91,5 @@ Base: 131e6665a4ccb86470b75507e9ea7c7c32538612
 - [x] Synchronous vendor origin flag; route protocol before agent/autocomplete and mark excluded from Broadcast. Add focused regression source.
 - [ ] Run focused replay tests; real reconnect/TUI startup validation pending. An initial outstanding query inside backlog cannot be distinguished from old history; if a TUI waits on such a query it may need to refresh/reissue. No live query suppression intended.
 - [ ] Mac Space real-event cause not yet established; implement a more robust opt-in native inline entry path or targeted correction based on traces. Linux must remain unchanged.
+
+- Checkpoint 10 follow-up: initial extracted UI parse caught an extra closing brace after protocol routing helper; removed before runtime validation.

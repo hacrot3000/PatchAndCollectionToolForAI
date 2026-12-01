@@ -183,7 +183,6 @@ function routeTerminalProtocolData(view,data){
   if(!replay&&view.canControl&&!view.tabReadOnly&&!browserLeaseLost&&view.ws?.readyState===WebSocket.OPEN)view.ws.send(data);
   return true;
 }
-}
 
 function showLeaseLost(message='This browser is no longer the active controller.'){
   if(browserLeaseLost)return;
