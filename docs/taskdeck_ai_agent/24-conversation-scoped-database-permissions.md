@@ -148,3 +148,8 @@ Batch 5b.3 commit 26d23c7ae92b658ad7b7e9e02a93589eb4579577. CI 46616123868 faile
 
 - Parent a5f95734065bddb062c3d3c5a32c7bf4721ec8e3. Interrupted pending permissions can be reviewed against a new RAM challenge; stopped permission cannot grant. Generic retry rejects pending database calls. Explicit `recover` action uses the exact durable PASS/REJECTED receipt, attempt, snapshot, epoch and digest; missing/UNKNOWN receipt remains blocked. No adapter invocation or grant reconstruction in recovery. UI provides fresh review or receipt recovery, with production gate still OFF.
 - Next: targeted manager recovery tests, actual provider+API+SQLite integration and CI verification. No manual PATCH/COLLECT changes.
+
+## Batch 5b.9 — end-to-end and recovery regression
+
+- Parent d60a6cb5cd60d87b6d683956c11dd5447d65bade. Added real Run Manager/provider stub/API/SQLite lifecycle test (partial approval, actual insert, denied delete, durable result before provider continuation, stale decision, cross-conversation isolation). Added interrupted fresh-challenge and known/unknown receipt recovery tests. Dedicated CI now runs manager DB tests and Run UI DOM tests and watches native Run DB files.
+- Previous core CI 46618898013 and dedicated database CI 46618897740 PASS at 85a29991; newer recovery and end-to-end evidence still pending. Gate remains OFF. No manual dispatch or Legacy change.

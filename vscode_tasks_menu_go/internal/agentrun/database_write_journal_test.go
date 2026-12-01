@@ -74,3 +74,23 @@ func TestDatabaseWriteReviewFencesSiblingConversationRuns(t *testing.T){
  sibling.Spec.ConversationID="different"
  if m.DatabaseWriteReviewRequired(sibling,true){t.Fatal("different conversation inherited fence")}
 }
+
+func TestDatabaseWriteRecoveryUsesKnownReceiptOnly(t *testing.T){
+ for _,status:=range []string{"PASS","REJECTED","UNKNOWN",""}{
+  t.Run(status,func(t *testing.T){
+   m,r:=databaseJournalFixture(t)
+   n:=0
+   _,_=m.ExecuteDatabaseWrite(context.Background(),r.Spec.RunID,r.Spec.AttemptID,r.Spec.ContextSnapshotID,"write",func(context.Context,agentchat.HistoryItem)string{n++;if status==""{return ""};return `{"status":"`+status+`"}`})
+   r.Status=Interrupted;m.epoch="new";m.waiting=map[string]chan struct{}{};m.scheduled=map[string]bool{};m.queue=make(chan string,1);m.runs[r.Spec.RunID]=r
+   if e:=m.saveLocked(r);e!=nil{t.Fatal(e)}
+   digest:=agentchat.BodyDigest([]byte(r.History[0].Arguments))
+   if _,e:=m.retry(r.Spec.RunID,true);e==nil{t.Fatal("blind retry accepted")}
+   if _,e:=m.DatabaseWriteRecoveryResult(r.Spec.RunID,"stale",r.Spec.ContextSnapshotID,"write",digest);e==nil{t.Fatal("stale attempt accepted")}
+   updated,e:=m.ContinueWithDatabaseWriteReceipt(r.Spec.RunID,r.Spec.AttemptID,r.Spec.ContextSnapshotID,"write",digest,"next")
+   if status=="PASS"||status=="REJECTED"{
+    if e!=nil||updated.Status!=Queued||n!=1{t.Fatal(updated.Status,e,n)}
+    if _,e=m.ContinueWithDatabaseWriteReceipt(r.Spec.RunID,r.Spec.AttemptID,r.Spec.ContextSnapshotID,"write",digest,"next");e==nil{t.Fatal("recovery replay accepted")}
+   }else if e==nil{t.Fatal("uncertain receipt recovered")}
+  })
+ }
+}

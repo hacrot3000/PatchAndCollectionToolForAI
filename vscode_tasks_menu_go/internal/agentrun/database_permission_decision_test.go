@@ -60,3 +60,25 @@ func TestDatabasePermissionDenialWithoutLiveProfile(t *testing.T) {
  if len(grants.List(scope))!=0{t.Fatal("denial installed grant")}
  if _,err=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",req,grants,scope,target);err==nil{t.Fatal("denial replayed")}
 }
+
+func TestDatabasePermissionInterruptedRequiresNewChallenge(t *testing.T){
+ m,r:=databaseJournalFixture(t)
+ r.History[0].Name=agentdb.PermissionTool
+ r.History[0].Arguments=`{"profile_id":"db","database":"main","reason":"fixture","tables":[{"table":"items","operations":["insert"]}]}`
+ r.Status=Interrupted;m.epoch="new";m.waiting=map[string]chan struct{}{};m.scheduled=map[string]bool{};m.queue=make(chan string,1)
+ m.runs[r.Spec.RunID]=r;if e:=m.saveLocked(r);e!=nil{t.Fatal(e)}
+ scope:=agentdb.Scope{Owner:"local",Workspace:"/fixture",ProjectID:"project",ConversationID:r.Spec.ConversationID}
+ target:=agentdb.Target{ProfileID:"db",Database:"main",Fingerprint:"fixture"}
+ permission,e:=agentdb.ParsePermission(r.History[0].Arguments);if e!=nil{t.Fatal(e)}
+ key:=DatabasePermissionChallengeKey(r,"write")
+ old,e:=agentdb.NewManager().BeginAtRevision(scope,target,key,permission,7);if e!=nil{t.Fatal(e)}
+ grants:=agentdb.NewManager()
+ req:=DatabasePermissionDecision{AttemptID:r.Spec.AttemptID,InputSnapshotID:r.Spec.ContextSnapshotID,CallID:"write",ArgumentsSHA256:agentchat.BodyDigest([]byte(r.History[0].Arguments)),Challenge:old.ID,Revision:7,Selected:[]agentdb.Choice{{Table:"items",Operation:agentdb.Insert}}}
+ if _,e=m.retry(r.Spec.RunID,true);e==nil{t.Fatal("generic retry allowed pending approval")}
+ if _,e=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",req,grants,scope,target);e==nil{t.Fatal("old challenge approved")}
+ pending,e:=grants.BeginAtRevision(scope,target,key,permission,7);if e!=nil{t.Fatal(e)}
+ req.Challenge=pending.ID
+ updated,e:=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",req,grants,scope,target)
+ if e!=nil||updated.Status!=Queued||len(grants.List(scope))!=1{t.Fatal(updated.Status,e)}
+ select{case <-m.queue:default:t.Fatal("missing recovery queue admission")}
+}
