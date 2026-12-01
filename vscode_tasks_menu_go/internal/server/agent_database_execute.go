@@ -108,5 +108,23 @@ func(s *Server) agentDBExecuteObservation(ctx context.Context,x agentchat.Sessio
 func agentDBReceiptStatus(raw string)string{
  var r agentDBReceipt
  if json.Unmarshal([]byte(raw),&r)!=nil{return "UNKNOWN"}
- return r.Status
+ switch r.Status{case "PASS","REJECTED","UNKNOWN":return r.Status}
+ return "UNKNOWN"
+}
+
+// An uncertain write stops automatic task scheduling. A new explicit owner
+// message can ask the AI to reconcile the actual database state, but it cannot
+// recreate the retired grants; subsequent writes need fresh checkbox approval.
+// Do not infer safety from a later assistant narrative or unrelated receipt.
+func agentDBUnconfirmedSinceOwnerMessage(x agentchat.Session)bool{
+ outputs:=map[string]string{}
+ for i:=len(x.History)-1;i>=0;i--{
+  it:=x.History[i]
+  if it.Type=="user"{return false}
+  if it.Type=="function_call_output"{outputs[it.CallID]=it.Content}
+  if it.Type=="function_call"&&it.Name==agentdb.ExecuteTool{
+   if out,ok:=outputs[it.CallID];!ok||agentDBReceiptStatus(out)=="UNKNOWN"{return true}
+  }
+ }
+ return false
 }

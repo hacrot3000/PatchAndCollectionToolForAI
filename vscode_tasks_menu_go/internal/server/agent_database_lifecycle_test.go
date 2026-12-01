@@ -72,6 +72,7 @@ func TestAgentDatabaseLocalLifecycle(t *testing.T){
    if !found{t.Fatal("DB receipt not durable before provider continuation")}
    result.Calls=[]agentchat.FunctionCall{{Name:agentdb.ExecuteTool,CallID:"write-2",Arguments:create}}
   case 4:result.Text="fixture finished"
+  case 5:result.Calls=[]agentchat.FunctionCall{{Name:agentdb.ExecuteTool,CallID:"write-unknown",Arguments:create}}
   default:t.Fatalf("unexpected provider call %d",calls)
   }
   return result,nil
@@ -120,7 +121,13 @@ func TestAgentDatabaseLocalLifecycle(t *testing.T){
  w=invokeAI(t,s.agentChatSessionItemAPI,http.MethodDelete,"/api/agent/sessions/"+id+"/database-permissions",map[string]any{"grant":agentdb.Grant{ProfileID:profile.ID,Database:"main",Table:"items",Operation:agentdb.Insert}})
  if w.Code!=200{t.Fatalf("revoke: %d %s",w.Code,w.Body)}
  expectDenied(x,insert)
- agentDatabaseGrants.Clear(scope)
+ // Existing CREATE permission is still live. A duplicate CREATE produces
+ // an unconfirmed receipt; it must retire every grant and stop provider egress.
+ w=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":"Try the existing table again","expected_revision":get().Revision,"confirm_external":true,"request_id":"db-unknown"})
+ if w.Code==200||calls!=5{t.Fatalf("unconfirmed write continued: %d calls=%d %s",w.Code,calls,w.Body)}
+ x=get()
+ if !agentDBUnconfirmedSinceOwnerMessage(x){t.Fatal("uncertain write not fenced")}
+ if len(agentDatabaseGrants.List(scope))!=0{t.Fatal("uncertain write retained grants")}
  expectDenied(x,create)
 }
 

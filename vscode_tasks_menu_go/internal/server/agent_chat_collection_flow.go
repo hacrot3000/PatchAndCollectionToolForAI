@@ -381,12 +381,18 @@ func (s *Server) agentChatRunCollection(
 			x.History=append(x.History,next)
 			x.AppendEvent("database_write_observed",x.Status,next.CallID,agentDBReceiptStatus(observed))
 			saved,saveErr:=store.Save(*x,x.Revision)
-			if saveErr!=nil{return result,true,&agentCollectionLocalError{Stage:"persist_database_receipt",Round:round+1,Cause:saveErr}}
+			if saveErr!=nil{
+				// The DB may have committed even though the receipt could not
+				// be saved. Retire the scope before another write can enter.
+				agentDatabaseGrants.Clear(agentDBScope(*x))
+				return result,true,&agentCollectionLocalError{Stage:"persist_database_receipt",Round:round+1,Cause:saveErr}
+			}
 			*x=saved
 			nextCommitted=true
 			// An unknown commit must be reconciled by the owner, not continued
 			// into another potentially duplicate model write.
 			if agentDBReceiptStatus(observed)=="UNKNOWN" {
+				agentDatabaseGrants.Clear(agentDBScope(*x))
 				x.PreviousResponseID="";x.ConversationID=""
 				return result,true,&agentCollectionLocalError{Stage:"database_write_unconfirmed",Round:round+1,Cause:errors.New("Database write outcome unconfirmed; inspect actual database state before any retry")}
 			}

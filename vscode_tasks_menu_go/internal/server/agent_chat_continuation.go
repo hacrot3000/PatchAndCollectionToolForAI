@@ -26,7 +26,7 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
  if ctx.Err()!=nil||s==nil||s.Config.SharedServerEnabled{return}
  if s.agentConversationRequiresRunContinuation("local",id){return}
  original,err:=store.Get(id,"local")
- if err!=nil||original.Workspace!=s.Workspace||
+ if err!=nil||original.Workspace!=s.Workspace||agentDBUnconfirmedSinceOwnerMessage(original)||
   !agentchat.StandaloneAutoContinueCandidate(original){return}
  original.Continuation=agentchat.EffectiveTurnContinuation(original)
  c:=original.Continuation

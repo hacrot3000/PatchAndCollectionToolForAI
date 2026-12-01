@@ -68,3 +68,9 @@ Batch 6a commit: 9367537512b604e6f7ca2fb0d88ae621b5ada232. Focused run 466105578
 - Post-hardening run 46610794979 completed SUCCESS (all focused jobs).
 - Native permission admission now takes the exact server availability decision rather than the global compile-time gate alone; unadvertised/unsupported modes cannot register a pending approval through that path. A private fixture-only field enables testing while production gate remains OFF.
 - Added real server/provider-fixture + subprocess SQLite test: message → review → stale challenge/revision denial → partial approval → durable write receipt before continuation → CREATE isolation → revoke/restart. Also tests interrupted exact call receipt and manual Workbench internal-mode rejection. CI pending; no production activation.
+
+## Batch 6c — uncertainty fence and MariaDB evidence
+
+- Batch 6b commit 59965ea75ebd784b104f841b02712c13f5eb7c62, focused CI 46611783061: SUCCESS, including native server lifecycle fixture using actual subprocess SQLite adapter. Real owner API, provider stub, durable receipt, restart-equivalent RAM clear, partial approval, CREATE isolation, revocation and recovery tests passed.
+- Unknown DB outcome or failure persisting its receipt now retires conversation grants before returning. Standalone and TaskPlan auto-continuation cannot start while the last owner turn contains an uncertain/unclosed DB write. An explicit new owner turn may reconcile, but writes require fresh grants. Lifecycle regression extended to prove this on duplicate CREATE.
+- Disposable MariaDB 10.11 service CI added to test real guarded InnoDB INSERT/UPDATE/DELETE, bigint precision, batch rollback, trigger/FK denial. Does not use any saved profile or real user database. MySQL vendor/version coverage and real browser UI remain pending. Production gate stays OFF pending new evidence.
