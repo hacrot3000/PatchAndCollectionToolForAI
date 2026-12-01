@@ -46,4 +46,33 @@ func TestSavedRegisterReceiptGateAndReopen(t *testing.T){
  resolver.PublishedRegisters=map[Ref]map[string]SavedRegister{ref:saved}
  next,e:=Parse("paste "+ref.String()+" @h "+f2.String()+":end");if e!=nil{t.Fatal(e)}
  result,e:=resolver.Resolve(next);if e!=nil||string(result.Files["b.go"].Bytes)!="b\nkeep\r\n"{t.Fatalf("repeat paste failed: %v",e)}
+ // A durable child retains detached P bytes, not the old source graph.
+ childProgram,e:=Parse("paste "+ref.String()+" @h \"detached.txt\"");if e!=nil{t.Fatal(e)}
+ child,e:=StoreBoundProposal(childProgram,DigestString("child-pkg"),"","child",DigestString("raw-child"),DigestString("norm-child"));if e!=nil{t.Fatal(e)}
+ otherOwner:=scope;otherOwner.Owner="foreign"
+ if _,e=reg.RegisterProposal(otherOwner,child,true);e==nil{t.Fatal("foreign saved register retained")}
+ childRef,e:=reg.RegisterProposal(scope,child,true);if e!=nil{t.Fatal(e)}
+ done,e:=reg.begin();if e!=nil{t.Fatal(e)}
+ for _,id:=range []Ref{f1,f2,ref}{
+  k:=keyFor(scope,id);entry:=reg.refs[k];entry.ExpiresAt=time.Now().Add(-time.Minute);reg.refs[k]=entry
+ }
+ protected:=reg.protectedLocked(nil)
+ if !protected[keyFor(scope,ref)]||protected[keyFor(scope,f1)]||protected[keyFor(scope,f2)]{done();t.Fatal("incorrect detached dependency closure")}
+ e=reg.saveLocked();done();if e!=nil{t.Fatal(e)}
+ reg,e=NewRegistry(root,time.Hour,32);if e!=nil{t.Fatal(e)}
+ switched:=scope;switched.ProviderID="new-provider";switched.RunID="next-run"
+ if saved,e=reg.LoadPublishedRegisters(switched,ref);e!=nil||string(saved["@h"].Data)!="keep\r\n"{t.Fatal("retained P lost on hot switch",e)}
+ if _,_,e=reg.Lookup(scope,f1);e==nil{t.Fatal("detached historical F still retained")}
+ prior,e:=reg.LoadProposal(scope,ref);if e!=nil{t.Fatal(e)}
+ conflict:=*prior;conflict.Terminal=true;conflict.EvidenceVerified=true;conflict.Status="PARTIAL";conflict.NativeRunID="native-run";conflict.MutationState="UNKNOWN"
+ done,e=reg.begin();if e!=nil{t.Fatal(e)}
+ e=reg.ReplaceProposalLocked(scope,ref,prior,&conflict);done()
+ if e==nil{t.Fatal("published receipt overwritten by PARTIAL")}
+ // A failed or unknown child remains pinned for investigation but cannot
+ // publish exports. Explicit local release of that pin does not refresh P.
+ if _,e=reg.LoadPublishedRegisters(scope,childRef);e==nil{t.Fatal("pending child published")}
+ if e=reg.Pin(scope,childRef,false);e!=nil{t.Fatal(e)}
+ if _,e=reg.LoadPublishedRegisters(scope,ref);e==nil{t.Fatal("expired P revived")}
+ staleChild,e:=StoreBoundProposal(childProgram,DigestString("stale-pkg"),"","stale",DigestString("stale"),DigestString("norm-stale"));if e!=nil{t.Fatal(e)}
+ if _,e=reg.RegisterProposal(scope,staleChild,true);e==nil{t.Fatal("expired saved register re-pinned")}
 }

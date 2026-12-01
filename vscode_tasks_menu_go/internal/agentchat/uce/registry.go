@@ -241,6 +241,10 @@ func registryAtomicWrite(path string,data []byte)error{
 // Protect dependencies transitively while a proposal or another reference
 // that needs them remains retained. Pin is separate from the immutable proof.
 func(r *Registry) dependencies(e RegisteredRef)[]registryKey{
+	// Successful published P owns its detached bytes. A successor pin
+	// retains that P, not its historical source graph. Revision source
+	// references are independently enumerated by proposalDependencies.
+	if e.Kind=="proposal"&&validDigest(e.TerminalReceipt)&&e.TerminalRunID!=""{return nil}
 	out:=make([]registryKey,0,len(e.Dependencies)+len(e.SourceRefs)+1)
 	for _,ref:=range e.Dependencies{out=append(out,keyFor(e.Scope,ref))}
 	for _,ref:=range e.SourceRefs{out=append(out,keyFor(e.Scope,ref))}

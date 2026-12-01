@@ -81,6 +81,8 @@ func (r *Registry) RegisterProposal(scope RegistryScope, stored *StoredProposal,
 			return Ref{}, errors.New("UCE proposal already terminal")
 		}
 		if pin && !prior.Pinned {
+			if !time.Now().Before(prior.ExpiresAt)&&!r.protectedLocked(nil)[k]{return Ref{},newError(CodeRefExpired,0,ref.String(),"proposal expired")}
+			if err=r.validateSavedRegisterUsesLocked(scope,stored);err!=nil{return Ref{},err}
 			prior.Pinned = true
 			r.refs[k] = prior
 			if err = r.saveLocked(); err != nil {
@@ -90,6 +92,7 @@ func (r *Registry) RegisterProposal(scope RegistryScope, stored *StoredProposal,
 		return ref, nil
 	}
 	if err=r.validateRegisterStageLocked(scope,stored);err!=nil{return Ref{},err}
+	if err=r.validateSavedRegisterUsesLocked(scope,stored);err!=nil{return Ref{},err}
 	now := time.Now().UTC()
 	entry := RegisteredRef{Ref: ref, Scope: scope, Kind: "proposal", FullSHA256: digest, Bytes: len(b), Coverage: Coverage{Full: true, Digest: stored.Digest}, Origin: "uce_proposal", CreatedAt: now, ExpiresAt: now.Add(r.ttl), Pinned: pin, TouchedAt: now, Dependencies: proposalDependencies(&stored.Proposal), PackageDigest: stored.PackageDigest}
 	if !r.makeRoomLocked(digest, len(b), r.dependencies(entry)) {
@@ -120,6 +123,17 @@ func (r *Registry) ReplaceProposalLocked(scope RegistryScope, ref Ref, previous,
 	entry, ok := r.refs[k]
 	if !ok || entry.Kind != "proposal" || entry.FullSHA256 != digestMustJSON(previous) {
 		return errors.New("UCE committed proposal changed during lifecycle update")
+	}
+	// A published receipt is immutable success evidence, not an editable
+	// lifecycle projection. Do not let a later failed/unknown observation
+	// contradict it or silently move the proposal to another native run.
+	if entry.TerminalReceipt!="" {
+		if !updated.Terminal||!updated.EvidenceVerified||updated.Status!="PASS"||updated.NativeRunID!=entry.TerminalRunID{
+			return errors.New("UCE published proposal lifecycle conflict")
+		}
+		if previous.Terminal&&(previous.Status!=updated.Status||previous.NativeRunID!=updated.NativeRunID||previous.MutationState!=updated.MutationState){
+			return errors.New("UCE published proposal outcome is immutable")
+		}
 	}
 	b, err := json.Marshal(updated)
 	if err != nil {
@@ -279,9 +293,16 @@ func(r *Registry) LoadPublishedRegisters(scope RegistryScope,ref Ref)(map[string
  if ref.Kind!=RefProposal{return nil,newError(CodeBadReference,0,ref.String(),"saved register requires P reference")}
  done,err:=r.begin();if err!=nil{return nil,err};defer done()
  entry,raw,err:=r.lookupLocked(scope,ref);if err!=nil{return nil,err}
+ return publishedRegisters(entry,raw)
+}
+
+func publishedRegisters(entry RegisteredRef,raw []byte)(map[string]SavedRegister,error){
+ ref:=entry.Ref
  if entry.Kind!="proposal"||!validDigest(entry.TerminalReceipt)||entry.TerminalRunID==""{return nil,newError(CodeScope,0,ref.String(),"saved registers not confirmed by native success and acknowledgement")}
+ if entry.TerminalNativeProofSHA256!=""&&!validDigest(entry.TerminalNativeProofSHA256){return nil,newError(CodeDrift,0,ref.String(),"invalid native publication proof")}
  var stored StoredProposal
  if json.Unmarshal(raw,&stored)!=nil||stored.ID!=ref.String()||stored.ValidateIdentity()!=nil||stored.PackageDigest!=entry.PackageDigest||!validateSavedRegisters(stored.Registers){return nil,newError(CodeDrift,0,ref.String(),"saved register artifact invalid")}
+ if stored.Terminal&&(stored.Status!="PASS"||stored.NativeRunID!=entry.TerminalRunID){return nil,newError(CodeScope,0,ref.String(),"saved register lifecycle conflicts with native success")}
  return stored.Registers,nil
 }
 
