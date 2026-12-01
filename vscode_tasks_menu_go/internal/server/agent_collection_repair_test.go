@@ -275,3 +275,20 @@ func TestAgentPreparedFailureClassificationDoesNotExposeRawError(t *testing.T){
  if got:=agentPreparedFailureCode(agentchat.ErrInvalidSession);got!="INVALID_PREPARED_STATE"{t.Fatal(got)}
  if got:=agentPreparedFailureCode(fmt.Errorf("private source path and credential"));got!="STORAGE_OR_DURABILITY_FAILURE"{t.Fatal(got)}
 }
+
+// Regression for the RDR incident: the native schema refusal must tell the
+// model how to repair the actual mode, not suggest an unrelated overview.
+func TestAgentCollectionReadWhitelistRepairGuidance(t *testing.T) {
+ for _,attempt:=range []int{1,agentCollectionRepairBudget,agentCollectionRepairBudget+1}{
+  raw:=agentCollectionRepairFeedback("COLLECT_SCHEMA_INVALID","action[1]: executable outside read-only whitelist",attempt)
+  for _,want:=range []string{`"executed":false`,`"queued":false`,"execution=run","omitted execution defaults to read","cmd execution=run before argv"}{
+   if !strings.Contains(raw,want){t.Fatalf("missing command repair guidance %q: %s",want,raw)}
+  }
+  if attempt<=agentCollectionRepairBudget{
+   for _,want:=range []string{`"retry_allowed":true`,"not a test FAIL","same case","do not resend equivalent calls","contract/runtime mismatch","No PATCH/UCE/shell bypass","explicit owner stop-on-tool-error"}{
+    if !strings.Contains(raw,want){t.Fatalf("missing bounded repair guidance %q: %s",want,raw)}
+   }
+   if strings.Contains(raw,"overview/find"){t.Fatal("unrelated read substituted for blocked execution")}
+  }else if !strings.Contains(raw,`"retry_allowed":false`)||!strings.Contains(raw,"budget exhausted"){t.Fatal("repair budget changed")}
+ }
+}

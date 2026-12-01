@@ -32,6 +32,9 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{
   expected="Manifest requires name; optional 1-based part."
   example=`{"name":"UCC"}`
+ }else if code=="COLLECT_SCHEMA_INVALID"&&strings.Contains(message,"executable outside read-only whitelist"){
+  expected="For eligible standalone local commands, explicit execution=run belongs on the command action; omitted execution defaults to read. UCC: cmd execution=run before argv. Current execution consent is required."
+  example=`{"actions":[{"type":"command","execution":"run","argv":["python3","known-existing-script.py"],"tail_lines":80}]}`
  }else if strings.Contains(message,"UCC_"){
   expected="UCC: one verb and operands per line; quote paths with spaces. No shell inference."
   example=`{"c":"read HANDOFF.md"}`
@@ -50,6 +53,10 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  if attempt>=2 {action+=" Refresh your understanding using the current native COLLECT contract."}
  if attempt>=3 {action+=" Submit only one small native action at a time."}
  if attempt>=4 {action+=" Last automatic repair opportunity: use a different valid native action (overview/find for unknown paths), or checkpoint unresolved work without claiming completion."}
+ if code=="COLLECT_SCHEMA_INVALID"&&strings.Contains(message,"executable outside read-only whitelist"){
+  action="Preflight rejected before execution: this is not a test FAIL. Check the ORIGINAL command action and currently advertised schema. If execution was missing or misplaced, correct it in a fresh native COLLECT request for the same case, with current consent and the existing repair budget. If execution=run was already correct, do not resend equivalent calls: use available read-only runtime/version diagnostics or report the precise installed contract/runtime mismatch. No PATCH/UCE/shell bypass. Respect explicit owner stop-on-tool-error instructions."
+  if attempt>=agentCollectionRepairBudget {action+=" Last automatic repair opportunity; checkpoint the unresolved case if no distinct valid correction exists."}
+ }
  allowed:=attempt<=agentCollectionRepairBudget
  if !allowed {action="Automatic Collection repair budget exhausted; resume from the preserved conversation checkpoint. This rejected call provided no evidence."}
  // NO_PROGRESS may refer to a previously executed valid read, so do not

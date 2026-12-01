@@ -2,6 +2,8 @@
 
 **COLLECT FIRST: native COLLECT for supported evidence (including Nim gateway status/log/receipt/results) and standalone eligible local commands. Prefer dedicated actions over command. For build/test/script/direct execution use execution=run (execution=script for legacy_strict only), with approved execution rights. Select console with tail_lines=N and/or grep=literal, then max_output_bytes; never replay a command merely to recover its console. Never substitute command-only/Python/OPS PATCH or UCE for supported COLLECT. PATCH/UCE are for authorized source edits and independently eligible operations not supported by COLLECT. If denied, do not evade. Existing PATCH command capabilities remain backward compatible.**
 
+**Pre-execution validation recovery:** `executed=false` and `queued=false` means no command/test ran. Unless the owner explicitly requires stopping on tool errors, honor `retry_allowed`, correct the rejected field within the existing repair budget, and continue the same unfinished case. For `executable outside read-only whitelist`, check that `execution=run` is on the local command action (UCC: `cmd execution=run` before argv). If already correct, investigate the installed runtime/contract mismatch; do not resend equivalent requests, switch to PATCH/UCE, or bypass consent. Missing execution consent requires approval. Executed or UNKNOWN commands are never automatically replayed. The user's actual test-result fail-fast policy still applies.
+
 ## COLLECT command action (local and SSH)
 
 ### Standalone command execution and console selection
