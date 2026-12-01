@@ -1,0 +1,106 @@
+package server
+
+import (
+ "encoding/json"
+ "net/http"
+ "net/http/httptest"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+
+ "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
+ "bletonfc/vscode_tasks_menu/internal/dbadapter"
+ "bletonfc/vscode_tasks_menu/internal/dbprofile"
+)
+
+func TestAgentDatabaseProfileInvalidationHTTP(t *testing.T){
+ s,id:=newAgentConversationFixture(t,"stateless")
+ s.agentDBFixtureEnabled=true
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ s.DBProfiles,err=dbprofile.NewStore(filepath.Join(t.TempDir(),"profiles.json"));if err!=nil{t.Fatal(err)}
+ s.DBAdapters=dbadapter.NewRegistry()
+ manifest:=serverDBTestManifest();manifest.Kind="mysql";manifest.Capabilities.MutateRows=true
+ if err=s.DBAdapters.Register(manifest);err!=nil{t.Fatal(err)}
+ scope:=agentDBScope(x)
+ other:=scope;other.ConversationID="other-conversation"
+ t.Cleanup(func(){agentDatabaseGrants.Clear(scope);agentDatabaseGrants.Clear(other)})
+ handler:=s.Handler()
+ request:=func(method,path,body string,want int)string{
+  t.Helper();r:=httptest.NewRequest(method,path,strings.NewReader(body));r.Header.Set("Content-Type","application/json")
+  w:=httptest.NewRecorder();handler.ServeHTTP(w,r)
+  if w.Code!=want{t.Fatalf("%s %s: %d %s",method,path,w.Code,w.Body)}
+  return w.Body.String()
+ }
+ body:=func(name,secret string,readOnly bool)string{
+  b,_:=json.Marshal(map[string]interface{}{"name":name,"adapter_id":manifest.ID,"transport":"direct","host":"127.0.0.1","port":3306,"username":"fixture","database":"config_tool","secret":secret,"read_only":readOnly})
+  return string(b)
+ }
+ var profile struct{ID string `json:"id"`}
+ if err=json.Unmarshal([]byte(request("POST","/api/db/profiles",body("Fixture","first",false),201)),&profile);err!=nil||profile.ID==""{t.Fatal("create profile",err)}
+ endpoint:="/api/db/profiles/"+profile.ID
+ resolve:=func()agentdb.Target{
+  t.Helper();agentDatabaseProfileMu.RLock();defer agentDatabaseProfileMu.RUnlock()
+  v,e:=s.agentDBResolve(x,profile.ID,"config_tool");if e!=nil{t.Fatal(e)};defer v.clear();return v.Target
+ }
+ choice:=[]agentdb.Choice{{Table:"items",Operation:agentdb.Insert}}
+ permission:=agentdb.PermissionRequest{ProfileID:profile.ID,Database:"config_tool",Reason:"test",Tables:[]agentdb.TablePermission{{Table:"items",Operations:[]agentdb.Operation{agentdb.Insert}}}}
+ grant:=func(sc agentdb.Scope,target agentdb.Target){
+  t.Helper();p,e:=agentDatabaseGrants.Begin(sc,target,"call",permission);if e!=nil{t.Fatal(e)}
+  if _,e=agentDatabaseGrants.Decide(sc,target,p.ID,"call",choice);e!=nil{t.Fatal(e)}
+ }
+ old:=resolve();grant(scope,old);grant(other,old)
+ pending,e:=agentDatabaseGrants.Begin(scope,old,"pending",permission);if e!=nil{t.Fatal(e)}
+ request("PUT",endpoint,body("Fixture renamed","second",false),200)
+ fresh:=resolve()
+ if fresh==old||len(agentDatabaseGrants.List(scope))!=0||len(agentDatabaseGrants.List(other))!=0{t.Fatal("rotation retained rights")}
+ if _,e=agentDatabaseGrants.Decide(scope,old,pending.ID,"pending",choice);e==nil{t.Fatal("old approval accepted")}
+ request("PUT",endpoint,body("Fixture","first",false),200)
+ if e=agentDatabaseGrants.WithAuthorization(scope,resolve(),choice,func()error{t.Fatal("old rights revived");return nil});e==nil{t.Fatal("grant revived")}
+ grant(scope,resolve())
+ request("PUT",endpoint,body("Fixture","first",true),200)
+ if _,e=s.agentDBResolve(x,profile.ID,"config_tool");e==nil{t.Fatal("read-only target allowed")}
+ if len(agentDatabaseGrants.List(scope))!=0{t.Fatal("read-only update retained rights")}
+ request("PUT",endpoint,body("Fixture","first",false),200)
+ grant(scope,resolve())
+ request("DELETE",endpoint,"",204)
+ if len(agentDatabaseGrants.List(scope))!=0{t.Fatal("delete retained rights")}
+ if _,e=s.agentDBResolve(x,profile.ID,"config_tool");e==nil{t.Fatal("deleted profile resolved")}
+}
+
+func TestAgentDatabaseArchiveDeleteRevokesHTTP(t *testing.T){
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ get:=func()agentchat.Session{t.Helper();x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)};return x}
+ scope:=agentDBScope(get())
+ t.Cleanup(func(){agentDatabaseGrants.Clear(scope)})
+ target:=agentdb.Target{ProfileID:"fixture",Database:"main",Fingerprint:"fp"}
+ permission:=agentdb.PermissionRequest{ProfileID:"fixture",Database:"main",Reason:"test",Tables:[]agentdb.TablePermission{{Table:"items",Operations:[]agentdb.Operation{agentdb.Insert}}}}
+ grant:=func(){t.Helper();p,e:=agentDatabaseGrants.Begin(scope,target,"call",permission);if e!=nil{t.Fatal(e)};if _,e=agentDatabaseGrants.Decide(scope,target,p.ID,"call",[]agentdb.Choice{{Table:"items",Operation:agentdb.Insert}});e!=nil{t.Fatal(e)}}
+ grant()
+ endpoint:="/api/agent/sessions/"+id
+ for _,archived:=range []bool{true,false}{
+  w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPatch,endpoint+"/metadata",map[string]any{"archived":archived,"expected_revision":get().Revision})
+  if w.Code!=200{t.Fatalf("archive: %d %s",w.Code,w.Body)}
+  if len(agentDatabaseGrants.List(scope))!=0{t.Fatal("archive/unarchive retained grant")}
+ }
+ grant()
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodDelete,endpoint,map[string]any{"expected_revision":get().Revision})
+ if w.Code!=200{t.Fatalf("delete: %d %s",w.Code,w.Body)}
+ if len(agentDatabaseGrants.List(scope))!=0{t.Fatal("delete retained grant")}
+}
+
+func TestAgentDatabaseObservedSymlinkSwitchCannotReviveIdentity(t *testing.T){
+ dir:=t.TempDir()
+ a,b,link:=filepath.Join(dir,"a.db"),filepath.Join(dir,"b.db"),filepath.Join(dir,"current.db")
+ for _,p:=range []string{a,b}{if e:=os.WriteFile(p,nil,0600);e!=nil{t.Fatal(e)}}
+ if e:=os.Symlink(a,link);e!=nil{t.Skip("symlink unavailable")}
+ _,first,e:=agentDBSQLiteIdentity(link);if e!=nil{t.Fatal(e)}
+ for _,p:=range []string{b,a}{
+  if e=os.Remove(link);e!=nil{t.Fatal(e)}
+  if e=os.Symlink(p,link);e!=nil{t.Fatal(e)}
+  _,next,e:=agentDBSQLiteIdentity(link);if e!=nil||next==first{t.Fatal("observed file identity revived",e)}
+ }
+}

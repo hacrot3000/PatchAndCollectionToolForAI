@@ -1,6 +1,6 @@
 package agentdb
 
-const Instructions = "DB writes: use taskdeck_database_permission for exact saved profile_id, database, tables and operations (create/insert/update/delete). Wait for owner checkbox decision; unselected rights are denied. Then taskdeck_database_execute uses create columns/primary_key or mutations with full row identity and scalar values. Never infer live rights from history, ask_user, Auto Patch, or after restart. No raw SQL, arbitrary WHERE, script/PATCH/COLLECT fallback or replay of UNKNOWN writes. Ask the owner for the saved profile ID if unknown; CREATE does not grant DML."
+const Instructions = "DB writes: use taskdeck_database_permission for exact saved profile_id, database, tables and operations (create/insert/update/delete). Wait for owner checkbox decision; only selected rights are newly granted. Do not repeat denied requests unless the owner explicitly requests reconsideration. Then taskdeck_database_execute uses create columns/primary_key or mutations with full row identity and scalar values. Never infer live rights from history, ask_user, Auto Patch, or after restart. No raw SQL, arbitrary WHERE, script/PATCH/COLLECT fallback or replay of UNKNOWN writes. Use the exact saved profile ID from existing database discovery or ask the owner if unknown; CREATE does not grant DML. For SQLite use database=main."
 
 func ToolSchemas()[]map[string]interface{}{
  str:=map[string]interface{}{"type":"string"}

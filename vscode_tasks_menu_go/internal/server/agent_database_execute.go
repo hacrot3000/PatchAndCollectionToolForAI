@@ -16,7 +16,7 @@ import (
 // owner paths until their separate permission/receipt lifecycle is complete.
 func(s *Server) agentDatabaseToolsAvailable(x agentchat.Session)bool{
  return (agentdb.ToolsEnabled||s.agentDBFixtureEnabled)&&x.Owner=="local"&&!s.Config.SharedServerEnabled&&!x.Archived&&
-  s.DBAdapters!=nil&&!s.agentConversationRequiresRunContinuation(x.Owner,x.ID)
+  x.Workspace==s.agentOwnerWorkspace()&&s.DBAdapters!=nil&&!s.agentConversationRequiresRunContinuation(x.Owner,x.ID)
 }
 type agentDBReceipt struct{
  Status string `json:"status"`

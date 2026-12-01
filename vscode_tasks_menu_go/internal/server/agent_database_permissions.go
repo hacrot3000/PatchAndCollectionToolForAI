@@ -29,7 +29,7 @@ var agentDatabaseGrants = agentdb.NewManager()
 // already holds it. Workbench SQL and manual PATCH/COLLECT are unchanged.
 var agentDatabaseProfileMu sync.RWMutex
 
-type agentDBFileIdentity struct{info os.FileInfo;nonce string}
+type agentDBFileIdentity struct{info os.FileInfo;resolved,nonce string}
 var agentDBFileMu sync.Mutex
 var agentDBFiles = map[string]agentDBFileIdentity{}
 
@@ -44,13 +44,14 @@ func agentDBSQLiteIdentity(path string)(string,string,error){
  info,err:=os.Stat(resolved)
  if err!=nil||!info.Mode().IsRegular(){return "","",errors.New("SQLite database must be a regular file")}
  agentDBFileMu.Lock();defer agentDBFileMu.Unlock()
- entry,ok:=agentDBFiles[resolved]
- if !ok||!os.SameFile(entry.info,info){
+ key:=filepath.Clean(path)
+ entry,ok:=agentDBFiles[key]
+ if !ok||entry.resolved!=resolved||!os.SameFile(entry.info,info){
   if !ok&&len(agentDBFiles)>=1024{return "","",errors.New("SQLite identity limit reached")}
   var token [24]byte
   if _,err:=rand.Read(token[:]);err!=nil{return "","",err}
-  entry=agentDBFileIdentity{info:info,nonce:hex.EncodeToString(token[:])}
-  agentDBFiles[resolved]=entry
+  entry=agentDBFileIdentity{info:info,resolved:resolved,nonce:hex.EncodeToString(token[:])}
+  agentDBFiles[key]=entry
  }
  return resolved,entry.nonce,nil
 }

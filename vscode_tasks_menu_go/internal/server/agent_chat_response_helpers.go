@@ -327,6 +327,11 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 					feedback = agentRejectedPatchFeedback("UNSUPPORTED_TOOL", "Questionnaire rejected: "+err.Error()+". Submit ONE taskdeck_ask_user with valid question IDs, types, options and required flags using the advertised schema. No questions were answered.", true)
 				}
 			}
+			if len(result.Calls)==1 && call.Name==agentdb.PermissionTool && dbAvailable && toolAvailable {
+				if _,err:=agentdb.ParsePermission(call.Arguments);err!=nil {
+					feedback=agentRejectedPatchFeedback("UNSUPPORTED_TOOL","Database permission request rejected: "+err.Error()+". Submit one valid taskdeck_database_permission with profile_id, database, reason and tables containing table/operations. No rights were granted.",true)
+				}
+			}
 			if feedback == "" {
 				feedback = agentRejectedUnsupportedToolFeedback(call.Name, code, !toolAvailable && x.Owner=="local")
 			}
