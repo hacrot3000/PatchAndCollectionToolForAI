@@ -1,6 +1,9 @@
 package ucc
 
-import "sort"
+import (
+ "sort"
+ "strings"
+)
 
 // NativeActionFields mirrors allowed non-metadata fields from the installed
 // COLLECT_ACTION_SCHEMA.json. Native validator remains authoritative; this
@@ -81,6 +84,7 @@ func ValidateNativeActions(actions []map[string]any) error {
 		if err := validateRequired(action, typ, i); err != nil {
 			return err
 		}
+		if typ == "command" {if err:=validateCommandRoute(action,0,i);err!=nil{return err}}
 		if typ == "database_select" {
 			if err := validateDatabaseAST(action, i); err != nil {
 				return err
@@ -133,7 +137,26 @@ func validateCompactActionFields(action map[string]any, line int, pendingQuery b
 			return newError(CodeSyntax, line, 0, typ+" requires "+key)
 		}
 	}
+	if typ=="command"{return validateCommandRoute(action,line,0)}
 	return nil
+}
+
+// Keep transport admission explicit. Native schema and SSH bridge still own
+// command and path validation; this layer does not grant authority.
+func validateCommandRoute(action map[string]any,line,index int)error{
+ transport:="local"
+ if value,ok:=action["transport"];ok{
+  var valid bool;transport,valid=value.(string)
+  if !valid||(transport!="local"&&transport!="ssh"){return newError(CodeSyntax,line,index,"command transport must be local or ssh")}
+ }
+ profile,hasProfile:=action["profile_name"]
+ if transport=="ssh"{
+  name,ok:=profile.(string)
+  if !ok||name==""||strings.TrimSpace(name)!=name||len(name)>128{return newError(CodeSyntax,line,index,"SSH transport requires exact saved profile_name; use ext JSON for names with spaces")}
+  if execution,ok:=action["execution"];ok&&execution!="read"{return newError(CodeSyntax,line,index,"SSH transport requires execution=read")}
+  if cwd,ok:=action["cwd"];ok&&cwd!=nil&&cwd!="."{return newError(CodeSyntax,line,index,"SSH transport does not accept cwd; use login-relative paths")}
+ }else if hasProfile&&profile!=nil{return newError(CodeSyntax,line,index,"SSH profile_name requires explicit transport=ssh; no implicit local fallback")}
+ return nil
 }
 
 func allowedGitOperation(op string) bool {

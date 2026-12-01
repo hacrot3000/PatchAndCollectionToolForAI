@@ -92,3 +92,19 @@ func TestPriorityManifestCompactLimitsAndExplicitSyncBinding(t *testing.T){
   if _,err:=agentNativeCollectionRequest(bad,identity,false);err==nil{t.Fatalf("invalid compact envelope accepted: %s",bad)}
  }
 }
+
+func TestAgentNativeSSHCommandPreservesExactProfileAndArgv(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ identity:=patchtool.ProjectIdentity{Key:"K",ID:"4fb18d97-cbc2-433b-8234-538b32ed0189"}
+ for _,program:=range []string{
+  `ext {"type":"command","transport":"ssh","profile_name":"Saved SSH Profile","execution":"read","argv":["grep","-nF","--","needle","rpcfw/log/battle.log"]}`,
+  `cmd transport=ssh profile_name=SavedProfile execution=read grep -nF -- needle rpcfw/log/battle.log`,
+ }{
+  raw,_:=json.Marshal(map[string]string{"c":program})
+  compiled,err:=agentNativeCollectionRequest(string(raw),identity,false);if err!=nil{t.Fatal(err)}
+  var out struct{Project patchtool.ProjectIdentity;Actions []struct{Transport string;ProfileName string `json:"profile_name"`;Execution string;Argv []string}}
+  if json.Unmarshal(compiled,&out)!=nil||len(out.Actions)!=1||out.Project!=identity{t.Fatal("native identity or action lost")}
+  a:=out.Actions[0];want:="SavedProfile";if program[0]=='e'{want="Saved SSH Profile"}
+  if a.Transport!="ssh"||a.ProfileName!=want||a.Execution!="read"||len(a.Argv)!=5||a.Argv[4]!="rpcfw/log/battle.log"||agentCollectHasScript(compiled){t.Fatalf("SSH routing changed: %+v",a)}
+ }
+}

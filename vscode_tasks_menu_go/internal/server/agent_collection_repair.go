@@ -31,7 +31,11 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  expected:="Use the required/allowed fields in the current native COLLECT schema."
  example:=`{"actions":[{"type":"overview","path":"."}]}`
  dbRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&strings.Contains(strings.ToLower(message),"database_select")
- if dbRepair {
+ sshRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&(strings.Contains(message,"SSH transport")||strings.Contains(message,"SSH profile_name")||strings.Contains(message,"local mode must not specify SSH")||strings.Contains(message,"SSH cwd")||strings.Contains(message,"profile_name must name an exact saved SSH profile"))
+ if sshRepair {
+  expected=ucc.SSHReadGuidance
+  body,_:=json.Marshal(map[string]string{"c":ucc.SSHReadExample});example=string(body)
+ }else if dbRepair {
   expected=ucc.DatabaseSelectGuidance
   body,_:=json.Marshal(map[string]string{"c":ucc.DatabaseSelectExample})
   example=string(body)
@@ -60,6 +64,9 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  if attempt>=2 {action+=" Refresh your understanding using the current native COLLECT contract."}
  if attempt>=3 {action+=" Submit only one small native action at a time."}
  if attempt>=4 {action+=" Last automatic repair opportunity: use a different valid native action (overview/find for unknown paths), or checkpoint unresolved work without claiming completion."}
+ if sshRepair {
+  action="Pre-execution routing error. Repair the original read using explicit transport=ssh, exact saved profile_name and execution=read on the same action. Use ext JSON for profile names with spaces. Check remote pwd if login directory is unknown; no local aliases, absolute /home operand, fallback or permission bypass. Do not replay completed or UNKNOWN work."
+ }
  if dbRepair {
   action="Pre-execution SELECT rejection, not a database execution/test FAIL. Reuse the verified SELECT AST, serialize it as one JSON object immediately after db in c, and replace placeholder profile/table/column/value with verified values. Correct only the read query within retry budget. Do not rerun a completed command or battle; no PATCH, write permission, shell or SQL fallback. Request only missing Manifest document parts; do not repeat identical help requests."
   if attempt>=agentCollectionRepairBudget {action+=" Last repair opportunity; checkpoint missing evidence if no distinct valid correction remains."}

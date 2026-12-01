@@ -304,3 +304,8 @@ func TestAgentDatabaseSelectRepairGuidance(t *testing.T) {
   if !strings.Contains(exhausted,`"retry_allowed":false`){t.Fatal("SELECT repair reset budget")}
  }
 }
+
+func TestAgentSSHRouteRepairGuidance(t *testing.T){
+ raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX line=1 SSH transport/profile_name options must precede command argv",1)
+ for _,want:=range []string{`"queued":false`,`"executed":false`,`"retry_allowed":true`,"ext JSON","transport=ssh","remote pwd","no local aliases"}{if !strings.Contains(raw,want){t.Fatalf("missing SSH repair %q: %s",want,raw)}}
+}

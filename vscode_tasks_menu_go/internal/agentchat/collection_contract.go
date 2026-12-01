@@ -6,6 +6,8 @@ import (
  "fmt"
  "sort"
  "strings"
+
+ "bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
 )
 
 // Advisory transport projection only; native Python preflight is authoritative.
@@ -36,7 +38,7 @@ func collectionToolContract(raw string) (map[string]any, string) {
   "operations": map[string]any{"type":"array","minItems":1,"items":map[string]any{"type":"object","properties":map[string]any{"op":map[string]any{"type":"string"}},"required":[]string{"op"},"additionalProperties":true}},
  }
  limitProps := map[string]any{}
- guidance := collectionShapeGuidance
+ guidance := collectionShapeGuidance + " " + ucc.SSHReadGuidance
  var native nativeCollectionContract
  if len(raw)>0 && len(raw)<=128<<10 && json.Unmarshal([]byte(raw), &native)==nil && len(native.Actions)>0 {
   names:=make([]string,0,len(native.Actions))

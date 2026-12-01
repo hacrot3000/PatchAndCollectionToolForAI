@@ -8,6 +8,11 @@ const DatabaseSelectExample = `db {"profile":"known-profile","select":[{"expr":{
 
 const DatabaseSelectGuidance = "SELECT: put db + one complete inline JSON AST on one LF-free line in c; use JSON double quotes, no SQL, no enclosing quotes/fences, no db key=value shorthand, no actions wrapper. Replace example names/values with verified ones. profile=exact saved name/ID; select=[{expr:{column:alias.column}}]; from={table:database.table,alias}; where={compare:{left:{column:...},op:\"=\",right:{value:...}}} or {and:[conditions]}. For advanced AST request taskdeck_ai_manifest name=DATABASE_SELECT_ACTIVE_BUILDER.md (exact part only if missing); DATABASE describes writes, not SELECT. Reuse a known valid AST from history by compacting it to one line, not guessing a new dialect. Example: " + DatabaseSelectExample
 
+// Use ext for exact literal SSH profile names (including whitespace) and argv.
+// The saved profile is a placeholder, not an available connection or grant.
+const SSHReadExample = `ext {"type":"command","transport":"ssh","profile_name":"known saved SSH profile","execution":"read","argv":["grep","-nF","--","known literal","logs/app.log"],"timeout_seconds":30,"max_output_bytes":32768}`
+const SSHReadGuidance = "SSH read: native command requires transport=ssh AND exact saved profile_name on the SAME action; execution=read (default). Prefer ext + one native JSON action in c, especially profile names with spaces. For simple names: cmd transport=ssh profile_name=KnownProfile execution=read grep -nF -- needle logs/app.log. All cmd key=value options must precede executable; after it tokens are literal argv. Never put ssh itself in argv, mix local path aliases with remote operands, or use PATCH/shell as fallback. SSH uses the saved-profile read-only whitelist, not local command consent. If login directory is unknown, first read pwd via the SAME saved profile; only use a relative path when confirmed relative to that directory. Absolute SSH operands are limited to /data,/srv,/opt,/var/log,/var/www,/var/data,/mnt,/media,/app,/apps,/logs,/storage,/backup,/backups; /home is NOT an allowed absolute root. No traversal or policy bypass. A local command denied error is not proof of SSH execution: inspect original transport/argv, repair only a demonstrably misrouted read, never replay an UNKNOWN command. Ask owner for exact saved SSH profile if unknown. Example: " + SSHReadExample
+
 // CapabilityEntry documents one native COLLECT action family in UCP mode.
 type CapabilityEntry struct {
 	NativeType string   `json:"native_type"`
@@ -48,5 +53,5 @@ func CompactCatalog() string {
 	for _, e := range entries {
 		parts = append(parts, e.NativeType+"="+strings.Join(e.Verbs, ","))
 	}
-	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + DatabaseSelectGuidance
+	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + DatabaseSelectGuidance + " " + SSHReadGuidance
 }

@@ -81,3 +81,10 @@ func TestAbsoluteDataRemoteGuardRealpathAndSymlink(t *testing.T) {
  if out,err:=run("find",root,"-maxdepth","3","-type","f");err!=nil||strings.Contains(out,"b.log"){t.Fatalf("find traversed symlink: %q %v",out,err)}
  if out,err:=run("grep","-F","--","$(id); MATCH",good);err==nil||strings.Contains(out,"uid="){t.Fatalf("literal pattern executed: %q %v",out,err)}
 }
+
+func TestSSHLoginRelativeRuntimeLogDoesNotExpandHomeWhitelist(t *testing.T){
+ got,err:=Validate([]string{"grep","-nF","--","needle","rpcfw/log/battle.log"})
+ if err!=nil||got!="grep -nF -- needle rpcfw/log/battle.log"{t.Fatalf("login-relative evidence: %q %v",got,err)}
+ if _,err:=Validate([]string{"grep","-nF","--","needle","/home/pirate/rpcfw/log/battle.log"});err==nil{t.Fatal("absolute home path whitelist widened")}
+ if _,err:=Validate([]string{"grep","-nF","--","needle","../rpcfw/log/battle.log"});err==nil{t.Fatal("traversal accepted")}
+}

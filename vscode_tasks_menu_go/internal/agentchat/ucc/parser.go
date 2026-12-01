@@ -288,8 +288,17 @@ func Parse(raw string) (*Program, error) {
 			argv := make([]string, 0, len(tokens)-next)
 			for j := next; j < len(tokens); j++ {
 				arg := tokens[j]
-				if r, perr := resolvePath(arg, lineNo); perr == nil && strings.Contains(arg, "/") {
-					arg = r
+				// A bare misplaced SSH routing option is ambiguous, not a
+				// request to run locally. Never silently move or infer it.
+				// Quoted literals (e.g. a grep pattern) remain argv.
+				if (opts["execution"] == nil || opts["execution"] == "read") && !quoted[j] && (strings.HasPrefix(arg,"transport=") || strings.HasPrefix(arg,"profile_name=")) {
+					return nil,newError(CodeSyntax,lineNo,0,"SSH transport/profile_name options must precede command argv; use ext JSON for exact literals")
+				}
+				// Remote argv belongs to the selected host, not local aliases.
+				if opts["transport"] != "ssh" {
+					if r, perr := resolvePath(arg, lineNo); perr == nil && strings.Contains(arg, "/") {
+						arg = r
+					}
 				}
 				argv = append(argv, arg)
 			}

@@ -19,3 +19,21 @@ func TestDatabaseSelectAdvertisedExampleCompiles(t *testing.T) {
  if _,err=CompileRequest(DatabaseSelectExample);err!=nil{t.Fatalf("advertised SELECT example rejected: %v",err)}
  for _,bad:=range []string{`db SELECT id FROM t`,`db {"profile":"p","select":[],"from":{"table":"t"},"raw_sql":"SELECT 1"}`, "db\n"+strings.TrimPrefix(DatabaseSelectExample,"db ")}{if _,err:=CompileRequest(bad);err==nil{t.Fatalf("invalid SELECT accepted: %s",bad)}}
 }
+
+func TestSSHReadAdvertisedExampleAndRouting(t *testing.T) {
+ if !strings.Contains(CompactCatalog(),SSHReadExample){t.Fatal("SSH example missing from Manifest")}
+ for _,raw:=range []string{SSHReadExample,"cmd transport=ssh profile_name=KnownProfile execution=read grep -nF -- needle logs/app.log","dir R localdir\ncmd transport=ssh profile_name=KnownProfile cat R/app.log"}{
+  p,err:=Parse(raw);if err!=nil{t.Fatal(err)}
+  if len(p.Actions)!=1||p.Actions[0]["transport"]!="ssh"{t.Fatalf("SSH transport lost: %+v",p.Actions)}
+  if strings.Contains(raw,"dir R")&&p.Actions[0]["argv"].([]string)[1]!="R/app.log"{t.Fatal("remote argv rewritten using local alias")}
+  if _,err=CompileRequest(raw);err!=nil{t.Fatal(err)}
+ }
+ for _,bad:=range []string{
+  "cmd grep -nF -- needle logs/app.log transport=ssh profile_name=KnownProfile",
+  "cmd profile_name=KnownProfile pwd",
+  "cmd transport=ssh pwd",
+  "cmd transport=ssh profile_name=KnownProfile execution=run pwd",
+  `ext {"type":"command","profile_name":"KnownProfile","argv":["pwd"]}`,
+ }{if _,err:=CompileRequest(bad);err==nil{t.Fatalf("ambiguous route accepted: %s",bad)}}
+ if _,err:=CompileRequest(`cmd grep -F -- "transport=ssh" local.log`);err!=nil{t.Fatalf("quoted literal rejected: %v",err)}
+}
