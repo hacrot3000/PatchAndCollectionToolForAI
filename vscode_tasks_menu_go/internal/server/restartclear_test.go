@@ -73,7 +73,7 @@ func TestRestartThisTabKeepsExistingTabAndOffersLogModes(t *testing.T) {
     "function retargetTaskView(view,meta,{clearLog=false}={})",
     "views.delete(oldID)", "views.set(meta.id,view)",
     "view.tab.dataset.id=meta.id", "view.pane.dataset.id=meta.id",
-    "connect(view,false)", "if(view.restartLogPrefix)view.term.write(view.restartLogPrefix)",
+    "connect(view,false)", "if(view.restartLogPrefix)writeOutput(view,view.restartLogPrefix,{replay:true})",
     "if(replay)", "view.meta.id+'/stop'", "view.meta.id+'/resize'",
     "if(!seen.has(id)&&!views.get(id)?.retargeting)",
   } {

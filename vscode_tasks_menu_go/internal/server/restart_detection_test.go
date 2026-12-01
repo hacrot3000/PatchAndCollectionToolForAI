@@ -54,7 +54,7 @@ func TestRestartInPlaceRetargetsDetectionState(t *testing.T) {
 		t.Error("Clear Log restart must drop prior files/URLs and old ignored entries before transferring state")
 	}
 
-	if !strings.Contains(indexHTML, "detail:{oldID,newID:meta.id,view,clearLog}") {
+	if !strings.Contains(appJS, "detail:{oldID,newID:meta.id,view,clearLog}") {
 		t.Error("retarget event must provide clearLog to distinguish Keep Log and Clear Log")
 	}
 

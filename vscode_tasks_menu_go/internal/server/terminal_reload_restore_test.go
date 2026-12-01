@@ -74,7 +74,9 @@ func TestCoreUIRestoresSSHMinusOneTerminalButKeepsPatchHeadless(t *testing.T) {
 		"if(meta?.kind==='patch')return true;",
 		"return String(meta?.label||'').startsWith('Patch Tool · ');",
 		"return !isHeadlessPatchSession(meta);",
-		"else if(autoAttachSession(meta))attach(meta,false);",
+		"else if(autoAttachSession(meta)&&",
+		"attach(meta,false);",
+		"some(view=>view.retargeting&&view.meta?.task_id===meta.task_id)",
 	} {
 		if !strings.Contains(appJS, want) {
 			t.Fatalf("appJS missing SSH reload restore behavior %q", want)

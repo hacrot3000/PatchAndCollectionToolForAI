@@ -281,7 +281,8 @@ func TestAgentAutomationCollectionRevokedDuringProviderRequest(t *testing.T){
  }
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
   calls++
-  if calls!=1{t.Fatalf("unexpected provider call %d",calls)}
+  if calls==2{return agentchat.ResponsesResult{ResponseID:"read-denied",Text:"Automatic Collection is disabled"},nil}
+  if calls>2{t.Fatalf("unexpected provider call %d",calls)}
   current,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
   w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/automation",map[string]any{
    "option":"collection","enabled":false,"expected_revision":current.Revision})
@@ -292,7 +293,7 @@ func TestAgentAutomationCollectionRevokedDuringProviderRequest(t *testing.T){
  }
  w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{
   "message":"Inspect project files","confirm_external":true,"expected_revision":x.Revision})
- if w.Code!=200||calls!=1||reads!=0{t.Fatalf("revoked read executed or provider result lost: HTTP=%d calls=%d reads=%d body=%s",w.Code,calls,reads,w.Body)}
+ if w.Code!=200||calls!=2||reads!=0||!strings.Contains(w.Body.String(),"Automatic Collection is disabled"){t.Fatalf("revoked read executed or denial feedback was lost: HTTP=%d calls=%d reads=%d body=%s",w.Code,calls,reads,w.Body)}
  done,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
  if done.AutoCollection==nil||*done.AutoCollection||done.Status!="completed"{t.Fatal("live preference or final response lost")}
 }

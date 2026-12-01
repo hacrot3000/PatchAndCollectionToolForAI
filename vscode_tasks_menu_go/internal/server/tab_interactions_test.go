@@ -202,7 +202,7 @@ func TestEditorTabContextMenuUsesEditorOnlyActions(t *testing.T) {
 	}
 	js := string(data)
 	for _, want := range []string{
-		"function openEditorContextMenu(view,x,y)",
+		"function openEditorContextMenu(view,x,y,selectionSnapshot=null)",
 		"globalThis.TaskMenuEditor?.editors?.get?.(id)",
 		"{label:'Save'",
 		"{label:'Reload'",
@@ -294,7 +294,7 @@ func TestFeatureTabsSupportPersistentReadOnlyMode(t *testing.T) {
 		"view.pane.dataset.taskdeckReadonlyKind='terminal'",
 		"if(view.stop)view.stop.disabled=view.meta?.status!=='running'",
 		"view.stop.hidden=!view.canControl;view.stop.disabled=meta.status!=='running'",
-		"materializeSession,setViewReadOnly,addOutputFilter",
+		"materializeSession,retargetTaskView,setViewReadOnly,addOutputFilter",
 	} {
 		if !strings.Contains(appJS, want) {
 			t.Fatalf("core terminal UI missing tab read-only behavior %q", want)
@@ -313,7 +313,7 @@ func TestFeatureTabsSupportPersistentReadOnlyMode(t *testing.T) {
 		"function editorReadOnly(view)",
 		"view?.file?.read_only||view?.tabReadOnly",
 		"function setTabReadOnly(viewOrID,enabled)",
-		"view.readonlyBadge.textContent=view.file.read_only?'READ-ONLY':'TAB READ-ONLY'",
+		"view.readonlyBadge.textContent=view.largeReplaceBusy?'REPLACING…':view.file.read_only?'READ-ONLY':'TAB READ-ONLY'",
 		"setTabReadOnly,",
 	} {
 		if !strings.Contains(editorJS, want) {
@@ -427,18 +427,18 @@ func TestEditorTabContextKeepsQuickActionsAndGroupsAdvancedCommands(t *testing.T
     data,err:=webassets.Files.ReadFile("featuremods/tabcontext.js")
     if err!=nil{t.Fatal(err)}
     js:=string(data)
-    start:=strings.Index(js,"function openEditorContextMenu(view,x,y){")
+    start:=strings.Index(js,"function openEditorContextMenu(view,x,y,selectionSnapshot=null){")
     end:=strings.Index(js,"function openContextMenu(view,x,y){")
     if start<0||end<=start{t.Fatal("editor tab context handler missing")}
     block:=js[start:end]
     for _,want:=range []string{
         "contextView=view",
-        "addCustomActions('',[actions[0],actions[1],actions[6]])",
+        "addCustomActions('',[...chatActions,actions[0],actions[1],actions[6]])",
         "{label:'Compare',children:actions.slice(2,6)}",
         "{label:'Split',children:actions.slice(7,11)}",
         "{label:'Project',children:projectActions}",
         "{label:'Lifecycle',children:[actions[11]]}",
-        ".filter(action=>action.label!=='Open'&&!action.separator)",
+        ".filter(action=>action.label!=='Open'&&action.label!=='Attach to Chat'&&!action.separator)",
         "disabled:!splitParent",
     }{
         if !strings.Contains(block,want){t.Errorf("editor context submenu missing %q",want)}
