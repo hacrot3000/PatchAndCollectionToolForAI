@@ -4,11 +4,11 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-10.2.2 verification harness; 10.2.1 port mapping reconciled, legacy migration/native full verification pending; 09.1.3 measurement and 07.1.1 production evidence pending; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-10.2.1 migration/native boundary audit; 10.2.2 selected verification harness coded; legacy migration/native full verification pending; 09.1.3 measurement and 07.1.1 production evidence pending; milestone-only CI.
 
-**Tiến độ tổng thể: 61/72 subtask = 84,72%** (Lane A 21 + Lane B 40; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 62/72 subtask = 86,11%** (Lane A 21 + Lane B 41; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `6316cb10ce3a139b31ca5faa0a59547899deea39` (B57 port-map reconciliation and shared reference closure). B56 automatic CI UCE/contextcompact PASS; core integration FAIL; B57 new fixture not executed.
+**Latest Lane B source checkpoint verified on main:** `6316cb10ce3a139b31ca5faa0a59547899deea39` (B57 port-map reconciliation and shared reference closure). B56 automatic CI UCE/contextcompact PASS; core integration FAIL; B57 new fixture not executed. B58 harness is in the atomic source/HANDOFF commit containing this entry; see Git history.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 8 | 12 | 66,67% |
 | Task hoàn tất | 19 | 24 | 79,17% |
-| Subtask đã hoàn tất theo scope | 61 | 72 | 84,72% |
-| Preparation + construction (OMP-00..10) | 61 | 66 | 92,42% |
+| Subtask đã hoàn tất theo scope | 62 | 72 | 86,11% |
+| Preparation + construction (OMP-00..10) | 62 | 66 | 93,94% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -34,12 +34,12 @@
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-08 | Stale snapshot recovery và revision | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
+| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 4/6 | 66,67% | IN_PROGRESS |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 40/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 41/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -397,7 +397,7 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 10.1.3 Document update, offline, rollback, dependency/license and maintainer workflow; CLI first, UI optional.
 - [ ] OMP-10.2 — Final source integration (lane B).
   - [ ] 10.2.1 Reconcile all port mappings, remove duplicate/stub paths, verify native boundary and UCE migration.
-  - [ ] 10.2.2 Implement benchmark/verification harness hooks and fixture inventory; defer mass testing.
+  - [x] 10.2.2 Implement benchmark/verification harness hooks and fixture inventory; defer mass testing. B58 selected hook inventory and receipt runner coded; not executed.
   - [ ] 10.2.3 Review 66 source/preparation subtasks and evidence, update dashboard, commit SOURCE_COMPLETE checkpoint.
 
 ### OMP-11 — Consolidated technical verification and delivery [TODO]
@@ -866,3 +866,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `f3d9cb333352023075615755de02cb98ae080259`. B56 automatic core CI 46571543074: UCE and contextcompact race suites PASS; overall server CLP20 receipts, historical schema, AI Pack, and live provider-selection FAIL. Remote Portal PASS; no manual CI. Reconciled 29 port rows (10 mapped implementation/compare, 19 reference-only) using existing paths at pinned local snapshot; retained upstream blob/lock and strategy. Removed obsolete stale evidence implementation and unused unbound wrapper after repo symbol search; preserve advisory lineage fixture and B55 native evidence test. Share explicit IR refs for registry and resolver, pin newly registered check X and F/H/Q guard dependencies, C remains UCM-owned. No bulk metadata migration or runtime execution changes. New regression fixture authored not run. 10.2.1 remains open until old metadata migration and native integration are verified; 61/72 (84.72%), source 61/66 (92.42%). Next verification harness and migration audit; no claim full source complete.
 
 - B57 source `6316cb10ce3a139b31ca5faa0a59547899deea39` verified as main HEAD; 29 port rows classified; 10 changed paths including obsolete verifier deletion. No manual CI; legacy migration/native verification pending.
+
+### Batch B58 — explicit verification campaign hooks (2026-12-01)
+
+- Parent `8cf912d6e306b4578f8675cdb664c60218610a8c`. Added developer-only `scripts/upstream/omp_campaign.py` and `dev/upstream/omp-reference/verification-inventory.json`: V01–V10 map to existing selected Go test hooks, exact pin/name inventory; explicit clean-SHA run, external receipt/logs with SHA-256, test-event validation rejects missing/skipped tests and zero-match success. Existing fixture integrity and B56 projection measurement reused; no provider or upstream fetch, no production execution lane, no automatic run. Inventory is related coverage, not differential parity. Separate full CI, migration, matched UCE baseline and provider usage remain open; Rust oracle optional. 10.2.2 source credited; 62/72 (86.11%), source 62/66 (93.94%). Static source review only; no execution/manual CI. Next 10.2.1 migration and native boundary audit; 07.1.1/09.1.3 evidence still pending.

@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "kind": "selected test hooks; not parity or execution evidence",
+  "upstream_sha": "fbac17db52765f7e09916c08f9020000ef37a824",
+  "vectors": {
+    "V01": "coverage",
+    "V02": "register",
+    "V03": "block",
+    "V04": "recovery",
+    "V05": "boundary",
+    "V06": "parser",
+    "V07": "coverage",
+    "V08": "preview",
+    "V09": "bytes",
+    "V10": "native"
+  },
+  "groups": {
+    "coverage": [
+      "uce/delivered_snapshot_test.go:TestOMPDeliveredSnapshotAndWireIntegrity",
+      "uce/coverage_carry_test.go:TestCandidateCarryCoverageConservative"
+    ],
+    "register": [
+      "uce/register_batch_test.go:TestNamedRegisterRepeatedPasteAndUnsafeSequence",
+      "server/agent_run_uce_register_native_test.go:TestAgentRunUCESavedRegisterNativeRoundTrip"
+    ],
+    "block": [
+      "uce/block_verified_test.go:TestOMPBlockPhysicalCoverageAndFallback",
+      "uce/block_verified_test.go:TestOMPMarkdownVerifiedFenceAndPartialCoverage",
+      "uce/block_verified_test.go:TestOMPBlockAdapterLoweringParity"
+    ],
+    "recovery": [
+      "uce/stale_candidate_test.go:TestOMPStaleCandidateExactMapping",
+      "uce/stale_candidate_test.go:TestOMPStaleCandidateRejectsCompoundOverlapAndGoRegression",
+      "server/agent_uce_predecessor_test.go:TestOMPUCEPredecessorExactNativeEvidence"
+    ],
+    "boundary": [
+      "uce/boundary_text_test.go:TestOMPBoundaryEchoAndLanding",
+      "uce/boundary_guard_test.go:TestOMPGoSyntaxRegression"
+    ],
+    "parser": [
+      "uce/parser_normalization_test.go:TestOMPFramingNormalization",
+      "uce/parser_normalization_test.go:TestOMPAmbiguousFramingAndBoundedSlipClasses",
+      "agentchat/uce_stream_fence_test.go:TestOMPUCEFinalStreamFence"
+    ],
+    "preview": [
+      "uce/stream_preview_test.go:TestOMPStreamPreviewWithholdsOpenOperation",
+      "uce/stream_preview_test.go:TestOMPStreamPreviewVirtualNoSourceOrAuthority"
+    ],
+    "bytes": [
+      "uce/boundary_text_test.go:TestOMPMixedEOLAndCompose"
+    ],
+    "native": [
+      "uce/compile_determinism_test.go:TestNativePackageRecompileKeepsApprovalIdentity",
+      "uce/boundary_guard_test.go:TestOMPCompilerRejectsInconsistentResolution",
+      "server/agent_run_uce_bridge_test.go:TestRunUCEBridgeKeepsOriginalWireCall",
+      "server/agent_uce_journal_test.go:TestUCEJournalAcceptsBoundPendingAndSingleSafeDenial",
+      "agentchat/uce_stream_fence_test.go:TestOMPUCEApprovalExactEnvelope"
+    ],
+    "projection_measurement": [
+      "server/agent_uce_projection_benchmark_test.go:TestOMPUCEPairedProjectionMeasurement"
+    ]
+  },
+  "external_gates": [
+    "full mandatory regression/build",
+    "legacy conversation and metadata migration",
+    "matched pre-OMP UCE versus post-OMP UCE fixture outcomes",
+    "paired provider usage and production denial samples",
+    "optional sandboxed Rust oracle or documented fixture fallback",
+    "owner real-world acceptance"
+  ]
+}
