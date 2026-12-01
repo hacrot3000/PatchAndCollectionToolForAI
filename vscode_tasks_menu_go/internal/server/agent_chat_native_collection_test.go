@@ -127,3 +127,17 @@ func TestAgentNativeCollectionProductionCannotFallbackToIndependentReader(t *tes
   t.Fatalf("missing native backend must fail closed, not invoke old reader: %v",err)
  }
 }
+
+// Native request types are normalized by Python; consent detection must match.
+func TestCollectScriptGrantDetection(t *testing.T) {
+	for _, tc := range []struct{ body string; want bool }{
+		{`{"actions":[{"type":"command","execution":"run","argv":["go","test"]}]}`, true},
+		{`{"actions":[{"type":" COMMAND ","execution":"script","argv":["bash","test.sh"]}]}`, true},
+		{`{"actions":[{"type":"command","argv":["pwd"]}]}`, false},
+		{`{"actions":[{"type":"file","path":"x"}]}`, false},
+	} {
+		if got := agentCollectHasScript([]byte(tc.body)); got != tc.want {
+			t.Fatalf("execution consent detection: got %t want %t for %s", got, tc.want, tc.body)
+		}
+	}
+}

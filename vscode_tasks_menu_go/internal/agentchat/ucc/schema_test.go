@@ -79,3 +79,21 @@ func TestUCCCurrentAndRecallSemantics(t *testing.T) {
 		t.Fatal("recall lowered to a current native read")
 	}
 }
+
+// Console filters are native fields, not shell pipes or argv rewriting.
+func TestCompactCommandExecutionFilters(t *testing.T) {
+	p, err := Parse("cmd execution=run tail=30 grep=FAIL go test ./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Actions) != 1 {
+		t.Fatalf("expected one command action: %#v", p.Actions)
+	}
+	a := p.Actions[0]
+	if a["execution"] != "run" || a["tail_lines"] != 30 || a["grep"] != "FAIL" {
+		t.Fatalf("unexpected console selection: %#v", a)
+	}
+	if err := ValidateNativeActions(p.Actions); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -40,7 +40,7 @@ func agentChatInstructions(projectID string, patchToolAvailable bool, projectKey
 		"Native COLLECT produces ZIP and same-stem clear-text TXT. Even if it returns INCOMPLETE/rc=3, inspect verified partial artifacts and continue with a narrower follow-up. Do not mistake INCOMPLETE for no data, claim incomplete coverage is verified, or repeat an identical broad request. " +
 		"Tool feedback includes a bounded excerpt and exact native artifact references; the full files remain in Patch Tool History. Do not print Collection JSON as the final answer. " +
 		"For long multi-task coding plans, do not stop after reading plans: implement one verified small task at a time, submit reviewable Patches, and use verified tool feedback to continue the original remaining work. Checkpoint honest incomplete work. Reuse earlier collected evidence and request only missing ranges or symbols. Avoid rereading an entire large handoff or tracker merely to reconstruct the task. Keep Patch Python small and syntactically complete with explicit expected source anchors; avoid fragile quoting of large source or Markdown strings. After a syntax error inspect the exact failure and correct the smallest payload. " +
-		"Where a provider cannot call functions, a single raw Collection JSON object with the exact project key and ID may be inspected read-only by TaskDeck; it does not approve edits. "
+		"Where a provider cannot call functions, a single raw Collection JSON object with the exact project key and ID may be processed by TaskDeck; it does not grant command execution or edit approval. "
 	if patchToolAvailable {
 		instructions += " To modify files, call taskdeck_submit_patch with the complete project-identity-bound Python patch. " +
 			"This submits a proposal; native Patch Tool execution requires either a previously authorized per-conversation Auto apply Patch setting or separate user approval when that setting is off. " +
@@ -53,7 +53,7 @@ func agentChatInstructions(projectID string, patchToolAvailable bool, projectKey
 			`{"type":"taskdeck_patch_proposal","project":{"key":"PROJECT_KEY","id":"PROJECT_ID"},"name":"short title","patch_python":"complete Python Patch with TASKDECK_PROJECT_KEY and TASKDECK_PROJECT_ID comment headers"}. ` +
 			"TaskDeck validates that exact JSON and shows its code. Only Native Patch Tool may execute it, using the per-conversation Auto apply grant if enabled or a separate user approval if disabled. " +
 			"Do NOT tell the user tool calling must be verified to submit a proposal. Do NOT claim execution until TaskDeck verifies it. " +
-			"To inspect files first without function calling, you may output one exact project-bound read-only Collection JSON request; TaskDeck will return its verified result. "
+			"To inspect files first without function calling, you may output one exact project-bound Collection JSON request; TaskDeck will return its verified result. "
 		if len(projectKey) > 0 && projectKey[0] != "" {
 			instructions += " The verified project key is " + projectKey[0] + " and verified project ID is " + projectID + "."
 		}
@@ -70,26 +70,16 @@ func agentChatInstructions(projectID string, patchToolAvailable bool, projectKey
 // Keep the example generated from the exact current identity. This is
 // guidance only: it does not grant a capability or bypass native approval.
 func agentExistingScriptInstructions(projectID, projectKey string, functions bool) string {
-	manifest, _ := json.Marshal(map[string]any{
-		"schema_version": 1,
-		"project":        map[string]string{"key": projectKey, "id": projectID},
-		"patch":          map[string]string{"id": "run-existing-check-example"},
-		"post_patch": map[string]any{
-			"run_when_no_changes": true,
-			"no_change_reason":    "Run the existing reviewed project script without editing source files.",
-			"safety_profile":      "legacy_strict",
-			"commands":            []any{map[string]any{"name": "check", "argv": []string{"bash", "scripts/check.sh"}, "cwd": ".", "timeout_seconds": 300}},
-		},
-	})
-	example := map[string]any{"name": "Run existing project check", "patch_python": "", "patch_manifest": string(manifest)}
-	route := " Call taskdeck_submit_patch with the following example arguments (replace the example script and patch ID with the actual reviewed script and unique invocation ID): "
-	if !functions {
-		example["type"] = "taskdeck_patch_proposal"
-		example["project"] = map[string]string{"key": projectKey, "id": projectID}
-		route = " For legacy text-only Agent Chat, emit the following example as one standalone JSON object, without prose or a Markdown fence (replace the example script and patch ID): "
+	example := map[string]any{
+		"project": map[string]string{"key": projectKey, "id": projectID},
+		"actions": []any{map[string]any{"type": "command", "execution": "run", "argv": []string{"bash", "scripts/check.sh"}, "tail_lines": 80, "timeout_seconds": 300}},
 	}
 	encoded, _ := json.Marshal(example)
-	return " AUTOMATIC LOCAL COMMAND EXECUTION: Use COLLECT execution=run for approved standalone build/test/existing scripts or other eligible local argv commands. Select console with tail_lines and grep. Auto apply Patch consent is required for execution; otherwise use manual COLLECT approval. Do not replay a command for missing console. PATCH command-only remains legacy-compatible only for independently eligible operations unsupported by COLLECT; source-changing PATCH may retain its validation commands. No direct shell, inline code, privilege escalation or bypass."
+	route := " Call taskdeck_collect_workspace with the current native schema (or equivalent UCC cmd): "
+	if !functions {
+		route = " Emit one project-bound COLLECT JSON request for manual approval if needed: "
+	}
+	return " AUTOMATIC LOCAL COMMAND EXECUTION: Use COLLECT execution=run for approved standalone build/test/existing scripts or other eligible local argv commands. Select console with tail_lines and grep. Auto apply Patch consent is required for execution; otherwise use manual COLLECT approval. Never replay for missing console or bypass native policy. PATCH command-only remains legacy-compatible only for independently eligible unsupported operations." + route + string(encoded)
 }
 
 // Match the prompts to the user's persisted per-conversation Automation

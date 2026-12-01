@@ -24,7 +24,7 @@ func TestUCEPromptRetainsCurrentNativeSchemaAndGuidance(t *testing.T){
 
 func TestCollectFirstModeRouting(t *testing.T) {
 	for _, policy := range []string{UCEModeInstructions(), UCCModeInstructions()} {
-		for _, want := range []string{"COLLECT FIRST:", "prefer dedicated actions over command", "Nim gateway", "Never substitute", "do not evade"} {
+		for _, want := range []string{"COLLECT FIRST:", "prefer dedicated actions over command", "Nim gateway", "Never substitute", "do not evade", "execution=run", "tail_lines=N", "grep=literal"} {
 			if !strings.Contains(policy, want) {
 				t.Fatalf("missing routing rule %q", want)
 			}

@@ -32,6 +32,7 @@ prompts=json.loads((docs/'AI_STANDARD_PROMPTS.json').read_text(encoding='utf-8')
 for lang in ('vi','en','ru'):
     prompt=prompts[lang]
     assert 'COLLECT FIRST' in prompt and 'nim gateway' in prompt.lower() and 'OPS' in prompt,lang
+    assert 'execution=run' in prompt and 'tail_lines' in prompt and 'grep' in prompt,lang
     ssh=next(line for line in prompt.splitlines() if line.startswith(('SSH REMOTE','REMOTE SSH')))
     assert 'COLLECT' in ssh and 'profile_name' in ssh and 'argv' in ssh,lang
     assert 'remote_ssh:{' not in ssh and 'remote_ssh {' not in ssh,lang
