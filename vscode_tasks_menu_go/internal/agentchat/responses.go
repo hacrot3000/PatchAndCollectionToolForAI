@@ -184,6 +184,10 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		c.History = CompactProviderHistory(c.History)
 		c.Next = CompactProviderHistory(c.Next)
 	}
+	if c.EnableEditTool && !c.EnablePatchTool {
+		c.History = compactUCEFeedbackHistory(c.History)
+		c.Next = compactUCEFeedbackHistory(c.Next)
+	}
 	if strings.TrimSpace(c.Instructions) == "" {
 		return nil, errors.New("mandatory instructions required")
 	}

@@ -28,6 +28,10 @@ func CompactProviderHistory(history []HistoryItem) []HistoryItem {
 			if compact, ok := CompactCollectionDiagnostic(item.Content); ok {
 				item.Content = compact
 			}
+		} else if calls[item.CallID] == "taskdeck_edit" {
+			if compact, ok := CompactUCEFeedback(item.Content); ok {
+				item.Content = compact
+			}
 		} else if calls[item.CallID] == AIManifestToolName {
 			if compact, ok := CompactAIDocumentObservation(item.Content); ok {
 				item.Content = compact
@@ -100,6 +104,58 @@ func CompactCollectionDiagnostic(raw string) (string, bool) {
 				out[target] = nested[key]
 			}
 		}
+	}
+	if len(out) == 0 {
+		return "", false
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
+}
+
+func compactUCEFeedbackHistory(history []HistoryItem) []HistoryItem {
+	if len(history) == 0 {
+		return history
+	}
+	out := append([]HistoryItem(nil), history...)
+	calls := make(map[string]string)
+	for i := range out {
+		item := &out[i]
+		if item.Type == "function_call" {
+			calls[item.CallID] = item.Name
+			continue
+		}
+		if item.Type == "function_call_output" && calls[item.CallID] == "taskdeck_edit" {
+			if compact, ok := CompactUCEFeedback(item.Content); ok {
+				item.Content = compact
+			}
+		}
+	}
+	return out
+}
+
+func CompactUCEFeedback(raw string) (string, bool) {
+	var in map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &in) != nil || in == nil {
+		return "", false
+	}
+	out := map[string]json.RawMessage{}
+	for _, field := range [][2]string{
+		{"status", "s"}, {"mutation_state", "m"}, {"patch_queued", "q"}, {"patch_executed", "x"},
+		{"reason_code", "r"}, {"message", "e"}, {"failure_reason", "e"}, {"failure_evidence", "f"},
+		{"diagnosis_kind", "d"}, {"project_unchanged", "u"}, {"native_status", "N"},
+		{"retryable_by_ai", "a"}, {"repeated_no_change", "i"}, {"stale_candidate", "l"},
+		{"uce_proposal", "p"}, {"uce_catalog", "c"}, {"uce_delta", "v"},
+		{"uce_post_state_local_only", "z"}, {"uce_post_state_note", "h"},
+		{"check_status", "k"}, {"check_output", "o"}, {"command_status", "j"},
+	} {
+		value := in[field[0]]
+		if len(value) == 0 || string(value) == "null" || (field[1] == "e" && len(out["e"]) > 0) {
+			continue
+		}
+		out[field[1]] = value
 	}
 	if len(out) == 0 {
 		return "", false
