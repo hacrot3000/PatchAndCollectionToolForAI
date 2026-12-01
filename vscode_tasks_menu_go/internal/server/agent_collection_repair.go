@@ -9,6 +9,7 @@ import (
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -29,7 +30,13 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  field:=agentCollectionFieldPattern.FindString(message)
  expected:="Use the required/allowed fields in the current native COLLECT schema."
  example:=`{"actions":[{"type":"overview","path":"."}]}`
- if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{
+ dbRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&strings.Contains(strings.ToLower(message),"database_select")
+ if dbRepair {
+  expected=ucc.DatabaseSelectGuidance
+  body,_:=json.Marshal(map[string]string{"c":ucc.DatabaseSelectExample})
+  example=string(body)
+  message+="; use db followed by a single-line native JSON AST in c; repair using the provided example (h in compact receipt); for missing grammar only request Manifest DATABASE_SELECT_ACTIVE_BUILDER.md. No SQL or rerun of completed work."
+ }else if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{
   expected="Manifest requires name; optional 1-based part."
   example=`{"name":"UCC"}`
  }else if code=="COLLECT_SCHEMA_INVALID"&&strings.Contains(message,"executable outside read-only whitelist"){
@@ -53,6 +60,10 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  if attempt>=2 {action+=" Refresh your understanding using the current native COLLECT contract."}
  if attempt>=3 {action+=" Submit only one small native action at a time."}
  if attempt>=4 {action+=" Last automatic repair opportunity: use a different valid native action (overview/find for unknown paths), or checkpoint unresolved work without claiming completion."}
+ if dbRepair {
+  action="Pre-execution SELECT rejection, not a database execution/test FAIL. Reuse the verified SELECT AST, serialize it as one JSON object immediately after db in c, and replace placeholder profile/table/column/value with verified values. Correct only the read query within retry budget. Do not rerun a completed command or battle; no PATCH, write permission, shell or SQL fallback. Request only missing Manifest document parts; do not repeat identical help requests."
+  if attempt>=agentCollectionRepairBudget {action+=" Last repair opportunity; checkpoint missing evidence if no distinct valid correction remains."}
+ }
  if code=="COLLECT_SCHEMA_INVALID"&&strings.Contains(message,"executable outside read-only whitelist"){
   action="Preflight rejected before execution: this is not a test FAIL. Check the ORIGINAL command action and currently advertised schema. If execution was missing or misplaced, correct it in a fresh native COLLECT request for the same case, with current consent and the existing repair budget. If execution=run was already correct, do not resend equivalent calls: use available read-only runtime/version diagnostics or report the precise installed contract/runtime mismatch. No PATCH/UCE/shell bypass. Respect explicit owner stop-on-tool-error instructions."
   if attempt>=agentCollectionRepairBudget {action+=" Last automatic repair opportunity; checkpoint the unresolved case if no distinct valid correction exists."}

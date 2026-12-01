@@ -292,3 +292,15 @@ func TestAgentCollectionReadWhitelistRepairGuidance(t *testing.T) {
   }else if !strings.Contains(raw,`"retry_allowed":false`)||!strings.Contains(raw,"budget exhausted"){t.Fatal("repair budget changed")}
  }
 }
+
+// The compact provider receipt must include the same executable grammar example
+// as Manifest, rather than the generic read HANDOFF.md suggestion.
+func TestAgentDatabaseSelectRepairGuidance(t *testing.T) {
+ for _,code:=range []string{"INVALID_COLLECTION_REQUEST","COLLECT_SCHEMA_INVALID"}{
+  raw:=agentCollectionRepairFeedback(code,"ucc: UCC_SYNTAX line=1 invalid database_select AST",1)
+  for _,want:=range []string{`"queued":false`,`"executed":false`,`"retry_allowed":true`,"DATABASE_SELECT_ACTIVE_BUILDER.md","single-line native JSON AST","db ","known_db.known_table","Do not rerun a completed command"}{if !strings.Contains(raw,want){t.Fatalf("missing %q: %s",want,raw)}}
+  compact,ok:=agentchat.CompactCollectionDiagnostic(raw);if !ok||!strings.Contains(compact,`"h":`)||!strings.Contains(compact,"db ")||!strings.Contains(compact,`"a":true`)||!strings.Contains(compact,`"x":false`)||!strings.Contains(compact,`"q":false`)||strings.Contains(compact,"read HANDOFF.md"){t.Fatalf("compact repair lost SELECT guidance: %s",compact)}
+  exhausted:=agentCollectionRepairFeedback(code,"invalid database_select AST",agentCollectionRepairBudget+1)
+  if !strings.Contains(exhausted,`"retry_allowed":false`){t.Fatal("SELECT repair reset budget")}
+ }
+}

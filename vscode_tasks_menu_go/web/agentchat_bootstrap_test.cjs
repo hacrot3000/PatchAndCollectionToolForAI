@@ -372,14 +372,37 @@ const rawWithProgress='<think>Visible thinking</think>\n'+completeReply+'\n\n'+p
 const progressRow=vm.runInNewContext("agentMessageBubble('assistant',"+JSON.stringify(rawWithProgress)+")",context);
 copyControl(progressRow).onclick();
 assert.equal(copiedMessages.at(-1),completeReply,'Main Copy excludes thinking and progress, preserves Markdown/code');
-const progressBlock=find(progressRow,n=>n.className==='agentchat-code-block'&&nodeText(n).includes(progressJSON));
-assert.ok(progressBlock,'Progress block remains visible');
-const progressCopy=find(progressBlock,n=>n.className==='agentchat-code-copy');
+const progressBlock=find(progressRow,n=>n.className==='agentchat-progress-card');
+assert.ok(progressBlock,'Progress renders as a structured card');
+assert.equal(progressBlock.getAttribute('data-status'),'IN_PROGRESS');
+assert.ok(nodeText(progressBlock).includes('Read more'));
+assert.ok(!nodeText(progressBlock).includes(progressJSON),'raw JSON not shown on valid card');
+const progressCopy=find(progressBlock,n=>n.className.includes('agentchat-progress-copy'));
 assert.ok(progressCopy,'Progress retains independent Copy');
 progressCopy.onclick();
 assert.equal(copiedMessages.at(-1),progressJSON);
+const richProgress=(raw,role='assistant',closed=true)=>context.TaskMenuAgentChatFormat.renderMessage(role,'\x60\x60\x60taskdeck-progress\n'+raw+(closed?'\n\x60\x60\x60':''));
+for(const status of ['IN_PROGRESS','NEEDS_CONTINUATION','WAITING_TOOL','BLOCKED','CLAIMED_COMPLETE','UNKNOWN']){
+ const raw=JSON.stringify({status,next_action:'<img src=x onerror=alert(1)>',checkpoint_path:'docs/HANDOFF.md',evidence_refs:['call-1']},null,2);
+ const row=richProgress(raw),card=find(row,n=>n.className==='agentchat-progress-card');
+ assert.equal(card.getAttribute('data-status'),status);
+ assert.ok(nodeText(card).includes('Not independently verified'));
+ assert.ok(nodeText(card).includes('<img src=x onerror=alert(1)>'));
+ assert.ok(nodeText(card).includes('docs/HANDOFF.md')&&nodeText(card).includes('call-1'));
+ assert.equal(find(card,n=>n.tagName==='img'),undefined);
+ find(card,n=>n.className.includes('agentchat-progress-copy')).onclick();
+ assert.equal(copiedMessages.at(-1),raw,'copy retains original JSON formatting');
+}
+for(const raw of ['{"status":"PASS"}','{"status":"BLOCKED","next_action":123}','{"status":"BLOCKED","extra":true}','{"status":"BLOCKED","checkpoint_path":"../outside"}','{bad']){
+ const row=richProgress(raw);
+ assert.ok(find(row,n=>n.className==='agentchat-code-block'),'invalid progress must remain raw');
+ assert.equal(find(row,n=>n.className==='agentchat-progress-card'),undefined);
+}
+assert.equal(find(richProgress(progressJSON,'user'),n=>n.className==='agentchat-progress-card'),undefined);
+assert.equal(find(richProgress(progressJSON,'assistant',false),n=>n.className==='agentchat-progress-card'),undefined);
 const nestedProgress='\x60\x60\x60\x60markdown\n'+progressFence+'\n\x60\x60\x60\x60';
 assert.equal(vm.runInNewContext('agentCopyAnswer('+JSON.stringify(nestedProgress)+')',context),nestedProgress,'Preserve examples inside a larger ordinary code fence');
+assert.equal(find(context.TaskMenuAgentChatFormat.renderMessage('assistant',nestedProgress),n=>n.className==='agentchat-progress-card'),undefined);
 assert.equal(vm.runInNewContext('agentCopyAnswer('+JSON.stringify('Answer\r\n\r\n~~~taskdeck-progress\r\n'+progressJSON+'\r\n~~~')+')',context),'Answer');
 assert.equal(vm.runInNewContext("agentCopyAnswer('<think>unfinished')",context),'');
 const userProgress=vm.runInNewContext("agentMessageBubble('user',"+JSON.stringify(rawWithProgress)+")",context);

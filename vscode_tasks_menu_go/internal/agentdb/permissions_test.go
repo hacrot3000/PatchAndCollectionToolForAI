@@ -58,3 +58,19 @@ func TestConcurrentRevokeLinearizesWithAdmittedDatabaseWrite(t *testing.T){
  <-revokeDone
  if e=m.WithAuthorization(s,target,choices,func()error{t.Fatal("revoked callback admitted");return nil});!errors.Is(e,ErrDenied){t.Fatal(e)}
 }
+
+func TestDeniedPermissionCanBeRequestedAgain(t *testing.T){
+ m:=NewManager()
+ s:=Scope{"local","/workspace","project","conversation"}
+ target:=Target{"db","main","fingerprint"}
+ req:=PermissionRequest{ProfileID:"db",Database:"main",Reason:"first request",Tables:[]TablePermission{{"items",[]Operation{Update}}}}
+ choices:=[]Choice{{"items",Update}}
+ first,e:=m.BeginAtRevision(s,target,"first",req,7);if e!=nil{t.Fatal(e)}
+ if _,e=m.DecideAtRevision(s,target,first.ID,first.CallID,nil,7,nil);e!=nil{t.Fatal(e)}
+ if e=m.WithAuthorization(s,target,choices,func()error{t.Fatal("denied request admitted write");return nil});!errors.Is(e,ErrDenied){t.Fatal(e)}
+ req.Reason="new write needed after inspection"
+ next,e:=m.BeginAtRevision(s,target,"next",req,8);if e!=nil||next.ID==first.ID{t.Fatal("new request did not get independent challenge",e)}
+ if _,e=m.DecideAtRevision(s,target,first.ID,first.CallID,choices,7,nil);!errors.Is(e,ErrStale){t.Fatal("denied challenge replay accepted",e)}
+ if _,e=m.DecideAtRevision(s,target,next.ID,next.CallID,choices,8,nil);e!=nil{t.Fatal("new approval blocked",e)}
+ if e=m.WithAuthorization(s,target,choices,func()error{return nil});e!=nil{t.Fatal(e)}
+}

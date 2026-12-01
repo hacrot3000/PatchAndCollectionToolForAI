@@ -10,7 +10,25 @@
  };
  const css=el('style');
  css.textContent=[
-  '.agentchat-bubble:has(.agentchat-code-block){box-sizing:border-box;min-width:0;width:min(100%,710px)}',
+  '.agentchat-bubble:has(.agentchat-code-block,.agentchat-progress-card){box-sizing:border-box;min-width:0;width:min(100%,710px)}',
+  '.agentchat-progress-card{--progress-accent:#a6b8ce;--progress-bg:#1b2838;--progress-border:#40546b;box-sizing:border-box;min-width:0;max-width:100%;margin:7px 0 9px;padding:11px 12px;border:1px solid var(--progress-border);border-left:3px solid var(--progress-accent);border-radius:8px;background:var(--progress-bg);white-space:normal;overflow-wrap:anywhere}',
+  '.agentchat-progress-card[data-status="BLOCKED"]{--progress-accent:#f4bd79}',
+  '.agentchat-progress-card[data-status="IN_PROGRESS"],.agentchat-progress-card[data-status="NEEDS_CONTINUATION"]{--progress-accent:#88bdf7}',
+  '.agentchat-progress-card[data-status="WAITING_TOOL"]{--progress-accent:#c7b0f3}',
+  '.agentchat-progress-header{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:8px}',
+  '.agentchat-progress-title{font-size:12px;font-weight:700;flex:1;min-width:0}',
+  '.agentchat-progress-status{font-size:10px;font-weight:700;letter-spacing:.025em;color:var(--progress-accent);border:1px solid var(--progress-accent);border-radius:5px;padding:3px 6px;max-width:100%;overflow-wrap:anywhere}',
+  '.agentchat-progress-field{margin:8px 0;min-width:0}',
+  '.agentchat-progress-label{font-size:10px;font-weight:700;opacity:.76;margin-bottom:4px}',
+  '.agentchat-progress-value{font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}',
+  '.agentchat-progress-refs{display:flex;flex-wrap:wrap;gap:4px}',
+  '.agentchat-progress-ref{font:10px/1.5 ui-monospace,monospace;border:1px solid var(--progress-border);border-radius:4px;padding:2px 5px;max-width:100%;overflow-wrap:anywhere}',
+  '.agentchat-progress-note{font-size:10px;opacity:.72;border-top:1px solid var(--progress-border);padding-top:7px;margin-top:9px}',
+  '.agentchat-window button.agentchat-code-copy.agentchat-progress-copy{width:auto;min-width:0;padding:3px 7px!important;font-family:inherit;font-size:11px;line-height:1.3;height:auto;white-space:nowrap}',
+  'html[data-taskmenu-theme="light"] .agentchat-progress-card{--progress-accent:#526b86;--progress-bg:#f2f6fb;--progress-border:#c5d3e2}',
+  'html[data-taskmenu-theme="light"] .agentchat-progress-card[data-status="BLOCKED"]{--progress-accent:#955400}',
+  'html[data-taskmenu-theme="light"] .agentchat-progress-card[data-status="IN_PROGRESS"],html[data-taskmenu-theme="light"] .agentchat-progress-card[data-status="NEEDS_CONTINUATION"]{--progress-accent:#195ca4}',
+  'html[data-taskmenu-theme="light"] .agentchat-progress-card[data-status="WAITING_TOOL"]{--progress-accent:#65429f}',
   '.agentchat-md-paragraph{margin:0 0 7px;white-space:pre-wrap;overflow-wrap:anywhere}',
   '.agentchat-md-paragraph:last-child{margin-bottom:0}',
   '.agentchat-md-heading{font-weight:700;line-height:1.4;margin:7px 0 5px;white-space:normal}',
@@ -108,22 +126,53 @@
   }
   if(last<code.length)container.append(el('span','',code.slice(last)));
  }
- function renderCode(body,hint,onError){
-  const code=String(body),lang=languageOf(hint,code),root=el('div','agentchat-code-block');
-  const bar=el('div','agentchat-code-header'),label=el('span','agentchat-code-language',lang==='text'?'Text':lang);
-  const copy=el('button','agentchat-code-copy','⧉');
-  copy.type='button';copy.title='Copy code';copy.setAttribute('aria-label','Copy code block');
+ function rawCopyButton(code,onError,progress=false){
+  const idle=progress?'Copy raw':'⧉',idleLabel=progress?'Copy raw taskdeck-progress JSON':'Copy code block';
+  const copy=el('button',progress?'agentchat-code-copy agentchat-progress-copy':'agentchat-code-copy',idle);
+  copy.type='button';copy.title=idleLabel;copy.setAttribute('aria-label',idleLabel);
   copy.onclick=()=>{
    const api=globalThis.navigator?.clipboard;
    if(!api?.writeText){onError?.(new Error('Clipboard unavailable. Use HTTPS/localhost and allow clipboard access.'));return;}
    Promise.resolve(api.writeText(code)).then(()=>{
-    copy.textContent='✓';copy.setAttribute('aria-label','Code copied');
-    setTimeout(()=>{if(copy.isConnected!==false){copy.textContent='⧉';copy.setAttribute('aria-label','Copy code block');}},1600);
+    copy.textContent=progress?'Copied':'✓';copy.setAttribute('aria-label',progress?'Raw progress copied':'Code copied');
+    setTimeout(()=>{if(copy.isConnected!==false){copy.textContent=idle;copy.setAttribute('aria-label',idleLabel);}},1600);
    }).catch(e=>onError?.(e));
   };
-  bar.append(label,copy);
+  return copy;
+ }
+ function renderCode(body,hint,onError){
+  const code=String(body),lang=languageOf(hint,code),root=el('div','agentchat-code-block');
+  const bar=el('div','agentchat-code-header'),label=el('span','agentchat-code-language',lang==='text'?'Text':lang);
+  bar.append(label,rawCopyButton(code,onError));
   const pre=el('pre','agentchat-code-pre'),source=el('code','agentchat-code-content');
   highlightCode(source,code,lang);pre.append(source);root.append(bar,pre);return root;
+ }
+ // Provider progress is advisory, not verified scheduler state. Only decorate
+ // recognized metadata in closed, top-level assistant fences; malformed or
+ // future schemas stay visible as ordinary copyable code.
+ function renderProgress(raw,onError){
+  if(raw.length>16384)return null;
+  let data;try{data=JSON.parse(raw);}catch{return null;}
+  const statuses=['IN_PROGRESS','NEEDS_CONTINUATION','WAITING_TOOL','BLOCKED','CLAIMED_COMPLETE','UNKNOWN'];
+  if(!data||typeof data!=='object'||Array.isArray(data)||!statuses.includes(data.status)||
+   Object.keys(data).some(k=>!['status','next_action','checkpoint_path','evidence_refs'].includes(k)))return null;
+  for(const key of ['next_action','checkpoint_path'])if(Object.hasOwn(data,key)&&typeof data[key]!=='string')return null;
+  if(Object.hasOwn(data,'evidence_refs')&&(!Array.isArray(data.evidence_refs)||data.evidence_refs.length>8||data.evidence_refs.some(v=>typeof v!=='string'||!v||v.length>128||/[\r\n\0]/.test(v))))return null;
+  if(data.checkpoint_path&&(data.checkpoint_path.length>240||data.checkpoint_path.trim()!==data.checkpoint_path||/[\\:\r\n\0]/.test(data.checkpoint_path)||data.checkpoint_path.split('/').some(v=>!v||v==='.'||v==='..')))return null;
+  const root=el('section','agentchat-progress-card');root.setAttribute('data-status',data.status);root.setAttribute('aria-label','AI-reported task progress');
+  const header=el('div','agentchat-progress-header');
+  header.append(el('span','agentchat-progress-title','Task progress'),el('span','agentchat-progress-status',data.status),rawCopyButton(raw,onError,true));
+  root.append(header);
+  function field(label,value){const row=el('div','agentchat-progress-field');row.append(el('div','agentchat-progress-label',label),el('div','agentchat-progress-value',value));root.append(row);}
+  if(data.next_action)field('Next action',data.next_action);
+  if(data.checkpoint_path)field('Checkpoint',data.checkpoint_path);
+  if(data.evidence_refs?.length){
+   const row=el('div','agentchat-progress-field'),refs=el('div','agentchat-progress-refs');
+   for(const ref of data.evidence_refs)refs.append(el('span','agentchat-progress-ref',ref));
+   row.append(el('div','agentchat-progress-label','Evidence references (reported)'),refs);root.append(row);
+  }
+  root.append(el('div','agentchat-progress-note','AI-reported progress · Not independently verified'));
+  return root;
  }
  function inline(root,text,depth=0){
   text=String(text);
@@ -147,7 +196,7 @@
   }
   if(last<text.length)root.append(el('span','',text.slice(last)));
  }
- function blocks(root,lines,onError,depth=0){
+ function blocks(root,lines,onError,depth=0,allowProgress=false){
   let i=0,paragraph=[];
   const flush=()=>{
    if(!paragraph.length)return;
@@ -165,14 +214,16 @@
    if(f){
     flush();const code=[],char=f[1][0],width=f[1].length;
     const end=new RegExp('^\\s{0,3}'+char+'{'+width+',}\\s*$');
-    const tail=f[3]||'',at=tail.lastIndexOf(f[1]);
-    if(tail&&at>=0&&tail.slice(at+width).trim()===''){code.push(tail.slice(0,at).trimEnd());i++;}
+    const tail=f[3]||'',at=tail.lastIndexOf(f[1]);let closed=false;
+    if(tail&&at>=0&&tail.slice(at+width).trim()===''){code.push(tail.slice(0,at).trimEnd());i++;closed=true;}
     else{
      if(tail)code.push(tail);
      i++;while(i<lines.length&&!end.test(lines[i]))code.push(lines[i++]);
-     if(i<lines.length)i++;
+     if(i<lines.length){i++;closed=true;}
     }
-    root.append(renderCode(code.join('\n'),f[2],onError));continue;
+    const raw=code.join('\n');
+    const progress=allowProgress&&depth===0&&closed&&f[2].toLowerCase()==='taskdeck-progress'?renderProgress(raw,onError):null;
+    root.append(progress||renderCode(raw,f[2],onError));continue;
    }
    if(!line.trim()){flush();i++;continue;}
    const heading=/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
@@ -210,7 +261,7 @@
  function renderMessage(role,raw,onError){
   const root=el('div','agentchat-bubble '+role),content=String(raw??'');
   if(content.length>160000){root.textContent=content;return root;}
-  blocks(root,content.replace(/\r\n?/g,'\n').split('\n'),onError);
+  blocks(root,content.replace(/\r\n?/g,'\n').split('\n'),onError,0,role==='assistant');
   return root;
  }
  globalThis.TaskMenuAgentChatFormat=Object.freeze({renderMessage,renderCode,languageOf});

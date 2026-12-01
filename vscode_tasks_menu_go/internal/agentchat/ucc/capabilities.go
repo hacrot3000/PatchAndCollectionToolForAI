@@ -2,6 +2,12 @@ package ucc
 
 import "strings"
 
+// DatabaseSelectExample uses the native SELECT AST verbatim; UCC only wraps it.
+// Placeholder profile/table/column names must be replaced with verified names.
+const DatabaseSelectExample = `db {"profile":"known-profile","select":[{"expr":{"column":"h.id"}}],"from":{"table":"known_db.known_table","alias":"h"},"where":{"and":[{"compare":{"left":{"column":"h.id"},"op":"=","right":{"value":123}}},{"compare":{"left":{"column":"h.kind"},"op":"=","right":{"value":"example"}}}]},"limit":1}`
+
+const DatabaseSelectGuidance = "SELECT: put db + one complete inline JSON AST on one LF-free line in c; use JSON double quotes, no SQL, no enclosing quotes/fences, no db key=value shorthand, no actions wrapper. Replace example names/values with verified ones. profile=exact saved name/ID; select=[{expr:{column:alias.column}}]; from={table:database.table,alias}; where={compare:{left:{column:...},op:\"=\",right:{value:...}}} or {and:[conditions]}. For advanced AST request taskdeck_ai_manifest name=DATABASE_SELECT_ACTIVE_BUILDER.md (exact part only if missing); DATABASE describes writes, not SELECT. Reuse a known valid AST from history by compacting it to one line, not guessing a new dialect. Example: " + DatabaseSelectExample
+
 // CapabilityEntry documents one native COLLECT action family in UCP mode.
 type CapabilityEntry struct {
 	NativeType string   `json:"native_type"`
@@ -19,7 +25,7 @@ func DefaultCapabilities() []CapabilityEntry {
 		{NativeType: "find", Verbs: []string{"find"}, Notes: "patterns and collect flag"},
 		{NativeType: "command", Verbs: []string{"cmd", "command"}, Notes: "argv tail; execution=run for local command (script for strict existing script) with native execution grant; tail=N and grep=literal filter console; transport/profile_name/cwd/timeout/bytes options; native authority"},
 		{NativeType: "git", Verbs: []string{"git"}, Notes: "read-only allowlisted operation tokens only"},
-		{NativeType: "database_select", Verbs: []string{"db", "database_select"}, Notes: "structured AST JSON only"},
+		{NativeType: "database_select", Verbs: []string{"db", "database_select"}, Notes: "db + single-line native SELECT AST JSON; see DatabaseSelectExample"},
 		{NativeType: "overview", Verbs: []string{"overview"}},
 		{NativeType: "ls", Verbs: []string{"ls"}},
 		{NativeType: "tree", Verbs: []string{"tree"}},
@@ -42,5 +48,5 @@ func CompactCatalog() string {
 	for _, e := range entries {
 		parts = append(parts, e.NativeType+"="+strings.Join(e.Verbs, ","))
 	}
-	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads."
+	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + DatabaseSelectGuidance
 }
