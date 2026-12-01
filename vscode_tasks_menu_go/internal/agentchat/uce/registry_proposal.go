@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-func proposalDependencies(p *Proposal) []Ref {
+// ProposalRefs returns the explicit UCE IR references shared by the resolver
+// and durable registry. Guard handles are handled by the native UCP guard
+// resolver, not loaded as ordinary edit targets.
+func ProposalRefs(p *Proposal) []Ref {
 	seen := map[Ref]bool{}
 	var refs []Ref
 	add := func(ref Ref) {
@@ -18,10 +21,10 @@ func proposalDependencies(p *Proposal) []Ref {
 	if p.Revision != nil {
 		add(*p.Revision)
 	}
-	if p.Command != nil {
-		for _, ref := range p.Command.Refs {
-			add(ref)
-		}
+	for _,command:=range []*Operation{p.Command,p.Check}{
+		if command==nil{continue}
+		for _,ref:=range command.Refs{add(ref)}
+		if ref,ok:=ParseRef(command.Profile);ok{add(ref)}
 	}
 	var walk func([]Operation)
 	walk = func(ops []Operation) {
@@ -40,6 +43,20 @@ func proposalDependencies(p *Proposal) []Ref {
 	}
 	walk(p.Ops)
 	return refs
+}
+
+// Registry-only dependency closure includes the UCE-owned guard handles.
+// C guards are owned by UCM; do not invent a second pin or registry for them.
+func proposalDependencies(p *Proposal)[]Ref{
+ refs:=ProposalRefs(p)
+ seen:=map[Ref]bool{}
+ for _,ref:=range refs{seen[ref]=true}
+ for _,guard:=range p.Guards{
+  if ref,ok:=ParseRef(guard);ok&&(ref.Kind==RefFile||ref.Kind==RefHandle||ref.Kind==RefSearch)&&!seen[ref]{
+   refs=append(refs,ref);seen[ref]=true
+  }
+ }
+ return refs
 }
 
 // RegisterProposal preserves immutable package binding, including when

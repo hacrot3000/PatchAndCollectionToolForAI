@@ -1,6 +1,6 @@
 # PORT_MAP
 
-Machine-readable source of truth: [port-map.json](port-map.json). All entries are candidates, not landed ports. Module-level supplementary entries require symbol review during reconciliation. Local target and local commit stay null. See [COMPATIBILITY.md](COMPATIBILITY.md) and the developer fixture manifest.
+Machine-readable source of truth: [port-map.json](port-map.json). B57 reconciles every row against a pinned local main snapshot. Primary rows record existing implementation paths and snapshot SHA; supplementary reference-only rows intentionally retain null local targets. `source_partial` is not a verification claim. The table below preserves upstream provenance; see JSON for current disposition. See [COMPATIBILITY.md](COMPATIBILITY.md) and the developer fixture manifest.
 
 | ID | Pinned source | Symbol / scope | Git blob | Strategy |
 |---|---|---|---|---|

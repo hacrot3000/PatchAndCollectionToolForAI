@@ -4,7 +4,7 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-10.2.1 final source integration; 09.1.3 paired measurement harness coded, execution/provider usage pending; 07.1.1 production slip samples pending; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-10.2.2 verification harness; 10.2.1 port mapping reconciled, legacy migration/native full verification pending; 09.1.3 measurement and 07.1.1 production evidence pending; milestone-only CI.
 
 **Tiến độ tổng thể: 61/72 subtask = 84,72%** (Lane A 21 + Lane B 40; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
@@ -860,3 +860,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `0cc61b5a5411b5c488093747d49bc9b1dd41393b`. Correct B42 baseline from full native History proof to actual incoming feedback; measure post-state and final compact binding as distinct local byte stages (not token usage). Reuse DeliveredSnapshot for exact full delta base. Compact history recognizes raw UCE/normalized UCE pairs and short status/mutation/failure/P fields, omits source catalog from assistant summaries; no change to canonical journal or active delivery grants. Add paired Responses/Chat Completions wire-template fixture benchmark using existing builder/measurement, same context/tools/instructions; existing provider usage accounting is separate. Tests authored, not run; actual paired provider input/output usage and benchmark execution remain pending, no 09.1.3 credit. 61/72 (84.72%), source 61/66 (92.42%). No manual CI, no invented token savings. Next final integration.
 
 - B56 source `3979065b97b28d1827abc9885dafa7d959944502` verified on main; scoped diff 9 paths. No manual CI; paired benchmark not executed.
+
+### Batch B57 — port-map reconciliation and shared reference closure (2026-12-01)
+
+- Parent `f3d9cb333352023075615755de02cb98ae080259`. B56 automatic core CI 46571543074: UCE and contextcompact race suites PASS; overall server CLP20 receipts, historical schema, AI Pack, and live provider-selection FAIL. Remote Portal PASS; no manual CI. Reconciled 29 port rows (10 mapped implementation/compare, 19 reference-only) using existing paths at pinned local snapshot; retained upstream blob/lock and strategy. Removed obsolete stale evidence implementation and unused unbound wrapper after repo symbol search; preserve advisory lineage fixture and B55 native evidence test. Share explicit IR refs for registry and resolver, pin newly registered check X and F/H/Q guard dependencies, C remains UCM-owned. No bulk metadata migration or runtime execution changes. New regression fixture authored not run. 10.2.1 remains open until old metadata migration and native integration are verified; 61/72 (84.72%), source 61/66 (92.42%). Next verification harness and migration audit; no claim full source complete.

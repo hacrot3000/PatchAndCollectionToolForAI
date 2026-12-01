@@ -250,47 +250,7 @@ func spanFromFirst(matches map[string][]uce.Span) uce.Span {
 	return uce.Span{}
 }
 
-func proposalRefs(p *uce.Proposal) []uce.Ref {
-	seen := map[uce.Ref]bool{}
-	var refs []uce.Ref
-	add := func(ref uce.Ref) {
-		if ref.ID != "" && !seen[ref] {
-			seen[ref] = true
-			refs = append(refs, ref)
-		}
-	}
-	if p.Revision != nil {
-		add(*p.Revision)
-	}
-	for _, command := range []*uce.Operation{p.Command, p.Check} {
-		if command == nil {
-			continue
-		}
-		for _, ref := range command.Refs {
-			add(ref)
-		}
-		if ref, ok := uce.ParseRef(command.Profile); ok {
-			add(ref)
-		}
-	}
-	var walk func([]uce.Operation)
-	walk = func(ops []uce.Operation) {
-		for _, op := range ops {
-			for _, ref := range op.Refs {
-				add(ref)
-			}
-			if op.Target != nil {
-				add(op.Target.Ref)
-			}
-			if op.Source != nil {
-				add(op.Source.Ref)
-			}
-			walk(op.Ops)
-		}
-	}
-	walk(p.Ops)
-	return refs
-}
+func proposalRefs(p *uce.Proposal) []uce.Ref { return uce.ProposalRefs(p) }
 
 // agentQueueUCE pushes the compiler's data-only package through the existing
 // native Paste handler, preserving queue identity, leases, audit and receipts.
