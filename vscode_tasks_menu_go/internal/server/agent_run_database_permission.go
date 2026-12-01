@@ -14,8 +14,9 @@ import (
 )
 
 // Independent from Legacy and the suspended Unified creation policy.
-// Do not activate until dispatch, receipt recovery and UI pass regression.
-const agentRunDatabaseToolsEnabled = false
+// Verified local native Run Manager lane. Shared/remote remain unavailable;
+// this does not enable public Unified run creation.
+const agentRunDatabaseToolsEnabled = true
 
 type agentRunDBDecisionRequest struct {
  Action string `json:"action"`

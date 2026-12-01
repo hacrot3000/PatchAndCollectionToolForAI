@@ -39,7 +39,7 @@ func TestAgentDatabaseRunManagerLifecycle(t *testing.T){
  store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
  x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
  scope:=agentDBScope(x);defer agentDatabaseGrants.Clear(scope)
- executor,e:=s.newAgentRunProviderExecutor("local",true);if e!=nil{t.Fatal(e)}
+ executor,e:=s.NewAgentRunProviderExecutor("local");if e!=nil{t.Fatal(e)}
  dir,e:=s.agentRunJournalDir("local");if e!=nil{t.Fatal(e)}
  manager,e:=agentrun.NewManager(dir,1,executor);if e!=nil{t.Fatal(e)}
  defer manager.Close()
@@ -77,7 +77,7 @@ func TestAgentDatabaseRunManagerLifecycle(t *testing.T){
  run,_:=manager.Get(spec.RunID)
  call,ok:=agentrun.PendingDatabasePermission(run);if !ok{t.Fatal("permission missing")}
  decision:=func(action,challenge string,selected []agentdb.Choice,rev uint64)(int,string){
-  w:=invokeAI(t,func(w http.ResponseWriter,r *http.Request){s.agentRunDatabasePermissionAPI(w,r,"local",spec.RunID,call.CallID,true)},http.MethodPost,"/api/agent/runs/"+spec.RunID+"/tools/"+call.CallID+"/database-permission",map[string]any{"action":action,"challenge":challenge,"selected":selected,"expected_revision":rev,"arguments_sha256":agentchat.BodyDigest([]byte(call.Arguments)),"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID,"confirm_external":true})
+  w:=invokeAI(t,s.agentRunItemAPI,http.MethodPost,"/api/agent/runs/"+spec.RunID+"/tools/"+call.CallID+"/database-permission",map[string]any{"action":action,"challenge":challenge,"selected":selected,"expected_revision":rev,"arguments_sha256":agentchat.BodyDigest([]byte(call.Arguments)),"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID,"confirm_external":true})
   return w.Code,w.Body.String()
  }
  var prepared struct{Challenge string `json:"challenge"`}

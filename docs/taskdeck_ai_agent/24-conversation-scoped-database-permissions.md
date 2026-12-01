@@ -1,6 +1,6 @@
 # HANDOFF 24 — Conversation-scoped database permissions
 
-Status: IN_PROGRESS — verified local legacy Agent Chat lane activated; Run Manager and installed browser/daemon smoke remain pending.
+Status: IN_PROGRESS — verified local Legacy and Run Manager database lanes implemented; installed browser/daemon smoke and activation CI remain pending.
 Branch: main. Independent from HANDOFF 22/23. Read latest main and preserve other coders' changes.
 
 ## Accepted requirements
@@ -34,7 +34,7 @@ First release local Agent Chat, MySQL and SQLite. Shared/remote mode, production
 - [x] Batch 4b source: private one-use adapter manager, current profile/credential revalidation, permission check held across write, bounded safe receipt, durable exact acknowledged tool checkpoint + receipt before provider egress, distinct database_write provider continuation kind, interrupted checkpoint closes UNKNOWN without replay. Unknown write stops the turn for explicit state reconciliation.
 - [x] Batch 4c: isolated SQLite and disposable MariaDB 10.11 adapter execution PASS. Other MySQL/MariaDB versions not verified.
 - [x] Batch 5a source: native permission/execute tool schemas, local legacy advertisement, system instructions, cache epoch and provider hot-switch propagation, HANDOFF 23 dispatcher integration. Native tool gate remains OFF pending targeted regression.
-- [ ] Batch 5b: Run Manager integration and lifecycle verification; do not advertise to Run Manager until complete.
+- [x] Batch 5b: Run Manager integration and lifecycle verification; targeted CI passed before enabling local-only Run Manager capability. Public Unified run creation remains independently suspended.
 - [x] Batch 5c: local native tools activated after successful focused unit/adapter/server/UI fixture and profile lifecycle CI; activation commit focused CI PASS. Run Manager excluded.
 - [ ] Batch 6: focused end-to-end integration/regression: same conversation reuse, second conversation denial, reload, restart, replay of old approval, partial grants, user cancellation, revoke, profile edit/delete, cross-owner/workspace/project, read-only/production/shared restrictions, DML exact identity, CREATE isolation, injected identifiers/SQL, view/trigger/cascade rejection, ambiguous operation and provider feedback retry, manual schema unchanged. Real MySQL/SQLite verification if environment available.
 
@@ -163,3 +163,8 @@ Batch 5b.3 commit 26d23c7ae92b658ad7b7e9e02a93589eb4579577. CI 46616123868 faile
 
 - Parent c740bf61f2d2781ea6d6603a83aa205a3996c6ee. Dedicated CI 46620438926 at c740bf61 SUCCESS (stream finality, Run Manager lifecycle, local and UI fixtures, manager recovery, MariaDB).
 - Extended actual Run Manager/SQLite test to reuse exact grant in distinct run of same conversation, fail provider feedback after durable write, reopen manager with RAM grants cleared and explicitly deliver existing feedback without another mutation. Added receipt persistence failure, stopped permission rejection and concurrent revoke linearization tests; hide misleading generic retry/resume for a pending native database call. Gate remains OFF until final targeted CI. No manual PATCH/COLLECT changes.
+
+## Batch 5b.12 — local Run Manager activation
+
+- Parent cc40c57cc24e4d830a9e133c6d7d28e90ce43d8c. Dedicated CI 46620840999 BOTH jobs SUCCESS (extended Run Manager/SQLite reuse and failed-feedback recovery, receipt persistence, stopped permission, concurrent revoke and stream finality regressions). Enabled only the local native Run Manager database capability after passing focused regression; the public Unified run creation policy stays suspended and untouched. Production route and executor now exercised by the existing lifecycle fixture, with explicit unsupported owner/shared/missing-adapter checks. Legacy Agent Chat and manual PATCH/COLLECT paths unchanged.
+- Activation CI pending; Batch 6 real installed browser/daemon restart smoke remains open. Test fixtures and disposable MariaDB/SQLite are not an installed daemon/browser test. No claim of full HANDOFF 24 completion.
