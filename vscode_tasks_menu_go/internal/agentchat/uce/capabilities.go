@@ -24,7 +24,7 @@ func DefaultCapabilities() Capabilities {
 	return Capabilities{
 		Version:       ContractVersion,
 		Ops:           []string{"@", "s", "r", "i", "a", "d", "c", "w", "rm", "cp", "mv", "body", "cut", "paste", "keep", "compose", "use", "sr", "srx", "rev", "drop", "set", "add", "run"},
-		Languages:     map[string][]string{"go": {"symbol", "block", "body"}, "markdown": {"atx_block"}},
+		Languages:     verifiedBlockCapabilities(),
 		RegexDialect:  "RE2",
 		MaxPayload:    MaxPayloadBytes,
 		MaxOperations: MaxOperations,
@@ -63,4 +63,14 @@ func CompactCatalog(c Capabilities) string {
 	}
 	sort.Strings(langs)
 	return fmt.Sprintf("UCE %s ops=%s regex=%s lang=%s command=%t revision=%t", c.Version, strings.Join(ops, ","), c.RegexDialect, strings.Join(langs, ";"), c.Command, c.Revision)
+}
+
+// Only the implemented Go AST and strict Markdown subset are advertised.
+// Native symbol handles are verified separately by the existing COLLECT
+// pipeline. No Tree-sitter or Nim capability is inferred from upstream.
+func verifiedBlockCapabilities()map[string][]string{
+ out:=map[string][]string{}
+ if verifiedBlockLanguage("source.go")=="go"{out["go"]=[]string{"symbol","block","body"}}
+ if verifiedBlockLanguage("source.md")=="markdown"{out["markdown"]=[]string{"atx_block"}}
+ return out
 }

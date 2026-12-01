@@ -52,7 +52,7 @@
       "symbol": "resolve_block_edits, native_block_resolver",
       "target_hint": "symbol_go.go",
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/block_verified.go",
-      "local_symbol": "VerifiedSyntaxBlocks / BlockAtOpener / goSyntaxBlocks / markdownSyntaxBlocks; parseCommand; resolveOriginal",
+      "local_symbol": "VerifiedSyntaxBlocks / lowerVerifiedBlock / verifiedBlockLanguage / BlockAtOpener",
       "local_commit": null,
       "license": "MIT root; file/dependency audit pending",
       "strategy": "adapt",
@@ -60,10 +60,10 @@
         "V03",
         "parity_block_replace.json"
       ],
-      "semantic_difference": "Explicit F opener; strict whole-line verified coverage, no unresolved-to-insert fallback. Go AST physical positions, conservative root ATX Markdown; no general Tree-sitter/decorator support. Go multiline body only. No reader/formatter. HTML comment/tab ambiguity rejected; diagnostics bind compact request operation. Shared provider policy/schema guidance; foreign decorators/attributes use numeric fallback.",
+      "semantic_difference": "Explicit F opener; strict whole-line verified coverage, no unresolved-to-insert fallback. Go AST physical positions, conservative root ATX Markdown; no general Tree-sitter/decorator support. Go multiline body only. No reader/formatter. HTML comment/tab ambiguity rejected; diagnostics bind compact request operation. Shared provider policy/schema guidance; foreign decorators/attributes use numeric fallback. Shared lowering for virtual and register-stage coordinates; no Tree-sitter dependency or Nim shorthand.",
       "state": "source_partial",
       "pending_changes": [],
-      "next_action": "Verify Go/Markdown adapter and schema at milestone; additional languages only with verified adapter."
+      "next_action": "Consolidated adapter/compile/receipt tests; no additional language without verified adapter."
     },
     {
       "mapping_id": "MAP-04",

@@ -58,15 +58,8 @@ func(r *Registry) validateRegisterStageLocked(scope RegistryScope,p *StoredPropo
    snapshot,err:=DeliveredSnapshot(entry,raw);if err!=nil{return err}
    resolver.Files[ref]=snapshot
   }
-  target:=op.Source
-  // The normal resolver lowers a verified syntax block before capturing
-  // raw rows. Stage verification must use that identical full span.
-  if target.Block{
-   snapshot:=resolver.Files[target.Ref]
-   blocks,err:=VerifiedSyntaxBlocks(snapshot);if err!=nil{return err}
-   block,err:=BlockAtOpener(blocks,target.Span.Start);if err!=nil{return err}
-   lowered:=*target;lowered.Block=false;lowered.Span=block.Span;target=&lowered
-  }
+  target,err:=resolver.lowerVerifiedBlock(op.Source,op,false,nil)
+  if err!=nil{return err}
   _,span,whole,snapshot,err:=resolver.resolveTarget(target,op.Line,OpCut)
   if err!=nil{return err}
   if whole||saved.Source!=snapshot.Ref||saved.Path!=snapshot.Path||saved.SourceSHA256!=snapshot.SHA256||saved.Span!=span{return errors.New("UCE staged register source mismatch")}

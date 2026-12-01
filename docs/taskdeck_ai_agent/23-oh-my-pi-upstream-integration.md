@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-05.2.2 adapter coverage; 07.1.1, 08.2.2, 09.1.3 measurement, 10.2 integration remain; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-07.1.1 parser normalization; 08.2.2, 09.1.3 measurement, 10.2 integration remain; milestone-only CI.
 
-**Tiến độ tổng thể: 59/72 subtask = 81,94%** (Lane A 21 + Lane B 38; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 60/72 subtask = 83,33%** (Lane A 21 + Lane B 39; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `b5d7b93de7cba1f79388200b74ddc58ebb5032a7` (B52 register revision isolation and compact guidance; OMP-04 source coded). Full milestone verification pending; B52 tests not yet executed.
 
@@ -14,10 +14,10 @@
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
-| Phase hoàn tất | 6 | 12 | 50,00% |
-| Task hoàn tất | 17 | 24 | 70,83% |
-| Subtask đã hoàn tất theo scope | 59 | 72 | 81,94% |
-| Preparation + construction (OMP-00..10) | 59 | 66 | 89,39% |
+| Phase hoàn tất | 7 | 12 | 58,33% |
+| Task hoàn tất | 18 | 24 | 75,00% |
+| Subtask đã hoàn tất theo scope | 60 | 72 | 83,33% |
+| Preparation + construction (OMP-00..10) | 60 | 66 | 90,91% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -29,7 +29,7 @@
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 2/2 | 6/6 | 100% | CODED |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 2/2 | 6/6 | 100% | CODED |
-| OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
+| OMP-05 | Block anchor, AST/syntax, language capability | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-08 | Stale snapshot recovery và revision | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 38/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 39/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -345,9 +345,9 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 05.1.1 Reconcile existing UCE symbol handles and parser; adapt opener-based block resolver on immutable snapshots.
   - [x] 05.1.2 Handle decorator/attribute/doc comment, nested blocks, Markdown headings and shared/single-line boundaries.
   - [x] 05.1.3 Reject ambiguous/unsupported/unseen targets, provide explicit range suggestion; no semantic rename inference.
-- [ ] OMP-05.2 — Capability integration.
+- [x] OMP-05.2 — Capability integration.
   - [x] 05.2.1 Wire block shorthand into current compact DSL/IR, docs and provider capability schema.
-  - [ ] 05.2.2 Reuse Go AST/appropriate Tree-sitter adapters; advertise only verified language capabilities, Nim fallback numeric range.
+  - [x] 05.2.2 Reuse Go AST/appropriate Tree-sitter adapters; advertise only verified language capabilities, Nim fallback numeric range.
   - [x] 05.2.3 Integrate copy/move/delete/body operations and exact byte ranges without auto format.
 
 ### OMP-06 — Boundary guard and byte integrity [WAIT_UCE]
@@ -836,3 +836,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `cfebf154dd537f001be7ea91461352edb1f92175`. Revision rebuild validates local cut/paste/keep sequence before resolving, distinguishes qualified historical paste, detaches child IR, preserves parent guards/check and rejects changed existing check (fresh proposal required). Fix verified block cut staging to lower the same full block span before byte comparison. P-specific bounded diagnostic, shorten existing provider reuse guidance in place, document minimal examples, no new store. Extend revision fixtures for orphan/qualified paste, duplicate register and pointer isolation, preserve checks. 04.2.3 source credited; OMP-04 CODED; 59/72 (81.94%), source 59/66 (89.39%). Tests authored, not run; no manual CI. Full native integration and token measurement pending. Shared responses.go edit limited to existing UCE register instruction string.
 
 - B52 source `b5d7b93de7cba1f79388200b74ddc58ebb5032a7` verified on main; scoped diff 8 paths. No manual CI; tests authored but not executed.
+
+### Batch B53 — shared verified block adapter and language capability (2026-12-01)
+
+- Parent `fe2c5ee456e617e7736ac2644bb4bffa9b3dd0bb`. B52 automatic core CI 46567402582 confirms `agentchat/uce` race PASS; core CLP20 receipt/ucp_binding/AI Pack and separate live provider selection fail, outside this batch. Reconcile existing Go AST/Markdown subset; select no new Tree-sitter dependency because verified language support is intentionally bounded, Nim numeric fallback. Share lowering in virtual resolver and staged register; adapter dispatch drives capability catalog; physical Go positions and bounded line scan. Extend fixtures for BOM/CRLF/line directive, cached/uncached lowering, body/placement, fenced Markdown and partial coverage. Update MAP-03 and compatibility. 05.2.2 source credited; OMP-05 CODED; 60/72 (83.33%), source 60/66 (90.91%). B53 tests authored not run. No manual CI rerun; full native and adapter verification pending.

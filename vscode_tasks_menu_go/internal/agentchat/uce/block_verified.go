@@ -31,13 +31,14 @@ func VerifiedSyntaxBlocks(s *Snapshot)([]SyntaxBlock,error){
  if s==nil||s.Binaries||len(s.Bytes)>1<<20||!utf8Valid(s.Bytes)||s.Coverage.ProofVersion!=1||s.Coverage.Digest!=s.SHA256||digestBytes(s.Bytes)!=s.SHA256{
   return nil,newError(CodeScope,0,"block","verified bounded native snapshot required; use targeted COLLECT")
  }
+ if bytes.Count(s.Bytes,[]byte{'\n'})>100000{return nil,newError(CodeLimit,0,"block","syntax index line budget exceeded")}
  lines:=rawLines(s.Bytes)
  if len(lines)>100000{return nil,newError(CodeLimit,0,"block","syntax index line budget exceeded")}
  cov,err:=NormalizeCoverage(s.Coverage,len(lines));if err!=nil{return nil,err}
  var blocks []SyntaxBlock
- switch strings.ToLower(filepath.Ext(s.Path)){
- case ".go":blocks,err=goSyntaxBlocks(s.Path,s.Bytes,lines)
- case ".md",".markdown":blocks,err=markdownSyntaxBlocks(s.Bytes,lines)
+ switch verifiedBlockLanguage(s.Path){
+ case "go":blocks,err=goSyntaxBlocks(s.Path,s.Bytes,lines)
+ case "markdown":blocks,err=markdownSyntaxBlocks(s.Bytes,lines)
  default:return nil,newError(CodeUnsupported,0,"block","language has no verified block adapter; use explicit F range")
  }
  if err!=nil{return nil,err}
@@ -206,4 +207,40 @@ func blockOperationError(op Operation, err error) error {
   return newError(e.Code,op.Line,op.ID,e.Msg)
  }
  return err
+}
+
+// verifiedBlockLanguage is the only syntax-adapter dispatch. Extensions
+// with no registered implementation (including Nim) have numeric fallback.
+// Go's native AST uses physical positions, not //line remapping.
+func verifiedBlockLanguage(path string)string{
+ switch strings.ToLower(filepath.Ext(path)){
+ case ".go":return "go"
+ case ".md",".markdown":return "markdown"
+ default:return ""
+ }
+}
+
+// One lowering contract for virtual resolution and durable register staging.
+// A cache is local to one immutable resolution only, never cross-request.
+func(r *Resolver) lowerVerifiedBlock(t *Target,op Operation,body bool,indexes map[Ref][]SyntaxBlock)(*Target,error){
+ if t==nil||!t.Block{return t,nil}
+ if t.Ref.Kind!=RefFile||t.Whole||t.Span.Start<1||t.Span.Start!=t.Span.End||t.End||(t.Before&&t.After){
+  return nil,newError(CodeSyntax,op.Line,op.ID,"invalid block anchor")
+ }
+ blocks,ok:=indexes[t.Ref]
+ if !ok{
+  s,err:=r.snapshot(t.Ref);if err!=nil{return nil,err}
+  blocks,err=VerifiedSyntaxBlocks(s);if err!=nil{return nil,blockOperationError(op,err)}
+  if indexes!=nil{indexes[t.Ref]=blocks}
+ }
+ b,err:=BlockAtOpener(blocks,t.Span.Start);if err!=nil{return nil,blockOperationError(op,err)}
+ span:=b.Span
+ if body{
+  if t.Before||t.After||b.Body.Start<1||b.Body.End<b.Body.Start{
+   return nil,newError(CodeUnsupported,op.Line,op.ID,"no unambiguous whole-line body; use explicit F range")
+  }
+  span=b.Body
+ }else if t.Before{span=Span{Start:span.Start,End:span.Start}}else if t.After{span=Span{Start:span.End,End:span.End}}
+ next:=*t;next.Block=false;next.Span=span
+ return &next,nil
 }
