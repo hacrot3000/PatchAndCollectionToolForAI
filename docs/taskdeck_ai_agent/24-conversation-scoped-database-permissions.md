@@ -158,3 +158,8 @@ Batch 5b.3 commit 26d23c7ae92b658ad7b7e9e02a93589eb4579577. CI 46616123868 faile
 
 - Parent a2ffd6c71c7536549ca3a2056331b55f79ffdfb5. Dedicated CI 46620079409 BOTH jobs SUCCESS at a2ffd6c7. Actual TestAgentDatabaseRunManagerLifecycle, manager DB regression, Run Manager checkbox DOM fixture and Legacy lifecycle tests executed successfully. MariaDB disposable service also PASS.
 - Native database calls require exact unique final transport confirmation, not streamed fragments; existing UCE/PATCH/COLLECT behavior untouched. Added database-specific stream regression. Worker waits boundedly for brief owner conversation lease contention, then rechecks current attempt before native dispatch. Gate remains OFF pending final verification and outstanding stop/revoke and feedback tests.
+
+## Batch 5b.11 — same-conversation reuse, failed feedback and stop/revoke regression
+
+- Parent c740bf61f2d2781ea6d6603a83aa205a3996c6ee. Dedicated CI 46620438926 at c740bf61 SUCCESS (stream finality, Run Manager lifecycle, local and UI fixtures, manager recovery, MariaDB).
+- Extended actual Run Manager/SQLite test to reuse exact grant in distinct run of same conversation, fail provider feedback after durable write, reopen manager with RAM grants cleared and explicitly deliver existing feedback without another mutation. Added receipt persistence failure, stopped permission rejection and concurrent revoke linearization tests; hide misleading generic retry/resume for a pending native database call. Gate remains OFF until final targeted CI. No manual PATCH/COLLECT changes.

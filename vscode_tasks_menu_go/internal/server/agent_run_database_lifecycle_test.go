@@ -98,4 +98,40 @@ func TestAgentDatabaseRunManagerLifecycle(t *testing.T){
  if grants:=agentDatabaseGrants.List(scope);len(grants)!=1||grants[0].Operation!=agentdb.Insert{t.Fatal("wrong scope grants",grants)}
  other:=scope;other.ConversationID="another-conversation"
  if len(agentDatabaseGrants.List(other))!=0{t.Fatal("conversation grant leaked")}
+
+ // Start a distinct owner turn/run in the SAME conversation. It may use
+ // the existing exact INSERT grant without asking again.
+ snapshots,e:=s.agentContextSnapshotStore("local");if e!=nil{t.Fatal(e)}
+ old,e:=snapshots.Get(spec.ContextSnapshotID,spec.OwnerWorkspaceID,id,x.ProjectID);if e!=nil{t.Fatal(e)}
+ second:=spec;second.RunID="run-db-reuse";second.ParentTurnID="turn-db-reuse";second.AttemptID="attempt-db-reuse";second.IdempotencyKey="request-db-reuse"
+ policy:=*old.Policy;binding:=*policy.RunBinding;binding.RunID=second.RunID;binding.ParentTurnID=second.ParentTurnID;policy.RunBinding=&binding
+ secondHistory:=[]agentchat.HistoryItem{{Type:"user",Content:"Reuse approved insert",ParentTurnID:second.ParentTurnID}}
+ snap,e:=snapshots.CreateWithPolicy(second.OwnerWorkspaceID,id,x.ProjectID,secondHistory,old.SourceRefs,&policy);if e!=nil{t.Fatal(e)}
+ second.ContextSnapshotID=snap.ID
+ // Only after the first worker has stopped can the fixture change transport.
+ manager.Close()
+ var followups atomic.Int32
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  n:=followups.Add(1)
+  if n==1{return agentchat.ResponsesResult{ResponseID:"reuse-1",Calls:[]agentchat.FunctionCall{{Name:agentdb.ExecuteTool,CallID:"db-reuse-write",Arguments:strings.Replace(insert,`"id":1`,`"id":2`,1)}}},nil}
+  if !strings.Contains(string(payload),"db-reuse-write")||!strings.Contains(string(payload),"PASS"){return agentchat.ResponsesResult{},fmt.Errorf("missing known receipt on feedback")}
+  if n==2{return agentchat.ResponsesResult{},fmt.Errorf("fixture feedback failed")}
+  if n==3{return agentchat.ResponsesResult{ResponseID:"reuse-3",Text:"Known receipt reviewed."},nil}
+  return agentchat.ResponsesResult{},fmt.Errorf("unexpected feedback request")
+ }
+ manager,e=agentrun.NewManager(dir,1,executor);if e!=nil{t.Fatal(e)};defer manager.Close()
+ s.agentRunManagersMu.Lock();s.agentRunManagers["local"]=manager;s.agentRunManagersMu.Unlock()
+ if _,e=manager.Submit(second,secondHistory);e!=nil{t.Fatal(e)}
+ waitForAgentRunStatus(t,manager,second.RunID,agentrun.Failed)
+ if followups.Load()!=2{t.Fatal("unexpected feedback attempts",followups.Load())}
+ if got:=sql("import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('SELECT id FROM items ORDER BY id').fetchall())");got!="[(1,), (2,)]"{t.Fatal("reuse write missing or repeated",got)}
+ manager.Close()
+ // Reopen the manager with no live grants (daemon restart equivalent).
+ agentDatabaseGrants.Clear(scope)
+ manager,e=agentrun.NewManager(dir,1,executor);if e!=nil{t.Fatal(e)};defer manager.Close()
+ s.agentRunManagersMu.Lock();s.agentRunManagers["local"]=manager;s.agentRunManagersMu.Unlock()
+ if _,e=manager.ResumeAfterReview(second.RunID,true);e!=nil{t.Fatal(e)}
+ waitForAgentRunStatus(t,manager,second.RunID,agentrun.Completed)
+ if followups.Load()!=3||len(agentDatabaseGrants.List(scope))!=0{t.Fatal("feedback restored rights or repeated provider call")}
+ if got:=sql("import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('SELECT id FROM items ORDER BY id').fetchall())");got!="[(1,), (2,)]"{t.Fatal("feedback retry changed database",got)}
 }

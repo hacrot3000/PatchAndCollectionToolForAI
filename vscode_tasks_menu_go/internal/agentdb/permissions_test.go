@@ -3,6 +3,7 @@ package agentdb
 import (
  "errors"
  "testing"
+ "time"
 )
 
 func TestConversationPermissionLifecycle(t *testing.T){
@@ -39,4 +40,21 @@ func TestConversationPermissionLifecycle(t *testing.T){
  if len(m.List(s))!=0{t.Fatal("empty selection granted rights")}
  m.Clear(s)
  if _,ok:=m.Pending(s);ok{t.Fatal("clear retained pending")}
+}
+
+func TestConcurrentRevokeLinearizesWithAdmittedDatabaseWrite(t *testing.T){
+ m:=NewManager();s:=Scope{"local","/workspace","project","conversation"};target:=Target{"db","main","fingerprint"}
+ req:=PermissionRequest{ProfileID:"db",Database:"main",Reason:"fixture",Tables:[]TablePermission{{"items",[]Operation{Insert}}}}
+ p,e:=m.Begin(s,target,"call",req);if e!=nil{t.Fatal(e)}
+ choices:=[]Choice{{"items",Insert}}
+ if _,e=m.Decide(s,target,p.ID,"call",choices);e!=nil{t.Fatal(e)}
+ entered,release,writeDone,revokeDone:=make(chan struct{}),make(chan struct{}),make(chan error,1),make(chan struct{})
+ go func(){writeDone<-m.WithAuthorization(s,target,choices,func()error{close(entered);<-release;return nil})}()
+ <-entered
+ go func(){m.Revoke(s,Grant{"db","main","items",Insert});close(revokeDone)}()
+ select{case <-revokeDone:close(release);t.Fatal("revoke returned before admitted operation completed");case <-time.After(20*time.Millisecond):}
+ close(release)
+ if e=<-writeDone;e!=nil{t.Fatal(e)}
+ <-revokeDone
+ if e=m.WithAuthorization(s,target,choices,func()error{t.Fatal("revoked callback admitted");return nil});!errors.Is(e,ErrDenied){t.Fatal(e)}
 }

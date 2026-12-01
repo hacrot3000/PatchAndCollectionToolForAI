@@ -275,9 +275,9 @@
     }else if(run.status==='stopped'){
      const note=doc.createElement('div');note.className='agentchat-run-info';
      note.textContent='TaskDeck stopped waiting for this request. Remote provider cancellation is not confirmed.';card.append(note);
-    }else if(run.status==='failed'&&run.retry_safe){
+    }else if(run.status==='failed'&&run.retry_safe&&!databaseCall){
      const retry=doc.createElement('button');retry.type='button';retry.textContent='Retry same provider';retry.onclick=()=>retryRun(run.spec.run_id,'retry').catch(showError);actions.append(retry);
-    }else if(run.status==='interrupted'){
+    }else if(run.status==='interrupted'&&!databaseCall){
      const retry=doc.createElement('button');retry.type='button';retry.textContent='Resume after review';retry.onclick=()=>retryRun(run.spec.run_id,'resume').catch(showError);actions.append(retry);
     }
     card.append(actions);runsMount.append(card);

@@ -82,3 +82,17 @@ func TestDatabasePermissionInterruptedRequiresNewChallenge(t *testing.T){
  if e!=nil||updated.Status!=Queued||len(grants.List(scope))!=1{t.Fatal(updated.Status,e)}
  select{case <-m.queue:default:t.Fatal("missing recovery queue admission")}
 }
+
+func TestDatabasePermissionStoppedCannotInstallGrant(t *testing.T){
+ m,r:=databaseJournalFixture(t)
+ r.History[0].Name=agentdb.PermissionTool
+ r.History[0].Arguments=`{"profile_id":"db","database":"main","reason":"fixture","tables":[{"table":"items","operations":["insert"]}]}`
+ grants:=agentdb.NewManager()
+ scope:=agentdb.Scope{Owner:"local",Workspace:"/fixture",ProjectID:"project",ConversationID:r.Spec.ConversationID}
+ target:=agentdb.Target{ProfileID:"db",Database:"main",Fingerprint:"fixture"}
+ permission,e:=agentdb.ParsePermission(r.History[0].Arguments);if e!=nil{t.Fatal(e)}
+ pending,e:=grants.BeginAtRevision(scope,target,DatabasePermissionChallengeKey(r,"write"),permission,7);if e!=nil{t.Fatal(e)}
+ r.Status=Stopped;m.runs[r.Spec.RunID]=r;if e=m.saveLocked(r);e!=nil{t.Fatal(e)}
+ req:=DatabasePermissionDecision{AttemptID:r.Spec.AttemptID,InputSnapshotID:r.Spec.ContextSnapshotID,CallID:"write",ArgumentsSHA256:agentchat.BodyDigest([]byte(r.History[0].Arguments)),Challenge:pending.ID,Revision:7,Selected:[]agentdb.Choice{{Table:"items",Operation:agentdb.Insert}}}
+ if _,e=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",req,grants,scope,target);e==nil||len(grants.List(scope))!=0{t.Fatal("stopped approval installed grant")}
+}

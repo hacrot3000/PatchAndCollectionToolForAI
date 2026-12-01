@@ -94,3 +94,18 @@ func TestDatabaseWriteRecoveryUsesKnownReceiptOnly(t *testing.T){
   })
  }
 }
+
+func TestDatabaseWriteReceiptPersistenceFailureNeverRepeats(t *testing.T){
+ m,r:=databaseJournalFixture(t)
+ n:=0
+ fn:=func(context.Context,agentchat.HistoryItem)string{
+  n++
+  // An incomplete or colliding receipt must never be removed to retry.
+  path:=databaseWritePath(m.dir,r.Spec.RunID,"write","receipt")
+  if e:=os.WriteFile(path,[]byte("{"),0600);e!=nil{t.Fatal(e)}
+  return `{"status":"PASS"}`
+ }
+ if _,e:=m.ExecuteDatabaseWrite(context.Background(),r.Spec.RunID,r.Spec.AttemptID,r.Spec.ContextSnapshotID,"write",fn);e==nil{t.Fatal("unpersisted receipt accepted")}
+ if _,e:=m.ExecuteDatabaseWrite(context.Background(),r.Spec.RunID,r.Spec.AttemptID,r.Spec.ContextSnapshotID,"write",fn);e==nil||n!=1{t.Fatal("write repeated",n,e)}
+ if e:=m.guardDatabaseWriteContinuation(r,[]agentchat.HistoryItem{{Type:"function_call_output",CallID:"write",Content:`{"status":"PASS"}`}},false);e==nil{t.Fatal("fabricated continuation accepted")}
+}
