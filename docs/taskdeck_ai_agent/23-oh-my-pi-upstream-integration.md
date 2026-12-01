@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 52/72 subtask = 72,22%** (Lane A 21 + Lane B 31; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `69c064ebe1c8a12648c8849e8c947fcb2c963b96` (B43 bounded pure provisional UCE streaming preview). B32 core lifecycle/plan failure unresolved; B33–B43 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `fea765febd43eb23ba4f4436ee8765fca0c0a625` (B44 ephemeral provisional preview UI and transport bridge). B32 core lifecycle/plan failure unresolved; B33–B44 milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -786,3 +786,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B44 — ephemeral provisional preview UI and transport bridge (2026-12-01)
 
 - Parent `70716b59ab2f9f46f26bdf3b03e3509bf38d7ec6`. Shared bounded display-only attempt accumulator for existing Legacy live preview and Unified per-run router; same negotiated Responses/Chat Completions events. Four call buffers x 64 KiB, 200 ms parse throttle, item.done prefix/suffix handling, attempt identity and owner/workspace/run isolation, cleanup on return/retry. Existing session polling and run list expose only provisional counts/state; UI uses textContent/agentEl. No new durable events, queue, approval or execution lane. Syntax-only callback deliberately avoids registry/source I/O; virtual engine optional loader remains unwired. Unified public creation remains suspended; no policy change. 09.2.2 source credited; complete-call fence verification pending 09.2.3. Focused tests authored, not run. 52/72 (72.22%), source 52/66 (78.79%). No manual CI; no verification claim.
+
+- B44 source `fea765febd43eb23ba4f4436ee8765fca0c0a625` verified on main; scoped diff 9 paths. No manual CI or full suite. No verification claim.
