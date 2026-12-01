@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 55/72 subtask = 76,39%** (Lane A 21 + Lane B 34; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `69453104d2255a9f48649d322dcd071f53f12c2f` (B47 dependency-aware retention and bounded carry union). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `6f472402b08bebcf3a680f0e6e63b390b38a7d38` (B48 compact post-state binding and Legacy delivery recovery). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -810,3 +810,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B48 — compact post-state observation binding and Legacy recovery (2026-12-01)
 
 - Parent `9028042459bdc00e82db0dc03645a4a1680474cc`. Concurrent compact UCE feedback uses short keys; exact old observation hash would otherwise be lost, preventing historical delivery of new F after PATCH. Rebind only unchanged post-state catalog to exact compact bytes under original native receipt and scoped registry transaction; no new coverage/ref or actual delivery. Fallback to original verbose bound receipt if rebind unavailable. Compact wire candidates require PASS/local-only/post-state catalog and exact canonical tool output; private binding still gates actual historical delivery, never active source. Reuse durable successful current Legacy projection on completed journal recovery/sync, no transport replay or native action; skip expired unprotected refs. Tests authored for reopen, scope, changed catalog, idempotent confirm and active exclusion. Unified durable post-response crash recovery remains open; no new checklist credit, 55/72 (76.39%), source 55/66 (83.33%). No manual CI or test execution.
+
+- B48 source `6f472402b08bebcf3a680f0e6e63b390b38a7d38` verified on main; scoped diff 10 paths. No manual CI; tests authored but not executed. OMP-03.2.3 remains partial until Unified durable recovery is integrated.
