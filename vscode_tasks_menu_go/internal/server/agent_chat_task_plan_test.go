@@ -94,6 +94,49 @@ func TestAgentTaskPlanAPIRequiresNativeOrExplicitManualEvidence(t *testing.T){
  if x.TaskPlan.State!="paused"||x.TaskPlan.AutoContinue{t.Fatal("reopened plan did not become paused")}
 }
 
+func TestAgentTaskPlanPausePreservesGoalAndStopsScheduler(t *testing.T) {
+	s, id := newAgentConversationFixture(t, "stateless")
+	store, err := s.agentChatStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := agentchat.NewTaskPlan("Preserve the user's original objective", []agentchat.TaskPlanStep{
+		{ID: "verify", Title: "Verify changes", Acceptance: "Owner-reviewed evidence"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.AutoContinue = true
+	x, err := store.Get(id, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.TaskPlan = plan
+	x.Status = "completed"
+	x, err = store.Save(x, x.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !agentchat.TaskPlanAutoContinueCandidate(x) {
+		t.Fatal("fixture is not scheduler eligible before Stop")
+	}
+	path := "/api/agent/sessions/" + id + "/plan"
+	paused := invokeAI(t, s.agentChatSessionItemAPI, http.MethodPost, path, map[string]any{
+		"action": "pause", "expected_revision": x.Revision,
+	})
+	if paused.Code != http.StatusOK {
+		t.Fatalf("Stop/pause failed: %d %s", paused.Code, paused.Body)
+	}
+	after, err := store.Get(id, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.TaskPlan.State != "paused" || after.TaskPlan.AutoContinue ||
+		after.TaskPlan.Goal != plan.Goal || agentchat.TaskPlanAutoContinueCandidate(after) {
+		t.Fatalf("Stop changed objective or left scheduler eligible: %+v", after.TaskPlan)
+	}
+}
+
 func TestAgentAutoTaskPlanContinuationStallsWithoutVerifiedWork(t *testing.T){
  s,id:=newAgentConversationFixture(t,"stateless")
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
