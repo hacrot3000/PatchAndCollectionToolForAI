@@ -32,6 +32,13 @@ class AgentGuardedMutationTests(unittest.TestCase):
         self.db.execute("CREATE TABLE child(id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE)")
         self.denied("items", {"action": "insert", "values": {"id": 1}})
         self.denied("child", {"action": "insert", "values": {"id": 1}})
+    def test_conflict_replace_cannot_implicitly_delete(self):
+        self.db.execute("CREATE TABLE unique_items(id INTEGER PRIMARY KEY, code TEXT UNIQUE ON CONFLICT REPLACE)")
+        self.db.execute("INSERT INTO unique_items VALUES (1, 'x'), (2, 'y')")
+        self.db.commit()
+        self.denied("unique_items", {"action": "insert", "values": {"id": 3, "code": "x"}})
+        self.denied("unique_items", {"action": "update", "identity": {"id": 2}, "values": {"code": "x"}})
+        self.assertEqual(self.db.execute("SELECT * FROM unique_items ORDER BY id").fetchall(), [(1, "x"), (2, "y")])
     def test_shadow(self):
         try:
             self.db.execute("CREATE VIRTUAL TABLE search USING fts5(body)")

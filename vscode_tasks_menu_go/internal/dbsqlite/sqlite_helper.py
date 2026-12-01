@@ -510,7 +510,7 @@ def operation_mutate_rows(connection, payload, read_only):
                 columns = ", ".join(quote_identifier(name) for name, _ in values)
                 placeholders = ", ".join("?" for _ in values)
                 cursor = connection.execute(
-                    "INSERT INTO " + table + " (" + columns + ") VALUES (" + placeholders + ")",
+                    ("INSERT OR ABORT INTO " if guarded else "INSERT INTO ") + table + " (" + columns + ") VALUES (" + placeholders + ")",
                     tuple(value for _, value in values),
                 )
             elif action == "update":
@@ -520,7 +520,7 @@ def operation_mutate_rows(connection, payload, read_only):
                 where, identity_params = mutation_identity(metadata, mutation.get("identity") or {})
                 assignments = ", ".join(quote_identifier(name) + " = ?" for name, _ in values)
                 cursor = connection.execute(
-                    "UPDATE " + table + " SET " + assignments + " WHERE " + where,
+                    ("UPDATE OR ABORT " if guarded else "UPDATE ") + table + " SET " + assignments + " WHERE " + where,
                     tuple([value for _, value in values] + identity_params),
                 )
             elif action == "delete":

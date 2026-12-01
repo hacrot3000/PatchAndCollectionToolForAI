@@ -1,6 +1,6 @@
 # HANDOFF 24 — Conversation-scoped database permissions
 
-Status: IN_PROGRESS — foundation + server grant lifecycle implemented; NOT exposed to model tools yet.
+Status: IN_PROGRESS — local permission/execution/UI paths implemented; activation gate remains OFF pending end-to-end verification.
 Branch: main. Independent from HANDOFF 22/23. Read latest main and preserve other coders' changes.
 
 ## Accepted requirements
@@ -53,3 +53,5 @@ Batch 4a commit: 409b62a763ccf8936962d7d488b286c06a60fe11. Batch 4b integrates t
 Batch 4b commit: 562f7d44aa00d26d8164837386a0b31bc00cee0f. Batch 3/5a adds local UI and tool schemas. The explicit Review button binds a fresh daemon challenge to the saved request and verified profile; reload obtains the same pending challenge while daemon remains alive, and after restart requires a new review. No generic questionnaire can grant permissions. AI is instructed to ask owner for saved profile ID when unknown; on-demand safe profile discovery remains a follow-up improvement. Do not activate until focused regression passes.
 
 Batch 3/5a commit: 8c6e0beb9abdf062cd2b8b143f909fadac0fb08f. Batch 6a adds focused CI for process-local grants, journal-before-authority, tool record/schema, MySQL metadata proof, real isolated SQLite CRUD/atomic rollback/trigger/FK/shadow denial, server compile and JS syntax. Also fails closed on incomplete MySQL metadata and SQLite shadow tables; permits a fresh owner review to retire an obsolete pending challenge. Gate remains OFF. Prior broader Agent Chat CI run 46609253500 failed five protocol/UCE tests (not database permission tests); investigate separately, do not infer a pass. Live MySQL, browser/API end-to-end and Run Manager remain unverified/unimplemented.
+
+Batch 6a commit: 9367537512b604e6f7ca2fb0d88ae621b5ada232. Focused run 46610557890: scope and approval tests PASS (observed before subsequent changes). SQLite hardening forces OR ABORT for guarded INSERT/UPDATE so existing ON CONFLICT REPLACE constraints cannot implicitly delete rows with only INSERT/UPDATE rights; adds real SQLite regression. Manual Workbench SQL unchanged. Final focused CI and end-to-end lifecycle remain pending; no activation or release-ready claim.
