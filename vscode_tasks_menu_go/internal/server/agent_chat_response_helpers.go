@@ -212,7 +212,8 @@ func agentRejectedUnsupportedToolFeedback(name, code string, textFallback ...boo
 // appendAgentProviderResult is used by both normal messages and tool-result
 // continuations. Even an unexpected tool call is recorded for audit but is
 // never dispatched without strict validation and a durable approval record.
-func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesResult, toolAvailable bool) {
+func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesResult, toolAvailable bool, databaseAvailable ...bool) {
+	dbAvailable:=len(databaseAvailable)==1&&databaseAvailable[0]
 	if result.Text != "" {
 		x.History = append(x.History, result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type: "assistant", Content: result.Text}))
 		agentchat.CaptureTaskEvidenceSuggestion(x, result.ResponseID, result.Text)
@@ -239,7 +240,7 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 				registeredCall = true
 			}
 		}
-		if agentdb.ToolsEnabled && toolAvailable && x.Owner=="local" && i==0 && len(result.Calls)==1 && call.Name==agentdb.PermissionTool {
+		if dbAvailable && toolAvailable && x.Owner=="local" && i==0 && len(result.Calls)==1 && call.Name==agentdb.PermissionTool {
 			if _,err:=agentdb.ParsePermission(call.Arguments);err==nil{
 				x.ToolCalls=append(x.ToolCalls,agentchat.ToolCallRecord{CallID:call.CallID,Name:call.Name,Status:"pending",ModelTurnID:result.ResponseID,ArgumentsSHA256:agentPatchPayloadSHA256(call.Arguments)})
 				x.AppendEvent("database_permission_pending","waiting_tool",call.CallID,"")

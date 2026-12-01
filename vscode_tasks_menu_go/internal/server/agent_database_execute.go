@@ -15,7 +15,7 @@ import (
 // Legacy local conversation only. Do not advertise to Run Manager or shared
 // owner paths until their separate permission/receipt lifecycle is complete.
 func(s *Server) agentDatabaseToolsAvailable(x agentchat.Session)bool{
- return agentdb.ToolsEnabled&&x.Owner=="local"&&!s.Config.SharedServerEnabled&&!x.Archived&&
+ return (agentdb.ToolsEnabled||s.agentDBFixtureEnabled)&&x.Owner=="local"&&!s.Config.SharedServerEnabled&&!x.Archived&&
   s.DBAdapters!=nil&&!s.agentConversationRequiresRunContinuation(x.Owner,x.ID)
 }
 type agentDBReceipt struct{

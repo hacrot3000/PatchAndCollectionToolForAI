@@ -15,7 +15,7 @@ import (
 func(s *Server) agentDatabasePermissionDecisionAPI(w http.ResponseWriter,r *http.Request,id,callID string){
  if r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
  owner:=aiPlanOwner(r)
- if !agentdb.ToolsEnabled||owner!="local"||s.Config.SharedServerEnabled{
+ if !(agentdb.ToolsEnabled||s.agentDBFixtureEnabled)||owner!="local"||s.Config.SharedServerEnabled{
   http.Error(w,"Agent database permission tool unavailable",403);return
  }
  var req struct{

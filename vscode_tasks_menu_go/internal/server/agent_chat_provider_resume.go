@@ -142,7 +142,7 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
   return true
  }
  patchToolAvailable=s.agentResponseToolAvailability(x,p,model,patchToolAvailable,result)
- appendAgentProviderResult(&x,result,patchToolAvailable)
+ appendAgentProviderResult(&x,result,patchToolAvailable,s.agentDatabaseToolsAvailable(x))
  var wire map[string]json.RawMessage
  _=json.Unmarshal(payload,&wire)
  _,prev:=wire["previous_response_id"]

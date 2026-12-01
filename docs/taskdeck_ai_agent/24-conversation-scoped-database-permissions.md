@@ -62,3 +62,9 @@ Batch 6a commit: 9367537512b604e6f7ca2fb0d88ae621b5ada232. Focused run 466105578
 - Focused run [46610557890](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46610557890): SUCCESS. Permission manager race tests, permission record and tool advertisement, MySQL metadata unit tests, isolated real SQLite mutation tests, server compilation and JS syntax all passed. This is NOT live MySQL or end-to-end browser/API evidence; server filter currently has no dedicated integration fixture.
 - Post-hardening run [46610794979](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46610794979): not fully verified at this checkpoint. 
 - Next required: Batch 2c/3b/4c/5c, build real server/browser lifecycle regression with permission grant, partial deny, reload, restart and uncertain write. Verify MySQL transactional execution on disposable DB and check cross-profile, manual workbench and unsupported modes. Only then activate ToolsEnabled. Run Manager remains a separate Batch 5b. Do not enable this gate merely because core compiles.
+
+## Batch 6b — server lifecycle integration
+
+- Post-hardening run 46610794979 completed SUCCESS (all focused jobs).
+- Native permission admission now takes the exact server availability decision rather than the global compile-time gate alone; unadvertised/unsupported modes cannot register a pending approval through that path. A private fixture-only field enables testing while production gate remains OFF.
+- Added real server/provider-fixture + subprocess SQLite test: message → review → stale challenge/revision denial → partial approval → durable write receipt before continuation → CREATE isolation → revoke/restart. Also tests interrupted exact call receipt and manual Workbench internal-mode rejection. CI pending; no production activation.

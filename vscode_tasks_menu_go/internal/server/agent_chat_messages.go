@@ -806,7 +806,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	patchToolAvailable = s.agentResponseToolAvailability(session, p, model, patchToolAvailable, result)
-	appendAgentProviderResult(&session, result, patchToolAvailable)
+	appendAgentProviderResult(&session, result, patchToolAvailable,s.agentDatabaseToolsAvailable(session))
 	if mode == agentchat.Stateless || statelessCollection {
 		// The last Collection response was not persisted provider-side.
 		// Preserve local audit history without an unusable stateful reference.

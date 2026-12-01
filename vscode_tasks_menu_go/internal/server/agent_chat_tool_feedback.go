@@ -501,7 +501,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		return agentDeliverResult{}, agentContinueError{code, "Collection continuation after Patch result stopped; inspect the Agent journal"}
 	}
 	toolAvailable = s.agentResponseToolAvailability(x, p, model, toolAvailable, result)
-	appendAgentProviderResult(&x, result, toolAvailable)
+	appendAgentProviderResult(&x, result, toolAvailable,s.agentDatabaseToolsAvailable(x))
 	if mode == agentchat.Stateless || statelessCollection {
 		// The last Collection response was not persisted provider-side.
 		// Preserve local audit history without an unusable stateful reference.
