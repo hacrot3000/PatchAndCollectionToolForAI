@@ -103,7 +103,7 @@ test('macOS ordinary space keypress plus input is still exactly once',()=>{
  assert.deepEqual(sent,[' ']);
 });
 test('macOS modified space retains native keydown gate',()=>{
- for(const modifier of ['ctrlKey','altKey','metaKey']){
+ for(const modifier of ['ctrlKey','altKey','metaKey','shiftKey']){
   const {term,sent}=terminal();
   term._keyDown({key:' ',keyCode:32,[modifier]:true});
   term._inputEvent({data:' ',inputType:'insertText',composed:true});
@@ -137,4 +137,13 @@ test('macOS 229 Space direct input is committed once even after an earlier keypr
  h.term._keyPressHandled=true;h.term._keyDownSeen=true;
  h.input(' ');h.down(' ');h.flush();
  assert.deepEqual(h.sent,[' ']);
+});
+
+test('macOS screen reader retains original space keypress delivery',()=>{
+ const {term,sent}=terminal();
+ term.optionsService.rawOptions.screenReaderMode=true;
+ term._keyDown({key:' ',keyCode:32});
+ term._keyPress({key:' ',keyCode:32,charCode:32});
+ term._inputEvent({data:' ',inputType:'insertText',composed:true});
+ assert.deepEqual(sent,[' ']);
 });

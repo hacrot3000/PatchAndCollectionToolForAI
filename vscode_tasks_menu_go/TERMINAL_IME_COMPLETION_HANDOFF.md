@@ -100,3 +100,5 @@ Base: a78ea23d72509a49bb841e21c7390da6db240a30
 - [x] Route unmodified macOS Space outside active/sending composition through actual browser insertText; ordinary Space keypress no longer sends a second copy. Bypass stale flags only for an actual committed single Space. Modified Space and non-Mac unchanged. Never synthesize a missing character. Real IME can still consume a Space as candidate confirmation without delivering an insertText event; that case requires physical event evidence.
 - [x] Add input-first, stale keypress, repeated Space, and 229 sequences to existing vendor tests.
 - [ ] Verify regression suite and current browser asset syntax. Physical Mac test pending.
+
+- Checkpoint 11 follow-up: full bundle parse caught comma-expression/block boundary in protocol-origin instrumentation; corrected and checked before commit. Also preserve screen-reader Space path and Shift+Space input-switch chord; added focused coverage.
