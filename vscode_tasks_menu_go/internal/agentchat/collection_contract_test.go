@@ -25,3 +25,10 @@ func TestCompactCollectionAdvertisesDatabaseSelectGrammar(t *testing.T) {
  _,guide:=compactCollectionToolContract(nil)
  for _,want:=range []string{"db + one complete inline JSON AST","DATABASE_SELECT_ACTIVE_BUILDER.md","known_db.known_table","Reuse a known valid AST"}{if !strings.Contains(guide,want){t.Fatalf("missing SELECT guidance %q",want)}}
 }
+
+func TestCompactCollectionDefersDetailedSSHRulesToUCCHelp(t *testing.T) {
+	_, guide := compactCollectionToolContract(nil)
+	if !strings.Contains(guide, "taskdeck_ai_manifest name=UCC") || strings.Contains(guide, "SSH read: native command requires") {
+		t.Fatalf("compact schema must point to on-demand SSH guidance: %s", guide)
+	}
+}
