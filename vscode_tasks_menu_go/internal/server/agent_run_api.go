@@ -104,7 +104,13 @@ func (s *Server) agentRunAPIWithCreationPolicy(w http.ResponseWriter,r *http.Req
 	}
 	if r.Method == http.MethodGet {
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]any{"runs": manager.List(), "max_concurrent": agentrun.MaxConcurrentRuns})
+		records:=manager.List()
+		previews:=map[string]any{}
+		for _,record:=range records{
+			if string(record.Status)!="running"{continue}
+			if v:=uceRunPreviewViews(s.agentOwnerWorkspace(),owner,record.Spec.RunID);len(v)>0{previews[record.Spec.RunID]=v}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"runs": records, "max_concurrent": agentrun.MaxConcurrentRuns,"uce_previews":previews})
 		return
 	}
 	if r.Method != http.MethodPost {

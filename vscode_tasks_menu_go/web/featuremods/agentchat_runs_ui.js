@@ -55,7 +55,7 @@
   const status=doc.createElement('div');status.className='agentchat-run-status';status.setAttribute('role','status');
   const heading=doc.createElement('div');heading.className='agentchat-run-heading';heading.textContent='Runs · provider requests and Native Patch approvals';
   runsMount.append(heading,status);
-  let providers=[],currentSession=null,runs=[],toolCalls=[],toolCallLoadError='',timer=0,loading=false;
+  let providers=[],currentSession=null,runs=[],ucePreviews={},toolCalls=[],toolCallLoadError='',timer=0,loading=false;
   const pendingSpecs=new Map(),attemptedRunIDs=new Set();
   const preferencePrefix='taskdeck.agent.next-provider.v1.';
   function notifySelection(userChanged=false){if(typeof options.onSelectionChange==='function')options.onSelectionChange(currentValue(),currentSession,userChanged);}
@@ -161,7 +161,16 @@
      warning.textContent='Context snapshot excluded unfinished run output: '+excluded.join(', ');
      card.append(warning);
     }
-    if(events.toolText){
+    if(run.status==='running'){
+      const previews=ucePreviews[run.spec.run_id];
+      for(const edit of (Array.isArray(previews)?previews:[])){
+       if(edit?.provisional!==true)continue;
+       const node=doc.createElement('div');node.className='agentchat-run-info';
+       node.textContent='UCE preview · provisional · '+String(edit.state)+' · '+Number(edit.ops||0)+' ops · '+Number(edit.targets||0)+' refs · not executed';
+       card.append(node);
+      }
+     }
+     if(events.toolText){
      const tool=doc.createElement('pre');tool.className='agentchat-run-tool';
      tool.textContent='Tool request recorded by provider.\n'+events.toolText;
      card.append(tool);
@@ -219,7 +228,7 @@
     if(currentSession?.id!==requestedSessionID){
      stale=true;
     }else{
-     runs=Array.isArray(data.runs)?data.runs:[];
+     runs=Array.isArray(data.runs)?data.runs:[];ucePreviews=data.uce_previews||{};
      try{
       const sessionData=await options.jsonFetch('/api/agent/sessions/'+encodeURIComponent(requestedSessionID));
       if(currentSession?.id!==requestedSessionID){

@@ -79,7 +79,7 @@ func(r ownerAgentRunProviderResolver) AdmitProviderAttempt(ctx context.Context,s
 // serverAgentRunProviderInvoker reuses the existing Agent Chat transport seam
 // so tests can inject a provider double without a second production HTTP path.
 // Production behavior is identical to the hardened HTTP invoker.
-type serverAgentRunProviderInvoker struct{ server *Server }
+type serverAgentRunProviderInvoker struct{ server *Server; owner, runID string }
 
 func (i serverAgentRunProviderInvoker) Invoke(ctx context.Context, provider agentchat.ProviderConfig, credential string, payload []byte) (agentchat.ResponsesResult, error) {
 	if i.server != nil && i.server.AgentChatCall != nil {
@@ -91,6 +91,16 @@ func (i serverAgentRunProviderInvoker) Invoke(ctx context.Context, provider agen
 func (i serverAgentRunProviderInvoker) InvokeStream(ctx context.Context, provider agentchat.ProviderConfig, credential string, payload []byte, onEvent func(agentchat.StreamEvent) error) (agentchat.ResponsesResult, error) {
 	if i.server != nil && i.server.AgentChatCall != nil {
 		return i.server.AgentChatCall(ctx, provider, credential, payload)
+	}
+	if i.server!=nil&&i.owner!=""&&i.runID!="" {
+		observe,finish:=beginUCERunPreview(i.server.agentOwnerWorkspace(),i.owner,i.runID,ctx)
+		defer finish()
+		next:=onEvent
+		onEvent=func(e agentchat.StreamEvent)error{
+			observe(e)
+			if next!=nil{return next(e)}
+			return nil
+		}
 	}
 	return agentchat.HTTPProviderInvoker{}.InvokeStream(ctx, provider, credential, payload, onEvent)
 }
@@ -113,7 +123,7 @@ func (s *Server) NewAgentRunProviderRouterForRun(owner string, options agentchat
 	resolver := ownerAgentRunProviderResolver{server: s, owner: owner}
 	adapter := agentchat.ConfiguredProviderAdapter{
 		ProviderID: provider.ID, Resolver: resolver, Builder: agentchat.CanonicalProviderPayloadBuilder{Options: options},
-		Invoker: serverAgentRunProviderInvoker{server: s},
+		Invoker: serverAgentRunProviderInvoker{server: s,owner:owner,runID:spec.RunID},
 	}
 	router := agentchat.NewProviderRouter()
 	if err := router.Register(provider.ID, adapter, []string{model.ID}); err != nil {

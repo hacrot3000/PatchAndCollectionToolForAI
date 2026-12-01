@@ -1851,7 +1851,7 @@ function agentUpdateLiveRow(session){
   agentLiveThinkingKey=thinkingKey;
   agentLiveThinkingStates={summary:{expanded:false},text:{expanded:false}};
  }
- const previewKey=preview?.streaming?JSON.stringify([id,preview.request_id,preview.summary,preview.text,preview.truncated]):'';
+ const previewKey=preview?.streaming?JSON.stringify([id,preview.request_id,preview.summary,preview.text,preview.truncated,preview.uce_preview]):'';
  if(agentLivePreview.dataset.previewKey!==previewKey){
   agentLivePreview.dataset.previewKey=previewKey;
   agentLivePreview.replaceChildren();
@@ -1862,10 +1862,14 @@ function agentUpdateLiveRow(session){
     if(parts.thinking!==null)agentLivePreview.append(agentThinkingNode(parts.thinking,'Thinking · live',agentLiveThinkingStates.text));
     if(parts.answer)agentLivePreview.append(agentEl('div','',parts.answer));
    }
-   if(preview.truncated)agentLivePreview.append(agentEl('div','','Live preview limit reached; complete response will appear after validation.'));
+   for(const edit of (Array.isArray(preview.uce_preview)?preview.uce_preview:[])){
+     if(edit?.provisional!==true)continue;
+     agentLivePreview.append(agentEl('div','','UCE preview · provisional · '+String(edit.state)+' · '+Number(edit.ops||0)+' ops · '+Number(edit.targets||0)+' refs · not executed'));
+    }
+    if(preview.truncated)agentLivePreview.append(agentEl('div','','Live preview limit reached; complete response will appear after validation.'));
   }
  }
- agentLivePreview.hidden=!previewKey||!Boolean(preview?.summary||preview?.text);
+ agentLivePreview.hidden=!previewKey||!Boolean(preview?.summary||preview?.text||preview?.uce_preview?.length);
  agentLiveSpinner.hidden=Boolean(phase.error);
  const requestEstimate=Number(session.provider_run?.estimated_input_tokens||0);
  const sendingOrThinking=session.status==='requesting_ai'&&

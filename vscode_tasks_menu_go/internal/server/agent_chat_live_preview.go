@@ -1,11 +1,13 @@
 package server
 
 import (
+ "context"
  "sync"
  "time"
  "unicode/utf8"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 )
 
 // Display-only process memory. Never write a partial response into the journal,
@@ -19,6 +21,7 @@ type agentLivePreview struct {
  Text string `json:"text,omitempty"`
  Summary string `json:"summary,omitempty"`
  Truncated bool `json:"truncated,omitempty"`
+ UCE []uce.StreamPreview `json:"uce_preview,omitempty"`
 }
 
 var agentLivePreviewMu sync.Mutex
@@ -27,6 +30,7 @@ var agentLivePreviews = map[string]*agentLivePreview{}
 func beginAgentLivePreview(workspace, owner, id, requestID string, streaming bool, startedAt time.Time) (func(agentchat.StreamEvent) error, func()) {
  key := agentRetryKey(workspace,owner,id)
  p := &agentLivePreview{RequestID:requestID,Streaming:streaming,StartedAt:startedAt}
+ edits:=&ucePreviewAttempt{}
  agentLivePreviewMu.Lock()
  agentLivePreviews[key]=p
  agentLivePreviewMu.Unlock()
@@ -42,6 +46,8 @@ func beginAgentLivePreview(workspace, owner, id, requestID string, streaming boo
   case "response.reasoning_summary_text.delta":
    dst,delta=&p.Summary,e.SummaryDelta
   default:
+   edits.observe(context.Background(),e)
+   p.UCE=edits.views()
    return nil
   }
   remaining:=agentLivePreviewLimit-len(*dst)

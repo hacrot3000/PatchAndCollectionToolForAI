@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-11-30 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-09.2.2/.3 connect existing live preview to both pipelines and complete-call fences; 09.1.3 measurement, 08.2.2, 07.1.1, 05.2.2 and 04.2/03.2 remain; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-09.2.3 complete-call fences; 09.2.2 preview UI integration coded (syntax-only; virtual loader not wired); 09.1.3 measurement, 08.2.2, 07.1.1, 05.2.2 and 04.2/03.2 remain; milestone-only CI.
 
-**Tiến độ tổng thể: 51/72 subtask = 70,83%** (Lane A 21 + Lane B 30; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 52/72 subtask = 72,22%** (Lane A 21 + Lane B 31; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `69c064ebe1c8a12648c8849e8c947fcb2c963b96` (B43 bounded pure provisional UCE streaming preview). B32 core lifecycle/plan failure unresolved; B33–B43 milestone verification pending.
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 4 | 12 | 33,33% |
 | Task hoàn tất | 14 | 24 | 58,33% |
-| Subtask đã hoàn tất theo scope | 51 | 72 | 70,83% |
-| Preparation + construction (OMP-00..10) | 51 | 66 | 77,27% |
+| Subtask đã hoàn tất theo scope | 52 | 72 | 72,22% |
+| Preparation + construction (OMP-00..10) | 52 | 66 | 78,79% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -33,13 +33,13 @@
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-08 | Stale snapshot recovery và revision | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 3/6 | 50% | IN_PROGRESS |
+| OMP-09 | Compact result, streaming preview, provider/UI integration | B | 0/2 | 4/6 | 66,67% | IN_PROGRESS |
 | OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 30/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 31/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -387,7 +387,7 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [ ] 09.1.3 Delta only when base available, preserve context compaction and active coverage; measure input/output.
 - [ ] OMP-09.2 — Preview and UI/provider.
   - [x] 09.2.1 Read-only partial parsing/virtual preview with bounds, provisional status and cancellation.
-  - [ ] 09.2.2 Connect existing TaskDeck preview/UI, both pipelines and negotiated transports; no new execution lane.
+  - [x] 09.2.2 Connect existing TaskDeck preview/UI, both pipelines and negotiated transports; no new execution lane.
   - [ ] 09.2.3 Keep complete-call admission, exact package approval and restart recovery; no interim register/receipt mutation.
 
 ### OMP-10 — Maintenance workflow and source integration [TODO]
@@ -782,3 +782,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `4b843664da88f5980e34892cffec9c6b38950e6b`. Adapt pinned preview.rs concept to exact JSON e string prefix, decode only complete escape/UTF8 sequences, withhold last open operation until subsequent complete command or closing quote. No synthetic terminators, arbitrary parser repair, source reader or streaming clipboard. Strict Parse/Validate, numeric single-snapshot F operations only, 64 KiB/16 ops/256 KiB aggregate source cap; optional authorized immutable full-proof loader and virtual resolver, exact row counts only, cancellation checks before/after and between work. DTO contains counts/state and provisional=true, no Proposal/source/package/authority. UI/Legacy/Unified callback and complete-admission verification still pending. 09.2.1 source credited only; focused tests authored, not run. 51/72 (70.83%), source 51/66 (77.27%). No manual CI; no verification claim.
 
 - B43 source `69c064ebe1c8a12648c8849e8c947fcb2c963b96` verified on main; scoped diff 6 paths. No manual CI or full suite. No verification claim.
+
+### Batch B44 — ephemeral provisional preview UI and transport bridge (2026-12-01)
+
+- Parent `70716b59ab2f9f46f26bdf3b03e3509bf38d7ec6`. Shared bounded display-only attempt accumulator for existing Legacy live preview and Unified per-run router; same negotiated Responses/Chat Completions events. Four call buffers x 64 KiB, 200 ms parse throttle, item.done prefix/suffix handling, attempt identity and owner/workspace/run isolation, cleanup on return/retry. Existing session polling and run list expose only provisional counts/state; UI uses textContent/agentEl. No new durable events, queue, approval or execution lane. Syntax-only callback deliberately avoids registry/source I/O; virtual engine optional loader remains unwired. Unified public creation remains suspended; no policy change. 09.2.2 source credited; complete-call fence verification pending 09.2.3. Focused tests authored, not run. 52/72 (72.22%), source 52/66 (78.79%). No manual CI; no verification claim.
