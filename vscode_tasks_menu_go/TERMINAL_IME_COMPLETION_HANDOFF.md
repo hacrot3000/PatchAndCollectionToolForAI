@@ -89,7 +89,7 @@ Base: 131e6665a4ccb86470b75507e9ea7c7c32538612
 - User observed two spaces required for one and repeated `2R1R0;276;0c11;rgb:...12;2$y` at zsh prompt. These match xterm cursor/device/color/mode replies. Source confirms server sends retained backlog indistinguishably from live output and xterm onData replies were forwarded as ordinary user input, including Broadcast. Exact incident not captured; replay and cross-terminal routing are confirmed defects.
 - [x] Negotiate backlog marker for web clients (both shared/single-user handlers); legacy binary clients unchanged. Suppress non-user protocol replies while historical output is being parsed, preserve live source PTY replies and user keystrokes. No string-based escape filtering. Prior-run prefix also marked historical.
 - [x] Synchronous vendor origin flag; route protocol before agent/autocomplete and mark excluded from Broadcast. Add focused regression source.
-- [ ] Run focused replay tests; real reconnect/TUI startup validation pending. An initial outstanding query inside backlog cannot be distinguished from old history; if a TUI waits on such a query it may need to refresh/reissue. No live query suppression intended.
+- [x] Run focused replay tests (4/4 in connector harness); real reconnect/TUI startup validation pending. An initial outstanding query inside backlog cannot be distinguished from old history; if a TUI waits on such a query it may need to refresh/reissue. No live query suppression intended.
 - [ ] Mac Space real-event cause not yet established; implement a more robust opt-in native inline entry path or targeted correction based on traces. Linux must remain unchanged.
 
 - Checkpoint 10 follow-up: initial extracted UI parse caught an extra closing brace after protocol routing helper; removed before runtime validation.
@@ -99,6 +99,13 @@ Base: a78ea23d72509a49bb841e21c7390da6db240a30
 - Linux reported working; macOS still loses the first Space. The previous patch only opened the gate at Space keydown. It did not handle input-before-keydown with a stale preceding printable keydown/keypress, or stale _keyPressHandled.
 - [x] Route unmodified macOS Space outside active/sending composition through actual browser insertText; ordinary Space keypress no longer sends a second copy. Bypass stale flags only for an actual committed single Space. Modified Space and non-Mac unchanged. Never synthesize a missing character. Real IME can still consume a Space as candidate confirmation without delivering an insertText event; that case requires physical event evidence.
 - [x] Add input-first, stale keypress, repeated Space, and 229 sequences to existing vendor tests.
-- [ ] Verify regression suite and current browser asset syntax. Physical Mac test pending.
+- [x] Verify targeted regression suite and current browser asset syntax. Physical Mac test pending.
 
 - Checkpoint 11 follow-up: full bundle parse caught comma-expression/block boundary in protocol-origin instrumentation; corrected and checked before commit. Also preserve screen-reader Space path and Shift+Space input-switch chord; added focused coverage.
+
+## Checkpoint 12 — verification after Mac feedback
+Tested code: b8fb052d2c46f4fdac87bbff0535b2882180320d
+- PASS 17/17 focused cases: 13 vendor IME method tests and 4 terminal protocol/replay tests. Executed fetched source with connector JS harness (mock Node/DOM/PTY), not native Node or physical browser. Full vendor bundle and embedded appJS syntax PASS (appJS parsed in async wrapper to accommodate top-level await).
+- Source commits: 1ea07c6 (protocol origin + replay markers), 33983cd (embedded UI helper boundary), a08bd1c (native Mac Space), b8fb052 (vendor parse + screen-reader and modifier guards). No changes to Linux text ownership or user-input Broadcast path.
+- NOT_RUN Go build/websocket integration and real macOS. User already verified Linux worked before these changes. New fixes must be verified with actual Telex/VNI and reload/reconnect after a query-producing TUI. If Space is still missing, capture one `git pull` attempt with Autocomplete Trace and no Enter: distinguish missing browser `insertText` versus dropped onData versus PTY echo. If browser never commits a Space, do not inject guessed spaces; use existing native IME input while designing a verified direct fix. Test actual input and reply sequences independently.
+- For regression: `node --test test_terminal_protocol_replay.cjs test_xterm_ime_backport.cjs` in vscode_tasks_menu_go. Do not repeat prior unchanged suites unnecessarily. Current status SOURCE_FIXES_COMMITTED, HARDWARE_VALIDATION_PENDING.
