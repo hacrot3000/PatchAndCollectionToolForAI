@@ -515,6 +515,20 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if admittedPackageSHA != "" {
+		if uceExec!=nil&&uceExec.Proposal.Revision!=nil{
+			// The predecessor can change while approval waits for the
+			// workspace lease. Reconcile again without replaying native work.
+			rechecked,e:=s.agentExpandUCEProposal(owner,sessionID,uceExec.Proposal)
+			if e==nil{
+				a,ae:=uce.Digest(expanded);b,be:=uce.Digest(rechecked)
+				if ae!=nil||be!=nil||a!=b{e=&uce.UCError{Code:uce.CodePredecessor,Msg:"revision changed during admission"}}
+			}
+			if e!=nil{
+				if denyUCEBeforeQueue(e)||denyInvalidAutomatic(e.Error()){return}
+				http.Error(w,"UCE predecessor changed; no package queued",409)
+				return
+			}
+		}
 		if err = s.agentVerifyUCENativePackage(owner, sessionID, callID, expanded, admittedPackageSHA, identity); err != nil {
 			if denyUCEBeforeQueue(err) || denyInvalidAutomatic(err.Error()) {
 				return

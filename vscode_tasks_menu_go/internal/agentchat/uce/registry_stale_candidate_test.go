@@ -22,7 +22,7 @@ func TestOMPScopedStaleRevisionCandidate(t *testing.T){
  old:=register("head\nalpha\nbeta\ntail\n","collect1",true)
  p,e:=Parse("r "+old.String()+":2\n+newalpha");if e!=nil{t.Fatal(e)}
  stored,e:=StoreBoundProposal(p,strings.Repeat("a",64),"","inv",strings.Repeat("b",64),strings.Repeat("c",64));if e!=nil{t.Fatal(e)}
- stored.Terminal=true;stored.EvidenceVerified=true;stored.Status="PREFLIGHT_FAIL";stored.MutationState="UNCHANGED";stored.NativeRunID="native1";stored.Predecessor=OutcomeNative
+ stored.Terminal=true;stored.EvidenceVerified=true;stored.Status="PREFLIGHT_FAIL";stored.MutationState="UNCHANGED";stored.NativeRunID="native1";stored.Predecessor=OutcomeRetired
  parent,e:=reg.RegisterProposal(scope,stored,true);if e!=nil{t.Fatal(e)}
  current:=register("inserted\nhead\nalpha\nbeta\ntail\n","collect2",true)
  rev,e:=Parse("rev "+parent.String()+"\nadd\nr "+current.String()+":5\n+newtail\nend");if e!=nil{t.Fatal(e)}

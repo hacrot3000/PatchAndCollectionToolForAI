@@ -16,6 +16,7 @@ func RepairDiagnostic(e *UCError) string {
  switch code {
  case CodeRefExpired,CodeScope,CodeUnseen:hint="targeted native COLLECT; use newly delivered F/H/Q"
  case CodeDrift:hint="refresh targeted native COLLECT; verify literal and range"
+ case CodePredecessor:hint="reconcile exact predecessor with native lifecycle; if source changed or is unknown, targeted COLLECT then fresh proposal; no replay"
  case CodeStaleCandidate:hint="mixed snapshot versions; inspect advisory coordinates and submit explicit revised operations with fresh approval"
  case CodeBoundaryEcho:hint="remove duplicated boundary rows or use explicit cp for intentional reuse"
  case CodeSyntaxRegression:hint="verify range, indentation and closers; revise explicit edit"
@@ -31,10 +32,10 @@ func RepairDiagnostic(e *UCError) string {
  out:="code="+string(code)
  if slip,repair:=parserSlipHint(e);slip!=""{out+=" slip="+slip;hint=repair}
  if repairOperationID.MatchString(e.Op){out+=" op="+e.Op
- }else if code==CodeRefExpired||code==CodeUnseen||code==CodeDrift{
+ }else if code==CodeRefExpired||code==CodeUnseen||code==CodeDrift||code==CodePredecessor{
   if ref,ok:=ParseRef(e.Op);ok&&(ref.Kind==RefFile||ref.Kind==RefHandle||ref.Kind==RefSearch||ref.Kind==RefProposal){
    out+=" ref="+ref.String()
-   if ref.Kind==RefProposal{hint="use a published P-qualified register or targeted COLLECT"}
+   if ref.Kind==RefProposal&&code!=CodePredecessor{hint="use a published P-qualified register or targeted COLLECT"}
   }
  }
  if e.Line>0&&e.Line<=MaxPayloadBytes{out+=fmt.Sprintf(" line=%d",e.Line)}

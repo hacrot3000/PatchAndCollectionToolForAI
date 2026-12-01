@@ -49,7 +49,17 @@ func (s *Server) agentExpandUCEProposal(owner, sessionID string, proposal *uce.P
 	if err != nil {
 		return nil, err
 	}
-	next, err := uce.ReviseWithOutcome(stored, proposal, stored.ID, stored.Outcome())
+	verified,receiptSHA,err:=s.agentVerifiedUCEPredecessor(owner,sessionID,scope.ProjectID,stored)
+	if err!=nil{return nil,err}
+	// Recheck the exact P after external History I/O; a concurrent lifecycle
+	// replacement cannot be silently admitted. The approval lease repeats
+	// this validation before any queue marker.
+	fresh,err:=reg.LoadProposal(scope,*proposal.Revision)
+	if err!=nil{return nil,err}
+	parentBytes,marshalErr:=json.Marshal(stored)
+	freshBytes,freshErr:=json.Marshal(fresh)
+	if marshalErr!=nil||freshErr!=nil||string(parentBytes)!=string(freshBytes){return nil,ucePredecessorDenied(stored)}
+	next, err := uce.ReviseWithOutcome(verified, proposal, verified.ID, verified.Outcome())
 	if err != nil {
 		return nil, err
 	}
@@ -59,11 +69,10 @@ func (s *Server) agentExpandUCEProposal(owner, sessionID string, proposal *uce.P
 	// First compute the pure candidate; only then spend I/O on independent
 	// History evidence. The registry binds the exact parent artifact seen
 	// by this revision expansion, not a concurrent replacement.
-	parentBytes, marshalErr := json.Marshal(stored)
 	if marshalErr == nil {
 		parentSHA := agentchat.ProviderPayloadDigest(parentBytes)
 		if candidate, candidateErr := reg.ScopedStaleRevisionCandidate(scope, *proposal.Revision, next, parentSHA); candidateErr == nil && candidate != nil {
-			if receiptSHA, ok := s.agentVerifyStalePredecessor(owner, sessionID, stored); ok {
+			if receiptSHA!="" {
 				// Recheck the parent and F artifacts after external History I/O.
 				// No approval or future authority is derived from this receipt.
 				if fresh, e := reg.ScopedStaleRevisionCandidate(scope, *proposal.Revision, next, parentSHA); e == nil && fresh != nil {

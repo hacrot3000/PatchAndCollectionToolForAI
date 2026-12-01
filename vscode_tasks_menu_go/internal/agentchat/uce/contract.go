@@ -50,6 +50,7 @@ const (
 	CodeNoChange ErrorCode = "UCE_NO_CHANGE"
 	CodeBoundaryEcho ErrorCode = "UCE_BOUNDARY_ECHO"
 	CodeStaleCandidate ErrorCode = "UCE_STALE_CANDIDATE"
+	CodePredecessor ErrorCode = "UCE_PREDECESSOR"
 )
 
 // UCError carries an exact operation/line position without leaking file

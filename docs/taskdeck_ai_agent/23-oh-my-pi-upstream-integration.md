@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-08.2.2 predecessor recovery; 07.1.1 slip inventory source/fixture covered, actual production samples pending; 09.1.3 measurement, 10.2 integration remain; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-09.1.3 measurement and 10.2 final integration; 07.1.1 production slip samples pending; milestone-only CI.
 
-**Tiến độ tổng thể: 60/72 subtask = 83,33%** (Lane A 21 + Lane B 39; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 61/72 subtask = 84,72%** (Lane A 21 + Lane B 40; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `3ef27d16783e3e9f0b6390c3e6833c8c24937258` (B54 parser slip inventory and ambiguity rejection; actual production sample pending). B52 automatic CI UCE package race PASS; CLP20/provider selection core failures remain; B54 tests not yet executed.
 
@@ -14,10 +14,10 @@
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
-| Phase hoàn tất | 7 | 12 | 58,33% |
-| Task hoàn tất | 18 | 24 | 75,00% |
-| Subtask đã hoàn tất theo scope | 60 | 72 | 83,33% |
-| Preparation + construction (OMP-00..10) | 60 | 66 | 90,91% |
+| Phase hoàn tất | 8 | 12 | 66,67% |
+| Task hoàn tất | 19 | 24 | 79,17% |
+| Subtask đã hoàn tất theo scope | 61 | 72 | 84,72% |
+| Preparation + construction (OMP-00..10) | 61 | 66 | 92,42% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -32,14 +32,14 @@
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-08 | Stale snapshot recovery và revision | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
+| OMP-08 | Stale snapshot recovery và revision | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-09 | Compact result, streaming preview, provider/UI integration | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 39/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 40/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -375,9 +375,9 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 08.1.1 Adapt bounded old/new diff mapping and unique unchanged-context proof.
   - [x] 08.1.2 Reject duplicate/ambiguous/changed target or insufficient coverage, syntax and overlap concerns.
   - [x] 08.1.3 Return candidate mapping + reason and concise corrective op, no source write or auto-rebase.
-- [ ] OMP-08.2 — Revision bridge.
+- [x] OMP-08.2 — Revision bridge.
   - [x] 08.2.1 Obtain verified new ref via native COLLECT; bind new raw hash and scope.
-  - [ ] 08.2.2 Integrate P predecessor disposition, partial/UNKNOWN reconciliation and reapproval per UCE.
+  - [x] 08.2.2 Integrate P predecessor disposition, partial/UNKNOWN reconciliation and reapproval per UCE.
   - [x] 08.2.3 Persist candidate/lineage and handle concurrent workspace changes; no hidden policy expansion.
 
 ### OMP-09 — Compact result and streaming preview [WAIT_UCE]
@@ -848,3 +848,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `7dd72a78c26f995fdda6a1d50034799a0f44fab3`. Pinned upstream parser.rs reviewed: bare range/snapshot auto-PUT, empty PUT auto-CUT, minus-row inference, bare prefix stripping, overlap normalization and tolerant streaming finish must not be imported as authoritative UCE repairs. Existing repository fixture cases are synthetic evidence, not production incidence. Reject bare CR (never strip an EOF CR), quoted edit coordinate/selection, empty revision blocks, nested check/guard; bound guard count. Preserve literal + rows and raw e identity. Fixed `slip=` hints in existing source-free denial feedback, no new raw logs or telemetry. Update MAP-06/compatibility and focused regressions. Actual production UCE denial samples unavailable in repo/context; 07.1.1 remains open; no checklist credit, 60/72 (83.33%), source 60/66 (90.91%). Tests authored not run; no manual CI. Continue 08.2.2 rather than block construction on production sample collection.
 
 - B54 source `3ef27d16783e3e9f0b6390c3e6833c8c24937258` verified on main; scoped diff 8 paths. No manual CI; tests authored not executed; 07.1.1 production evidence pending.
+
+### Batch B55 — native-bound predecessor reconciliation and admission recheck (2026-12-01)
+
+- Parent `a2b8a1bf2e58df2b6fcb30604eaf6e2156e1d925`. Route revision through existing exact native History/failed queue observation and authenticated active/archived ledger lookup. Require acknowledged exact invocation/package/normalized arguments, unchanged failure and verified retirement archive + registry/durable disposition, no active native work. PARTIAL/UNKNOWN/PASS/weak no-partial reports never replay retained ops; typed pre-queue denial asks reconciliation, fresh targeted COLLECT/new proposal as appropriate. Reproject native evidence in memory, reject contradictory cached terminal metadata, recheck P artifact after History read, re-expand under workspace lease before QUEUING and compare exact expanded digest plus existing package approval check. No new cleanup/retirement, execution or consent lane; existing scoped native retirement mechanism remains authoritative. Stale candidate stays advisory; its receipt digest now binds the independently verified evidence projection. Focused unit fixtures added; existing stale fixture uses retired disposition. 08.2.2 source credited; 61/72 (84.72%), source 61/66 (92.42%). Tests not run; no manual CI. Full Legacy/Unified native integration and reapproval verification still pending OMP-11.

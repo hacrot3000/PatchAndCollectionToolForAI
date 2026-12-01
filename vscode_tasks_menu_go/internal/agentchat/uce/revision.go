@@ -175,44 +175,21 @@ func ReviseWithOutcome(stored *StoredProposal, revision *Proposal, parentID stri
 	if stored == nil {
 		return nil, errors.New("proposal is unavailable")
 	}
-	if !outcome.EvidenceVerified {
-		return nil, errors.New("revision requires verified native lifecycle evidence")
+	if !stored.Terminal||!stored.EvidenceVerified||!outcome.EvidenceVerified||stored.ValidateIdentity()!=nil {
+		return nil,newError(CodePredecessor,0,stored.ID,"revision requires verified bound terminal predecessor")
 	}
-	if parentID != "" && parentID != stored.ID {
-		return nil, fmt.Errorf("revision parent mismatch: %s", parentID)
+	if parentID!=""&&parentID!=stored.ID{return nil,newError(CodePredecessor,0,stored.ID,"revision parent mismatch")}
+	if outcome.InvocationID!=stored.InvocationID||outcome.ArgumentsSHA256!=stored.ArgumentsSHA256||
+		outcome.PackageDigest!=stored.PackageDigest||outcome.NativeRunID==""||outcome.NativeRunID!=stored.NativeRunID||
+		outcome.Status!=stored.Status||outcome.NativeStatus!=stored.Status||outcome.MutationState!=stored.MutationState||
+		outcome.Predecessor!=stored.Predecessor{
+		return nil,newError(CodePredecessor,0,stored.ID,"revision outcome binding mismatch")
 	}
-	if outcome.InvocationID != "" && stored.InvocationID != "" && outcome.InvocationID != stored.InvocationID {
-		return nil, errors.New("revision invocation mismatch")
-	}
-	if outcome.ArgumentsSHA256 != "" && stored.ArgumentsSHA256 != "" && outcome.ArgumentsSHA256 != stored.ArgumentsSHA256 {
-		return nil, errors.New("revision arguments mismatch")
-	}
-	if outcome.PackageDigest != "" && stored.PackageDigest != "" && outcome.PackageDigest != stored.PackageDigest {
-		return nil, errors.New("revision package mismatch")
-	}
-	if outcome.NativeRunID != "" && stored.NativeRunID != "" && outcome.NativeRunID != stored.NativeRunID {
-		return nil, errors.New("revision native run mismatch")
-	}
-	status := strings.ToUpper(strings.TrimSpace(outcome.NativeStatus))
-	if status == "" {
-		status = strings.ToUpper(strings.TrimSpace(outcome.Status))
-	}
-	switch status {
-	case "PASS", "FAIL", "PARTIAL", "PREFLIGHT_FAIL":
-	default:
-		return nil, errors.New("predecessor has no verified final native status")
-	}
-	mutation := strings.ToUpper(strings.TrimSpace(outcome.MutationState))
-	switch mutation {
-	case "UNCHANGED", "NO_PARTIAL_MODIFICATION_REPORTED", "COMPLETE":
-	default:
-		return nil, errors.New("predecessor mutation state is unavailable or unreconciled")
-	}
-	disposition := strings.ToLower(strings.TrimSpace(outcome.Predecessor))
-	switch disposition {
-	case OutcomeNative, OutcomeRetired, OutcomeResolved:
-	default:
-		return nil, errors.New("predecessor disposition is unresolved")
+	// Replaying retained operations is safe only for exact unchanged,
+	// retired failure. PARTIAL/UNKNOWN/PASS and weak no-partial reports
+	// require fresh source evidence and a new explicit proposal instead.
+	if (stored.Status!="FAIL"&&stored.Status!="PREFLIGHT_FAIL")||stored.MutationState!="UNCHANGED"||stored.Predecessor!=OutcomeRetired{
+		return nil,newError(CodePredecessor,0,stored.ID,"predecessor is not verified unchanged and retired")
 	}
 	return reviseProgram(stored, revision, parentID)
 }
