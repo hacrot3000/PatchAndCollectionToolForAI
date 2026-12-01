@@ -69,7 +69,7 @@ func uceCommandOnly(proposal *uce.Proposal) bool {
 	return proposal != nil && proposal.Command != nil && len(proposal.Ops) == 0 && proposal.Revision == nil
 }
 
-func (s *Server) agentQueueUCECommand(owner, sessionID, callID, name string, proposal *uce.Proposal, identity patchtool.ProjectIdentity) (agentUCEResult, error) {
+func (s *Server) agentQueueUCECommand(owner, sessionID, callID, name string, proposal *uce.Proposal, identity patchtool.ProjectIdentity, approvedSHA string) (agentUCEResult, error) {
 	if !agentUCEAllowed(owner) {
 		return agentUCEResult{}, errors.New("UCE is not enabled for this owner")
 	}
@@ -91,6 +91,9 @@ func (s *Server) agentQueueUCECommand(owner, sessionID, callID, name string, pro
 		return agentUCEResult{}, err
 	}
 	if err = s.validateAgentNimGatewayProposal(agentPatchArguments{PatchManifest: manifest}, identity.ID); err != nil {
+		return agentUCEResult{}, err
+	}
+	if err = verifyUCEApprovalPayload(approvedSHA, uce.DigestString(manifest)); err != nil {
 		return agentUCEResult{}, err
 	}
 	request, err := json.Marshal(patchPasteRequest{Kind: "patch-manifest", Name: name, Text: manifest})

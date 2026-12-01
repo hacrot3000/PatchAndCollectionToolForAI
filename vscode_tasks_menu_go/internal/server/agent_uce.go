@@ -252,9 +252,21 @@ func spanFromFirst(matches map[string][]uce.Span) uce.Span {
 
 func proposalRefs(p *uce.Proposal) []uce.Ref { return uce.ProposalRefs(p) }
 
+// Approval covers the exact OPS ZIP or, for command-only invocation, the
+// canonical manifest (the native paste builder adds a fresh ZIP nonce).
+// Check the final bytes before invoking the side-effecting native handler.
+var errUCEApprovalPayloadChanged = errors.New("UCE payload changed after approval; no package queued")
+
+func verifyUCEApprovalPayload(approvedSHA, actualSHA string) error {
+	if !ucePostDigest(approvedSHA) || approvedSHA != actualSHA {
+		return errUCEApprovalPayloadChanged
+	}
+	return nil
+}
+
 // agentQueueUCE pushes the compiler's data-only package through the existing
 // native Paste handler, preserving queue identity, leases, audit and receipts.
-func (s *Server) agentQueueUCE(owner, sessionID, callID, name string, proposal *uce.Proposal, res *uce.Resolution, identity patchtool.ProjectIdentity) (agentUCEResult, error) {
+func (s *Server) agentQueueUCE(owner, sessionID, callID, name string, proposal *uce.Proposal, res *uce.Resolution, identity patchtool.ProjectIdentity, approvedSHA string) (agentUCEResult, error) {
 	if !agentUCEAllowed(owner) {
 		return agentUCEResult{}, errors.New("UCE is not enabled for this owner")
 	}
@@ -274,6 +286,9 @@ func (s *Server) agentQueueUCE(owner, sessionID, callID, name string, proposal *
 		return agentUCEResult{}, err
 	}
 	if err = uce.ValidateNativePackageCompatibility(pkg, identity); err != nil {
+		return agentUCEResult{}, err
+	}
+	if err = verifyUCEApprovalPayload(approvedSHA, uce.DigestString(string(pkg.Bytes))); err != nil {
 		return agentUCEResult{}, err
 	}
 	// The native paste handler receives the exact compiled ZIP bytes as text;

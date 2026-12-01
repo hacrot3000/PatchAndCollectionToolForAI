@@ -580,7 +580,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		var uceErr error
 		var uceResult agentUCEResult
 		if uceCommandOnly(proposal) {
-			uceResult, uceErr = s.agentQueueUCECommand(owner, sessionID, callID, arguments.Name, proposal, identity)
+			uceResult, uceErr = s.agentQueueUCECommand(owner, sessionID, callID, arguments.Name, proposal, identity, admittedPackageSHA)
 		} else {
 			resolution, resolveErr := s.agentResolveUCEProposal(owner, sessionID, proposal)
 			if resolveErr != nil {
@@ -591,7 +591,23 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 				http.Error(w, "UCE reference validation failed: "+resolveErr.Error(), 400)
 				return
 			}
-			uceResult, uceErr = s.agentQueueUCE(owner, sessionID, callID, arguments.Name, proposal, resolution, identity)
+			uceResult, uceErr = s.agentQueueUCE(owner, sessionID, callID, arguments.Name, proposal, resolution, identity, admittedPackageSHA)
+		}
+		if errors.Is(uceErr, errUCEApprovalPayloadChanged) && agentPatchHasNoNativeAttempt(x.ToolCalls[idx]) {
+			// The final compiler/manifest check refused before native paste.
+			// No queue side effect occurred; do not manufacture ambiguity.
+			x.ToolCalls[idx].Status = "rejected"
+			x.ToolCalls[idx].Result = agentUCERejectionFeedback(&uce.UCError{Code: uce.CodeDrift, Msg: "approved UCE payload changed; fresh approval required"})
+			x.ToolCalls[idx].AutoRunOnce = false
+			x.ToolCalls[idx].SendAfterRetry = false
+			x.Status = "tool_rejected"
+			x.AppendEvent("tool_rejected", x.Status, callID, "uce_final_payload_denial")
+			if _, saveErr := store.Save(x, x.Revision); saveErr != nil {
+				http.Error(w, "cannot persist UCE rejection", 409)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"session_id": sessionID, "call_id": callID, "status": "rejected", "execution_enabled": false})
+			return
 		}
 		if uceErr != nil {
 			x.ToolCalls[idx].Status = "unknown"
@@ -602,7 +618,10 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			return
 		}
 		receipt = uceResult.Receipt
-		if admittedPackageSHA != "" && receipt.SHA256 != admittedPackageSHA {
+		// OPS approval binds the ZIP; command-only approval binds the exact
+		// manifest checked before native paste. Its ZIP has a per-invocation
+		// nonce; keep the returned actual ZIP SHA for native receipt binding.
+		if !uceCommandOnly(proposal) && receipt.SHA256 != admittedPackageSHA {
 			x.ToolCalls[idx].Status = "unknown"
 			x.ToolCalls[idx].Result = "UCE native queue receipt does not match the approved compiled package; inspect Patch Tool."
 			x.Status = "tool_unknown"

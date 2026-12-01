@@ -56,7 +56,8 @@
       "server/agent_uce_journal_test.go:TestUCEJournalAcceptsBoundPendingAndSingleSafeDenial",
       "agentchat/uce_stream_fence_test.go:TestOMPUCEApprovalExactEnvelope",
       "uce/registry_legacy_package_test.go:TestOMPLegacyPackageIndexRecovery",
-      "uce/registry_legacy_dependencies_test.go:TestOMPLegacyProposalDependencyReconciliation"
+      "uce/registry_legacy_dependencies_test.go:TestOMPLegacyProposalDependencyReconciliation",
+      "server/agent_uce_final_queue_binding_test.go:TestOMPUCEFinalQueueApprovalBinding"
     ],
     "projection_measurement": [
       "server/agent_uce_projection_benchmark_test.go:TestOMPUCEPairedProjectionMeasurement"
