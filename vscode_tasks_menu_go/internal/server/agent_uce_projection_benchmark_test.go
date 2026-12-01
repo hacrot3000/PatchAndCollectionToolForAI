@@ -30,12 +30,43 @@ func TestOMPUCEPairedProjectionMeasurement(t *testing.T){
    if e!=nil{t.Fatal(e)}
    return payload
   }
-  before,after:=build(tc.raw),build(compact)
+  // The current builder compacts historical UCE feedback automatically.
+  // Construct a counterfactual unprojected template from the same real
+  // request, replacing ONLY the exactly matched synthetic output. Do not
+  // disable runtime protection or change tool definitions for the benchmark.
+  projected,after:=build(tc.raw),build(compact)
+  var request map[string]json.RawMessage
+  if err:=json.Unmarshal(projected,&request);err!=nil{t.Fatal(err)}
+  var input []map[string]json.RawMessage
+  if err:=json.Unmarshal(request["input"],&input);err!=nil{t.Fatal(err)}
+  found:=0
+  var observed string
+  for _,item:=range input{
+   if string(item["type"])!=`"function_call_output"`||string(item["call_id"])!=`"c"`{continue}
+   found++
+   if err:=json.Unmarshal(item["output"],&observed);err!=nil{t.Fatal(err)}
+   item["output"],_=json.Marshal(tc.raw)
+  }
+  if found!=1{t.Fatalf("expected one exact paired result, got %d",found)}
+  // Actual history projection must preserve every mapped field supplied
+  // by this fixture, including false queue/execution flags and diagnostic.
+  var expected,actual map[string]json.RawMessage
+  if err:=json.Unmarshal([]byte(compact),&expected);err!=nil{t.Fatal(err)}
+  if err:=json.Unmarshal([]byte(observed),&actual);err!=nil{t.Fatal(err)}
+  for _,key:=range []string{"s","m","q","x","r","e","f","d","u","N","a","p","c","v","z","h","k","o","j"}{
+   // Native projection can enrich an absent mutation state; require exact
+   // parity for all fields explicitly present in the original fixture.
+   if key=="m"&&tc.name=="denial"{continue}
+   if want:=expected[key];len(want)>0&&string(actual[key])!=string(want){t.Fatalf("history projection lost %s",key)}
+  }
+  request["input"],_=json.Marshal(input)
+  before,e:=json.Marshal(request);if e!=nil{t.Fatal(e)}
   for _,api:=range []string{"responses","chat_completions"}{
    b,e:=agentchat.MeasureProviderPayload(api,before);if e!=nil{t.Fatal(e)}
    a,e:=agentchat.MeasureProviderPayload(api,after);if e!=nil{t.Fatal(e)}
-   if a.WireBytes>=b.WireBytes||a.ToolsBytes!=b.ToolsBytes||a.InstructionsBytes!=b.InstructionsBytes{t.Fatal("unmatched pair",b,a)}
-   t.Logf("api=%s feedback_bytes=%d->%d input_wire_template_bytes=%d->%d estimated_input=%d->%d (not billed)",api,len(tc.raw),len(compact),b.WireBytes,a.WireBytes,b.EstimatedInputTokens,a.EstimatedInputTokens)
+   live,e:=agentchat.MeasureProviderPayload(api,projected);if e!=nil{t.Fatal(e)}
+   if a.WireBytes>=b.WireBytes||live.WireBytes>=b.WireBytes||a.ToolsBytes!=b.ToolsBytes||a.InstructionsBytes!=b.InstructionsBytes||live.ToolsBytes!=b.ToolsBytes||live.InstructionsBytes!=b.InstructionsBytes{t.Fatal("unmatched pair",b,a,live)}
+   t.Logf("api=%s feedback_bytes=%d->%d input_wire_template_bytes=%d->%d estimated_input=%d->%d history_projected_wire=%d (not billed)",api,len(tc.raw),len(compact),b.WireBytes,a.WireBytes,b.EstimatedInputTokens,a.EstimatedInputTokens,live.WireBytes)
   }
  })}
 }
