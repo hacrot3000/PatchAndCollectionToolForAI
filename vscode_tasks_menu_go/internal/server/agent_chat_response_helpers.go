@@ -198,10 +198,13 @@ func agentRejectedPatchFeedback(code, message string, retryable bool) string {
 
 // This is a denial receipt, not an execution request. Command arguments are
 // intentionally excluded. The model receives its original call_id separately.
-func agentRejectedUnsupportedToolFeedback(name, code string) string {
+func agentRejectedUnsupportedToolFeedback(name, code string, textFallback ...bool) string {
 	message := fmt.Sprintf("Tool %q was rejected by TaskDeck. It was NOT executed. Use only tools in the current request schema. If available, taskdeck_ai_manifest provides grammar help; COLLECT FIRST for evidence and authorized execution=run. Do not assume legacy PATCH, UCE or ask-user is enabled. No shell bypass. Choose an allowed action or report the precise limitation; continue the original task.", name)
 	if code == "MULTIPLE_TOOL_CALLS" {
 		message = "TaskDeck rejected every function call in this batch. No tool was executed. Request ONE supported tool at a time and continue the original task."
+	}
+	if len(textFallback)==1&&textFallback[0]{
+		message += " If typed tools are unavailable, use the existing project-bound text JSON fallback described in the current local Agent Chat instructions: COLLECT for evidence, or a standalone review-only mutation proposal when allowed. Never use a mutation proposal to substitute for COLLECT; approval remains required. Do not call an unadvertised tool."
 	}
 	return agentRejectedPatchFeedback(code, message, true)
 }
@@ -324,7 +327,7 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 				}
 			}
 			if feedback == "" {
-				feedback = agentRejectedUnsupportedToolFeedback(call.Name, code)
+				feedback = agentRejectedUnsupportedToolFeedback(call.Name, code, !toolAvailable && x.Owner=="local")
 			}
 			x.ToolCalls = append(x.ToolCalls, agentchat.ToolCallRecord{
 				CallID: call.CallID, Name: call.Name, ModelTurnID: result.ResponseID,

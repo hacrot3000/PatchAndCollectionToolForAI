@@ -409,3 +409,14 @@ func TestAgentRejectionRecoveryRefusesAmbiguousOrHistoricalCalls(t *testing.T){
   t.Run(tc.name,func(t *testing.T){x:=makeSession();tc.change(&x);if agentRestoreRejectedSession(&x,"denial"){t.Fatal("unsafe recovery")}})
  }
 }
+
+func TestPriorityManifestUnsupportedToolFallbackScopedToLocalTextChat(t *testing.T){
+ for _,tc:=range []struct{owner string;tools,want bool}{{"local",false,true},{"local",true,false},{"remote",false,false}}{
+  x:=agentchat.Session{Owner:tc.owner}
+  appendAgentProviderResult(&x,agentchat.ResponsesResult{Calls:[]agentchat.FunctionCall{{CallID:"denied",Name:"shell",Arguments:`{"command":"fixture"}`}}},tc.tools)
+  if len(x.ToolCalls)!=1||x.ToolCalls[0].Status!="rejected"||x.ToolCalls[0].QueuePath!=""{t.Fatal("denial created an execution intent")}
+  raw:=x.ToolCalls[0].Result
+  if !agentRepairableDenialOutput(raw)||strings.Contains(raw,"text JSON fallback")!=tc.want{t.Fatal("incorrect local fallback scope",tc.owner,tc.tools,raw)}
+ }
+ if strings.Contains(agentRejectedUnsupportedToolFeedback("shell","UNSUPPORTED_TOOL"),"text JSON fallback"){t.Fatal("run-manager denial advertised local text fallback")}
+}
