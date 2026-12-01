@@ -227,6 +227,24 @@ func (s *Store) Publish(scope Scope, e Evidence) ([]Handle, error) {
 		}
 		out = append(out, dirHandle)
 	}
+	for _, action := range e.Actions {
+		if action.ArchivePath == "" {
+			continue
+		}
+		var logHandle Handle
+		for _, h := range rec.Handles {
+			if h.Kind == RefLog && h.CollectionID == e.CollectionID && h.ActionIndex == action.Index {
+				logHandle = h
+				break
+			}
+		}
+		if logHandle.Ref == "" {
+			ref := newRef(RefLog)
+			logHandle = Handle{Ref: ref, Kind: RefLog, CollectionID: e.CollectionID, ActionIndex: action.Index, ArchivePath: action.ArchivePath, Status: e.Status, Scope: scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete && !action.Truncated}
+			put(logHandle)
+		}
+		out = append(out, logHandle)
+	}
 	s.records[key] = rec
 	if err := s.saveLocked(); err != nil {
 		return nil, err

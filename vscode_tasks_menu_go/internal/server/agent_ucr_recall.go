@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucr"
@@ -19,6 +20,8 @@ import (
 
 type agentUCRRecallRequest struct {
 	Collection string
+	Ref        string
+	RefKind    byte
 	Path       string
 	Start      int
 	End        int
@@ -45,18 +48,34 @@ func agentParseCompactRecall(raw string) (agentUCRRecallRequest, bool, error) {
 		return agentUCRRecallRequest{}, true, errors.New("recall requires exactly one line and field c")
 	}
 	fields := strings.Fields(lines[0])
-	if len(fields) != 4 || fields[0] != "recall" {
-		return agentUCRRecallRequest{}, true, errors.New("use recall Cn path start:end")
+	if len(fields) < 3 || fields[0] != "recall" {
+		return agentUCRRecallRequest{}, true, errors.New("use recall Cn path start:end or recall Fn/Hn start:end")
 	}
-	kind, _, ok := ucm.ParseRef(fields[1])
-	if !ok || kind != ucm.RefCollection {
-		return agentUCRRecallRequest{}, true, errors.New("recall requires a verified C handle")
+	var request agentUCRRecallRequest
+	if kind, _, ok := ucm.ParseRef(fields[1]); ok && kind == ucm.RefCollection {
+		if len(fields) != 4 {
+			return agentUCRRecallRequest{}, true, errors.New("collection recall requires C handle, exact path and range")
+		}
+		request.Collection = fields[1]
+		request.RefKind = kind
+		request.Path = filepath.ToSlash(fields[2])
+		if request.Path == "" || strings.HasPrefix(request.Path, "/") || strings.Contains(request.Path, "..") || strings.ContainsAny(request.Path, "\\\x00\r\n") {
+			return agentUCRRecallRequest{}, true, errors.New("recall path must be project-relative")
+		}
+	} else if kind, _, ok := ucm.ParseRef(fields[1]); ok && kind == ucm.RefLog {
+		if len(fields) != 3 {
+			return agentUCRRecallRequest{}, true, errors.New("log recall requires L handle and range")
+		}
+		request.Ref, request.RefKind = fields[1], kind
+	} else {
+		ref, ok := uce.ParseRef(fields[1])
+		if !ok || len(fields) != 3 || (ref.Kind != uce.RefFile && ref.Kind != uce.RefHandle) {
+			return agentUCRRecallRequest{}, true, errors.New("snapshot recall requires verified F/H handle and range")
+		}
+		request.Ref, request.RefKind = fields[1], byte(ref.Kind)
 	}
-	path := filepath.ToSlash(fields[2])
-	if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, "..") || strings.ContainsAny(path, "\\\x00\r\n") {
-		return agentUCRRecallRequest{}, true, errors.New("recall path must be project-relative")
-	}
-	span := strings.Split(fields[3], ":")
+	rangeToken := fields[len(fields)-1]
+	span := strings.Split(rangeToken, ":")
 	if len(span) != 2 {
 		return agentUCRRecallRequest{}, true, errors.New("recall range must be start:end")
 	}
@@ -65,13 +84,32 @@ func agentParseCompactRecall(raw string) (agentUCRRecallRequest, bool, error) {
 	if e1 != nil || e2 != nil || start < 1 || end < start || end-start > 400 {
 		return agentUCRRecallRequest{}, true, errors.New("recall range must be a bounded 1-based line interval")
 	}
-	return agentUCRRecallRequest{Collection: fields[1], Path: path, Start: start, End: end}, true, nil
+	request.Start, request.End = start, end
+	return request, true, nil
 }
 
 func agentUCRRecallByHandle(root string, identity patchtool.ProjectIdentity, scope ucm.Scope, request agentUCRRecallRequest) (string, bool, error) {
 	store, err := ucm.OpenStore(root)
 	if err != nil {
 		return "", false, err
+	}
+	if request.RefKind == ucm.RefLog {
+		handle, err := store.LookupHandle(scope, request.Ref)
+		if err != nil || handle.Kind != ucm.RefLog || handle.CollectionID == "" || handle.ArchivePath == "" {
+			return "", false, errors.New("log reference unavailable in bound collection scope")
+		}
+		zipRel, err := agentUCRFindCollectionZip(root, identity, handle.CollectionID)
+		if err != nil {
+			return "", false, err
+		}
+		text, partial, err := agentUCRRecallReportFromZip(root, zipRel, identity, handle.ActionIndex, handle.ArchivePath, request.Start, request.End)
+		if handle.Status == "INCOMPLETE" {
+			partial = true
+		}
+		return text, partial, err
+	}
+	if request.RefKind != 0 && request.RefKind != ucm.RefCollection {
+		return "", false, errors.New("unsupported UCM recall reference")
 	}
 	handle, err := store.LookupHandle(scope, request.Collection)
 	if err != nil || handle.Kind != ucm.RefCollection || handle.CollectionID == "" {
@@ -154,6 +192,41 @@ func agentUCRFindCollectionZip(root string, identity patchtool.ProjectIdentity, 
 		return found, nil
 	}
 	return "", errors.New("verified collection artifact expired or unavailable")
+}
+
+func agentUCRRecallReportFromZip(root, zipRel string, identity patchtool.ProjectIdentity, action int, archive string, start, end int) (string, bool, error) {
+	if _, err := agentNativeCollectionManifest(root, zipRel, identity); err != nil {
+		return "", false, err
+	}
+	path, err := agentNativeCollectionArtifactPath(root, zipRel, ".zip")
+	if err != nil {
+		return "", false, err
+	}
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return "", false, err
+	}
+	defer z.Close()
+	for _, entry := range z.File {
+		if entry.Name != "COLLECTION_MANIFEST.json" || entry.UncompressedSize64 > 1<<20 {
+			continue
+		}
+		rc, err := entry.Open()
+		if err != nil {
+			return "", false, err
+		}
+		raw, err := io.ReadAll(io.LimitReader(rc, (1<<20)+1))
+		_ = rc.Close()
+		if err != nil || len(raw) > 1<<20 {
+			return "", false, errors.New("collection manifest read limit exceeded")
+		}
+		manifest, err := ucr.ParseManifestJSON(raw)
+		if err != nil {
+			return "", false, err
+		}
+		return ucr.RecallReportExcerpt(z, manifest, action, archive, start, end, 16<<10)
+	}
+	return "", false, io.EOF
 }
 
 func agentUCRBoundScope(root string, identity patchtool.ProjectIdentity, requestJSON string) ucm.Scope {

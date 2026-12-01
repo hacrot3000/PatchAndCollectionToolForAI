@@ -13,7 +13,7 @@ func compactCollectionToolContract(nativeLimits map[string]any) (map[string]any,
 	if len(nativeLimits) > 0 {
 		props["limits"] = map[string]any{"type": "object", "additionalProperties": true}
 	}
-	guidance := "UCC v1: taskdeck_collect_workspace {c:string}; LF-separated bounded DSL, one action per command. Compact requests omit TaskDeck-generated identity and metadata. Use exact native options; source/evidence summaries use s=status, n=native status, v=verified, p=partial, t=requested text, x=text truncated, c=receipt/coverage refs, u=UCE refs, e=error, w=warning, g=coverage state, h=repair hint. Recall a verified collection with `recall Cn path start:end`. Full artifacts remain local; request taskdeck_ai_manifest for authoritative docs."
+	guidance := "UCC v1: taskdeck_collect_workspace {c:string}; LF-separated bounded DSL, one action per command. Compact requests omit TaskDeck-generated identity and metadata. Use exact native options; source/evidence summaries use s=status, n=native status, v=verified, p=partial, t=requested text, x=text truncated, c=receipt/coverage refs, u=UCE refs, e=error, w=warning, g=coverage state, h=repair hint. Recall verified bytes with `recall Cn path start:end`, `recall Ln start:end`, or `recall Fn/Hn start:end`. Full artifacts remain local; request taskdeck_ai_manifest for authoritative docs."
 	return map[string]any{
 		"type":                 "object",
 		"properties":           props,

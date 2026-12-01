@@ -12,6 +12,7 @@ import (
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -225,8 +226,15 @@ func (s *Server) agentChatRunCollection(
 			observed = runCollectionDiagnostic(code, reason, true)
 			x.AppendEvent("collect_request_rejected", "requesting_ai", callID, reason)
 		} else if compactRecall != nil {
-			scope := agentUCMScope(s.Workspace, identity, x.Owner, x.ID, "")
-			text, partial, recallErr := agentUCRRecallByHandle(s.Workspace, identity, scope, *compactRecall)
+			var text string
+			var partial bool
+			var recallErr error
+			if compactRecall.RefKind == byte(uce.RefFile) || compactRecall.RefKind == byte(uce.RefHandle) {
+				text, partial, recallErr = s.agentUCRRecallUCE(x.Owner, x.ID, *compactRecall)
+			} else {
+				scope := agentUCMScope(s.Workspace, identity, x.Owner, x.ID, "")
+				text, partial, recallErr = agentUCRRecallByHandle(s.Workspace, identity, scope, *compactRecall)
+			}
 			if recallErr != nil {
 				observed = runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE", scrubAIContext(recallErr.Error(), 240), false)
 			} else {

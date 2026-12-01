@@ -85,6 +85,24 @@ func (r *Registry) Publish(e Evidence) ([]Handle, error) {
 		r.actions[dirHandle.Ref] = e.Actions
 		out = append(out, dirHandle)
 	}
+	for _, action := range e.Actions {
+		if action.ArchivePath == "" {
+			continue
+		}
+		var logHandle Handle
+		for _, h := range r.handles {
+			if h.Kind == RefLog && h.CollectionID == e.CollectionID && h.ActionIndex == action.Index {
+				logHandle = h
+				break
+			}
+		}
+		if logHandle.Ref == "" {
+			ref := r.nextRef(RefLog)
+			logHandle = Handle{Ref: ref, Kind: RefLog, CollectionID: e.CollectionID, ActionIndex: action.Index, ArchivePath: action.ArchivePath, Status: e.Status, Scope: r.scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete && !action.Truncated}
+			r.handles[ref] = logHandle
+		}
+		out = append(out, logHandle)
+	}
 	r.actions[collectionHandle.Ref] = e.Actions
 	return out, nil
 }
@@ -201,15 +219,12 @@ func Compact(handles []Handle) string {
 	}
 	parts := make([]string, 0, len(handles))
 	for _, h := range handles {
+		if h.Kind == RefCollection {
+			continue
+		}
 		part := h.Ref
-		if h.Path != "" {
+		if h.Kind == RefDirectory && h.Path != "" {
 			part += "=" + h.Path
-		}
-		if h.Kind == RefCollection && h.Status != "" {
-			part += " " + strings.ToUpper(h.Status)
-		}
-		if !h.Complete && h.Kind == RefCollection {
-			part += " PARTIAL"
 		}
 		parts = append(parts, part)
 	}

@@ -154,7 +154,14 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		}
 		observed = runCollectionDiagnostic(code, reason, true)
 	} else if isRecall {
-		text, partial, recallErr := agentUCRRecallByHandle(inputs.ExecutionWorkspacePath, identity, ucmScope, compactRecall)
+		var text string
+		var partial bool
+		var recallErr error
+		if compactRecall.RefKind == byte(uce.RefFile) || compactRecall.RefKind == byte(uce.RefHandle) {
+			text, partial, recallErr = s.agentExecutionServer(inputs.ExecutionWorkspacePath).agentUCRRecallUCE(e.owner, run.Spec.ConversationID, compactRecall)
+		} else {
+			text, partial, recallErr = agentUCRRecallByHandle(inputs.ExecutionWorkspacePath, identity, ucmScope, compactRecall)
+		}
 		if recallErr != nil {
 			observed = runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE", scrubAIContext(recallErr.Error(), 240), false)
 		} else {

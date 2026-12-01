@@ -8,6 +8,7 @@ package ucm
 import (
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -80,6 +81,8 @@ type Handle struct {
 	Kind         byte   `json:"kind"`
 	Path         string `json:"path,omitempty"`
 	CollectionID string `json:"collection_id,omitempty"`
+	ActionIndex  int    `json:"action_index,omitempty"`
+	ArchivePath  string `json:"archive_path,omitempty"`
 	Status       string `json:"status,omitempty"`
 	Scope        Scope  `json:"scope"`
 	SHA256       string `json:"sha256,omitempty"`
@@ -136,8 +139,8 @@ func Validate(e Evidence, scope Scope) error {
 	if strings.TrimSpace(e.CollectionID) == "" || strings.TrimSpace(e.ReceiptID) == "" || strings.TrimSpace(e.Status) == "" {
 		return fmt.Errorf("%w: collection, receipt and status required", ErrInvalid)
 	}
-	if len(e.Files) == 0 {
-		return fmt.Errorf("%w: no verified files", ErrInvalid)
+	if len(e.Files) == 0 && len(e.Actions) == 0 {
+		return fmt.Errorf("%w: no verified file or action evidence", ErrInvalid)
 	}
 	if scope.Workspace == "" && scope.SessionID == "" {
 		return fmt.Errorf("%w: registry scope required", ErrScope)
@@ -158,6 +161,22 @@ func Validate(e Evidence, scope Scope) error {
 		if !validDigest(f.SHA256) {
 			return fmt.Errorf("%w: file digest required", ErrInvalid)
 		}
+	}
+	seenActions := map[int]bool{}
+	seenReports := map[string]bool{}
+	for _, a := range e.Actions {
+		if a.Index < 1 || seenActions[a.Index] || strings.ContainsAny(a.Type, "\x00\r\n") {
+			return fmt.Errorf("%w: invalid or duplicate action evidence", ErrInvalid)
+		}
+		seenActions[a.Index] = true
+		if a.ArchivePath == "" {
+			continue
+		}
+		clean := path.Clean(a.ArchivePath)
+		if clean != a.ArchivePath || !strings.HasPrefix(clean, "reports/") || strings.ContainsAny(clean, "\\\x00\r\n") || seenReports[clean] {
+			return fmt.Errorf("%w: unsafe or duplicate native report member", ErrScope)
+		}
+		seenReports[clean] = true
 	}
 	return nil
 }

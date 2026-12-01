@@ -171,7 +171,7 @@ func CompactWithRefs(m Manifest, scope ucm.Scope) (string, error) {
 func CompactWithStore(m Manifest, scope ucm.Scope, store *ucm.Store) (string, error) {
 	out := Compact(m)
 	e := m.Evidence()
-	if e.CollectionID == "" || e.ReceiptID == "" || len(e.Files) == 0 {
+	if e.CollectionID == "" || e.ReceiptID == "" || len(e.Files) == 0 && len(e.Actions) == 0 {
 		return out, nil
 	}
 	var handles []ucm.Handle
@@ -195,7 +195,9 @@ func CompactWithStore(m Manifest, scope ucm.Scope, store *ucm.Store) (string, er
 			out += "\n" + lines[1]
 		}
 	}
-	out += "\nrefs " + ucm.Compact(handles)
+	if refs := ucm.Compact(handles); refs != "" {
+		out += "\nrefs " + refs
+	}
 	return out, nil
 }
 
