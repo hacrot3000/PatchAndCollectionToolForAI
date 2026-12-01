@@ -77,6 +77,42 @@ func markAgentProviderOutcome(x *agentchat.Session,phase string){
  x.ProviderRun.UpdatedAt=time.Now().UTC()
 }
 
+// Classify only terminal message rejection, never an earlier ambiguous attempt.
+func markAgentMessageProviderFailure(store *agentchat.Store,x *agentchat.Session,err error){
+ if x==nil{return}
+ markAgentProviderOutcome(x,"unknown")
+ if x.ProviderRun==nil||x.ProviderRun.Phase!="unknown"||x.ProviderRun.Kind!="message"||x.Status!="failed"{return}
+ status,definite:=agentchat.ProviderAttemptHTTPMetadata(nil,err)
+ if !definite{return}
+ audit,e:=store.ProviderAttempts(x.ID,x.Owner)
+ if e==nil&&agentchat.ConfirmedMessageRejection(*x,audit)==status{
+  markAgentConfirmedMessageRejected(x,status)
+ }
+}
+
+func markAgentConfirmedMessageRejected(x *agentchat.Session,status int){
+ x.ProviderRun.Phase="rejected"
+ x.ProviderRun.RejectionHTTPStatus=status
+ x.ProviderRun.UpdatedAt=time.Now().UTC()
+ // A fresh explicitly authorized message will use canonical history rather
+ // than an opaque provider-side continuation reference.
+ x.PreviousResponseID=""
+ x.ConversationID=""
+}
+
+// Upgrade recovery is local and read-only with respect to provider/native
+// execution. Caller holds the exact conversation lease; Save uses CAS.
+func agentRecoverConfirmedMessageRejection(store *agentchat.Store,x *agentchat.Session)bool{
+ if x==nil||x.Archived||x.Status!="failed"||x.ProviderRun==nil||x.ProviderRun.Phase!="unknown"{return false}
+ audit,err:=store.ProviderAttempts(x.ID,x.Owner)
+ if err!=nil{return false}
+ status:=agentchat.ConfirmedMessageRejection(*x,audit)
+ if status==0{return false}
+ markAgentConfirmedMessageRejected(x,status)
+ x.AppendEvent("provider_http_rejection_recovered",x.Status,"",fmt.Sprintf("PROVIDER_HTTP_%d",status))
+ return true
+}
+
 // recordAgentTokenUsage runs ONLY after a provider returned a successful
 // response. It never counts speculative SENDING/UNKNOWN network attempts and
 // never guesses usage for pre-upgrade historical turns. Some providers do not

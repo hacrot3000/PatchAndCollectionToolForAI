@@ -107,8 +107,12 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
   if turnCtx.Err()!=nil{x.Status="cancelled"}
   x.PreviousResponseID=""
   x.ConversationID=""
-  markAgentProviderOutcome(&x,"unknown")
-  x.AppendEvent("provider_resume_unknown",x.Status,run.CallID,"provider_acknowledgement_unconfirmed")
+  markAgentMessageProviderFailure(store,&x,callErr)
+  if x.ProviderRun.Phase=="rejected"{
+   x.AppendEvent("turn_failed",x.Status,"",agentRetryFailureDetail(callErr))
+  }else{
+   x.AppendEvent("provider_resume_unknown",x.Status,run.CallID,"provider_acknowledgement_unconfirmed")
+  }
   if run.Kind=="feedback"{
    for i:=range x.ToolCalls{
     if agentFeedbackGroupContains(agentRejectedToolCallGroupByID(x,run.CallID),i){x.ToolCalls[i].FeedbackStatus="unknown"}

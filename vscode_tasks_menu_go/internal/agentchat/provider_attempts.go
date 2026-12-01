@@ -28,6 +28,9 @@ type ProviderAttempt struct {
  OutputBudget int `json:"output_budget,omitempty"`
  RecoveryGeneration int `json:"recovery_generation,omitempty"`
  Outcome ProviderAttemptOutcome `json:"outcome,omitempty"`
+ HTTPStatus int `json:"http_status,omitempty"`
+ // True only for a returned, non-ambiguous HTTP rejection.
+ DefiniteRejection bool `json:"definite_rejection,omitempty"`
 }
 type ProviderAttemptAudit struct {
  RunID string `json:"run_id"`

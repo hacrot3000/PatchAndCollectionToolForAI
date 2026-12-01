@@ -274,7 +274,8 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   cancel()
   outcome:=agentchat.ClassifyProviderAttemptOutcome(ctx.Err(),err)
   if attemptStore!=nil{
-   if e:=attemptStore.RecordProviderAttemptOutcome(sessionID,owner,runID,runAttempt,digest,outcome);e!=nil{
+   httpStatus,definite:=agentchat.ProviderAttemptHTTPMetadata(ctx.Err(),err)
+   if e:=attemptStore.RecordProviderAttemptHTTPOutcome(sessionID,owner,runID,runAttempt,digest,outcome,httpStatus,definite);e!=nil{
     // Diagnostic write failure cannot change an actual returned response
     // into an ambiguous ACK or permit another native operation.
     s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","attempt_outcome.unavailable","","Could not persist local transport outcome; the pre-egress attempt is not delivery proof.")

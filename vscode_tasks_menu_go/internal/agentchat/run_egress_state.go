@@ -14,6 +14,7 @@ const (
 	RunEgressUnknown   RunEgressState = "unknown"
 	RunEgressCompleted RunEgressState = "completed"
 	RunEgressBlocked   RunEgressState = "blocked"
+	RunEgressRejected  RunEgressState = "rejected"
 )
 
 // RunEgressClassification pairs the state with the authoritative ambiguity
@@ -47,6 +48,8 @@ func ClassifyRunEgress(x Session) RunEgressClassification {
 		state = RunEgressCompleted
 	case "blocked":
 		state = RunEgressBlocked
+	case "rejected":
+		state = RunEgressRejected
 	default:
 		state = RunEgressUnknown
 	}

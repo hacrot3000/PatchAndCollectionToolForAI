@@ -716,11 +716,10 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 			writeAgentStructuredError(w, 409, callErr, traceID, "REQUEST_CANCELLED", "provider_http", "AI request cancelled; no tool was executed")
 			return
 		}
-		// Distinguish a bounded timeout from a transport failure: both retain the
-		// user turn and neither is retried automatically. A timeout may still have
-		// reached the provider, so the durable status is failed (not "safe to retry").
+		// Preserve the negative HTTP response separately from genuinely
+		// ambiguous transport failure. Neither grants automatic replay.
 		session.Status = "failed"
-		markAgentProviderOutcome(&session, "unknown")
+		markAgentMessageProviderFailure(store, &session, callErr)
 		session.AppendEvent("turn_failed", "failed", "", agentRetryFailureDetail(callErr))
 		if errors.Is(callErr, context.DeadlineExceeded) {
 			if _, saveErr := store.Save(session, session.Revision); saveErr != nil {
