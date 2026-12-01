@@ -49,6 +49,20 @@ func (s *Server) agentRunCollectionAllowed(owner string, spec agentchat.RunSpec,
 		(x.AutoCollection == nil || *x.AutoCollection)
 }
 
+func (s *Server) agentRunCollectScriptAllowed(owner string, spec agentchat.RunSpec, inputs AgentRunInputs) bool {
+	if inputs.Snapshot.Policy == nil || !inputs.Snapshot.Policy.Automation.AutoPatch ||
+		!scopeIncludes(inputs.Binding.PermissionScope, "patch.propose") ||
+		!scopeIncludes(inputs.Binding.PermissionScope, "patch.execute.approval_required") {
+		return false
+	}
+	store, err := s.agentChatStore()
+	if err != nil {
+		return false
+	}
+	x, err := store.Get(spec.ConversationID, owner)
+	return err == nil && !x.Archived && x.ProjectID == inputs.ProjectID && x.AutoPatch
+}
+
 func pendingRunCollection(history []agentchat.HistoryItem) (agentchat.HistoryItem, bool) {
 	pending := map[string]agentchat.HistoryItem{}
 	seen := map[string]bool{}
@@ -153,6 +167,8 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			code = "COLLECTION_IDENTITY_REJECTED"
 		}
 		observed = runCollectionDiagnostic(code, reason, true)
+	} else if agentCollectHasScript(request) && !s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs) {
+		observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "Script execution requires pinned and current Auto apply Patch consent and native patch execution scope. No command ran; use manual COLLECT approval if disabled.", false)
 	} else if isRecall {
 		var text string
 		var partial bool
@@ -182,7 +198,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			nativeRead = true
 		} else {
 			child := s.agentExecutionServer(inputs.ExecutionWorkspacePath)
-			observed, err = child.agentRunNativeCollection(ctx, e.owner, request, identity, run.Spec.ConversationID)
+			observed, err = child.agentRunNativeCollection(agentCollectScriptContext(ctx, !agentCollectHasScript(request) || s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs)), e.owner, request, identity, run.Spec.ConversationID)
 			nativeRead = err == nil
 			if err != nil {
 				var schemaErr *agentNativeCollectValidationError

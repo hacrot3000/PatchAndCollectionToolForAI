@@ -32,7 +32,7 @@ var NativeActionFields = map[string][]string{
 	"ghidra":          decompileFields,
 	"database_select": {"profile", "select", "from", "joins", "where", "group_by", "having", "order_by", "distinct", "limit", "offset", "format", "max_rows", "max_bytes", "timeout_sec", "chunk_rows", "must_return_rows"},
 	"git":             {"repo", "operations", "sections", "log_entries"},
-	"command":         {"transport", "profile_name", "argv", "cwd", "timeout_seconds", "max_output_bytes"},
+	"command":         {"transport", "profile_name", "argv", "cwd", "timeout_seconds", "max_output_bytes", "execution", "tail_lines", "grep"},
 }
 
 var searchFields = []string{

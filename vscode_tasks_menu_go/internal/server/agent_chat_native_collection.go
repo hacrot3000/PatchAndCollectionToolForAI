@@ -420,6 +420,32 @@ func (s *Server) agentPrevalidateNativeCollect(ctx context.Context, request []by
 // This avoids an interactive queue-selection prompt, which may contain old
 // approved PATCHes or diagnostic-only COLLECT INVALID rows.
 
+// Execution is not a read permission. The two production dispatchers explicitly
+// bind the current mutation grant to the native request context.
+type collectScriptGrantKey struct{}
+
+func agentCollectHasScript(request []byte) bool {
+	var body struct {
+		Actions []struct {
+			Type string `json:"type"`
+			Execution string `json:"execution"`
+		} `json:"actions"`
+	}
+	if json.Unmarshal(request, &body) != nil {
+		return false // native prevalidation rejects malformed requests
+	}
+	for _, action := range body.Actions {
+		if action.Type == "command" && action.Execution == "script" {
+			return true
+		}
+	}
+	return false
+}
+
+func agentCollectScriptContext(ctx context.Context, granted bool) context.Context {
+	return context.WithValue(ctx, collectScriptGrantKey{}, granted)
+}
+
 func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, request []byte, identity patchtool.ProjectIdentity, agentContextID string) (string, error) {
 	var err error
 	request, err = agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: agentContextID, ExecWorkspace: s.Workspace})
@@ -442,6 +468,9 @@ func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, req
 	}
 	if s.Config.SharedServerEnabled || owner != "local" {
 		return "", errors.New("native Agent COLLECT requires an authorized local workspace; shared-server execution is not enabled")
+	}
+	if agentCollectHasScript(request) && ctx.Value(collectScriptGrantKey{}) != true {
+		return "", errors.New("COLLECT script execution requires current Auto apply Patch authorization; use manual COLLECT queue approval if disabled")
 	}
 	if s.Sessions == nil {
 		return "", errors.New("native Patch Tool session service unavailable")

@@ -225,6 +225,8 @@ func (s *Server) agentChatRunCollection(
 			}
 			observed = runCollectionDiagnostic(code, reason, true)
 			x.AppendEvent("collect_request_rejected", "requesting_ai", callID, reason)
+		} else if agentCollectHasScript(nativeRequest) && !x.AutoPatch {
+			observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "Script execution requires Auto apply Patch consent. No command ran; use manual COLLECT approval if disabled.", false)
 		} else if compactRecall != nil {
 			var text string
 			var partial bool
@@ -271,7 +273,9 @@ func (s *Server) agentChatRunCollection(
 			if bindErr != nil {
 				nativeErr = bindErr
 			} else {
-				observed, nativeErr = s.agentRunNativeCollection(agentNativeWaitContext(ctx, s.Workspace, x.Owner, x.ID), x.Owner, nativeRequest, identity, x.ID)
+				fresh, grantErr := store.Get(x.ID, x.Owner)
+				granted := grantErr == nil && !fresh.Archived && fresh.AutoPatch && fresh.ProjectID == identity.ID
+				observed, nativeErr = s.agentRunNativeCollection(agentCollectScriptContext(agentNativeWaitContext(ctx, s.Workspace, x.Owner, x.ID), granted), x.Owner, nativeRequest, identity, x.ID)
 			}
 			nativeRead = nativeErr == nil
 			if nativeErr != nil {

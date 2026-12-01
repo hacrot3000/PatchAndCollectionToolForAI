@@ -42,13 +42,13 @@ func splitCommand(line string, lineNo int) ([]string, []bool, error) {
 var canonicalOptions = map[string]string{
 	"ctx": "context_lines", "context": "context_lines", "max": "max_matches",
 	"entries": "max_entries", "depth": "max_depth", "lines": "lines",
-	"timeout": "timeout_seconds", "bytes": "max_output_bytes",
+	"timeout": "timeout_seconds", "bytes": "max_output_bytes", "tail": "tail_lines",
 	"addr": "address", "callers": "max_callers", "callees": "max_callees", "hits": "max_occurrences",
 }
 
 var integerOptions = map[string]bool{
 	"context_lines": true, "max_matches": true, "max_entries": true, "max_depth": true,
-	"max_results": true, "lines": true, "timeout_seconds": true, "max_output_bytes": true,
+	"max_results": true, "lines": true, "timeout_seconds": true, "max_output_bytes": true, "tail_lines": true,
 	"tree_depth": true, "max_callers": true, "max_callees": true, "max_occurrences": true,
 	"max_blocks": true, "dependency_depth": true, "neighbors_before": true, "neighbors_after": true,
 	"max_reference_hits": true, "reference_context_lines": true,
@@ -133,7 +133,7 @@ func canonicalFlag(key string) (string, bool) {
 func knownStringOption(key string) bool {
 	switch key {
 	case "backend", "source_scope", "filesystem", "profile_name", "source", "format",
-		"include", "exclude", "transport", "match", "reference_term", "symbol", "address", "repo":
+		"include", "exclude", "transport", "match", "reference_term", "symbol", "address", "repo", "execution", "grep", "cwd":
 		return true
 	default:
 		return false
