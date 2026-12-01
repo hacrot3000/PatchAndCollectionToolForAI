@@ -333,6 +333,7 @@ func CompactNativeCollectionCompanion(raw string) (string, bool) {
 			complete := j < len(lines) && lines[j] == end
 			if path != "" && !nativeCollectionMetadataPath(path) {
 				result.WriteByte('\n')
+				result.WriteByte('@')
 				result.WriteString(path)
 				result.WriteByte('\n')
 				result.WriteString(strings.Join(lines[bodyStart:j], "\n"))
@@ -350,7 +351,7 @@ func CompactNativeCollectionCompanion(raw string) (string, bool) {
 	if entries == 0 {
 		return raw, false
 	}
-	return strings.TrimSpace(result.String()), true
+	return strings.TrimPrefix(result.String(), "\n"), true
 }
 
 func nativeCollectionMetadataPath(path string) bool {

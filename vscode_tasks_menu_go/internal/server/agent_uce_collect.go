@@ -96,6 +96,31 @@ func uceCompanionContains(excerpt, member, digest string, raw []byte) bool {
 	return false
 }
 
+// uceNativeCompanionContains accepts either the archival companion framing or
+// the compact model projection, whose visible path marker and exact body are
+// bound to the native manifest digest already verified by the caller.
+func uceNativeCompanionContains(excerpt, member, digest string, raw []byte) bool {
+	if uceCompanionContains(excerpt, member, digest, raw) {
+		return true
+	}
+	if !utf8.Valid(raw) || strings.ContainsAny(member, "\r\n") || !validNativeSHA256(digest) {
+		return false
+	}
+	body := string(raw)
+	texts := []string{body}
+	if strings.HasPrefix(body, "\ufeff") {
+		texts = append(texts, strings.TrimPrefix(body, "\ufeff"))
+	}
+	marker := "@" + member + "\n"
+	for _, text := range texts {
+		needle := marker + text
+		if strings.HasPrefix(excerpt, needle) || strings.Contains(excerpt, "\n"+needle) {
+			return true
+		}
+	}
+	return false
+}
+
 func uceSourceRows(raw []byte) []string {
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	if text == "" {
@@ -201,7 +226,7 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		if !ok || int64(len(data)) != item.Size || uce.DigestString(string(data)) != item.SHA256 || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
 			continue
 		}
-		if uceCompanionContains(receipt.Excerpt, item.ArchivePath, item.SHA256, data) {
+		if uceNativeCompanionContains(receipt.Excerpt, item.ArchivePath, item.SHA256, data) {
 			if conflicted[item.Path] {
 				continue
 			}
@@ -232,7 +257,7 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		proof := *report.LineProof
 		proof.ActionIndex = report.Action
 		proof, ok = validateNativeLineReport(body, report.Type, proof)
-		if !ok || !uceCompanionContains(receipt.Excerpt, report.ArchivePath, proof.ReportSHA256, body) {
+		if !ok || !uceNativeCompanionContains(receipt.Excerpt, report.ArchivePath, proof.ReportSHA256, body) {
 			continue
 		}
 		data, ok := read(meta.ArchivePath, 1<<20)
@@ -334,7 +359,7 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 			continue
 		}
 		digest := uce.DigestString(string(body))
-		if !uceCompanionContains(receipt.Excerpt, report.ArchivePath, digest, body) {
+		if !uceNativeCompanionContains(receipt.Excerpt, report.ArchivePath, digest, body) {
 			continue
 		}
 		query, pattern, regexMode, exact, complete := parseUCECollectSearchReport(string(body))
