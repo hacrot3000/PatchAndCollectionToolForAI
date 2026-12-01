@@ -17,8 +17,18 @@ import (
 func NormalizeUCEApprovalArguments(raw string)(string,[]byte,error){
  var payload struct{E string `json:"e"`}
  if len(raw)==0||len(raw)>uce.MaxPayloadBytes+4096||!utf8.ValidString(raw){return "",nil,errors.New("invalid or oversized UCE arguments")}
- dec:=json.NewDecoder(strings.NewReader(raw));dec.DisallowUnknownFields()
- if err:=dec.Decode(&payload);err!=nil{return "",nil,errors.New("invalid UCE function arguments")}
+ dec:=json.NewDecoder(strings.NewReader(raw))
+ // Decode the exact object shape; struct decoding silently accepts repeated
+ // keys and case-insensitive aliases, which are ambiguous to a wire reviewer.
+ start,err:=dec.Token()
+ if err!=nil||start!=json.Delim('{'){return "",nil,errors.New("invalid UCE function arguments")}
+ key,err:=dec.Token()
+ if err!=nil||key!="e"{return "",nil,errors.New("UCE requires exactly one e field")}
+ var program *string
+ if err=dec.Decode(&program);err!=nil||program==nil{return "",nil,errors.New("UCE e must be a string")}
+ payload.E=*program
+ end,err:=dec.Token()
+ if err!=nil||end!=json.Delim('}'){return "",nil,errors.New("UCE requires exactly one e field")}
  var trailing any
  if err:=dec.Decode(&trailing);!errors.Is(err,io.EOF){return "",nil,errors.New("UCE function must contain exactly one JSON object")}
  if _,err:=uce.Parse(payload.E);err!=nil{return "",nil,fmt.Errorf("invalid UCE program: %w",err)}

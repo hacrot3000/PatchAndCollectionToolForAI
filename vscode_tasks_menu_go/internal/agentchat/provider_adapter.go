@@ -113,8 +113,17 @@ func (a *toolCallAccumulator) add(event StreamEvent) (FunctionCall, bool) {
 		// A completed item carries the full argument text; replace the
 		// accumulated fragments instead of appending them twice.
 		if event.Arguments != "" {
-			call.arguments.Reset()
-			call.arguments.WriteString(event.Arguments)
+			if isUCEStreamTool(call.name) {
+				// Responses publishes the missing suffix, whereas some
+				// injected transports repeat the complete argument object.
+				if strings.HasPrefix(event.Arguments,call.arguments.String()){
+					call.arguments.Reset()
+				}
+				call.arguments.WriteString(event.Arguments)
+			} else {
+				call.arguments.Reset()
+				call.arguments.WriteString(event.Arguments)
+			}
 		}
 	default:
 		if event.Arguments != "" {
@@ -314,13 +323,20 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 		if stopErr := ctx.Err(); stopErr != nil {
 			return ResponsesResult{}, streamedText, publishedCalls, stopErr
 		}
+		if err == nil {
+			// UCE must come from the final transport result, never a
+			// syntactically closed fragment or ephemeral preview.
+			if e:=verifyFinalUCEStreamCalls(accumulator,result.Calls);e!=nil{
+				return ResponsesResult{},streamedText,publishedCalls,e
+			}
+		}
 		if err == nil && len(streamedCalls) > 0 {
 			seen := make(map[string]bool, len(result.Calls))
 			for _, call := range result.Calls {
 				seen[call.CallID] = true
 			}
 			for _, callID := range streamedCallIDs {
-				if !seen[callID] {
+				if !seen[callID] && !isUCEStreamTool(streamedCalls[callID].Name) {
 					result.Calls = append(result.Calls, streamedCalls[callID])
 				}
 			}
