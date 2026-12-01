@@ -93,17 +93,17 @@ type Event struct {
 }
 
 type Record struct {
-	Spec        agentchat.RunSpec       `json:"spec"`
-	Status      Status                  `json:"status"`
-	Attempt     int                     `json:"attempt"`
-	History     []agentchat.HistoryItem `json:"history"`
-	Events      []Event                 `json:"events,omitempty"`
-	LastError   string                  `json:"last_error,omitempty"`
-	RetrySafe   bool                    `json:"retry_safe,omitempty"`
-	CreatedAt   time.Time               `json:"created_at"`
-	UpdatedAt   time.Time               `json:"updated_at"`
-	FinishedAt  *time.Time              `json:"finished_at,omitempty"`
-	WorkerEpoch string                  `json:"worker_epoch,omitempty"`
+	Spec         agentchat.RunSpec           `json:"spec"`
+	Status       Status                      `json:"status"`
+	Attempt      int                         `json:"attempt"`
+	History      []agentchat.HistoryItem     `json:"history"`
+	Events       []Event                     `json:"events,omitempty"`
+	LastError    string                      `json:"last_error,omitempty"`
+	RetrySafe    bool                        `json:"retry_safe,omitempty"`
+	CreatedAt    time.Time                   `json:"created_at"`
+	UpdatedAt    time.Time                   `json:"updated_at"`
+	FinishedAt   *time.Time                  `json:"finished_at,omitempty"`
+	WorkerEpoch  string                      `json:"worker_epoch,omitempty"`
 	Continuation *agentchat.TurnContinuation `json:"continuation,omitempty"`
 }
 
@@ -126,8 +126,8 @@ type CompletedTurnResolver interface {
 }
 
 type TurnDecision struct {
-	Progress *agentchat.TurnContinuation
-	Next []agentchat.HistoryItem
+	Progress   *agentchat.TurnContinuation
+	Next       []agentchat.HistoryItem
 	SnapshotID string
 }
 
@@ -348,7 +348,7 @@ func (m *Manager) ResumeAfterReview(runID string, confirmedNoSideEffect bool) (R
 }
 
 func (m *Manager) ContinueWithToolResults(runID string, results []agentchat.HistoryItem, snapshotID string) (Record, error) {
-	return m.continueWithToolResults(runID, results, snapshotID, "",nil)
+	return m.continueWithToolResults(runID, results, snapshotID, "", nil)
 }
 
 // A nonempty expectedAttempt identifies an automatic, still-live continuation.
@@ -425,14 +425,14 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 		record.Events = append(record.Events, Event{RunID: runID, AttemptID: record.Spec.AttemptID, ProviderID: record.Spec.ProviderID, Sequence: uint64(len(record.Events) + 1), Type: agentchat.RunEventToolResult, Payload: payload, At: time.Now().UTC()})
 	}
 	record.Spec.ContextSnapshotID = snapshotID
-	if terminalErr!=nil {
-		now:=time.Now().UTC()
-		record.Status,record.RetrySafe,record.LastError=Failed,false,safeRunError(terminalErr)
+	if terminalErr != nil {
+		now := time.Now().UTC()
+		record.Status, record.RetrySafe, record.LastError = Failed, false, safeRunError(terminalErr)
 		record.FinishedAt=&now;record.UpdatedAt=now
 		if err:=m.saveLocked(record);err!=nil{m.mu.Unlock();return Record{},err}
-		m.runs[runID]=record
+		m.runs[runID] = record
 		m.mu.Unlock()
-		return cloneRecord(record),nil
+		return cloneRecord(record), nil
 	}
 	record.Spec.AttemptID, record.Spec.IdempotencyKey = attemptID, idempotencyKey
 	record.Attempt++
@@ -644,11 +644,25 @@ func (m *Manager) execute(runID string, slotContext context.Context) {
 	m.mu.Unlock()
 
 	err := m.executor.Execute(ctx, spec, history, runEventSink{manager: m, runID: runID})
+	if err == nil && ctx.Err() == nil {
+		m.mu.Lock()
+		record, ok := m.runs[runID]
+		if ok && record.Status == Running && record.Spec.AttemptID == spec.AttemptID && runHasPendingToolCall(record.History) {
+			record.Status = WaitingTool
+			record.UpdatedAt = time.Now().UTC()
+			if saveErr := m.saveLocked(record); saveErr != nil {
+				err = saveErr
+			} else {
+				m.runs[runID] = record
+			}
+		}
+		m.mu.Unlock()
+	}
 	if resolver, supported := m.executor.(WaitingToolResolver); supported && err == nil && ctx.Err() == nil {
 		if pending, exists := m.Get(runID); exists && pending.Status == WaitingTool && pending.Spec.AttemptID == spec.AttemptID {
 			results, snapshotID, resolveErr := resolver.ResolveWaitingTool(ctx, pending)
-			if len(results)!=0&&ctx.Err()==nil {
-				_,err=m.continueWithToolResults(runID,results,snapshotID,spec.AttemptID,resolveErr)
+			if len(results) != 0 && ctx.Err() == nil {
+				_, err = m.continueWithToolResults(runID, results, snapshotID, spec.AttemptID, resolveErr)
 				if err==nil&&resolveErr!=nil{err=resolveErr}
 			}else if resolveErr!=nil{err=resolveErr}
 		}
@@ -665,7 +679,7 @@ func (m *Manager) execute(runID string, slotContext context.Context) {
 	defer m.mu.Unlock()
 	delete(m.cancel, runID)
 	record = m.runs[runID]
-	if record.Status == Stopped || record.Status==Failed || (record.Status == Queued && record.Spec.AttemptID != spec.AttemptID) {
+	if record.Status == Stopped || record.Status == Failed || (record.Status == Queued && record.Spec.AttemptID != spec.AttemptID) {
 		return
 	}
 	if record.Status == WaitingTool && err == nil {
@@ -713,6 +727,19 @@ func (m *Manager) execute(runID string, slotContext context.Context) {
 	}
 	_ = m.saveLocked(record)
 	m.runs[runID] = record
+}
+
+func runHasPendingToolCall(history []agentchat.HistoryItem) bool {
+	called := make(map[string]bool)
+	for _, item := range history {
+		switch item.Type {
+		case "function_call":
+			called[item.CallID] = true
+		case "function_call_output":
+			delete(called, item.CallID)
+		}
+	}
+	return len(called) > 0
 }
 
 type runEventSink struct {
@@ -770,9 +797,7 @@ func (m *Manager) appendEvent(runID string, event agentchat.RunEvent) error {
 	})
 	record.UpdatedAt = time.Now().UTC()
 	switch event.Type {
-	case agentchat.RunEventToolCall:
-		record.Status = WaitingTool
-	case agentchat.RunEventToolResult, agentchat.RunEventTextDelta:
+	case agentchat.RunEventToolCall, agentchat.RunEventToolResult, agentchat.RunEventTextDelta:
 		record.Status = Running
 	}
 	if err := m.saveLocked(record); err != nil {

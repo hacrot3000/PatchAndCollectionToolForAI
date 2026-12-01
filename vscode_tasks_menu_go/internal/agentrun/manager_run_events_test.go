@@ -17,6 +17,60 @@ func (toolCallExecutor) Execute(ctx context.Context, _ agentchat.RunSpec, _ []ag
 }
 func (toolCallExecutor) Cancel(context.Context, agentchat.RunSpec) error { return nil }
 
+type delayedToolCallExecutor struct {
+	published chan struct{}
+	finish    chan struct{}
+}
+
+func (e delayedToolCallExecutor) Execute(ctx context.Context, _ agentchat.RunSpec, _ []agentchat.HistoryItem, sink agentchat.EventSink) error {
+	if err := sink.Publish(ctx, agentchat.RunEvent{Type: agentchat.RunEventToolCall, Payload: json.RawMessage(`{"call_id":"call-1","name":"taskdeck_submit_patch","arguments":"{}"}`)}); err != nil {
+		return err
+	}
+	close(e.published)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.finish:
+		return nil
+	}
+}
+func (delayedToolCallExecutor) Cancel(context.Context, agentchat.RunSpec) error { return nil }
+
+func TestToolCallNotApprovableUntilProviderResponseCompletes(t *testing.T) {
+	resetRunSlots()
+	executor := delayedToolCallExecutor{published: make(chan struct{}), finish: make(chan struct{})}
+	manager, err := NewManager(filepath.Join(t.TempDir(), "runs"), 1, executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	spec := testSpec(t, "run-tool-call-response-boundary")
+	if _, err := manager.Submit(spec, []agentchat.HistoryItem{{Type: "user", Content: "edit"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-executor.published:
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider tool-call event was not published")
+	}
+	if record, _ := manager.Get(spec.RunID); record.Status != Running {
+		t.Fatalf("streaming provider response exposed tool approval early: %s", record.Status)
+	}
+	if _, err := manager.ContinueWithToolResults(spec.RunID, []agentchat.HistoryItem{{Type: "function_call_output", CallID: "call-1", Content: "result"}}, "snapshot"); err == nil {
+		t.Fatal("tool result accepted before provider response completed")
+	}
+	close(executor.finish)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if record, _ := manager.Get(spec.RunID); record.Status == WaitingTool {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	record, _ := manager.Get(spec.RunID)
+	t.Fatalf("completed provider response did not expose approval: %s", record.Status)
+}
+
 type continuingToolExecutor struct{ calls int }
 
 func (e *continuingToolExecutor) Execute(ctx context.Context, spec agentchat.RunSpec, history []agentchat.HistoryItem, sink agentchat.EventSink) error {
