@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 55/72 subtask = 76,39%** (Lane A 21 + Lane B 34; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `25f0d701d46dde81d70e6a5c4d36709612d1bac8` (B46 exact historical/active snapshot integrity). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `69453104d2255a9f48649d322dcd071f53f12c2f` (B47 dependency-aware retention and bounded carry union). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -804,3 +804,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B47 — dependency-aware retention and bounded carry union (2026-12-01)
 
 - Parent `f597ca30a6ddf532b2cd8e16e5dddd8f0872abd1`. Reconcile current retention/CAS and candidate carry with pinned upstream store semantics. Live H/Q protects backing F transitively while retained, but remains evictable; capacity loop recomputes protection after removal. Expired backing no longer available when last live dependency disappears. Exact same receipt/digest/coverage dedup respects dependency protection without extending TTL. Union historical coverage of identical scoped revision via bounded row difference array before applying existing conservative carry; duplicate spans do not exhaust final range budget, pending/foreign/different-version entries excluded. Proposal lifecycle replacement accounts for net CAS budget and prunes old verified artifacts after successful metadata commit, rollback in-memory metadata on failure. Targeted UNSEEN/REF_EXPIRED from B46 retained. 03.2.2 source credited; focused tests authored, not run. 55/72 (76.39%), source 55/66 (83.33%). No manual CI; post-state/restart integration remains open.
+
+- B47 source `69453104d2255a9f48649d322dcd071f53f12c2f` verified on main; scoped diff 6 paths. No manual CI; tests authored but not executed.
