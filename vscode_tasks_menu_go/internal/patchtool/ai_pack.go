@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -236,20 +237,34 @@ func aiDocPurpose(name string) string {
 	}
 }
 
+// All manifest readers use identical byte-bounded, UTF-8 aligned pages.
+func aiDocPages(data []byte) [][]byte {
+ if len(data)==0{return [][]byte{data}}
+ pages:=make([][]byte,0,(len(data)+aiDocCatalogPartBytes-1)/aiDocCatalogPartBytes)
+ for start:=0;start<len(data);{
+  end:=start+aiDocCatalogPartBytes
+  if end>=len(data){end=len(data)}else{
+   for end>start&&!utf8.RuneStart(data[end]){end--}
+  }
+  // ReadAIDoc rejects invalid UTF-8 before calling this helper. Retain
+  // progress defensively even for arbitrary direct test input.
+  if end==start{end=start+aiDocCatalogPartBytes}
+  pages=append(pages,data[start:end]);start=end
+ }
+ return pages
+}
+
 func buildAIDocCatalog(docs []aiPackFile) ([]AIDocCatalogEntry, string) {
 	entries := make([]AIDocCatalogEntry, 0, len(docs))
 	h := sha256.New()
-	_, _ = io.WriteString(h, "taskdeck-ai-doc-catalog-v1\x00")
+	_, _ = io.WriteString(h, "taskdeck-ai-doc-catalog-v2\x00")
 	for _, doc := range docs {
 		sum := sha256.Sum256(doc.Data)
 		_, _ = io.WriteString(h, doc.Rel)
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write(sum[:])
 		_, _ = h.Write([]byte{0})
-		parts := (len(doc.Data) + aiDocCatalogPartBytes - 1) / aiDocCatalogPartBytes
-		if parts < 1 {
-			parts = 1
-		}
+		parts := len(aiDocPages(doc.Data))
 		entries = append(entries, AIDocCatalogEntry{
 			Name: doc.Rel, Purpose: aiDocPurpose(filepath.Base(doc.Rel)), Size: len(doc.Data),
 			SHA256: hex.EncodeToString(sum[:]), Fingerprint: hex.EncodeToString(sum[:]), Parts: parts,
@@ -271,6 +286,7 @@ func ReadAIDoc(workspace, executable, name string, part int) (AIPackDocResponse,
 	if err != nil {
 		return AIPackDocResponse{}, err
 	}
+	for _,doc:=range docs{if !utf8.Valid(doc.Data){return AIPackDocResponse{},fmt.Errorf("AI document is not valid UTF-8: %s",doc.Rel)}}
 	catalog, fingerprint := buildAIDocCatalog(docs)
 	if name == "" || name == "catalog" {
 		return AIPackDocResponse{Status: "catalog", Fingerprint: fingerprint, Catalog: catalog,
@@ -287,17 +303,9 @@ func ReadAIDoc(workspace, executable, name string, part int) (AIPackDocResponse,
 		}
 		chunks := make([]chunk, 0, len(docs)*2)
 		for _, doc := range docs {
-			total := (len(doc.Data) + aiDocCatalogPartBytes - 1) / aiDocCatalogPartBytes
-			if total < 1 {
-				total = 1
-			}
-			for p := 1; p <= total; p++ {
-				start := (p - 1) * aiDocCatalogPartBytes
-				end := start + aiDocCatalogPartBytes
-				if end > len(doc.Data) {
-					end = len(doc.Data)
-				}
-				chunks = append(chunks, chunk{docName: doc.Rel, p: p, total: total, body: string(doc.Data[start:end])})
+			pages:=aiDocPages(doc.Data)
+			for i,page:=range pages{
+				chunks=append(chunks,chunk{docName:doc.Rel,p:i+1,total:len(pages),body:string(page)})
 			}
 		}
 		if part > len(chunks) {
@@ -331,12 +339,7 @@ func ReadAIDoc(workspace, executable, name string, part int) (AIPackDocResponse,
 			return AIPackDocResponse{Status: "exhausted", Fingerprint: fingerprint, Name: name,
 				Part: part, Parts: parts, Message: fmt.Sprintf("part must be between 1 and %d", parts)}, nil
 		}
-		start := (part - 1) * aiDocCatalogPartBytes
-		end := start + aiDocCatalogPartBytes
-		if end > len(doc.Data) {
-			end = len(doc.Data)
-		}
-		content := string(doc.Data[start:end])
+		content := string(aiDocPages(doc.Data)[part-1])
 		contentSHA := sha256.Sum256([]byte(content))
 		return AIPackDocResponse{Status: "delivered_part", Fingerprint: fingerprint, Name: name,
 			Part: part, Parts: parts, SyncPart: part, SyncParts: parts, ContentSHA256: hex.EncodeToString(contentSHA[:]), Content: content}, nil

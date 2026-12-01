@@ -347,7 +347,7 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 				hints.RememberOutputBudgetHint(ctx,spec,resolved,measurement.OutputBudget)
 			}
 		}
-		if err==nil{observeUCEWireResponse(ctx,spec,history,attempt,payload)}
+		if err==nil{observeUCEWireResponse(ctx,spec,history,attempt,payload);observeManifestWireResponse(ctx,payload)}
 		if err == nil || errors.Is(err,context.Canceled) || (spec.RetryMode!=RetryLimited && spec.RetryMode!=RetryUnlimited) || (spec.RetryMode==RetryLimited && attempt>=6) {
 			return result, streamedText, publishedCalls, err
 		}

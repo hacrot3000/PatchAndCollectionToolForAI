@@ -31,6 +31,21 @@ func (e ownerBoundAgentRunExecutor) Execute(ctx context.Context, spec agentchat.
 	}
 	var projection *agentchat.UCEWireProjection
 	var executionServer *Server
+	var manifestAck func()
+	if len(history)>0 {
+		last:=history[len(history)-1]
+		if last.Type=="function_call_output" {
+			if inputs,resolveErr:=e.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,e.owner),spec);resolveErr==nil {
+				if identity,identityErr:=patchtool.ReadProjectIdentity(inputs.ExecutionWorkspacePath);identityErr==nil&&identity.ID==inputs.ProjectID {
+					ctx=agentchat.WithManifestWireObserver(ctx,func(wire []byte){
+						if doc,name,ok:=agentRunManifestWireObservation(spec,history,wire);ok {
+							manifestAck=func(){agentNoteManifest(inputs.ExecutionWorkspacePath,spec.ConversationID,spec.ProviderID,spec.ModelID,identity,name,"acknowledged",doc)}
+						}
+					})
+				}
+			}
+		}
+	}
 	if agentUCEToolEnabled() {
 		if inputs, resolveErr := e.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx, e.owner), spec); resolveErr == nil {
 			executionServer = e.server.agentExecutionServer(inputs.ExecutionWorkspacePath)
@@ -47,6 +62,7 @@ func (e ownerBoundAgentRunExecutor) Execute(ctx context.Context, spec agentchat.
 	if err := router.Execute(agentrun.WithPrincipalOwner(ctx, e.owner), spec, history, sink); err != nil {
 		return err
 	}
+	if manifestAck!=nil&&ctx.Err()==nil{manifestAck()}
 	if executionServer != nil && ctx.Err() == nil {
 		executionServer.agentRecordUCEWireDelivery(e.owner, spec.ConversationID, projection)
 	}

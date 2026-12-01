@@ -82,3 +82,18 @@ func TestPriorityManifestExactWireObservation(t *testing.T){
  x.ProviderRun.Phase="unknown"
  if _,_,ok:=agentManifestWireObservation(x,"run",wire(raw));ok{t.Fatal("unknown phase accepted")}
 }
+
+
+func TestPriorityManifestRunWireProvenance(t *testing.T){
+ spec:=agentchat.RunSpec{RunID:"r",ProviderID:"p",ModelID:"m",ParentTurnID:"t"}
+ raw:="{\"status\":\"help\",\"name\":\"UCC\",\"content\":\"read HANDOFF.md\"}"
+ history:=[]agentchat.HistoryItem{{Type:"function_call",Name:agentchat.AIManifestToolName,CallID:"c",Arguments:"{\"name\":\"UCC\"}",OriginRunID:"r",ProviderID:"p",ModelID:"m",ParentTurnID:"t"},{Type:"function_call_output",CallID:"c",Content:raw,OriginRunID:"r",ProviderID:"p",ModelID:"m",ParentTurnID:"t"}}
+ compact,_:=agentchat.CompactAIDocumentObservation(raw)
+ wire,_:=json.Marshal(map[string]any{"input":[]any{map[string]string{"type":"function_call_output","call_id":"c","output":compact}}})
+ if _,_,ok:=agentRunManifestWireObservation(spec,history,wire);!ok{t.Fatal("exact run delivery not recognized")}
+ for i:=range history{
+  changed:=append([]agentchat.HistoryItem(nil),history...)
+  changed[i].OriginRunID="foreign"
+  if _,_,ok:=agentRunManifestWireObservation(spec,changed,wire);ok{t.Fatal("foreign provenance accepted")}
+ }
+}

@@ -148,3 +148,20 @@ func (s *Server) agentNoteManifestAttempt(store *agentchat.Store,owner,id,runID,
  if err!=nil||identity.ID!=x.ProjectID{return}
  agentNoteManifest(s.Workspace,id,providerID,x.ModelID,identity,name,status,doc)
 }
+
+
+// Unified attempts are bound to their immutable run spec and verified
+// snapshot history. Reuse the exact same receipt matcher as Legacy.
+func agentRunManifestWireObservation(spec agentchat.RunSpec,history []agentchat.HistoryItem,wire []byte)(patchtool.AIPackDocResponse,string,bool){
+ var empty patchtool.AIPackDocResponse
+ if len(history)<2{return empty,"",false}
+ last:=history[len(history)-1]
+ if last.Type!="function_call_output"||last.OriginRunID!=spec.RunID||last.ProviderID!=spec.ProviderID||last.ModelID!=spec.ModelID||last.ParentTurnID!=spec.ParentTurnID{return empty,"",false}
+ for _,item:=range history{
+  if item.Type=="function_call"&&item.CallID==last.CallID{
+   if item.Name!=agentchat.AIManifestToolName||item.OriginRunID!=spec.RunID||item.ProviderID!=spec.ProviderID||item.ModelID!=spec.ModelID||item.ParentTurnID!=spec.ParentTurnID{return empty,"",false}
+  }
+ }
+ x:=agentchat.Session{History:history,ProviderRun:&agentchat.ProviderRun{ID:spec.RunID,Kind:"ai_manifest",Phase:"sending",CallID:last.CallID}}
+ return agentManifestWireObservation(x,spec.RunID,wire)
+}
