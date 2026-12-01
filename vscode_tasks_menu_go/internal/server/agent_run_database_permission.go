@@ -1,0 +1,137 @@
+package server
+
+import (
+ "encoding/json"
+ "errors"
+ "io"
+ "net/http"
+ "strings"
+
+ "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
+ "bletonfc/vscode_tasks_menu/internal/agentrun"
+ "bletonfc/vscode_tasks_menu/internal/patchtool"
+)
+
+// Independent from Legacy and the suspended Unified creation policy.
+// Do not activate until dispatch, receipt recovery and UI pass regression.
+const agentRunDatabaseToolsEnabled = false
+
+type agentRunDBDecisionRequest struct {
+ Action string `json:"action"`
+ AttemptID string `json:"attempt_id"`
+ InputSnapshotID string `json:"input_snapshot_id"`
+ ExpectedRevision uint64 `json:"expected_revision"`
+ ArgumentsSHA256 string `json:"arguments_sha256"`
+ Challenge string `json:"challenge,omitempty"`
+ Selected []agentdb.Choice `json:"selected,omitempty"`
+ ConfirmExternal bool `json:"confirm_external,omitempty"`
+}
+
+func agentRunDBPermissionBinding(run agentrun.Record, inputs AgentRunInputs, req agentRunDBDecisionRequest, callID string)(agentchat.HistoryItem,error){
+ call,ok:=agentrun.PendingDatabasePermission(run)
+ if !ok||run.Status!=agentrun.WaitingTool||run.Spec.AttemptID!=req.AttemptID||
+  run.Spec.ContextSnapshotID!=req.InputSnapshotID||call.CallID!=callID||
+  agentchat.BodyDigest([]byte(call.Arguments))!=req.ArgumentsSHA256{
+  return agentchat.HistoryItem{},errors.New("database permission call binding changed")
+ }
+ if err:=verifyAgentRunSnapshotBinding(run.Spec,inputs.Snapshot);err!=nil{return agentchat.HistoryItem{},err}
+ if len(inputs.Snapshot.History)>len(run.History){return agentchat.HistoryItem{},errors.New("run history differs from immutable input")}
+ for i,item:=range inputs.Snapshot.History{
+  if item!=run.History[i]||item.Type=="function_call"&&item.CallID==callID{
+   return agentchat.HistoryItem{},errors.New("run history differs from immutable input or already contains permission call")
+  }
+ }
+ return call,nil
+}
+
+func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Request,owner,runID,callID string,enabled bool){
+ if r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
+ if !enabled||!agentdb.ToolsEnabled||owner!="local"||aiPlanOwner(r)!=owner||s.Config.SharedServerEnabled||s.DBAdapters==nil{
+  http.Error(w,"Run Manager database permissions unavailable",403);return
+ }
+ var req agentRunDBDecisionRequest
+ d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,32<<10));d.DisallowUnknownFields()
+ if d.Decode(&req)!=nil{http.Error(w,"invalid database permission decision",400);return}
+ var extra any
+ if d.Decode(&extra)!=io.EOF||req.AttemptID==""||req.InputSnapshotID==""||
+  (req.Action!="prepare"&&req.Action!="decide")||
+  (req.Action=="prepare"&&(req.Challenge!=""||len(req.Selected)!=0)){
+  http.Error(w,"invalid database permission decision binding",400);return
+ }
+ if req.Action=="decide"&&!req.ConfirmExternal{http.Error(w,"explicit owner and provider consent required",403);return}
+ manager,err:=s.agentRunManager(owner)
+ if err!=nil{http.Error(w,"run manager unavailable",503);return}
+ run,ok:=manager.Get(runID)
+ if !ok{http.Error(w,"run unavailable",404);return}
+ release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),owner,run.Spec.ConversationID)
+ if !ok{http.Error(w,"conversation busy",409);return};defer release()
+ run,ok=manager.Get(runID)
+ if !ok{http.Error(w,"run unavailable",404);return}
+ inputs,err:=s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(r.Context(),owner),run.Spec)
+ if err!=nil{http.Error(w,"run workspace binding changed",409);return}
+ call,err:=agentRunDBPermissionBinding(run,inputs,req,callID)
+ if err!=nil{http.Error(w,"database permission binding changed; refresh",409);return}
+ identity,err:=patchtool.ReadProjectIdentity(inputs.ExecutionWorkspacePath)
+ if err!=nil||identity.ID!=inputs.ProjectID{http.Error(w,"execution workspace project changed",409);return}
+ store,err:=s.agentChatStore()
+ if err!=nil{http.Error(w,"conversation unavailable",503);return}
+ x,err:=store.Get(run.Spec.ConversationID,owner)
+ if err!=nil||x.Archived||x.Workspace!=s.agentOwnerWorkspace()||x.ProjectID!=inputs.ProjectID||x.Revision!=req.ExpectedRevision{
+  http.Error(w,"conversation changed; refresh",409);return
+ }
+ if !s.agentRunCollectionAllowed(owner,run.Spec,inputs){http.Error(w,"run native tool capability unavailable",403);return}
+ permission,err:=agentdb.ParsePermission(call.Arguments)
+ if err!=nil{http.Error(w,"invalid saved permission request",409);return}
+ scope:=agentDBScope(x)
+ key:=agentrun.DatabasePermissionChallengeKey(run,callID)
+ w.Header().Set("Cache-Control","no-store")
+ // Resolve profile using the canonical owner server, not a worktree.
+ agentDatabaseProfileMu.RLock();defer agentDatabaseProfileMu.RUnlock()
+ target:=agentdb.Target{ProfileID:permission.ProfileID,Database:permission.Database}
+ profileName:=""
+ if req.Action=="prepare"||len(req.Selected)!=0{
+  resolved,err:=s.agentDBResolve(x,permission.ProfileID,permission.Database)
+  if err!=nil{http.Error(w,err.Error(),403);return}
+  defer resolved.clear()
+  target,profileName=resolved.Target,resolved.Profile.Name
+ }
+ if req.Action=="prepare"{
+  pending,err:=agentDatabaseGrants.BeginAtRevision(scope,target,key,permission,x.Revision)
+  if err==agentdb.ErrStale{
+   // Preserve concurrent live sibling review. A stopped/superseded
+   // run's challenge cannot prevent a fresh review forever.
+   if old,ok:=agentDatabaseGrants.Pending(scope);ok{
+    obsolete:=old.CallID==key
+    if strings.HasPrefix(old.CallID,"run-db-")&&old.CallID!=key{
+     obsolete=true
+     for _,other:=range manager.List(){
+      if other.Status!=agentrun.WaitingTool||other.Spec.ConversationID!=x.ID{continue}
+      if c,ok:=agentrun.PendingDatabasePermission(other);ok&&agentrun.DatabasePermissionChallengeKey(other,c.CallID)==old.CallID{obsolete=false;break}
+     }
+    }
+    if obsolete{
+     agentDatabaseGrants.Cancel(scope,old.ID,old.CallID)
+     pending,err=agentDatabaseGrants.BeginAtRevision(scope,target,key,permission,x.Revision)
+    }
+   }
+  }
+  if err!=nil{http.Error(w,"another permission review is pending or request changed",409);return}
+  writeJSON(w,200,map[string]any{"challenge":pending.ID,"profile_name":profileName,"review_revision":x.Revision,"request":pending.Request,"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID})
+  return
+ }
+ result,err:=agentrun.DatabasePermissionResult(run,req.Selected)
+ if err!=nil{http.Error(w,"invalid or unrequested grant selection",400);return}
+ history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
+ snapshots,err:=s.agentContextSnapshotStore(owner)
+ if err!=nil{http.Error(w,"snapshot store unavailable",503);return}
+ sources:=append(append([]string(nil),inputs.Snapshot.SourceRefs...),"native-tool-result:"+callID)
+ snapshot,err:=snapshots.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,sources,inputs.Snapshot.Policy)
+ if err!=nil{http.Error(w,"database permission continuation snapshot could not be saved",409);return}
+ if r.Context().Err()!=nil{return}
+ decision:=agentrun.DatabasePermissionDecision{AttemptID:req.AttemptID,InputSnapshotID:req.InputSnapshotID,CallID:callID,ArgumentsSHA256:req.ArgumentsSHA256,Challenge:req.Challenge,Revision:x.Revision,Selected:req.Selected}
+ updated,err:=manager.ContinueWithDatabasePermissionDecision(runID,snapshot.ID,decision,agentDatabaseGrants,scope,target)
+ if err!=nil{http.Error(w,"database permission decision not committed; refresh and review",409);return}
+ s.resumeWorkflowForContinuedRun(owner,runID)
+ writeJSON(w,202,map[string]any{"run":updated})
+}

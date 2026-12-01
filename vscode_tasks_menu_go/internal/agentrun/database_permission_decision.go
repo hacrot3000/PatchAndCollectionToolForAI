@@ -79,7 +79,7 @@ func DatabasePermissionResult(record Record,selected []agentdb.Choice)(agentchat
 // result returned by DatabasePermissionResult. The Manager rechecks the live
 // attempt under its mutex before committing the owner decision and RAM grant.
 func(m *Manager) ContinueWithDatabasePermissionDecision(runID,newSnapshotID string,req DatabasePermissionDecision,grants *agentdb.Manager,scope agentdb.Scope,target agentdb.Target)(Record,error){
- if grants==nil||req.Challenge==""||req.AttemptID==""||req.InputSnapshotID==""||req.CallID==""{return Record{},errDatabaseDecision}
+ if grants==nil||(len(req.Selected)>0&&req.Challenge=="")||req.AttemptID==""||req.InputSnapshotID==""||req.CallID==""{return Record{},errDatabaseDecision}
  release,err:=AcquireRunFence(m.dir,runID);if err!=nil{return Record{},err};defer release()
  record,ok:=m.Get(runID);if !ok{return Record{},errDatabaseDecision}
  c,ok:=PendingDatabasePermission(record);if !ok{return Record{},errDatabaseDecision}

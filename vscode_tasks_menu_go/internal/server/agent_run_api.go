@@ -245,6 +245,9 @@ func (s *Server) agentRunItemAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch segments[3] {
+		case "database-permission":
+			s.agentRunDatabasePermissionAPI(w, r, owner, segments[0], segments[2], agentRunDatabaseToolsEnabled)
+			return
 		case "decision":
 			s.agentRunToolDecisionAPI(w, r, owner, segments[0], segments[2])
 			return

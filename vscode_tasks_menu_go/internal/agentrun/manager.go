@@ -458,7 +458,16 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	// A DB approval uses the grant registry's journal-before-authority
 	// transaction. Holding the manager mutex prevents provider continuation
 	// until that transaction has installed the selected rights in RAM.
-	if decision!=nil{
+	if decision != nil && len(decision.selected) == 0 {
+		// Denial conveys no authority, even if a profile or challenge vanished.
+		if err := m.saveLocked(record); err != nil {
+			m.mu.Unlock()
+			return Record{}, err
+		}
+		if p, ok := decision.grants.Pending(decision.scope); ok && p.CallID == decision.challengeKey {
+			decision.grants.Cancel(decision.scope, p.ID, p.CallID)
+		}
+	} else if decision!=nil{
 		if _,err:=decision.grants.DecideAtRevision(decision.scope,decision.target,decision.challenge,decision.challengeKey,decision.selected,decision.revision,func(_ []agentdb.Grant)error{return m.saveLocked(record)});err!=nil{
 			m.mu.Unlock();return Record{},err
 		}

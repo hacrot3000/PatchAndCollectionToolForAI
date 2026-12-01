@@ -38,3 +38,25 @@ func TestDatabasePermissionDecisionCommitsBeforeWake(t *testing.T){
  if _,e=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"other",req,grants,scope,target);e==nil{t.Fatal("old decision replayed")}
  if e=agentdb.NewManager().WithAuthorization(scope,target,req.Selected,func()error{return nil});e==nil{t.Fatal("restart restored historical approval")}
 }
+
+func TestDatabasePermissionDenialWithoutLiveProfile(t *testing.T) {
+ m,r:=databaseJournalFixture(t)
+ r.History[0].Name=agentdb.PermissionTool
+ r.History[0].Arguments=`{"profile_id":"db","database":"main","reason":"fixture","tables":[{"table":"items","operations":["insert"]}]}`
+ m.runs[r.Spec.RunID]=r
+ if err:=m.saveLocked(r);err!=nil{t.Fatal(err)}
+ grants:=agentdb.NewManager()
+ scope:=agentdb.Scope{Owner:"local",Workspace:"/fixture",ProjectID:"project",ConversationID:r.Spec.ConversationID}
+ target:=agentdb.Target{ProfileID:"db",Database:"main"}
+ req:=DatabasePermissionDecision{AttemptID:r.Spec.AttemptID,InputSnapshotID:r.Spec.ContextSnapshotID,CallID:"write",ArgumentsSHA256:agentchat.BodyDigest([]byte(r.History[0].Arguments)),Revision:7}
+ result,err:=DatabasePermissionResult(r,nil)
+ if err!=nil{t.Fatal(err)}
+ wrong:=req;wrong.AttemptID="stale"
+ if _,err=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",wrong,grants,scope,target);err==nil{t.Fatal("stale denial accepted")}
+ updated,err:=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",req,grants,scope,target)
+ if err!=nil||updated.Status!=Queued{t.Fatal(updated.Status,err)}
+ durable,err:=readRunRecord(m.file(r.Spec.RunID))
+ if err!=nil||durable.History[len(durable.History)-1]!=result{t.Fatal("denial not persisted",err)}
+ if len(grants.List(scope))!=0{t.Fatal("denial installed grant")}
+ if _,err=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",req,grants,scope,target);err==nil{t.Fatal("denial replayed")}
+}
