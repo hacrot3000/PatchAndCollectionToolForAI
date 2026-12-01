@@ -22,3 +22,26 @@ func TestOMPUCEPredecessorExactNativeEvidence(t *testing.T){
  c.FeedbackStatus="prepared"
  if ucePredecessorCallMatches(c,p){t.Fatal("unacknowledged predecessor accepted")}
 }
+
+func TestOMPUCEPredecessorExactNativeEvidenceLifecycleCache(t *testing.T) {
+	proposal, err := uce.Parse("r F1:1\n+new")
+	if err != nil { t.Fatal(err) }
+	p, err := uce.StoreBoundProposal(proposal, uce.DigestString("pkg"), "", "call", uce.DigestString("raw"), uce.DigestString("normalized"))
+	if err != nil { t.Fatal(err) }
+	call := agentchat.ToolCallRecord{CallID:"call", PackageSHA256:p.PackageDigest, ArgumentsSHA256:p.NormalizedArgumentsSHA, RunID:"run",Status:"done",Result:"{\"status\":\"PASS\",\"run_id\":\"run\",\"mutation_state\":\"COMPLETE\"}"}
+	got, err := agentBoundUCELifecycleOutcome(p,call)
+	if err != nil || got.Status!="PASS" || got.NativeRunID!="run" || !got.EvidenceVerified || p.Terminal { t.Fatal("valid bound projection failed",err) }
+	for name,change := range map[string]func(*agentchat.ToolCallRecord){
+		"call":func(c *agentchat.ToolCallRecord){c.CallID="foreign"},
+		"package":func(c *agentchat.ToolCallRecord){c.PackageSHA256=uce.DigestString("foreign")},
+		"arguments":func(c *agentchat.ToolCallRecord){c.ArgumentsSHA256=uce.DigestString("foreign")},
+		"run":func(c *agentchat.ToolCallRecord){c.RunID="foreign"},
+		"status":func(c *agentchat.ToolCallRecord){c.Status="error"},
+		"text":func(c *agentchat.ToolCallRecord){c.TextFallback=true},
+	} {
+		t.Run(name,func(t *testing.T){ bad:=call;change(&bad);if _,err:=agentBoundUCELifecycleOutcome(p,bad);err==nil{t.Fatal("mismatched native binding accepted")} })
+	}
+	bad:=call
+	bad.Result="{\"status\":\"PASS\",\"run_id\":\"run\",\"mutation_state\":\"UNCHANGED\"}"
+	if _,err:=agentBoundUCELifecycleOutcome(got,bad);err==nil{t.Fatal("contradictory terminal mutation accepted")}
+}

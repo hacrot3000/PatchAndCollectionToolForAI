@@ -11,7 +11,7 @@ import (
 
 // agentSyncUCEProposalLifecycle projects a verified native result onto a P
 // record. Pending/unknown evidence fails closed and leaves the record intact.
-func (s *Server) agentSyncUCEProposalLifecycle(owner, sessionID, ref string, nativeResult string) error {
+func (s *Server) agentSyncUCEProposalLifecycle(owner, sessionID, ref string, call agentchat.ToolCallRecord) error {
 	parsed, ok := uce.ParseRef(ref)
 	if !ok || parsed.Kind != uce.RefProposal {
 		return fmt.Errorf("invalid UCE proposal reference")
@@ -25,7 +25,7 @@ func (s *Server) agentSyncUCEProposalLifecycle(owner, sessionID, ref string, nat
 	if err != nil {
 		return err
 	}
-	updated, err := uce.SyncProposalOutcome(stored, agentUCENativeResult(nativeResult))
+	updated, err := agentBoundUCELifecycleOutcome(stored, call)
 	if err != nil {
 		return err
 	}
@@ -35,6 +35,32 @@ func (s *Server) agentSyncUCEProposalLifecycle(owner, sessionID, ref string, nat
 	}
 	defer done()
 	return reg.ReplaceProposalLocked(scope, parsed, stored, updated)
+}
+
+// The terminal projection is a cache, not native authorization. Bind the
+// exact reconciled call before updating it; an unrelated result with the
+// same package digest must not poison the predecessor cache.
+func agentBoundUCELifecycleOutcome(stored *uce.StoredProposal, call agentchat.ToolCallRecord) (*uce.StoredProposal, error) {
+	if stored == nil || stored.ValidateIdentity() != nil || call.TextFallback ||
+		call.CallID == "" || call.CallID != stored.InvocationID ||
+		!ucePostDigest(call.PackageSHA256) || call.PackageSHA256 != stored.PackageDigest ||
+		!ucePostDigest(call.ArgumentsSHA256) || (call.ArgumentsSHA256 != stored.ArgumentsSHA256 && call.ArgumentsSHA256 != stored.NormalizedArgumentsSHA) ||
+		call.RunID == "" || (stored.NativeRunID != "" && stored.NativeRunID != call.RunID) ||
+		(call.Status != "done" && call.Status != "error") {
+		return nil, fmt.Errorf("UCE lifecycle invocation/package/run binding mismatch")
+	}
+	updated, err := uce.SyncProposalOutcome(stored, agentUCENativeResult(call.Result))
+	if err != nil { return nil, err }
+	if updated.NativeRunID != call.RunID || (updated.Status == "PASS") != (call.Status == "done") {
+		return nil, fmt.Errorf("UCE lifecycle native status/run mismatch")
+	}
+	// A terminal cache may acquire stronger retirement evidence, but never
+	// silently contradict a previously verified outcome or known mutation.
+	if stored.Terminal && stored.EvidenceVerified && (stored.Status != updated.Status ||
+		(stored.MutationState != "" && stored.MutationState != "UNKNOWN" && stored.MutationState != updated.MutationState)) {
+		return nil, fmt.Errorf("UCE lifecycle terminal outcome conflict")
+	}
+	return updated, nil
 }
 
 func (s *Server) agentExpandUCEProposal(owner, sessionID string, proposal *uce.Proposal) (*uce.Proposal, error) {
@@ -204,7 +230,7 @@ func (s *Server) agentSyncUCELifecycleFromPatchRecord(owner, sessionID string, c
 	if !ok {
 		return
 	}
-	_ = s.agentSyncUCEProposalLifecycle(owner, sessionID, ref, call.Result)
+	_ = s.agentSyncUCEProposalLifecycle(owner, sessionID, ref, call)
 }
 
 func agentHistoryCallIsUCE(history []agentchat.HistoryItem, callID string) bool {
