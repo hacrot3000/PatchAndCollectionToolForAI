@@ -312,9 +312,9 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		// limit and exact project identity before any source inspection.
 		// Never reintroduce a second hard-coded Go Collection action parser.
 		tools, _ := req["tools"].([]any)
-		collectionDescription := "COLLECT FIRST for supported read-only evidence; UCC DSL, dedicated actions before cmd."
+		collectionDescription := "COLLECT FIRST: UCC dedicated actions before cmd; execution=run for approved local commands, tail=N and grep=literal."
 		if !c.EnableCompactCollectionTool {
-			collectionDescription = "Run native COLLECT using the current COLLECT_ACTION_SCHEMA.json. COLLECT FIRST for supported read-only evidence; dedicated actions before command. Native policy and identity checks apply."
+			collectionDescription = "Run native COLLECT using the current COLLECT_ACTION_SCHEMA.json. COLLECT FIRST: dedicated actions before command; execution=run for approved standalone local commands; tail_lines=N and grep=literal. Native consent and identity checks apply."
 		}
 		tools = append(tools, map[string]any{
 			"type": "function", "name": "taskdeck_collect_workspace",
@@ -350,7 +350,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		req["tools"] = append(tools, map[string]any{
 			"type":        "function",
 			"name":        "taskdeck_submit_patch",
-			"description": "Submit a Python Patch OR run an eligible existing project-local build/test/diagnostic script via native command-only PATCH. Never use PATCH for evidence supported by COLLECT. Prefer the command-only lane to manual execution only for eligible non-COLLECT scripts. Set exactly one of patch_python and patch_manifest nonempty; set the other to an empty string. A command-only manifest contains one structured argv command (for example bash scripts/check.sh), never inline shell. Native validation, project identity, script origin and approval gates still apply. Never claim submission means execution.",
+			"description": "Submit a Python Patch OR an independently eligible legacy command-only PATCH not supported by COLLECT. Never use PATCH for evidence or standalone commands supported by COLLECT. Prefer the command-only lane to manual execution only for eligible non-COLLECT scripts. Set exactly one of patch_python and patch_manifest nonempty; set the other to an empty string. A command-only manifest contains one structured argv command (for example bash scripts/check.sh), never inline shell. Native validation, project identity, script origin and approval gates still apply. Never claim submission means execution.",
 			"strict":      true,
 			"parameters": map[string]any{
 				"type": "object",

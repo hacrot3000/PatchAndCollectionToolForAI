@@ -1,6 +1,6 @@
 # TaskDeck Ultra-Compact Edit Protocol (UCE v1) — AI contract
 
-**COLLECT FIRST: all supported read-only evidence (source, search, logs, Git, database, commands and Nim gateway status/log/receipt/results) MUST use native COLLECT; prefer dedicated actions over command. Never substitute a command-only, Python or OPS PATCH, or UCE run, or bypass COLLECT restrictions. Use PATCH/UCE only for authorized edits or eligible existing scripts/build/test/commands not served by COLLECT. If COLLECT is disabled or denied, repair/narrow the request or report the limitation; do not evade it.** Existing PATCH runtime capabilities remain supported for compatibility; this is an AI routing rule, not a schema or permission change.
+**COLLECT FIRST: native COLLECT for supported evidence (including Nim gateway status/log/receipt/results) and standalone eligible local commands. Prefer dedicated actions over command. For build/test/script/direct execution use execution=run (execution=script for legacy_strict only), with approved execution rights. Select console with tail_lines=N and/or grep=literal, then max_output_bytes; never replay a command merely to recover its console. Never substitute command-only/Python/OPS PATCH or UCE for supported COLLECT. PATCH/UCE are for authorized source edits and independently eligible operations not supported by COLLECT. If denied, do not evade. Existing PATCH command capabilities remain backward compatible.**
 
 UCE is the default mutation lane. The model emits ONE short string `e` in
 `taskdeck_edit`. TaskDeck resolves immutable references, compiles a data-only
@@ -76,7 +76,7 @@ run X1 --verbose
   only to return `UCE_UNSUPPORTED` with a line/range fallback; use explicit
   `s`/`r`/`i`/`a`/`d` edit operations instead.
 - `run X1 args` executes only an owner-approved, pre-existing command profile
-  through the native command-only lane. No inline shell, sudo, Git mutation,
+  through COLLECT execution=run when supported, otherwise the independently eligible native command-only lane. No inline shell, sudo, Git mutation,
   new script in the same call, arbitrary PATH executable or interpolation.
 - A failed edit must be repaired with `rev` or a fresh targeted edit. Never
   replay mutation whose state is PARTIAL or UNKNOWN; use native COLLECT

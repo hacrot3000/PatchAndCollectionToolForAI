@@ -1,6 +1,6 @@
 # Python Patch Tool v6.20.2 — AI tool-context synchronization contract
 
-**COLLECT FIRST update:** The current `AI_USAGE_CONTRACT.md`, `CODE_COLLECTION_GUIDE.md` and `PATCH_PACKAGE_GUIDE.md` override older instructions that routed supported read-only commands (including SSH and Nim receipts) through PATCH. Their changed bytes invalidate the previous sync fingerprint even when the tool version is unchanged. After receiving the update, apply the new routing rule to existing conversations and keep the new token.
+**COLLECT FIRST update:** Current contracts and `COLLECT_ACTION_SCHEMA.json` override older read-only and command-only PATCH routing. Use COLLECT execution=run for approved standalone local commands, tail_lines and grep for console selection. Changed bytes invalidate the previous sync fingerprint even when the tool version is unchanged. Apply this to existing conversations; keep the new token.
 
 ## Goal
 
