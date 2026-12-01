@@ -23,7 +23,7 @@ func TestOMPLegacyProposalDependencyReconciliation(t *testing.T) {
 	target := put(scope, "target.go")
 	guard := put(scope, "guard.go")
 	unrelated := put(scope, "unrelated.go")
-	x, err := r.RegisterCommandProfile(scope, CommandProfile{Argv: []string{"go", "test", "./..."}})
+	x, err := r.RegisterCommandProfile(scope, CommandProfile{Argv: []string{"bash", "scripts/regression.sh"}})
 	if err != nil {
 		t.Fatal(err)
 	}
