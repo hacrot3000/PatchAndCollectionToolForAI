@@ -77,10 +77,13 @@ func (s *Server) agentChatDeleteSessionAPI(w http.ResponseWriter,r *http.Request
 	defer release()
 	store,err:=s.agentChatStore()
 	if err!=nil {http.Error(w,"session storage unavailable",500);return}
+	x,readErr:=store.Get(id,owner)
+	if readErr!=nil{http.Error(w,"conversation not found",404);return}
 	err=store.Delete(id,owner,req.ExpectedRevision)
 	if errors.Is(err,agentchat.ErrNotFound) {http.Error(w,"conversation not found",404);return}
 	if errors.Is(err,agentchat.ErrStaleRevision) {http.Error(w,"stale conversation revision",409);return}
 	if err!=nil {http.Error(w,strings.TrimSpace(err.Error()),409);return}
+	agentDatabaseGrants.Clear(agentDBScope(x))
 	w.Header().Set("Cache-Control","no-store")
 	writeJSON(w,200,map[string]any{"deleted":true,"session_id":id})
 }

@@ -247,6 +247,10 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 		s.agentChatToolContinueAPI(w, r, segments[0], segments[2])
 		return
 	}
+	if len(segments) == 2 && segments[0] != "" && segments[1] == "database-permissions" {
+		s.agentDatabasePermissionsAPI(w,r,segments[0])
+		return
+	}
 	if len(segments) == 2 && segments[0] != "" && segments[1] == "metadata" {
 		s.agentChatSessionMetadataAPI(w, r, segments[0])
 		return
@@ -495,6 +499,7 @@ func (s *Server) agentChatSessionMetadataAPI(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "cannot persist session metadata", 409)
 		return
 	}
+	if x.Archived {agentDatabaseGrants.Clear(agentDBScope(x))}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"session": map[string]any{
 		"id": x.ID, "title": x.Title, "archived": x.Archived, "status": x.Status,

@@ -1,6 +1,6 @@
 # HANDOFF 24 — Conversation-scoped database permissions
 
-Status: IN_PROGRESS — foundation implemented; NOT exposed to production tools yet.
+Status: IN_PROGRESS — foundation + server grant lifecycle implemented; NOT exposed to model tools yet.
 Branch: main. Independent from HANDOFF 22/23. Read latest main and preserve other coders' changes.
 
 ## Accepted requirements
@@ -25,7 +25,8 @@ First release local Agent Chat, MySQL and SQLite. Shared/remote mode, production
 
 ## Remaining implementation (in order)
 
-- [ ] Batch 2: bind one daemon-owned manager into Server; profile+secret+SQLite file identity fingerprint and invalidation hooks; server-only pending and approval binding to authenticated owner, call ID, arguments digest, current revision and session status. No generic questionnaire result may grant authority. Revocation/archive/delete and restart test.
+- [x] Batch 2a: daemon-owned manager, saved profile/adapter/secret/SQLite file fingerprint, direct non-production relational-only scope, profile mutation lock/invalidation hooks, conversation archive/delete revocation, owner-scoped GET/DELETE database-permissions endpoint (read/revoke only).
+- [ ] Batch 2b: native pending and approval binding to authenticated owner, call ID, arguments digest, current revision and session status. No generic questionnaire result may grant authority. Add server lifecycle/restart tests.
 - [ ] Batch 3: dedicated Agent Chat permission card (table rows, independent checkboxes, all unchecked; allow deny all), pending and active grants projections, management in Automation. Reload retains RAM state; stale challenge explicitly denied. Implement UI/API test.
 - [ ] Batch 4: native DB execution backend on private isolated connection (not a browser Workbench session); recheck live scope/profile/read_only/adapter/catalog/table metadata/production gate under authorization; reject indirect writes and unsafe objects, commit/rollback and unknown outcome receipts as applicable. Exact generated SQL only. Never rerun uncertain native DB mutation. Ensure credential values excluded from output/audit.
 - [ ] Batch 5: wire both native tools to advertisement and dispatch in legacy Agent Chat and Run Manager, as supported. Coordinate HANDOFF 23 unified dispatcher; advertise only if entire lifecycle supported. Persist intent before DB egress, exact terminal receipt before provider continuation; crash/timeout => unknown, no auto replay. All continuation/hot-switch/Retry Unlimited must never replay a DB write. Denied or expired grants return structured repairable error; AI requests missing permissions, does not ask repeatedly after denial. Add compact help/catalog and prompt, leave PATCH/COLLECT unchanged.
@@ -34,3 +35,5 @@ First release local Agent Chat, MySQL and SQLite. Shared/remote mode, production
 ## Continuation
 
 Read this handoff and current main. Implement next unchecked batch directly, commit and push using expected parent/ref (no force/reverts). Update this file each batch with commit refs, evidence and explicit remaining blockers. Minimize CI to focused regressions, batch broader verification after integration; never claim production ready before full gates and dispatch work. No feature exposure until admission and execution are both complete.
+
+Batch 1 commit: 182f3403805c009a8a7b8bfe7da58c08db64076b. Batch 2a changes do not advertise either native tool; no database write path is reachable yet. SQLite requires an absolute existing regular file; MySQL profile with pinned catalog cannot cross it. Profile config changes through the native profile API synchronize with future Agent SQL admission and invalidate old rights. Out-of-band DB admin schema/credential/transport changes require revalidation at execution; not a general OS/DB sandbox.

@@ -321,7 +321,10 @@ func (s *Server) dbProfileItem(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		agentDatabaseProfileMu.Lock()
 		updated, err := store.Replace(id, profile)
+		if err==nil{agentDatabaseGrants.InvalidateProfile(id)}
+		agentDatabaseProfileMu.Unlock()
 		if err != nil {
 			if secrets != nil && newSecretRef != "" {
 				_ = secrets.Delete(newSecretRef)
@@ -347,7 +350,10 @@ func (s *Server) dbProfileItem(w http.ResponseWriter, r *http.Request) {
 		s.auditConnection(r, ConnectionAuditEvent{Kind: "db_profile", Action: "update", ProfileID: updated.ID, Success: true})
 		writeJSON(w, http.StatusOK, dbProfileProjection(updated))
 	case http.MethodDelete:
+		agentDatabaseProfileMu.Lock()
 		deleted, err := store.Delete(id)
+		if err==nil{agentDatabaseGrants.InvalidateProfile(id)}
+		agentDatabaseProfileMu.Unlock()
 		if errors.Is(err, dbprofile.ErrProfileNotFound) {
 			http.NotFound(w, r)
 			return
