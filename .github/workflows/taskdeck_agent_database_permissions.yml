@@ -8,6 +8,8 @@ on:
       - 'vscode_tasks_menu_go/internal/dbmysql/agent_guarded*'
       - 'vscode_tasks_menu_go/internal/dbsqlite/test_agent_guarded*'
       - 'vscode_tasks_menu_go/internal/dbsqlite/sqlite_helper.py'
+      - 'vscode_tasks_menu_go/web/featuremods/agentchat.js'
+      - 'vscode_tasks_menu_go/web/agentchat_bootstrap_test.cjs'
       - '.github/workflows/taskdeck_agent_database_permissions.yml'
   workflow_dispatch:
 permissions:
@@ -37,6 +39,7 @@ jobs:
         run: |
           go test -v ./internal/server -run '^TestAgentDatabase' -count=1
           node --check web/featuremods/agentchat.js
+          node web/agentchat_bootstrap_test.cjs
   live-mariadb:
     runs-on: ubuntu-latest
     timeout-minutes: 8

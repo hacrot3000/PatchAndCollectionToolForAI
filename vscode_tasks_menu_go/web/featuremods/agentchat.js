@@ -1425,7 +1425,7 @@ function renderAgentDatabasePermission(session,item,record,box){
   return box;
  }
  let draft=agentDBPermissionDrafts.get(key);
- if(!draft){draft={selected:new Set(),challenge:'',busy:false};agentDBPermissionDrafts.set(key,draft);}
+ if(!draft){draft={selected:new Set(),challenge:'',reviewRevision:null,busy:false};agentDBPermissionDrafts.set(key,draft);}
  const profile=agentEl('p','','Profile '+String(req.profile_id)+' · '+String(req.database));
  const fields=agentEl('div','agentchat-questions');
  const error=agentEl('p','agentchat-info','');error.setAttribute('role','alert');
@@ -1448,37 +1448,45 @@ function renderAgentDatabasePermission(session,item,record,box){
   draft.busy=true;update();error.textContent='';
   try{
    const data=await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),action:'prepare'})});
-   draft.challenge=String(data.challenge||'');
-   if(!draft.challenge)throw new Error('Permission challenge unavailable');
+   const challenge=String(data.challenge||'');
+   if(!challenge||!Number.isSafeInteger(data.review_revision))throw new Error('Permission challenge unavailable');
+   if(draft.challenge!==challenge||draft.reviewRevision!==data.review_revision){
+    draft.selected.clear();for(const input of inputs)input.checked=false;
+   }
+   draft.challenge=challenge;draft.reviewRevision=data.review_revision;
    draft.profileName=String(data.profile_name||req.profile_id);
-   profile.textContent=draft.profileName+' · '+String(req.database);
-  }catch(e){draft.challenge='';error.textContent=String(e?.message||e);}
+  }catch(e){
+   draft.challenge='';draft.reviewRevision=null;draft.selected.clear();
+   for(const input of inputs)input.checked=false;
+   error.textContent=String(e?.message||e);
+  }
   finally{draft.busy=false;update();}
  });
  const approve=agentButton('Grant selected',()=>decide(false));
  const deny=agentButton('Deny all',()=>decide(true));
  function update(){
-  if(draft.profileName)profile.textContent=draft.profileName+' · '+String(req.database);
+  if(draft.profileName)profile.textContent=draft.profileName+' ('+String(req.profile_id)+') · '+String(req.database);
+  const reviewed=Boolean(draft.challenge)&&draft.reviewRevision===base().expected_revision;
   prepare.disabled=draft.busy;
-  approve.disabled=draft.busy||!draft.challenge||draft.selected.size===0;
+  approve.disabled=draft.busy||!reviewed||draft.selected.size===0;
   deny.disabled=draft.busy;
-  for(const input of inputs)input.disabled=draft.busy||!draft.challenge;
+  for(const input of inputs)input.disabled=draft.busy||!reviewed;
   approve.textContent='Grant selected ('+draft.selected.size+')';
   prepare.textContent=draft.challenge?'Refresh review':'Review request';
  }
  async function decide(denied){
   if(draft.busy||agentActive!==session.id||agentSessionBusy(session.id))return;
-  if(!denied&&(!draft.challenge||draft.selected.size===0))return;
+  if(!denied&&(!draft.challenge||draft.reviewRevision!==base().expected_revision||draft.selected.size===0))return;
   draft.busy=true;update();error.textContent='';
   const selected=denied?[]:[...draft.selected].map(v=>{const [table,operation]=JSON.parse(v);return {table,operation};});
   markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
   try{
-   await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),action:'decide',challenge:draft.challenge,selected,confirm_external:true})});
+   await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),expected_revision:denied?base().expected_revision:draft.reviewRevision,action:'decide',challenge:draft.challenge,selected,confirm_external:true})});
    agentDBPermissionDrafts.delete(key);
    if(agentActive===session.id)await selectAgentSession(session.id);
   }catch(e){
    // A failed/expired challenge never retries a grant without review.
-   draft.challenge='';draft.selected.clear();for(const input of inputs)input.checked=false;
+   draft.challenge='';draft.reviewRevision=null;draft.selected.clear();for(const input of inputs)input.checked=false;
    error.textContent=String(e?.message||e);
    if(agentActive===session.id){try{await selectAgentSession(session.id);}catch{}setAgentStatusNotice('Database permissions: '+String(e?.message||e));}
   }finally{draft.busy=false;agentStopProgressPoll(session.id);markAgentSessionBusy(session.id,false);update();}

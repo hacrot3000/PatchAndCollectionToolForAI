@@ -40,7 +40,7 @@ type Pending struct{
  CallID string `json:"call_id"`
  Request PermissionRequest `json:"request"`
 }
-type pendingState struct{Pending;target Target}
+type pendingState struct{Pending;target Target;revision uint64}
 type state struct{
  mu sync.Mutex
  retired bool
@@ -77,19 +77,22 @@ func cloneRequest(r PermissionRequest)PermissionRequest{
 // endpoint. The browser receives an opaque per-process challenge. Same call
 // can be rendered after reload, but never swapped to different arguments.
 func(m *Manager)Begin(s Scope,t Target,callID string,r PermissionRequest)(Pending,error){
+ return m.BeginAtRevision(s,t,callID,r,0)
+}
+func(m *Manager)BeginAtRevision(s Scope,t Target,callID string,r PermissionRequest,revision uint64)(Pending,error){
  if !t.valid()||callID==""||len(callID)>256||r.ProfileID!=t.ProfileID||r.Database!=t.Database{return Pending{},ErrDenied}
  if err:=r.Validate();err!=nil{return Pending{},err}
  st,err:=m.get(s,true);if err!=nil{return Pending{},err}
  st.mu.Lock();defer st.mu.Unlock()
  if st.retired{return Pending{},ErrStale}
  if st.pending!=nil{
-  if st.pending.CallID!=callID||st.pending.target!=t||!reflect.DeepEqual(st.pending.Request,r){return Pending{},ErrStale}
+  if st.pending.CallID!=callID||st.pending.target!=t||st.pending.revision!=revision||!reflect.DeepEqual(st.pending.Request,r){return Pending{},ErrStale}
   p:=st.pending.Pending;p.Request=cloneRequest(p.Request);return p,nil
  }
  var id [24]byte
  if _,err:=rand.Read(id[:]);err!=nil{return Pending{},err}
  p:=Pending{ID:hex.EncodeToString(id[:]),CallID:callID,Request:cloneRequest(r)}
- st.pending=&pendingState{Pending:p,target:t}
+ st.pending=&pendingState{Pending:p,target:t,revision:revision}
  p.Request=cloneRequest(p.Request)
  return p,nil
 }
@@ -110,10 +113,13 @@ func(m *Manager)Decide(s Scope,t Target,id,callID string,selected []Choice)([]Gr
 // Commit records the owner's exact decision before authority changes.
 // Failed local persistence grants nothing and permits a fresh owner review.
 func(m *Manager)DecideWithCommit(s Scope,t Target,id,callID string,selected []Choice,commit func([]Grant)error)([]Grant,error){
+ return m.DecideAtRevision(s,t,id,callID,selected,0,commit)
+}
+func(m *Manager)DecideAtRevision(s Scope,t Target,id,callID string,selected []Choice,revision uint64,commit func([]Grant)error)([]Grant,error){
  st,err:=m.get(s,false);if err!=nil{return nil,ErrStale}
  st.mu.Lock();defer st.mu.Unlock()
  p:=st.pending
- if st.retired||p==nil||p.ID!=id||p.CallID!=callID||p.target!=t{return nil,ErrStale}
+ if st.retired||p==nil||p.ID!=id||p.CallID!=callID||p.target!=t||p.revision!=revision{return nil,ErrStale}
  allowed:=map[Choice]bool{}
  for _,table:=range p.Request.Tables{for _,op:=range table.Operations{allowed[Choice{table.Table,op}]=true}}
  seen:=map[Choice]bool{}

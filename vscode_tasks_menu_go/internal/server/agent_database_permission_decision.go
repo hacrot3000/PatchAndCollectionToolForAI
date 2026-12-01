@@ -57,19 +57,19 @@ func(s *Server) agentDatabasePermissionDecisionAPI(w http.ResponseWriter,r *http
   agentDatabaseProfileMu.RLock()
   resolved,err:=s.agentDBResolve(x,permission.ProfileID,permission.Database)
   if err!=nil{agentDatabaseProfileMu.RUnlock();http.Error(w,err.Error(),403);return}
-  pending,err:=agentDatabaseGrants.Begin(scope,resolved.Target,callID,permission)
+  pending,err:=agentDatabaseGrants.BeginAtRevision(scope,resolved.Target,callID,permission,x.Revision)
   // The canonical current request and revision were validated under the turn
   // lease. Retire any obsolete pending challenge before issuing a new one.
   if err==agentdb.ErrStale {
    if old,ok:=agentDatabaseGrants.Pending(scope);ok {
     agentDatabaseGrants.Cancel(scope,old.ID,old.CallID)
-    pending,err=agentDatabaseGrants.Begin(scope,resolved.Target,callID,permission)
+    pending,err=agentDatabaseGrants.BeginAtRevision(scope,resolved.Target,callID,permission,x.Revision)
    }
   }
   resolved.clear()
   agentDatabaseProfileMu.RUnlock()
   if err!=nil{http.Error(w,err.Error(),409);return}
-  writeJSON(w,200,map[string]interface{}{"challenge":pending.ID,"profile_name":resolved.Profile.Name,"request":pending.Request})
+  writeJSON(w,200,map[string]interface{}{"challenge":pending.ID,"profile_name":resolved.Profile.Name,"review_revision":x.Revision,"request":pending.Request})
   return
  }
  result,err:=agentchat.EncodeDatabasePermissionResult(permission,req.Selected)
@@ -94,7 +94,7 @@ func(s *Server) agentDatabasePermissionDecisionAPI(w http.ResponseWriter,r *http
   agentDatabaseProfileMu.RLock()
   resolved,resolveErr:=s.agentDBResolve(x,permission.ProfileID,permission.Database)
   if resolveErr!=nil{agentDatabaseProfileMu.RUnlock();http.Error(w,resolveErr.Error(),403);return}
-  _,err=agentDatabaseGrants.DecideWithCommit(scope,resolved.Target,req.Challenge,callID,req.Selected,commit)
+  _,err=agentDatabaseGrants.DecideAtRevision(scope,resolved.Target,req.Challenge,callID,req.Selected,x.Revision,commit)
   resolved.clear()
   agentDatabaseProfileMu.RUnlock()
  }

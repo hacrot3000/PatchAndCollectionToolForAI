@@ -2357,3 +2357,50 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  assert.deepEqual(posted.body.answers,[{question_id:'one',selected:['a'],text:'Extra details'},{question_id:'many',selected:['x','y'],text:''},{question_id:'text',selected:[],text:'Tiếng Việt'}]);
  console.log('PASS: interactive questionnaire controls, retained drafts, exact explicit answer payload');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+
+// Exercise the actual database permission card with fake local HTTP only.
+// A new challenge/revision must clear every checkbox, even on a redraw.
+(async()=>{
+ const start=source.indexOf('const agentDBPermissionDrafts=new Map();');
+ const end=source.indexOf('async function showAgentDatabasePermissions()',start);
+ assert.ok(start>=0&&end>start);
+ const session={id:'dbsession',revision:7,status:'waiting_tool',history:[]};
+ const item={call_id:'dbcall',arguments:JSON.stringify({profile_id:'db1',database:'main',reason:'test',tables:[{table:'items',operations:['insert','delete']},{table:'new_table',operations:['create']}]})};
+ const record={status:'pending',arguments_sha256:'digest'};
+ const requests=[];
+ let challenge='c1';
+ const local={agentActive:session.id,agentCurrentSession:session,agentSessionBusy:()=>false,agentHasRecordedToolOutput:()=>false,
+  agentEl:(tag,cls,text)=>{const n=new FakeElement(tag);n.className=cls||'';n.textContent=text||'';return n;},
+  agentButton:(text,fn)=>{const n=new FakeElement('button');n.textContent=text;n.onclick=fn;return n;},
+  agentApp:{jsonFetch:async(url,opts)=>{const body=JSON.parse(opts.body);requests.push({url,body});return body.action==='prepare'?{challenge,review_revision:session.revision,profile_name:'Fixture'}:{};}},
+  markAgentSessionBusy:()=>{},agentStartProgressPoll:()=>{},agentStopProgressPoll:()=>{},selectAgentSession:async()=>{},setAgentStatusNotice:()=>{},continueAgentTool:()=>Promise.resolve(),showAgentError:e=>{throw e;}
+ };
+ vm.runInNewContext(source.slice(start,end)+'\nthis.render=renderAgentDatabasePermission;',local);
+ const make=()=>local.render(session,item,record,new FakeElement('div'));
+ const nodes=(n,p)=>[...(p(n)?[n]:[]),...n.children.flatMap(c=>nodes(c,p))];
+ const inputs=n=>nodes(n,x=>x.tagName==='input');
+ const button=(n,prefix)=>nodes(n,x=>x.tagName==='button'&&x.textContent.startsWith(prefix))[0];
+ let card=make();
+ assert.ok(inputs(card).every(x=>!x.checked&&x.disabled));
+ assert.equal(button(card,'Grant selected').disabled,true);
+ assert.equal(requests.length,0);
+ await button(card,'Review request').onclick();
+ assert.ok(inputs(card).every(x=>!x.checked&&!x.disabled));
+ inputs(card)[0].checked=true;inputs(card)[0].listeners.change[0]();
+ assert.equal(requests.length,1,'checkbox itself cannot grant');
+ card=make();assert.equal(inputs(card)[0].checked,true,'same challenge retains draft');
+ session.revision=8;challenge='c2';
+ card=make();assert.equal(button(card,'Grant selected').disabled,true,'stale revision cannot approve');
+ await button(card,'Refresh review').onclick();
+ assert.ok(inputs(card).every(x=>!x.checked),'new challenge clears old choices');
+ inputs(card)[2].checked=true;inputs(card)[2].listeners.change[0]();
+ await button(card,'Grant selected').onclick();
+ assert.deepEqual(requests.at(-1).body.selected,[{table:'new_table',operation:'create'}]);
+ assert.equal(requests.at(-1).body.expected_revision,8);
+ assert.equal(requests.at(-1).body.challenge,'c2');
+ assert.equal(requests.at(-1).url,'/api/agent/sessions/dbsession/tools/dbcall/database-permission');
+ card=make();await button(card,'Deny all').onclick();
+ assert.deepEqual(requests.at(-1).body.selected,[]);
+ console.log('PASS: database permission card defaults, partial grants, exact review revision, stale challenge reset and explicit denial');
+})().catch(e=>{console.error(e);process.exitCode=1;});
