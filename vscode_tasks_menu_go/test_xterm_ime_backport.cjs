@@ -14,7 +14,7 @@ function methods(){
 function terminal(){
  const sent=[];
  const term={...methods(),browser:{isMac:true},options:{macOptionIsMeta:false},optionsService:{rawOptions:{screenReaderMode:false}},
-  _compositionHelper:{keydown:()=>true},coreService:{decPrivateModes:{},triggerDataEvent:value=>sent.push(value)},
+  _compositionHelper:{keydown:()=>true,cancelPendingTextareaChanges(){}},coreService:{decPrivateModes:{},triggerDataEvent:value=>sent.push(value)},
   updateCursorStyle(){},_showCursor(){},cancel(){},focus(){},_isThirdLevelShift(){return false}};
  return {term,sent};
 }
@@ -34,4 +34,57 @@ test('ordinary nonmodifier keydown retains upstream deduplication gate',()=>{
  term._keyUp({keyCode:65});
  term._inputEvent({data:'b',inputType:'insertText',composed:true});
  assert.deepEqual(sent,['b']);
+});
+
+function directCommitHarness(mac=true){
+ const tasks=[],sent=[];
+ const start=source.indexOf('let l=class{get isComposing()');
+ const end=source.indexOf(';t.CompositionHelper=l',start);
+ assert.ok(start>=0&&end>start,'CompositionHelper vendor layout changed');
+ const Helper=new Function('setTimeout','a','return '+source.slice(start,end).replace(/^let l=/,''))
+  (fn=>tasks.push(fn),{C0:{DEL:'\x7f'}});
+ const textarea={value:''};
+ const coreService={decPrivateModes:{},triggerDataEvent:value=>sent.push(value)};
+ const helper=new Helper(textarea,{classList:{add(){},remove(){}}},{},{},coreService,{});
+ const term={...methods(),browser:{isMac:mac},options:{macOptionIsMeta:false},optionsService:{rawOptions:{screenReaderMode:false}},
+  _compositionHelper:helper,coreService,updateCursorStyle(){},_showCursor(){},cancel(){},focus(){},_isThirdLevelShift(){return false}};
+ return {term,helper,textarea,sent,
+  input(data){textarea.value+=data;term._inputEvent({data,inputType:'insertText',composed:true});},
+  down(key){term._keyDown({key,keyCode:229});},
+  up(key){term._keyUp({key,keyCode:key.toUpperCase().charCodeAt(0)});},
+  flush(){while(tasks.length)tasks.shift()();}
+ };
+}
+test('macOS direct IME rollover: input before keydown, no duplicate or lost spaces',()=>{
+ for(const shape of ['tight','keyup-first','timer-first','slow']){
+  const h=directCommitHarness();
+  for(const ch of 'git pull'){
+   h.input(ch);h.down(ch);
+   if(shape==='keyup-first'||shape==='slow')h.up(ch);
+   if(shape==='timer-first'||shape==='slow')h.flush();
+  }
+  h.flush();
+  assert.deepEqual(h.sent.join(''),'git pull',shape);
+ }
+});
+test('macOS direct IME keydown before input cancels only already delivered fallback',()=>{
+ const h=directCommitHarness();
+ h.down('a');h.input('a');h.flush();
+ assert.deepEqual(h.sent,['a']);
+ // No input event: retain the legacy textarea fallback.
+ h.down('b');h.textarea.value+='b';h.flush();
+ assert.deepEqual(h.sent,['a','b']);
+});
+test('macOS active composition preserves original gate and deferred composition handling',()=>{
+ const h=directCommitHarness();
+ h.helper.compositionstart();
+ h.down('a');h.input('a');h.flush();
+ assert.deepEqual(h.sent,[]);
+ h.helper.compositionend();h.flush();
+ assert.deepEqual(h.sent,['a']);
+});
+test('non-Mac 229 path retains legacy gate and fallback',()=>{
+ const h=directCommitHarness(false);
+ h.down('a');h.input('a');h.flush();
+ assert.deepEqual(h.sent,['a']);
 });

@@ -54,3 +54,10 @@ Base: c88b60ab447254fe1cbaa84158f9fb630a246d39
 - [x] Confirmed upstream #6144 closed, PR #6200 merged (f211a26a1cbd34260520ee53b66eba0aee515ca5). Backport only the modifier-key gate change into pinned xterm 6.0.0; preserve exact remaining bundle bytes. Provenance and executable method-level test added.
 - [ ] Execute targeted vendor regression and record outcome.
 - #5887/#6045/#6078 remain distinct open issues; relaxing the general input gate alone can duplicate text. No claim that #6200 alone fixes Vietnamese Telex space loss.
+
+## Checkpoint 6 — direct macOS 229 commits
+Base: a27721b8cb9b5aba36976d9991d47340f3d366d9
+- [x] Checkpoint 5 vendor method tests 2/2 PASS; full vendor JS parse PASS in connector harness.
+- [x] Implement scoped local vendor repair for #5887/#6045: macOS non-composition 229 keydown leaves input gate open; accepted insertText invalidates deferred textarea diff via generation. Real composition and non-Mac behavior retain legacy paths. No inferred space or arbitrary DEL synthesis added.
+- [x] Add test sequences for input-first rollover, keyup-first, timer-first, slow, keydown-first, no input event, actual composition and non-Mac.
+- [ ] Run focused vendor tests and compare baseline reproduction; physical Telex/VNI validation pending.
