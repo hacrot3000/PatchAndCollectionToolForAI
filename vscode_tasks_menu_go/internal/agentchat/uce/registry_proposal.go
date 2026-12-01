@@ -352,6 +352,7 @@ func publishedRegisters(entry RegisteredRef,raw []byte)(map[string]SavedRegister
  if entry.TerminalNativeProofSHA256!=""&&!validDigest(entry.TerminalNativeProofSHA256){return nil,newError(CodeDrift,0,ref.String(),"invalid native publication proof")}
  var stored StoredProposal
  if json.Unmarshal(raw,&stored)!=nil||stored.ID!=ref.String()||stored.ValidateIdentity()!=nil||stored.PackageDigest!=entry.PackageDigest||!validateSavedRegisters(stored.Registers){return nil,newError(CodeDrift,0,ref.String(),"saved register artifact invalid")}
+ if len(stored.Registers)>0&&!validDigest(entry.TerminalNativeProofSHA256){return nil,newError(CodeScope,0,ref.String(),"saved register publication lacks exact native proof; targeted COLLECT required")}
  if stored.Terminal&&(stored.Status!="PASS"||stored.NativeRunID!=entry.TerminalRunID){return nil,newError(CodeScope,0,ref.String(),"saved register lifecycle conflicts with native success")}
  return stored.Registers,nil
 }

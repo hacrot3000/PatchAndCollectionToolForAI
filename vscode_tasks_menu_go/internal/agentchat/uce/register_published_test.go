@@ -42,6 +42,17 @@ func TestSavedRegisterReceiptGateAndReopen(t *testing.T){
  if e=reg.ReleaseSuccessfulProposal(scope,digest,"native-run",strings.Repeat("d",64),ProposalInvocationBinding{InvocationID:"invocation",ArgumentsSHA256:strings.Repeat("c",64),NativeProofSHA256:strings.Repeat("e",64)});e!=nil{t.Fatal(e)}
  reg,e=NewRegistry(root,time.Hour,32);if e!=nil{t.Fatal(e)}
  saved,e:=reg.LoadPublishedRegisters(scope,ref);if e!=nil||string(saved["@h"].Data)!="keep\r\n"{t.Fatalf("saved bytes lost: %v",e)}
+ // Simulate a legacy/incomplete publication index: receipt and run exist,
+ // but exact native proof is missing. Read paths must enforce the same
+ // proof requirement as ReleaseSuccessfulProposal, even after reopen.
+ doneProof,e:=reg.begin();if e!=nil{t.Fatal(e)}
+ proofKey:=keyFor(scope,ref);proofEntry:=reg.refs[proofKey];proofMissing:=proofEntry;proofMissing.TerminalNativeProofSHA256="";reg.refs[proofKey]=proofMissing
+ e=reg.saveLocked();doneProof();if e!=nil{t.Fatal(e)}
+ reg,e=NewRegistry(root,time.Hour,32);if e!=nil{t.Fatal(e)}
+ if _,e=reg.LoadPublishedRegisters(scope,ref);e==nil{t.Fatal("missing native publication proof accepted after reopen")}
+ // Restore the exact original metadata only in this isolated fixture.
+ doneProof,e=reg.begin();if e!=nil{t.Fatal(e)}
+ reg.refs[proofKey]=proofEntry;e=reg.saveLocked();doneProof();if e!=nil{t.Fatal(e)}
  other:=scope;other.SessionID="other";if _,e=reg.LoadPublishedRegisters(other,ref);e==nil{t.Fatal("cross-session register leak")}
  resolver.PublishedRegisters=map[Ref]map[string]SavedRegister{ref:saved}
  next,e:=Parse("paste "+ref.String()+" @h "+f2.String()+":end");if e!=nil{t.Fatal(e)}
