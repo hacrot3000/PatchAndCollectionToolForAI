@@ -8,11 +8,12 @@ const vm=require('node:vm');
 const read=name=>fs.readFileSync(path.join(__dirname,'web/featuremods',name),'utf8');
 
 function harness({broadcast=null,forcedSuggestion=null,terminalLine='$ ls',oscMarkers=true,expectPopup=true}={}){
- const listeners=new Map(), sent=[],focuses=[],elements=[];
+ const listeners=new Map(), sent=[],focuses=[],elements=[],timers=new Map();let timerID=0;
  let keyHandler=null;
  const makeElement=tag=>{
   const handlers=new Map(),classes=new Set();
-  const element={tag,style:{},children:[],attributes:{},className:'',textContent:'',
+  const element={tag,style:{},children:[],attributes:{},className:'',textContent:'',value:'',isConnected:true,
+   showModal(){this.open=true},close(){this.open=false;this.fire('close',{})},remove(){this.isConnected=false},focus(){},
    classList:{add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)},
    append(...nodes){this.children.push(...nodes)},
    replaceChildren(...nodes){this.children=[...nodes]},
@@ -62,7 +63,7 @@ function harness({broadcast=null,forcedSuggestion=null,terminalLine='$ ls',oscMa
   },
   requestAnimationFrame(fn){fn()},
   // Executable lookup is asynchronous; these keyboard-only cases do not run it.
-  setTimeout(fn){return 1},clearTimeout(){}
+  setTimeout(fn){timers.set(++timerID,fn);return timerID},clearTimeout(id){timers.delete(id)}
  };
  context.globalThis=context;
  vm.createContext(context);
@@ -89,6 +90,8 @@ function harness({broadcast=null,forcedSuggestion=null,terminalLine='$ ls',oscMa
   return {event,result};
  }
  return {key,view,sent,focuses,menu,shell,textarea,
+  openNativeInput(){assert.equal(context.TaskDeckSmartTerminal.openNativeInput(view),true);return elements.find(e=>e.tag==='dialog');},
+  runTimers(){for(const [id,fn] of [...timers]){timers.delete(id);fn();}},
   setLine(value){terminalLine=value;buffer.cursorX=value.length;listeners.get('taskmenu:terminal-rendered')({detail:{view}});},
   input(data){context.TaskDeckSmartTerminal.onInput(view,data);},
   output(){listeners.get('taskmenu:output')({detail:{view}});},
@@ -180,7 +183,7 @@ test('Up at the first suggestion passes through xterm to shell history',()=>{
  assert.equal(h.menu.classList.contains('visible'),false);
  // Native xterm's onData sees the history Up, then PTY echoes a history entry.
  h.input('\x1b[A');
- h.output();
+ h.setLine('$ ls -lh');
  assert.equal(h.menu.classList.contains('visible'),false,'history command must not reopen popup');
  const nextUp=h.key('ArrowUp');
  assert.equal(nextUp.result,true,'repeated Up continues traversing native history');
@@ -188,7 +191,8 @@ test('Up at the first suggestion passes through xterm to shell history',()=>{
  const historyDown=h.key('ArrowDown');
  assert.equal(historyDown.result,true,'Down returns through xterm while browsing history');
  assert.equal(historyDown.event.defaultPrevented,false);
- h.input(' ');h.setLine('$ ls ');
+ h.input('\x15');h.setLine('$ ');
+ h.input('ls');h.setLine('$ ls');
  assert.equal(h.menu.classList.contains('visible'),true,'typing resumes autocomplete');
 });
 test('Up with no suggestion selected is also native history, but Up within list navigates suggestions',()=>{
@@ -277,9 +281,9 @@ test('stale echo cannot accept completion after another character was sent',()=>
  const h=harness({terminalLine:'$ sup',forcedSuggestion:'supervisorctl status'});
  h.input('c');h.output();
  assert.equal(h.menu.classList.contains('visible'),false);
- h.key('Tab');assert.deepEqual(h.sent,[]);
+ const tab=h.key('Tab');assert.equal(tab.result,false);assert.deepEqual(h.sent,[]);
  h.setLine('$ supc');
- h.key('Tab');assert.deepEqual(h.sent,['\x15supervisorctl status']);
+ assert.deepEqual(h.sent,['\x15supervisorctl status']);
 });
 
 test('IME composition never lets Smart Terminal consume Space Tab Enter or arrows',()=>{
@@ -293,4 +297,48 @@ test('IME composition never lets Smart Terminal consume Space Tab Enter or arrow
  h.output();assert.deepEqual(h.sent,[]);
  assert.equal(h.menu.classList.contains('visible'),false);
  assert.equal(h.key('Tab',{keyCode:229}).result,true);
+});
+
+test('deferred Tab is canceled by additional input and intermediate echo never inserts',()=>{
+ const h=harness({terminalLine:'$ sup',forcedSuggestion:'supervisorctl status'});
+ h.input('c');h.key('Tab');h.input('x');
+ h.setLine('$ supc');assert.deepEqual(h.sent,[]);
+ assert.equal(h.menu.classList.contains('visible'),false);
+ h.setLine('$ supcx');assert.deepEqual(h.sent,[]);
+});
+
+test('completion insertion is not repeated before the synthetic echo arrives',()=>{
+ const h=harness({terminalLine:'$ sup',forcedSuggestion:'supervisorctl status'});
+ h.key('Tab');h.output();h.key('Tab');
+ assert.deepEqual(h.sent,['ervisorctl status']);
+ h.setLine('$ supervisorctl status');
+ assert.equal(h.sent.length,1);
+});
+
+test('native IME text entry is explicit and uses one user-input delivery',()=>{
+ const h=harness();
+ const delivered=[];
+ h.view.term.input=(data,user)=>delivered.push([data,user]);
+ const dialog=h.openNativeInput();
+ assert.ok(dialog);
+ const area=dialog.children.find(e=>e.tag==='textarea');
+ const actions=dialog.children.at(-1),insert=actions.children[0];
+ area.value='git pull';area.fire('input',{});
+ area.fire('compositionstart',{});
+ assert.equal(insert.disabled,true);insert.onclick();assert.deepEqual(delivered,[]);
+ area.fire('compositionend',{});h.runTimers();
+ area.value='git pull';area.fire('input',{});
+ insert.onclick();assert.deepEqual(delivered,[['git pull',true]]);
+});
+
+test('native IME insert rejects newlines and a reconnected target',()=>{
+ const h=harness();
+ const delivered=[];
+ h.view.term.input=(data,user)=>delivered.push([data,user]);
+ const dialog=h.openNativeInput(),area=dialog.children.find(e=>e.tag==='textarea'),insert=dialog.children.at(-1).children[0];
+ area.value='git pull\n';area.fire('input',{});assert.equal(insert.disabled,true);
+ insert.onclick();assert.deepEqual(delivered,[]);
+ area.value='tiếng Việt';area.fire('input',{});
+ h.view.ws={readyState:1,send(){}};
+ insert.onclick();assert.deepEqual(delivered,[]);
 });

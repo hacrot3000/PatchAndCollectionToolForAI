@@ -26,3 +26,11 @@ Base: a9800d055d0cf7d3d21145224629238d0d02e9b8
 - [ ] A3b execute focused tests; container cannot resolve github.com, connector-based source testing next.
 - [ ] E1 macOS physical IME validation.
 Next: run focused regressions, update handoff with actual outcomes. Existing IME timer is not a substitute for platform evidence. Unknown edits use changed-render recovery, not a server-side acknowledgement.
+
+## Checkpoint 3
+Base: 6321de89dbc7153ddcd5700803f5ac48e8e862fb
+- [x] Previous checkpoint focused keyboard/path tests: 45/45 passed using fetched repository source in a JavaScript harness with mocked Node/DOM interfaces. This is not real Node CI or browser/macOS validation.
+- [x] A3c queue a fast Tab only for the previously visible candidate, exact expected echoed line, same socket and fresh ranking; cancel on further typing, composition or tab switch. Reject ambiguous overlapping control echoes rather than speculate.
+- [x] C2 add native input tests for composition, exact single send, newline rejection and stale socket.
+- [ ] Run checkpoint 3 focused regressions and record evidence.
+- [ ] Real browser/macOS validation remains open; upstream xterm direct-input defect is not claimed fixed.

@@ -130,12 +130,18 @@ function invalidateInputSuggestion(view){
 }
 function inputBlocked(view){
  const s=state(view);
- return Boolean(s.composing||s.compositionSettling||s.echoPending);
+ return Boolean(s.composing||s.compositionSettling||s.echoPending||s.nativeInputDialog?.isConnected);
 }
 function trackInputEcho(view,data){
  const s=state(view),raw=String(data||'');
  if(!raw)return;
  const actual=suggestionLine(view),prior=s.echoPending||(s.partial?.pending?{expected:s.partial.expected,origin:s.partial.origin}:null);
+ s.deferredTab=null;
+ const printable=!/[\x00-\x1f\x7f]/.test(raw);
+ if(!printable||s.composing||s.compositionSettling)s.deferredCandidate=null;
+ else if(activeID===view.meta.id&&menu.classList.contains('visible')&&actual===s.input)
+  s.deferredCandidate=s.items[s.selected<0?0:s.selected]?.command||null;
+ else if(!prior)s.deferredCandidate=null;
  if(actual===null&&!prior)return;
  // Exact prediction is intentionally limited to end-of-line edits. Other
  // control sequences (cursor editing, history, paste etc.) have no reliable
@@ -149,7 +155,7 @@ function trackInputEcho(view,data){
  if(raw==='\x15'){
   expected='';
  }
- s.echoPending={expected,origin:prior?prior.origin:actual};
+ s.echoPending={expected,origin:prior?prior.origin:actual,ambiguous:expected===null&&Boolean(prior)};
 }
 function renderedInput(view){
  const s=state(view),pending=s.echoPending;
@@ -157,12 +163,12 @@ function renderedInput(view){
  const actual=suggestionLine(view);
  // Unknown edits must not authorize a destructive fuzzy replacement on
  // stale output. Resume on a changed rendered line, or a confirmed prompt.
- if(actual!==null&&(pending.expected!==null?actual===pending.expected:actual!==pending.origin)){
-  s.echoPending=null;
+ if(actual!==null&&(pending.expected!==null?actual===pending.expected:!pending.ambiguous&&actual!==pending.origin)){
+  s.echoPending=null;s.deferredCandidate=null;
  }
 }
 function resetInputEcho(view){
- const s=state(view);s.echoPending=null;s.partial=null;
+ const s=state(view);s.echoPending=null;s.partial=null;s.deferredCandidate=null;s.deferredTab=null;
 }
 function trace(view,stage,details){globalThis.TaskDeckCompletionTrace?.capture?.(view,stage,details);}
 // Snapshot works even when autocomplete is being suppressed. It never sends
@@ -335,6 +341,14 @@ function render(view){
  s.items=pinned.concat(guides,paths,options,others).filter(item=>{
   if(seen.has(item.command))return false;seen.add(item.command);return true;
  }).slice(0,branchContext?branchLimit:Math.max(10,Math.min(14,guides.length+4)));
+ // A fast Tab can arrive before the final typed character is echoed. Replay
+ // only the exact previously shown candidate after the expected line has
+ // been rendered and that candidate still appears in the current ranking.
+ if(s.deferredTab){
+  const intent=s.deferredTab;s.deferredTab=null;
+  const index=s.items.findIndex(item=>item.command===intent.command);
+  if(intent.socket===view.ws&&intent.expected===text&&index>=0){s.selected=index;if(accept(view))return;}
+ }
  trace(view,'guides-ranked',{count:guides.length});
  trace(view,'render-ranked',{line:text,total:s.items.length,paths:paths.length,history:others.length,
   responseEntries:s.pathResponse?.entries?.length||0,apiPending:Boolean(s.pathTimer),lookupKeyPresent:Boolean(s.pathLookupKey)});
@@ -374,7 +388,7 @@ function render(view){
    button.setAttribute('aria-label',button.title);
   }
   button.addEventListener('mousedown',event=>event.preventDefault());
-  button.addEventListener('click',()=>{s.selected=i;accept(view);view.term?.focus();});
+  button.addEventListener('click',()=>{if(activeID!==view.meta.id||s.items[i]!==entry||inputBlocked(view))return;s.selected=i;accept(view);view.term?.focus();});
   menu.append(button);
  });
  const bounds=view.term.element?.querySelector('.xterm-screen')?.getBoundingClientRect();
@@ -460,7 +474,7 @@ function accept(view){
   view.ws.send(input);
   s.echoPending={expected:choice,origin:actual};
  }
- invalidateInputSuggestion(view);return true;
+ s.deferredTab=null;s.deferredCandidate=null;invalidateInputSuggestion(view);return true;
 }
 // Consume the next shell word and its trailing separators, not the whole command.
 function nextWordEnd(command,offset){
@@ -518,6 +532,11 @@ function navigation(view,event){
  if(event.type!=='keydown'||!isActive(view))return true;
  const s=state(view);
  if(event.isComposing||event.keyCode===229||event.key==='Process'||s.composing||s.compositionSettling)return true;
+ if(event.key==='Tab'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&s.echoPending&&s.deferredCandidate&&s.echoPending.expected!==null&&writable(view)){
+  consumeKey(event);
+  s.deferredTab={command:s.deferredCandidate,expected:s.echoPending.expected,socket:view.ws};
+  return false;
+ }
  // xterm normally sends modified-arrow escape sequences for Ctrl+Up/Down.
  // Bash Readline history expects ordinary arrow bytes, so explicitly forward
  // those bytes to the original PTY even when no autocomplete menu is visible.
@@ -574,7 +593,7 @@ function openNativeInput(view){
  if(!isActive(view)||!writable(view)||typeof view.term?.input!=='function')return false;
  const s=state(view);
  if(s.nativeInputDialog?.isConnected)return true;
- invalidateInputSuggestion(view);
+ s.deferredCandidate=null;s.deferredTab=null;invalidateInputSuggestion(view);
  const dialog=document.createElement('dialog');dialog.className='smartterm-native-input';
  dialog.setAttribute('aria-label','IME compatible terminal input');
  const title=document.createElement('strong');title.textContent='IME compatible input';
@@ -617,7 +636,7 @@ function install(view){
  }
  const target=view.term.textarea||view.term.element?.querySelector?.('.xterm-helper-textarea');
  if(target?.addEventListener){
-  const begin=()=>{const s=state(view);s.composing=true;s.compositionSettling=false;clearTimeout(s.compositionTimer);invalidateInputSuggestion(view);};
+  const begin=()=>{const s=state(view);s.composing=true;s.compositionSettling=false;s.deferredCandidate=null;s.deferredTab=null;clearTimeout(s.compositionTimer);invalidateInputSuggestion(view);};
   const end=()=>{const s=state(view);s.composing=false;s.compositionSettling=true;clearTimeout(s.compositionTimer);
    // xterm commits composition asynchronously. Do not intercept its final key.
    s.compositionTimer=setTimeout(()=>{s.compositionSettling=false;schedule(view);},50);
@@ -657,6 +676,7 @@ function installAll(){for(const view of app.views.values())install(view);}
 installAll();
 window.addEventListener('taskmenu:session',event=>install(event.detail?.view));
 window.addEventListener('taskmenu:view-activated',event=>{
+ for(const [id,s] of byView)if(id!==event.detail?.id){s.deferredTab=null;s.deferredCandidate=null;}
  const view=app.views.get(event.detail?.id);
  if(view){install(view);scheduleFallbackAliases(view);schedule(view);}else hide();
 });
