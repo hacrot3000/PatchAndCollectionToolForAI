@@ -143,3 +143,8 @@ Batch 5b.3 commit 26d23c7ae92b658ad7b7e9e02a93589eb4579577. CI 46616123868 faile
 
 - Parent 85a299918804caea6bc73ce653aa7b9f389d8ed5; provider capability checkpoint 85a299918804caea6bc73ce653aa7b9f389d8ed5. Dedicated Run UI consumes the gated backend projection, renders independent unchecked table/operation boxes, explicitly reviews the canonical request, binds digest/attempt/snapshot/revision, preserves selection across same-challenge polling and clears on new challenge or rejection. Deny all is explicit. No permission state saved to browser storage.
 - Added DOM/HTTP fixture for review, partial grant and challenge reset. Legacy Agent Chat card and manual PATCH/COLLECT untouched. Gate remains OFF. Next: interrupted approval fresh-challenge recovery, exact known-receipt recovery, full worker+API+SQLite end-to-end fixture and actual CI evidence.
+
+## Batch 5b.8 — interrupted permission and receipt recovery
+
+- Parent a5f95734065bddb062c3d3c5a32c7bf4721ec8e3. Interrupted pending permissions can be reviewed against a new RAM challenge; stopped permission cannot grant. Generic retry rejects pending database calls. Explicit `recover` action uses the exact durable PASS/REJECTED receipt, attempt, snapshot, epoch and digest; missing/UNKNOWN receipt remains blocked. No adapter invocation or grant reconstruction in recovery. UI provides fresh review or receipt recovery, with production gate still OFF.
+- Next: targeted manager recovery tests, actual provider+API+SQLite integration and CI verification. No manual PATCH/COLLECT changes.

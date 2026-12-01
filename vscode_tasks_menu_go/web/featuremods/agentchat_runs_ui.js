@@ -87,9 +87,10 @@
     if(currentSession?.id!==run.spec.conversation_id||sessionRevision!==draft.revision)throw new Error('Conversation changed; review again.');
     const live=runs.find(item=>item.spec.run_id===run.spec.run_id);
     const liveCall=live&&pendingDatabaseCall(live);
-    if(!liveCall||databaseKey(live,liveCall)!==databaseKey(run,call)||liveCall.arguments!==call.arguments||live.status!=='waiting_tool')throw new Error('Run changed; review again.');
+    if(!liveCall||databaseKey(live,liveCall)!==databaseKey(run,call)||liveCall.arguments!==call.arguments||!(action==='recover'?['stopped','interrupted','failed']:['waiting_tool','interrupted']).includes(live.status))throw new Error('Run changed; review again.');
     const selected=deny?[]:[...draft.selected].map(v=>{const [table,operation]=JSON.parse(v);return {table,operation};});
     const body={action,attempt_id:run.spec.attempt_id,input_snapshot_id:run.spec.context_snapshot_id,expected_revision:draft.revision,arguments_sha256:digest};
+    if(action==='recover')body.confirm_external=true;
     if(action==='decide'){body.confirm_external=true;body.challenge=deny?'':draft.challenge;body.selected=selected;}
     const data=await options.jsonFetch('/api/agent/runs/'+encodeURIComponent(run.spec.run_id)+'/tools/'+encodeURIComponent(call.call_id)+'/database-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(currentSession?.id!==run.spec.conversation_id)return;
@@ -251,8 +252,11 @@
     const nativeCalls=toolCalls.filter(call=>runCallIDs.has(call.call_id));
     for(const call of nativeCalls)appendNativePatch(card,run,call);
     const databaseCall=databaseToolsEnabled?pendingDatabaseCall(run):null;
-    if(run.status==='waiting_tool'&&databaseCall?.name==='taskdeck_database_permission'){
+    if(['waiting_tool','interrupted'].includes(run.status)&&databaseCall?.name==='taskdeck_database_permission'){
      appendDatabasePermission(card,run,databaseCall);
+    }else if(['stopped','interrupted','failed'].includes(run.status)&&databaseCall?.name==='taskdeck_database_execute'){
+     const note=doc.createElement('div');note.textContent='Recover only an existing known receipt; otherwise inspect database state. Never repeat the write.';card.append(note);
+     const recover=doc.createElement('button');recover.type='button';recover.textContent='Recover existing database receipt';recover.disabled=sessionRevision===null;recover.onclick=()=>databaseDecision(run,databaseCall,{revision:sessionRevision,selected:new Set(),busy:false},'recover');card.append(recover);
     }else if(run.status==='waiting_tool'&&databaseCall?.name==='taskdeck_database_execute'){
      const note=doc.createElement('div');note.className='agentchat-run-info';note.textContent='Native database write · waiting for durable receipt. Do not retry the write.';card.append(note);
     }else if(run.status==='waiting_tool'&&collectPending){

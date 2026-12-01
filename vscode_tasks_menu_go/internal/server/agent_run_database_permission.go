@@ -30,7 +30,7 @@ type agentRunDBDecisionRequest struct {
 
 func agentRunDBPermissionBinding(run agentrun.Record, inputs AgentRunInputs, req agentRunDBDecisionRequest, callID string)(agentchat.HistoryItem,error){
  call,ok:=agentrun.PendingDatabasePermission(run)
- if !ok||run.Status!=agentrun.WaitingTool||run.Spec.AttemptID!=req.AttemptID||
+ if !ok||(run.Status!=agentrun.WaitingTool&&run.Status!=agentrun.Interrupted)||run.Spec.AttemptID!=req.AttemptID||
   run.Spec.ContextSnapshotID!=req.InputSnapshotID||call.CallID!=callID||
   agentchat.BodyDigest([]byte(call.Arguments))!=req.ArgumentsSHA256{
   return agentchat.HistoryItem{},errors.New("database permission call binding changed")
@@ -49,11 +49,12 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  if d.Decode(&req)!=nil{http.Error(w,"invalid database permission decision",400);return}
  var extra any
  if d.Decode(&extra)!=io.EOF||req.AttemptID==""||req.InputSnapshotID==""||
-  (req.Action!="prepare"&&req.Action!="decide")||
+  (req.Action!="prepare"&&req.Action!="decide"&&req.Action!="recover")||
+  (req.Action=="recover"&&(req.Challenge!=""||len(req.Selected)!=0))||
   (req.Action=="prepare"&&(req.Challenge!=""||len(req.Selected)!=0)){
   http.Error(w,"invalid database permission decision binding",400);return
  }
- if req.Action=="decide"&&!req.ConfirmExternal{http.Error(w,"explicit owner and provider consent required",403);return}
+ if (req.Action=="decide"||req.Action=="recover")&&!req.ConfirmExternal{http.Error(w,"explicit owner and provider consent required",403);return}
  manager,err:=s.agentRunManager(owner)
  if err!=nil{http.Error(w,"run manager unavailable",503);return}
  run,ok:=manager.Get(runID)
@@ -64,7 +65,10 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  if !ok{http.Error(w,"run unavailable",404);return}
  inputs,err:=s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(r.Context(),owner),run.Spec)
  if err!=nil{http.Error(w,"run workspace binding changed",409);return}
- call,err:=agentRunDBPermissionBinding(run,inputs,req,callID)
+ var call agentchat.HistoryItem
+ if req.Action!="recover"{
+  call,err=agentRunDBPermissionBinding(run,inputs,req,callID)
+ }else{err=agentRunDBInputBinding(run,inputs,callID)}
  if err!=nil{http.Error(w,"database permission binding changed; refresh",409);return}
  identity,err:=patchtool.ReadProjectIdentity(inputs.ExecutionWorkspacePath)
  if err!=nil||identity.ID!=inputs.ProjectID{http.Error(w,"execution workspace project changed",409);return}
@@ -75,6 +79,19 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
   http.Error(w,"conversation changed; refresh",409);return
  }
  if !s.agentRunDatabaseAvailable(owner,run.Spec,inputs,x,enabled){http.Error(w,"run native tool capability unavailable",403);return}
+ if req.Action=="recover"{
+  result,e:=manager.DatabaseWriteRecoveryResult(runID,req.AttemptID,req.InputSnapshotID,callID,req.ArgumentsSHA256)
+  if e!=nil{http.Error(w,"no exact known receipt; inspect database state; do not replay",409);return}
+  history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
+  snapshots,e:=s.agentContextSnapshotStore(owner);if e!=nil{http.Error(w,"snapshot store unavailable",503);return}
+  sources:=append(append([]string(nil),inputs.Snapshot.SourceRefs...),"native-tool-result:"+callID)
+  snapshot,e:=snapshots.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,sources,inputs.Snapshot.Policy)
+  if e!=nil{http.Error(w,"receipt snapshot could not be saved",409);return}
+  if r.Context().Err()!=nil{return}
+  updated,e:=manager.ContinueWithDatabaseWriteReceipt(runID,req.AttemptID,req.InputSnapshotID,callID,req.ArgumentsSHA256,snapshot.ID)
+  if e!=nil{http.Error(w,"receipt recovery not committed",409);return}
+  s.resumeWorkflowForContinuedRun(owner,runID);writeJSON(w,202,map[string]any{"run":updated});return
+ }
  if (req.Action=="prepare"||len(req.Selected)>0)&&manager.DatabaseWriteReviewRequired(run,agentRunDBOwnerTurn(run,inputs)){
   http.Error(w,"uncertain native database write; inspect database state before granting again",409);return
  }
@@ -103,7 +120,7 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
     if strings.HasPrefix(old.CallID,"run-db-")&&old.CallID!=key{
      obsolete=true
      for _,other:=range manager.List(){
-      if other.Status!=agentrun.WaitingTool||other.Spec.ConversationID!=x.ID{continue}
+      if (other.Status!=agentrun.WaitingTool&&other.Status!=agentrun.Interrupted)||other.Spec.ConversationID!=x.ID{continue}
       if c,ok:=agentrun.PendingDatabasePermission(other);ok&&agentrun.DatabasePermissionChallengeKey(other,c.CallID)==old.CallID{obsolete=false;break}
      }
     }

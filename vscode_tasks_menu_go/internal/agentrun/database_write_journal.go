@@ -206,3 +206,32 @@ func(m *Manager) DatabaseWriteReviewRequired(current Record, ownerTurn bool)bool
  }
  return false
 }
+
+// Recovery only consumes a known receipt for the exact interrupted attempt.
+// It never calls the adapter and never reconstructs a grant.
+func(m *Manager) knownDatabaseWriteReceipt(record Record,callID string)(agentchat.HistoryItem,error){
+ c,ok:=databaseWriteCall(record,callID);if !ok{return agentchat.HistoryItem{},ErrDatabaseWriteReview}
+ var intent databaseWriteIntent
+ found,err:=readDatabaseSidecar(databaseWritePath(m.dir,record.Spec.RunID,callID,"intent"),&intent)
+ expected:=databaseWriteIntent{record.Spec.RunID,record.Spec.AttemptID,record.Spec.ContextSnapshotID,record.WorkerEpoch,callID,agentchat.BodyDigest([]byte(c.Arguments))}
+ if err!=nil||!found||intent!=expected{return agentchat.HistoryItem{},ErrDatabaseWriteReview}
+ _,out,err:=m.databaseSidecars(record,c)
+ if err!=nil||(databaseOutputStatus(out)!="PASS"&&databaseOutputStatus(out)!="REJECTED"){return agentchat.HistoryItem{},ErrDatabaseWriteReview}
+ return agentchat.HistoryItem{Type:"function_call_output",CallID:c.CallID,Content:out,OriginRunID:c.OriginRunID,ProviderID:c.ProviderID,ModelID:c.ModelID,ParentTurnID:c.ParentTurnID},nil
+}
+func(m *Manager) DatabaseWriteRecoveryResult(runID,attemptID,snapshotID,callID,digest string)(agentchat.HistoryItem,error){
+ m.mu.Lock();defer m.mu.Unlock()
+ r,ok:=m.runs[runID]
+ if !ok||m.scheduled[runID]||m.waiting[runID]!=nil||(r.Status!=Stopped&&r.Status!=Interrupted&&r.Status!=Failed)||r.Spec.AttemptID!=attemptID||r.Spec.ContextSnapshotID!=snapshotID{return agentchat.HistoryItem{},ErrDatabaseWriteReview}
+ c,ok:=databaseWriteCall(r,callID)
+ if !ok||agentchat.BodyDigest([]byte(c.Arguments))!=digest{return agentchat.HistoryItem{},ErrDatabaseWriteReview}
+ disk,e:=readRunRecord(m.file(runID))
+ if e!=nil||disk.Status!=r.Status||disk.Spec.AttemptID!=attemptID||disk.Spec.ContextSnapshotID!=snapshotID||disk.WorkerEpoch!=r.WorkerEpoch{return agentchat.HistoryItem{},ErrDatabaseWriteReview}
+ dc,ok:=databaseWriteCall(disk,callID);if !ok||dc!=c{return agentchat.HistoryItem{},ErrDatabaseWriteReview}
+ return m.knownDatabaseWriteReceipt(r,callID)
+}
+func(m *Manager) ContinueWithDatabaseWriteReceipt(runID,attemptID,snapshotID,callID,digest,newSnapshotID string)(Record,error){
+ release,e:=AcquireRunFence(m.dir,runID);if e!=nil{return Record{},e};defer release()
+ result,e:=m.DatabaseWriteRecoveryResult(runID,attemptID,snapshotID,callID,digest);if e!=nil{return Record{},e}
+ return m.continueWithToolResults(runID,[]agentchat.HistoryItem{result},newSnapshotID,"",nil)
+}

@@ -105,7 +105,7 @@ func guardRunDatabasePermissionContinuation(record Record,results []agentchat.Hi
   }
   return nil
  }
- if !ok||!waiting||record.WorkerEpoch!=epoch||record.Spec.AttemptID!=decision.AttemptID||
+ if !ok||!waiting||(record.Status!=WaitingTool&&record.Status!=Interrupted)||(record.Status==WaitingTool&&record.WorkerEpoch!=epoch)||record.Spec.AttemptID!=decision.AttemptID||
   record.Spec.ContextSnapshotID!=decision.InputSnapshotID||c.CallID!=decision.CallID||
   agentchat.BodyDigest([]byte(c.Arguments))!=decision.ArgumentsSHA256||
   decision.scope.ConversationID!=record.Spec.ConversationID||decision.challengeKey!=DatabasePermissionChallengeKey(record,c.CallID)||decision.grants==nil||len(results)!=1{return errDatabaseDecision}

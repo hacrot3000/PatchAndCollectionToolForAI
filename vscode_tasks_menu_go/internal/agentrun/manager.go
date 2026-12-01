@@ -366,8 +366,12 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	}
 	wait := m.waiting[runID]
 	waitingActive := record.Status == WaitingTool && wait != nil
+	permissionRecovery := len(databaseDecision)==1 && databaseDecision[0]!=nil && record.Status==Interrupted && !m.scheduled[runID] && wait==nil
 	resumeAfterStop := (record.Status == Stopped || record.Status == Interrupted) && !m.scheduled[runID]
-	if expectedAttempt != "" && (!waitingActive || record.Spec.AttemptID != expectedAttempt) {
+	if !m.scheduled[runID] && wait==nil && record.Status==Failed && len(results)==1 {
+		if receipt,e:=m.knownDatabaseWriteReceipt(record,results[0].CallID);e==nil&&receipt==results[0]{resumeAfterStop=true}
+	}
+	if expectedAttempt != "" && ((!waitingActive&&!permissionRecovery) || record.Spec.AttemptID != expectedAttempt) {
 		m.mu.Unlock()
 		return Record{}, errors.New("automatic tool continuation no longer owns the active attempt")
 	}
@@ -392,12 +396,18 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	}
 	var decision *databasePermissionDecision
 	if len(databaseDecision)==1{decision=databaseDecision[0]}else if len(databaseDecision)>1{m.mu.Unlock();return Record{},errors.New("multiple database decisions")}
-	if err:=guardRunDatabasePermissionContinuation(record,results,decision,m.epoch,waitingActive);err!=nil{m.mu.Unlock();return Record{},err}
+	if err:=guardRunDatabasePermissionContinuation(record,results,decision,m.epoch,waitingActive||permissionRecovery);err!=nil{m.mu.Unlock();return Record{},err}
 	if decision!=nil{
 		disk,err:=readRunRecord(m.file(runID))
-		if err!=nil||disk.Status!=WaitingTool||disk.WorkerEpoch!=m.epoch||disk.Spec.AttemptID!=record.Spec.AttemptID||disk.Spec.ContextSnapshotID!=record.Spec.ContextSnapshotID||
+		if err!=nil||disk.Status!=record.Status||disk.WorkerEpoch!=record.WorkerEpoch||disk.Spec.AttemptID!=record.Spec.AttemptID||disk.Spec.ContextSnapshotID!=record.Spec.ContextSnapshotID||
 			guardRunDatabasePermissionContinuation(disk,results,decision,m.epoch,true)!=nil{
 			m.mu.Unlock();return Record{},errDatabaseDecision
+		}
+	}
+	if !waitingActive {
+		if c,ok:=PendingDatabaseWrite(record);ok {
+			receipt,e:=m.knownDatabaseWriteReceipt(record,c.CallID)
+			if e!=nil||len(results)!=1||results[0]!=receipt {m.mu.Unlock();return Record{},ErrDatabaseWriteReview}
 		}
 	}
 	if err:=m.guardDatabaseWriteContinuation(record,results,terminalErr!=nil);err!=nil{
@@ -505,6 +515,8 @@ func (m *Manager) retry(runID string, reviewed bool) (Record, error) {
 		m.mu.Unlock()
 		return Record{}, os.ErrNotExist
 	}
+	if _,pending:=PendingDatabaseWrite(record);pending{m.mu.Unlock();return Record{},ErrDatabaseWriteReview}
+	if _,pending:=PendingDatabasePermission(record);pending{m.mu.Unlock();return Record{},errDatabaseDecision}
 	if err:=m.guardDatabaseWriteRetry(record);err!=nil{
 		m.mu.Unlock()
 		return Record{},err
