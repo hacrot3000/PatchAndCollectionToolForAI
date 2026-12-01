@@ -140,7 +140,7 @@ func (s *Server) agentChatRunCollection(
 	// response was not stored and requires discarding provider references.
 	clearProviderRefs := provider.APIType == "chat_completions"
 	recentReads := newCollectionRequestAdvisories()
-	consecutiveRepairs := 0
+	consecutiveRepairs := agentConsecutiveNativeRepairOutputs(x.History)
 	manifestRounds := 0
 	for round := 0; ; round++ {
 		if err := ctx.Err(); err != nil {
@@ -207,7 +207,9 @@ func (s *Server) agentChatRunCollection(
 		}
 		if !manifest {legacyCollectionRequested(x, callID, toolAvailable)}
 		if x.ProviderRun != nil && x.ProviderRun.Phase == "acknowledged" {
-			x.AppendEvent("collect_response_checkpoint", x.Status, callID, x.ProviderRun.ID)
+			checkpoint:="collect_response_checkpoint"
+			if manifest{checkpoint="manifest_response_checkpoint"}
+			x.AppendEvent(checkpoint, x.Status, callID, x.ProviderRun.ID)
 			saved, err := store.Save(*x, x.Revision)
 			if err != nil {
 				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_acknowledgement", Round: round + 1, Cause: err}
@@ -334,7 +336,7 @@ func (s *Server) agentChatRunCollection(
 		}
 		repairExhausted := false
 		if manifest {
-			if manifestRepair {consecutiveRepairs++}
+			if manifestRepair {consecutiveRepairs++;observed=agentCollectionRepairFeedback("AI_MANIFEST_INVALID", "Invalid manifest request. Use name=UCC, UCE, catalog or exact document and part.", consecutiveRepairs)}
 			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget || manifestRounds>32
 		} else if code, message, repair := agentCollectionRepairError(observed); repair {
 			consecutiveRepairs++
@@ -365,7 +367,7 @@ func (s *Server) agentChatRunCollection(
 			x.History = append(x.History, next)
 			x.PreviousResponseID = ""
 			x.ConversationID = ""
-			x.AppendEvent("collect_repair_checkpoint", "failed", next.CallID, "repair budget exhausted; no new verified evidence")
+			x.AppendEvent("collect_repair_checkpoint", "failed", next.CallID, "native tool repair budget exhausted; no new verified evidence")
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "repair_budget_exhausted", Round: round + 1, Cause: errors.New("Collection repair budget exhausted; resume this conversation with a narrower native action")}
 		}
 		// A verified stall requires the real receipt to be durably committed

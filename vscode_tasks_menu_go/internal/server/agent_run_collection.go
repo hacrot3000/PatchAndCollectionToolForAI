@@ -147,11 +147,12 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		if ctx.Err()!=nil{return nil,"",ctx.Err()}
 		observed,_,_,repair,err:=agentManifestObservation(inputs.ExecutionWorkspacePath,call.Arguments)
 		if err!=nil{return nil,"",err}
+		if repair{observed=agentCollectionRepairFeedback("AI_MANIFEST_INVALID","Use name=UCC, UCE, catalog or exact document and part.",agentConsecutiveNativeRepairOutputs(run.History)+1)}
 		result:=agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:observed,OriginRunID:run.Spec.RunID,ProviderID:run.Spec.ProviderID,ModelID:run.Spec.ModelID,ParentTurnID:run.Spec.ParentTurnID}
 		history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
 		store,err:=s.agentContextSnapshotStore(e.owner);if err!=nil{return nil,"",err}
 		snapshot,err:=store.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,inputs.Snapshot.SourceRefs,inputs.Snapshot.Policy);if err!=nil{return nil,"",err}
-		if repair&&agentConsecutiveDenialOutputs(run.History)>=agentMaxConsecutiveDenials{return []agentchat.HistoryItem{result},snapshot.ID,errors.New("manifest repair budget exhausted")}
+		if repair&&agentConsecutiveNativeRepairOutputs(run.History)>=agentCollectionRepairBudget{return []agentchat.HistoryItem{result},snapshot.ID,errors.New("manifest repair budget exhausted")}
 		return []agentchat.HistoryItem{result},snapshot.ID,nil
 	}
 	repairCount := agentRunCollectionRepairCount(run.History, run.Spec.ParentTurnID)

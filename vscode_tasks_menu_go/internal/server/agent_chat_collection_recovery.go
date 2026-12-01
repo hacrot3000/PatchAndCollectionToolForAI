@@ -45,19 +45,21 @@ func agentCloseInterruptedCollection(x *agentchat.Session)bool{
  var event *agentchat.SessionEvent
  for i:=len(x.Events)-1;i>=0;i--{
   e:=&x.Events[i]
-  if e.Kind=="collect_response_checkpoint"&&e.Detail==x.ProviderRun.ID{
+  if (e.Kind=="collect_response_checkpoint"||e.Kind=="manifest_response_checkpoint")&&e.Detail==x.ProviderRun.ID{
    if event!=nil{return false} // contradictory/duplicate marker: no invented output
    event=e
   }
  }
  if event==nil{return false}
- const diagnostic=`{"status":"FAILED","error":{"code":"COLLECTION_LOCAL_INTERRUPTED","message":"The acknowledged native Collection response was interrupted during local processing. No verified evidence is available for this call. Inspect native history before any potentially mutating operation; do not replay the old request.","retry_allowed":false}}`
+ diagnostic:=`{"status":"FAILED","error":{"code":"COLLECTION_LOCAL_INTERRUPTED","message":"The acknowledged native Collection response was interrupted during local processing. No verified evidence is available for this call. Inspect native history before any potentially mutating operation; do not replay the old request.","retry_allowed":false}}`
+ name:="taskdeck_collect_workspace"
+ if event.Kind=="manifest_response_checkpoint"{name=agentchat.AIManifestToolName;diagnostic=`{"status":"FAILED","error":{"code":"AI_MANIFEST_LOCAL_INTERRUPTED","message":"Document delivery interrupted; no verified delivery for this call. Request exact name and part in a fresh call if needed.","retry_allowed":false}}`;if event.CallID==""{return false}}
  if event.CallID!=""{
   source:=-1
   for i,it:=range x.History{
    if it.CallID!=event.CallID{continue}
    if it.Type=="function_call_output"{x.PreviousResponseID="";x.ConversationID="";return false}
-   if it.Type!="function_call"||it.Name!="taskdeck_collect_workspace"||it.OriginRunID!=""||source>=0{return false}
+   if it.Type!="function_call"||it.Name!=name||it.OriginRunID!=""||source>=0{return false}
    source=i
   }
   // Only the exact terminal local Collection call may be closed. Older

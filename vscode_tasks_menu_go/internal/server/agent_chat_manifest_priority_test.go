@@ -40,3 +40,16 @@ func TestPriorityManifestCollectionDispatch(t *testing.T){
  if len(saved.ToolCalls)!=0{t.Fatal("manifest became mutation proposal")}
  for _,step:=range steps{n:=0;for _,it:=range saved.History{if it.Type=="function_call_output"&&it.CallID==step.CallID{n++}};if n!=1{t.Fatal("canonical tool output missing/duplicate",step.CallID,n)}}
 }
+
+
+func TestPriorityManifestInterruptedCheckpoint(t *testing.T){
+ x:=agentchat.Session{Status:"failed",ProviderRun:&agentchat.ProviderRun{ID:"run",Phase:"acknowledged"},History:[]agentchat.HistoryItem{{Type:"function_call",Name:agentchat.AIManifestToolName,CallID:"m",Arguments:"{\"name\":\"UCC\"}"}}}
+ x.AppendEvent("manifest_response_checkpoint","requesting_ai","m","run")
+ if !agentCloseInterruptedCollection(&x)||len(x.History)!=2||!strings.Contains(x.History[1].Content,"AI_MANIFEST_LOCAL_INTERRUPTED"){t.Fatal("missing interrupted manifest denial")}
+ if agentCloseInterruptedCollection(&x){t.Fatal("manifest closed twice")}
+}
+
+func TestPriorityManifestHelpCannotResetRepairWindow(t *testing.T){
+ history:=[]agentchat.HistoryItem{{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"c"},{Type:"function_call_output",CallID:"c",Content:agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","UCC_UNKNOWN",1)},{Type:"function_call",Name:agentchat.AIManifestToolName,CallID:"m"},{Type:"function_call_output",CallID:"m",Content:"{\"status\":\"help\",\"name\":\"UCC\",\"content\":\"read file\"}"}}
+ if agentConsecutiveNativeRepairOutputs(history)!=1||agentConsecutiveDenialOutputs(history)!=1{t.Fatal("help erased repair budget")}
+}

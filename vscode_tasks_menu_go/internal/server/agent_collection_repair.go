@@ -19,7 +19,7 @@ func agentCollectionRepairError(observed string) (string,string,bool) {
  var d struct { Error struct { Code string `json:"code"`; Message string `json:"message"` } `json:"error"` }
  if json.Unmarshal([]byte(observed), &d)!=nil {return "","",false}
  switch d.Error.Code {
- case "COLLECT_SCHEMA_INVALID","INVALID_COLLECTION_REQUEST","COLLECTION_NO_PROGRESS","COLLECTION_IDENTITY_REJECTED":
+ case "COLLECT_SCHEMA_INVALID","INVALID_COLLECTION_REQUEST","COLLECTION_NO_PROGRESS","COLLECTION_IDENTITY_REJECTED","AI_MANIFEST_INVALID","AI_MANIFEST_UNAVAILABLE":
   return d.Error.Code,d.Error.Message,true
  }
  return "","",false
@@ -29,7 +29,10 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  field:=agentCollectionFieldPattern.FindString(message)
  expected:="Use the required/allowed fields in the current native COLLECT schema."
  example:=`{"actions":[{"type":"overview","path":"."}]}`
- if strings.Contains(message,"UCC_"){
+ if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{
+  expected="Manifest requires name; optional 1-based part."
+  example=`{"name":"UCC"}`
+ }else if strings.Contains(message,"UCC_"){
   expected="UCC: one verb and operands per line; quote paths with spaces. No shell inference."
   example=`{"c":"read HANDOFF.md"}`
  }else if strings.Contains(message,"paths must be a non-empty array"){
@@ -63,7 +66,7 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
 func agentRunCollectionRepairCount(history []agentchat.HistoryItem,parent string) int {
  calls:=map[string]bool{}
  for _,item:=range history {
-  if item.Type=="function_call"&&item.Name=="taskdeck_collect_workspace"&&item.ParentTurnID==parent {calls[item.CallID]=true}
+  if item.Type=="function_call"&&(item.Name=="taskdeck_collect_workspace"||item.Name==agentchat.AIManifestToolName)&&item.ParentTurnID==parent {calls[item.CallID]=true}
  }
  n:=0
  for i:=len(history)-1;i>=0;i--{
@@ -71,8 +74,10 @@ func agentRunCollectionRepairCount(history []agentchat.HistoryItem,parent string
   if item.Type=="user" {break}
   if item.Type!="function_call_output"{continue}
   if !calls[item.CallID]{break}
-  if _,_,ok:=agentCollectionRepairError(item.Content);!ok{break}
-  n++
+  if _,_,ok:=agentCollectionRepairError(item.Content);ok{n++;continue}
+  if agentManifestSuccessfulHelp(item.Content){continue}
+  if agentRepairableDenialOutput(item.Content){n++;continue}
+  break
  }
  return n
 }
@@ -105,4 +110,29 @@ func agentConsecutiveMatchingCollectionReads(history []agentchat.HistoryItem,cal
   count++
  }
  return count
+}
+
+
+// Only canonical tool outputs count. Successful grammar/doc reads are not
+// source progress and cannot clear a preceding syntax denial window.
+func agentManifestSuccessfulHelp(raw string)bool{
+ var v struct{Status string;Name string;Content string;Catalog json.RawMessage}
+ if json.Unmarshal([]byte(raw),&v)!=nil{return false}
+ switch v.Status{case "help","catalog","ok","part","document","full_sync":return v.Content!=""||len(v.Catalog)>0}
+ return false
+}
+func agentConsecutiveNativeRepairOutputs(history []agentchat.HistoryItem)int{
+ names:=map[string]string{}
+ for _,item:=range history{if item.Type=="function_call"{names[item.CallID]=item.Name}}
+ n:=0
+ for i:=len(history)-1;i>=0;i--{
+  item:=history[i]
+  if item.Type=="user"{break}
+  if item.Type!="function_call_output"{continue}
+  if _,_,ok:=agentCollectionRepairError(item.Content);ok{n++;continue}
+  if agentRepairableDenialOutput(item.Content){n++;continue}
+  if names[item.CallID]==agentchat.AIManifestToolName&&agentManifestSuccessfulHelp(item.Content){continue}
+  break
+ }
+ return n
 }

@@ -91,7 +91,7 @@ jobs:
       - name: Verify autonomous run lifecycle and plan admission
         working-directory: vscode_tasks_menu_go
         run: |
-          go test -v -race -count=1 ./internal/server -run '^(TestAgentRunPatchFeedbackAck|TestAgentRunFailureBindingAndOneShotRecheck|TestAgentRunRetiredFailureAfterCollectionChain|TestAgentRunArchivedFailureAdvisory|TestAgentPlanAdmissionRechecksCurrentMilestoneAndConsent|TestOMPUCEFinalQueueApprovalBinding|TestOMPUCEPredecessorExactNativeEvidence|TestOMPUCEPairedProjectionMeasurement)'
+          go test -v -race -count=1 ./internal/server -run '^(TestAgentRunPatchFeedbackAck|TestAgentRunFailureBindingAndOneShotRecheck|TestAgentRunRetiredFailureAfterCollectionChain|TestAgentRunArchivedFailureAdvisory|TestAgentPlanAdmissionRechecksCurrentMilestoneAndConsent|TestOMPUCEFinalQueueApprovalBinding|TestOMPUCEPredecessorExactNativeEvidence|TestOMPUCEPairedProjectionMeasurement|TestPriorityManifest)'
       - name: Test agent chat context and session store
         working-directory: vscode_tasks_menu_go
         run: |
