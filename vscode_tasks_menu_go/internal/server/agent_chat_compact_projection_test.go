@@ -8,6 +8,20 @@ import (
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 )
 
+func expectedAgentProviderToolOutput(toolName, canonical string) string {
+	switch toolName {
+	case "taskdeck_collect_workspace":
+		if projected, ok := agentchat.CompactNativeCollectionObservation(canonical); ok {
+			return projected
+		}
+	case "taskdeck_edit":
+		if projected, ok := agentchat.CompactUCEFeedback(canonical); ok {
+			return projected
+		}
+	}
+	return canonical
+}
+
 func TestCompactNativeCollectionObservationReplacesMetadata(t *testing.T) {
 	raw := `{"source":"native_patch_tool_collect","status":"INCOMPLETE","native_status":"PASS","evidence_verified":true,"partial_evidence_available":true,"project":{"key":"long-project","id":"long-uuid"},"run_id":"long-run-id","result_zip":"artifacts/private.zip","text_excerpt":"requested source line","text_excerpt_truncated":true,"continuation":"narrow the next read","ai_tool_sync":{"documents":{"DATABASE_SELECT_ACTIVE_BUILDER.md":{"content":"long doc"}}},"ucr_compact":"C C1 PARTIAL","uce_catalog":"F1=src/a.go"}`
 	got, ok := agentCompactNativeCollectionObservation(raw)

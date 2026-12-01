@@ -56,8 +56,12 @@ func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testin
 					// Artificial data only, under the per-item 512 KiB fence.
 					// Build a larger current receipt late in the sequence.
 					padding := 16 << 10
-					if n >= 20 { padding = 48 << 10 }
-					if n == 27 { padding = 390 << 10 }
+					if n >= 20 {
+						padding = 48 << 10
+					}
+					if n == 27 {
+						padding = 390 << 10
+					}
 					body += strings.Repeat("x", padding)
 				}
 				return fmt.Sprintf(`{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,"results":[{"type":"read","files":[{"path":"fixture.go","content":%q}]}]}`, body)
@@ -110,8 +114,10 @@ func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testin
 					if err := json.Unmarshal(payload, &wire); err != nil {
 						t.Fatal(err)
 					}
-					priorIndex := providerCalls-1
-					if priorIndex > len(requests) { priorIndex = len(requests) }
+					priorIndex := providerCalls - 1
+					if priorIndex > len(requests) {
+						priorIndex = len(requests)
+					}
 					prior := fmt.Sprintf("clp20-collect-%d", priorIndex)
 					current, count := "", 0
 					for _, item := range wire.Input {
@@ -135,17 +141,21 @@ func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testin
 				}
 				if progressive {
 					switch providerCalls {
-					case len(requests)+1:
+					case len(requests) + 1:
 						return agentchat.ResponsesResult{}, &agentchat.ProviderError{Code: "PROVIDER_HTTP_400", HTTPStatus: 400, ProviderErrorCode: "context_length_exceeded"}
-					case len(requests)+2:
+					case len(requests) + 2:
 						if len(payload) >= payloadSizes[len(requests)] {
 							t.Fatalf("explicit context rejection did not shrink wire bytes: %v", payloadSizes)
 						}
 						reducedPayload = string(payload)
 						return agentchat.ResponsesResult{}, &agentchat.ProviderError{Code: "CONNECT_TIMEOUT", Stage: "provider_http", Retryable: true, Ambiguous: true}
-					case len(requests)+3:
-						if string(payload) != reducedPayload { t.Fatal("transport retry changed payload") }
-						if !cancelAgentRequest(s.Workspace, "local", id) { t.Fatal("Stop did not cancel retry") }
+					case len(requests) + 3:
+						if string(payload) != reducedPayload {
+							t.Fatal("transport retry changed payload")
+						}
+						if !cancelAgentRequest(s.Workspace, "local", id) {
+							t.Fatal("Stop did not cancel retry")
+						}
 						return agentchat.ResponsesResult{}, context.Canceled
 					}
 				}
@@ -200,8 +210,8 @@ func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testin
 				for _, item := range saved.History {
 					if item.Type == "function_call_output" && item.CallID == callID {
 						count++
-						if item.Content != receipt {
-							t.Fatalf("receipt changed for %s", callID)
+						if expectedAgentProviderToolOutput("taskdeck_collect_workspace", item.Content) != receipt {
+							t.Fatalf("provider receipt projection changed for %s", callID)
 						}
 					}
 				}

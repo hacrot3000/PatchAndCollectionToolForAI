@@ -17,6 +17,46 @@ func TestCompactCollectionDiagnosticKeepsRepairSemantics(t *testing.T) {
 	}
 }
 
+func TestCompactCollectionDiagnosticDoesNotDropHistoricalResultData(t *testing.T) {
+	receipt := `{"status":"PASS","results":[],"text":"checkpoint-evidence"}`
+	projected := CompactProviderHistory([]HistoryItem{
+		{Type: "function_call", CallID: "read", Name: "taskdeck_collect_workspace"},
+		{Type: "function_call_output", CallID: "read", Content: receipt},
+	})
+	if projected[1].Content != receipt {
+		t.Fatalf("historical result payload was discarded: %s", projected[1].Content)
+	}
+}
+
+func TestCompactNativeCollectionCompanionDropsOnlyWrapperMetadata(t *testing.T) {
+	const companion = `PYTHON PATCH TOOL — CLEAR-TEXT ZIP COMPANION
+Source SHA-256 : abcdef
+[PTV CLEAR-TEXT ENTRY 00001]
+Path        : COLLECTION_MANIFEST.json
+SHA-256     : private-manifest-hash
+[BEGIN TEXT CONTENT]
+{"project_identity":{"id":"private-project-id"},"files":[]}
+[END TEXT CONTENT]
+[PTV CLEAR-TEXT ENTRY 00002]
+Path        : AI_TOOL_SYNC/docs/DATABASE_SELECT_ACTIVE_BUILDER.md
+SHA-256     : private-document-hash
+[BEGIN TEXT CONTENT]
+long sync boilerplate
+[END TEXT CONTENT]
+[PTV CLEAR-TEXT ENTRY 00003]
+Path        : src/main.go
+SHA-256     : source-hash
+[BEGIN TEXT CONTENT]
+package main
+func main() {}
+[END TEXT CONTENT]`
+	raw, _ := json.Marshal(map[string]any{"source": "native_patch_tool_collect", "status": "PASS", "text_excerpt": companion})
+	got, ok := CompactNativeCollectionObservation(string(raw))
+	if !ok || strings.Contains(got, "private-project-id") || strings.Contains(got, "private-document-hash") || strings.Contains(got, "long sync boilerplate") || strings.Contains(got, "Source SHA-256") || !strings.Contains(got, "src/main.go") || !strings.Contains(got, "package main") || !strings.Contains(got, "func main() {}") {
+		t.Fatalf("compact observation leaked wrapper metadata or lost source: %s", got)
+	}
+}
+
 func TestCompactAIDocumentObservationKeepsExactBodyAndSyncProgress(t *testing.T) {
 	raw := `{"status":"delivered_part","fingerprint":"long-catalog-hash","name":"DATABASE_SELECT_ACTIVE_BUILDER.md","part":2,"parts":4,"sync_part":19,"sync_parts":52,"content_sha256":"content-digest","content":"exact authoritative bytes","message":"full_sync part 19/52","catalog":[{"name":"DATABASE_SELECT_ACTIVE_BUILDER.md","purpose":"long purpose","size":90000,"sha256":"doc-hash","parts":4}]}`
 	got, ok := CompactAIDocumentObservation(raw)

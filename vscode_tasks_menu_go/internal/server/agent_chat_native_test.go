@@ -144,7 +144,7 @@ func TestAgentToolContinuationExactCallIDAndOnceOnly(t *testing.T) {
 		// HANDOFF 21: preserve exact tool identities, uniqueness and the
 		// permission condition (local + Patch enabled => ask_user advertised).
 		assertAdvertisedTools(t, req["tools"],
-			"taskdeck_collect_workspace", "taskdeck_submit_patch", agentchat.AskUserToolName)
+			"taskdeck_collect_workspace", agentchat.AIManifestToolName, "taskdeck_submit_patch", agentchat.AskUserToolName)
 		return agentchat.ResponsesResult{ResponseID: "resp_after_tool", Text: "Patch verified as PASS"}, nil
 	}
 	path := "/api/agent/sessions/" + id + "/tools/call_agent_001/continue"
@@ -196,33 +196,42 @@ func TestAgentToolContinuationSharedPermissions(t *testing.T) {
 }
 
 func TestAgentPatchLogExcerptIncludesEndOfConsoleAndRedactsSecrets(t *testing.T) {
- input := strings.Repeat("prefix line\n", 1000) +
-  "Authorization: Bearer fake-password\n" +
-  "--- testphp.sh output (rc=1) ---\n" +
-  "PHP Warning: proc_open() expects string\n" +
-  "WARNING: testphp.sh exited with rc=1"
- got := agentPatchLogExcerpt(input, 600)
- if !strings.Contains(got, "WARNING: testphp.sh exited with rc=1") ||
-  !strings.Contains(got, "proc_open()") ||
-  !strings.Contains(got, "[EARLIER LOG TRUNCATED") {
-  t.Fatalf("missing recent evidence from bounded Patch tail: %q", got)
- }
- if strings.Contains(got, "fake-password") {t.Fatalf("credential leaked in excerpt: %q", got)}
+	input := strings.Repeat("prefix line\n", 1000) +
+		"Authorization: Bearer fake-password\n" +
+		"--- testphp.sh output (rc=1) ---\n" +
+		"PHP Warning: proc_open() expects string\n" +
+		"WARNING: testphp.sh exited with rc=1"
+	got := agentPatchLogExcerpt(input, 600)
+	if !strings.Contains(got, "WARNING: testphp.sh exited with rc=1") ||
+		!strings.Contains(got, "proc_open()") ||
+		!strings.Contains(got, "[EARLIER LOG TRUNCATED") {
+		t.Fatalf("missing recent evidence from bounded Patch tail: %q", got)
+	}
+	if strings.Contains(got, "fake-password") {
+		t.Fatalf("credential leaked in excerpt: %q", got)
+	}
 }
 
 func TestAgentNativeOversizedFailurePreservesIdentity(t *testing.T) {
- rc:=17
- item:=session.ProtocolItemState{Name:"approved.zip",Kind:"PATCH",Status:"FAIL",Index:2,RunID:"run-oversized",RC:&rc,FailureReason:"anchor mismatch",DiagnosisKind:"source_drift",OutputTail:strings.Repeat("<>&",600)}
- for i:=0;i<24;i++ { item.Commands=append(item.Commands,session.ProtocolCommandEvidenceState{Index:i+1,Stage:strings.Repeat("x",128),Status:"FAIL",RC:&rc}) }
- status,result,run,ok:=agentPatchResultFromProtocol(session.ProtocolState{Items:[]session.ProtocolItemState{item}},agentPatchExpectation{Name:item.Name,ItemIndex:2})
- if !ok || status!="error" || run!=item.RunID || len(result)>agentPatchFeedbackLimit { t.Fatalf("invalid bounded feedback: %v %s %s %d",ok,status,run,len(result)) }
- var got map[string]any
- if err:=json.Unmarshal([]byte(result),&got);err!=nil {t.Fatal(err)}
- for k,want:=range map[string]any{"status":"FAIL","run_id":item.RunID,"name":item.Name,"failure_reason":"anchor mismatch","diagnosis_kind":"source_drift","rc":float64(17),"mutation_state":"UNKNOWN","diagnostics_truncated":true} {
-  if got[k]!=want {t.Fatalf("%s=%v want %v",k,got[k],want)}
- }
+	rc := 17
+	item := session.ProtocolItemState{Name: "approved.zip", Kind: "PATCH", Status: "FAIL", Index: 2, RunID: "run-oversized", RC: &rc, FailureReason: "anchor mismatch", DiagnosisKind: "source_drift", OutputTail: strings.Repeat("<>&", 600)}
+	for i := 0; i < 24; i++ {
+		item.Commands = append(item.Commands, session.ProtocolCommandEvidenceState{Index: i + 1, Stage: strings.Repeat("x", 128), Status: "FAIL", RC: &rc})
+	}
+	status, result, run, ok := agentPatchResultFromProtocol(session.ProtocolState{Items: []session.ProtocolItemState{item}}, agentPatchExpectation{Name: item.Name, ItemIndex: 2})
+	if !ok || status != "error" || run != item.RunID || len(result) > agentPatchFeedbackLimit {
+		t.Fatalf("invalid bounded feedback: %v %s %s %d", ok, status, run, len(result))
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]any{"status": "FAIL", "run_id": item.RunID, "name": item.Name, "failure_reason": "anchor mismatch", "diagnosis_kind": "source_drift", "rc": float64(17), "mutation_state": "UNKNOWN", "diagnostics_truncated": true} {
+		if got[k] != want {
+			t.Fatalf("%s=%v want %v", k, got[k], want)
+		}
+	}
 }
-
 
 // assertAdvertisedTools validates the exact advertised function-tool contract:
 // the ordered identities must match want, every name must be unique and every

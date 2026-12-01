@@ -1,24 +1,24 @@
 package server
 
 import (
- "context"
- "crypto/sha256"
- "encoding/json"
- "fmt"
- "io"
- "os"
- "os/exec"
- "path/filepath"
- "reflect"
- "runtime"
- "strings"
- "testing"
- "time"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
 
- "bletonfc/vscode_tasks_menu/internal/agentchat"
- cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
- "bletonfc/vscode_tasks_menu/internal/patchtool"
- sessionpkg "bletonfc/vscode_tasks_menu/internal/session"
+	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
+	"bletonfc/vscode_tasks_menu/internal/patchtool"
+	sessionpkg "bletonfc/vscode_tasks_menu/internal/session"
 )
 
 // No replacement reader: exercise the production Agent queue and direct
@@ -138,9 +138,8 @@ func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
  t.Logf("real native source=%d bytes, run=%s, receipt=%d bytes, original SHA256 unchanged; UNKNOWN restart/resume exactly once",n,obs.RunID,len(receipt))
 }
 
-
- // Exercise real native line proofs after external writes between provider turns.
- // No replacement collector, no external provider, no implicit Patch approval.
+// Exercise real native line proofs after external writes between provider turns.
+// No replacement collector, no external provider, no implicit Patch approval.
 func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) {
 	// This fixture asserts the exact verbose legacy wire contract, not UCP.
 	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
@@ -242,9 +241,8 @@ func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) 
  if err != nil || len(artifacts) != 5 { t.Fatalf("native artifact count %d: %v",len(artifacts),err) }
 }
 
-
- // Real Legacy approval, native Python PATCH, sync, feedback and native
- // COLLECT on both sides. Wrapper success or a partial write is not acceptance.
+// Real Legacy approval, native Python PATCH, sync, feedback and native
+// COLLECT on both sides. Wrapper success or a partial write is not acceptance.
 func TestAgentCLP20NativePatchMutationGuardMatrix(t *testing.T) {
 	// This fixture asserts the exact verbose legacy wire contract, not UCP.
 	t.Setenv("TASKDECK_EDIT_MODE", "legacy")

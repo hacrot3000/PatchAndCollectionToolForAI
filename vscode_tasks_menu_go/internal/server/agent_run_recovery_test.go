@@ -396,8 +396,8 @@ func TestAgentRunReloadAndRetryKeepsSingleProviderAttempt(t *testing.T) {
 
 const agentRunWaitingToolHelperEnv = "TASKDECK_AGENT_RUN_WAITING_TOOL_HELPER"
 
-// waitingToolRunExecutor publishes a valid tool call and then blocks so the
-// helper process stays in waiting_tool until it is killed.
+// waitingToolRunExecutor publishes a valid call and completes successfully;
+// the helper process itself remains alive until the recovery test kills it.
 type waitingToolRunExecutor struct{}
 
 func (*waitingToolRunExecutor) Execute(ctx context.Context, _ agentchat.RunSpec, _ []agentchat.HistoryItem, sink agentchat.EventSink) error {
@@ -405,10 +405,7 @@ func (*waitingToolRunExecutor) Execute(ctx context.Context, _ agentchat.RunSpec,
 	if err != nil {
 		return err
 	}
-	if err := sink.Publish(ctx, agentchat.RunEvent{Type: agentchat.RunEventToolCall, Payload: call}); err != nil {
-		return err
-	}
-	select {}
+	return sink.Publish(ctx, agentchat.RunEvent{Type: agentchat.RunEventToolCall, Payload: call})
 }
 
 func (*waitingToolRunExecutor) Cancel(context.Context, agentchat.RunSpec) error { return nil }

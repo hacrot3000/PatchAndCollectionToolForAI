@@ -91,7 +91,7 @@ func TestAgentChatLegacyCollectionFeedsPatchProposal(t *testing.T) {
 			// HANDOFF 21: a local stateless legacy conversation with Patch
 			// enabled also advertises the interactive questionnaire tool.
 			assertAdvertisedTools(t, request["tools"],
-				"taskdeck_collect_workspace", "taskdeck_submit_patch", agentchat.AskUserToolName)
+				"taskdeck_collect_workspace", agentchat.AIManifestToolName, "taskdeck_submit_patch", agentchat.AskUserToolName)
 			return agentchat.ResponsesResult{ResponseID: "collect-raw", Text: string(legacy)}, nil
 		}
 		if count == 2 {

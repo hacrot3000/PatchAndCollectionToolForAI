@@ -87,6 +87,13 @@ func CompactCollectionDiagnostic(raw string) (string, bool) {
 	if json.Unmarshal([]byte(raw), &in) != nil || in == nil {
 		return "", false
 	}
+	// Status-bearing historical receipts can still carry the only copy of
+	// requested evidence. This projector is for repair diagnostics, not results.
+	for _, key := range []string{"results", "text", "files", "content", "report", "matches", "rows"} {
+		if value := in[key]; len(value) > 0 && string(value) != "null" && string(value) != "[]" && string(value) != `""` {
+			return "", false
+		}
+	}
 	var out = map[string]json.RawMessage{}
 	copyFirst := func(to string, keys ...string) {
 		for _, key := range keys {
@@ -223,6 +230,14 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 	copyFirst("v", "evidence_verified")
 	copyFirst("p", "partial_evidence_available")
 	copyFirst("t", "text_excerpt")
+	if text, ok := out["t"]; ok {
+		var excerpt string
+		if json.Unmarshal(text, &excerpt) == nil {
+			if compact, changed := compactNativeCollectionCompanion(excerpt); changed {
+				out["t"], _ = json.Marshal(compact)
+			}
+		}
+	}
 	copyFirst("x", "text_excerpt_truncated")
 	copyFirst("e", "error", "failure_reason", "artifact_error", "text_error")
 	copyFirst("w", "warning", "continuation")
@@ -239,4 +254,69 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 		return "", false
 	}
 	return string(encoded), true
+}
+
+// compactNativeCollectionCompanion removes clear-text ZIP wrapper metadata
+// from the model projection while retaining each emitted evidence body. The
+// canonical TXT companion remains unchanged in local Patch Tool History.
+func compactNativeCollectionCompanion(raw string) (string, bool) {
+	const marker = "[PTV CLEAR-TEXT ENTRY "
+	if !strings.Contains(raw, marker) {
+		return raw, false
+	}
+	lines := strings.Split(raw, "\n")
+	var result strings.Builder
+	entries := 0
+	for i := 0; i < len(lines); i++ {
+		if !strings.HasPrefix(lines[i], marker) {
+			continue
+		}
+		var path string
+		for i++; i < len(lines) && !strings.HasPrefix(lines[i], marker); i++ {
+			line := strings.TrimSpace(lines[i])
+			if strings.HasPrefix(line, "Path") {
+				if colon := strings.IndexByte(line, ':'); colon >= 0 {
+					path = strings.TrimSpace(line[colon+1:])
+				}
+			}
+			if !strings.HasPrefix(line, "[BEGIN ") || !strings.HasSuffix(line, " CONTENT]") {
+				continue
+			}
+			kind := strings.TrimSuffix(strings.TrimPrefix(line, "[BEGIN "), " CONTENT]")
+			end := "[END " + kind + " CONTENT]"
+			bodyStart := i + 1
+			j := bodyStart
+			for ; j < len(lines) && lines[j] != end && !strings.HasPrefix(lines[j], marker); j++ {
+			}
+			complete := j < len(lines) && lines[j] == end
+			if path != "" && !nativeCollectionMetadataPath(path) {
+				result.WriteByte('\n')
+				result.WriteString(path)
+				result.WriteByte('\n')
+				result.WriteString(strings.Join(lines[bodyStart:j], "\n"))
+				result.WriteByte('\n')
+			}
+			entries++
+			if complete {
+				i = j
+			} else {
+				i = j - 1
+			}
+			break
+		}
+	}
+	if entries == 0 {
+		return raw, false
+	}
+	return strings.TrimSpace(result.String()), true
+}
+
+func nativeCollectionMetadataPath(path string) bool {
+	path = strings.TrimPrefix(strings.ReplaceAll(path, "\\", "/"), "./")
+	upper := strings.ToUpper(path)
+	return strings.HasPrefix(upper, "AI_TOOL_SYNC/") ||
+		strings.HasPrefix(upper, "AI_SYNC/") ||
+		upper == "PROJECT_IDENTITY.JSON" ||
+		upper == "PROJECT_IDENTITY_INSTRUCTIONS.TXT" ||
+		upper == "COLLECTION_MANIFEST.JSON"
 }
