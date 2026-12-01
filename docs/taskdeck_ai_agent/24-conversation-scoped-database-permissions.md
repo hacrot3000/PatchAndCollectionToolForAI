@@ -21,7 +21,7 @@ First release local Agent Chat, MySQL and SQLite. Shared/remote mode, production
 - [x] Added internal/agentdb permission request / execution contract, strict duplicate-key rejection, identifier/operation allowlists, scalar DML validation, safe CREATE TABLE compiler and existing adapter MutateRows payload.
 - [x] In-memory Manager: owner/workspace/project/conversation scopes, exact profile/database/config fingerprint, one-time random pending challenge, partial selection, no grant replay, list/revoke/clear/profile invalidation, per-scope admission/revocation serialization.
 - [x] Focused unit regression source: isolation, partial denial, restart, changed profile, stale approvals, injection/precision, CREATE vs DML.
-- [ ] Run focused Go regression (source added; results not yet verified).
+- [x] Focused Go permission manager/contract regression PASS in run 46610557890 (including race detector).
 
 ## Remaining implementation (in order)
 
@@ -55,3 +55,10 @@ Batch 4b commit: 562f7d44aa00d26d8164837386a0b31bc00cee0f. Batch 3/5a adds local
 Batch 3/5a commit: 8c6e0beb9abdf062cd2b8b143f909fadac0fb08f. Batch 6a adds focused CI for process-local grants, journal-before-authority, tool record/schema, MySQL metadata proof, real isolated SQLite CRUD/atomic rollback/trigger/FK/shadow denial, server compile and JS syntax. Also fails closed on incomplete MySQL metadata and SQLite shadow tables; permits a fresh owner review to retire an obsolete pending challenge. Gate remains OFF. Prior broader Agent Chat CI run 46609253500 failed five protocol/UCE tests (not database permission tests); investigate separately, do not infer a pass. Live MySQL, browser/API end-to-end and Run Manager remain unverified/unimplemented.
 
 Batch 6a commit: 9367537512b604e6f7ca2fb0d88ae621b5ada232. Focused run 46610557890: scope and approval tests PASS (observed before subsequent changes). SQLite hardening forces OR ABORT for guarded INSERT/UPDATE so existing ON CONFLICT REPLACE constraints cannot implicitly delete rows with only INSERT/UPDATE rights; adds real SQLite regression. Manual Workbench SQL unchanged. Final focused CI and end-to-end lifecycle remain pending; no activation or release-ready claim.
+
+## Verification checkpoint
+
+- 03b29644820ffd284d34888d689d8f1caa2548b6: SQLite conflict replacement hardening.
+- Focused run [46610557890](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46610557890): SUCCESS. Permission manager race tests, permission record and tool advertisement, MySQL metadata unit tests, isolated real SQLite mutation tests, server compilation and JS syntax all passed. This is NOT live MySQL or end-to-end browser/API evidence; server filter currently has no dedicated integration fixture.
+- Post-hardening run [46610794979](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46610794979): not fully verified at this checkpoint. 
+- Next required: Batch 2c/3b/4c/5c, build real server/browser lifecycle regression with permission grant, partial deny, reload, restart and uncertain write. Verify MySQL transactional execution on disposable DB and check cross-profile, manual workbench and unsupported modes. Only then activate ToolsEnabled. Run Manager remains a separate Batch 5b. Do not enable this gate merely because core compiles.
