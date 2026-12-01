@@ -4,7 +4,7 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-03.2.3 post-state lifecycle; 04.2 register lifecycle; 09.1.3 measurement, 08.2.2, 07.1.1, 05.2.2 remain; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-03.2.3 Unified durable delivery recovery and integration; B48 compact post-state binding + Legacy recovery coded; 04.2 register lifecycle; 09.1.3, 08.2.2, 07.1.1, 05.2.2 remain; milestone-only CI.
 
 **Tiến độ tổng thể: 55/72 subtask = 76,39%** (Lane A 21 + Lane B 34; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
@@ -806,3 +806,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `f597ca30a6ddf532b2cd8e16e5dddd8f0872abd1`. Reconcile current retention/CAS and candidate carry with pinned upstream store semantics. Live H/Q protects backing F transitively while retained, but remains evictable; capacity loop recomputes protection after removal. Expired backing no longer available when last live dependency disappears. Exact same receipt/digest/coverage dedup respects dependency protection without extending TTL. Union historical coverage of identical scoped revision via bounded row difference array before applying existing conservative carry; duplicate spans do not exhaust final range budget, pending/foreign/different-version entries excluded. Proposal lifecycle replacement accounts for net CAS budget and prunes old verified artifacts after successful metadata commit, rollback in-memory metadata on failure. Targeted UNSEEN/REF_EXPIRED from B46 retained. 03.2.2 source credited; focused tests authored, not run. 55/72 (76.39%), source 55/66 (83.33%). No manual CI; post-state/restart integration remains open.
 
 - B47 source `69453104d2255a9f48649d322dcd071f53f12c2f` verified on main; scoped diff 6 paths. No manual CI; tests authored but not executed.
+
+### Batch B48 — compact post-state observation binding and Legacy recovery (2026-12-01)
+
+- Parent `9028042459bdc00e82db0dc03645a4a1680474cc`. Concurrent compact UCE feedback uses short keys; exact old observation hash would otherwise be lost, preventing historical delivery of new F after PATCH. Rebind only unchanged post-state catalog to exact compact bytes under original native receipt and scoped registry transaction; no new coverage/ref or actual delivery. Fallback to original verbose bound receipt if rebind unavailable. Compact wire candidates require PASS/local-only/post-state catalog and exact canonical tool output; private binding still gates actual historical delivery, never active source. Reuse durable successful current Legacy projection on completed journal recovery/sync, no transport replay or native action; skip expired unprotected refs. Tests authored for reopen, scope, changed catalog, idempotent confirm and active exclusion. Unified durable post-response crash recovery remains open; no new checklist credit, 55/72 (76.39%), source 55/66 (83.33%). No manual CI or test execution.

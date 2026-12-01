@@ -147,6 +147,9 @@ func (s *Server) agentRecoverUCEPins(store *agentchat.Store, x agentchat.Session
 	if !agentUCEToolEnabled() || store == nil {
 		return
 	}
+	// Recover missing registry delivery metadata from the exact current
+	// committed Legacy attempt before any terminal pin maintenance.
+	s.agentRecoverUCECommittedDelivery(store,x)
 	reg, scope, err := s.agentUCERegistry(x.Owner, x.ID)
 	if err != nil || scope.ProjectID != x.ProjectID {
 		return
@@ -220,7 +223,7 @@ func (s *Server) agentUCEProviderFeedback(owner, sessionID string, call agentcha
 		return ""
 	}
 	if agentUCPCompactCollectEnabled() {
-		return agentCompactUCEProviderFeedback(call.Result)
+		return s.agentBindCompactUCEPostState(owner,sessionID,call,agentCompactUCEProviderFeedback(call.Result))
 	}
 	proposalID := ""
 	if ref, ok := s.agentUCEProposalRefForPackage(owner, sessionID, call.PackageSHA256); ok {

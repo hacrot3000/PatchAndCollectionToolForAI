@@ -56,8 +56,9 @@ func(r *Registry) ConfirmHistoricalDelivery(scope RegistryScope,evidence []Deliv
  for _,e:=range evidence{if !e.valid(){return 0,errors.New("invalid UCE wire delivery evidence")}}
  done,err:=r.begin();if err!=nil{return 0,err};defer done()
  count:=0
+ now:=time.Now();protected:=r.protectedLocked(nil)
  for k,entry:=range r.refs{
-  if !sameScope(scope,entry.Scope){continue}
+  if !sameScope(scope,entry.Scope)||(!now.Before(entry.ExpiresAt)&&!protected[k]){continue}
   changed:=false
   for _,e:=range evidence{
    matched:=false

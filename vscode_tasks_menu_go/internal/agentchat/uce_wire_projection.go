@@ -62,7 +62,24 @@ func uceNativeObservation(raw,projectID,toolName string)(UCEWireReceipt,bool){
 		PostVerified bool `json:"uce_post_state_verified"`
 		RunID string `json:"run_id"`
 	}
-	if json.Unmarshal([]byte(raw),&v)!=nil||v.Status!="PASS"||len(v.Catalog)>64<<10{return proof,false}
+	if json.Unmarshal([]byte(raw),&v)!=nil{return proof,false}
+	// Compact UCE post-state is only a candidate observation. Its exact
+	// bytes must match a pending registry binding created by the verified
+	// native producer. It cannot mint F or certify direct source coverage.
+	if v.Status==""&&v.Catalog==""&&(toolName=="taskdeck_edit"||toolName=="taskdeck_submit_patch"){
+		var compact struct{
+			Status string `json:"s"`
+			Catalog string `json:"c"`
+			LocalOnly bool `json:"z"`
+		}
+		if json.Unmarshal([]byte(raw),&compact)==nil&&compact.Status=="PASS"&&compact.LocalOnly&&
+			len(compact.Catalog)<=64<<10&&strings.HasPrefix(compact.Catalog,"UCE post-state refs (historical carry only):\n"){
+			proof.ObservationSHA256=ProviderPayloadDigest([]byte(raw))
+			proof.CatalogSHA256=ProviderPayloadDigest([]byte(compact.Catalog))
+			return proof,true
+		}
+	}
+	if v.Status!="PASS"||len(v.Catalog)>64<<10{return proof,false}
 	switch toolName{
 	case "taskdeck_collect_workspace":
 		if v.Source!="native_patch_tool_collect"||!v.Verified||v.Truncated==nil||*v.Truncated||v.Excerpt==""||v.ResultZip==""||v.Project.ID!=projectID||!strings.HasPrefix(v.Catalog,"UCE refs (immutable; delivered coverage only):\n"){return proof,false}

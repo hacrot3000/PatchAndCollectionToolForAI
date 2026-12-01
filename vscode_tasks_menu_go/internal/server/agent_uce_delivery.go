@@ -48,5 +48,21 @@ func(s *Server) agentReportUCECommittedLegacy(store *agentchat.Store,x agentchat
  if !agentUCEToolEnabled()||x.ProviderRun==nil||x.ProviderRun.Phase!="completed"{return}
  audit,err:=store.ProviderAttempts(x.ID,x.Owner)
  if err!=nil||audit==nil||audit.RunID!=x.ProviderRun.ID||audit.UCEProjection==nil{return}
+ s.agentRecoverUCECommittedDelivery(store,x)
  s.agentReportUCEExactInput(x.Owner,x.ID,audit.UCEProjection,"legacy_committed")
+}
+
+// A crash after durable response commit but before registry bookkeeping
+// must not require replay. ProviderAttempts exposes a projection only for
+// an actual successful response on the same acknowledged/completed run.
+// Require completed here, not merely a pre-send or received checkpoint.
+// Older runs or Unified without a durable projection remain unavailable.
+func(s *Server) agentRecoverUCECommittedDelivery(store *agentchat.Store,x agentchat.Session){
+ if store==nil||!agentUCEToolEnabled()||x.ProviderRun==nil||x.ProviderRun.Phase!="completed"{return}
+ audit,err:=store.ProviderAttempts(x.ID,x.Owner)
+ if err!=nil||audit==nil||audit.RunID!=x.ProviderRun.ID||audit.UCEProjection==nil{return}
+ reg,scope,err:=s.agentUCERegistry(x.Owner,x.ID)
+ if err!=nil||scope.ProjectID!=x.ProjectID{return}
+ _=reg // agentRecordUCEWireDelivery independently resolves the same scope.
+ s.agentRecordUCEWireDelivery(x.Owner,x.ID,audit.UCEProjection)
 }
