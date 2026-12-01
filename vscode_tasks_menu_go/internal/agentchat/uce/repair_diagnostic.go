@@ -14,7 +14,7 @@ func RepairDiagnostic(e *UCError) string {
  if e==nil{return "UCE_INVALID; submit a complete compact edit"}
  code,hint:=e.Code,"submit a complete compact edit using the advertised grammar"
  switch code {
- case CodeRefExpired,CodeScope:hint="targeted native COLLECT; use newly delivered F/H/Q"
+ case CodeRefExpired,CodeScope,CodeUnseen:hint="targeted native COLLECT; use newly delivered F/H/Q"
  case CodeDrift:hint="refresh targeted native COLLECT; verify literal and range"
  case CodeStaleCandidate:hint="mixed snapshot versions; inspect advisory coordinates and submit explicit revised operations with fresh approval"
  case CodeBoundaryEcho:hint="remove duplicated boundary rows or use explicit cp for intentional reuse"
@@ -29,7 +29,10 @@ func RepairDiagnostic(e *UCError) string {
  default:code=CodeSyntax
  }
  out:="code="+string(code)
- if repairOperationID.MatchString(e.Op){out+=" op="+e.Op}
+ if repairOperationID.MatchString(e.Op){out+=" op="+e.Op
+ }else if code==CodeRefExpired||code==CodeUnseen||code==CodeDrift{
+  if ref,ok:=ParseRef(e.Op);ok&&(ref.Kind==RefFile||ref.Kind==RefHandle||ref.Kind==RefSearch){out+=" ref="+ref.String()}
+ }
  if e.Line>0&&e.Line<=MaxPayloadBytes{out+=fmt.Sprintf(" line=%d",e.Line)}
  return out+" next="+hint+"; no package queued by this rejection"
 }

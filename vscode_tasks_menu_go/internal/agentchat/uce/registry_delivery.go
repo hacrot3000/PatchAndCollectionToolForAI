@@ -113,21 +113,59 @@ func(r *Registry) CoverageForWire(scope RegistryScope,runID string,attempt uint6
    }
   }
  }
+ // Deterministic bounded verification of the actual CAS bytes. Metadata
+ // alone is not proof of source integrity; missing/corrupt/over-budget
+ // files and dependent handles are omitted, not treated as active.
+ keys:=make([]registryKey,0,len(present))
+ for k:=range present{keys=append(keys,k)}
+ sort.Slice(keys,func(i,j int)bool{return registryKeyLess(keys[i],keys[j])})
+ snapshots:=map[registryKey]*Snapshot{}
+ budget:=16<<20
  var entries []RegisteredRef
- for _,e:=range present{
-  if e.Ref.Kind==RefFile{
-   if e.Coverage.ProofVersion!=1{continue}
-  }else{
-   deps:=r.dependencies(e)
-   if len(deps)==0{continue}
-   valid:=true
-   for _,k:=range deps{
-    parent,ok:=present[k]
-    if !ok||parent.Ref.Kind!=RefFile||parent.Origin!="native_collect"||parent.Coverage.ProofVersion!=1||parent.Receipt!=e.Receipt{valid=false;break}
-   }
-   if !valid{continue}
-  }
+ for _,k:=range keys{
+  e:=present[k]
+  if e.Ref.Kind!=RefFile||e.Origin!="native_collect"||e.Bytes<0||e.Bytes>budget{continue}
+  budget-=e.Bytes
+  raw,err:=r.readArtifactLocked(e.FullSHA256);if err!=nil{continue}
+  s,err:=DeliveredSnapshot(e,raw);if err!=nil{continue}
+  snapshots[k]=s
   entries=append(entries,e)
+ }
+ // Each derived ref and all parents must be in the SAME exact native
+ // observation, not merely unrelated receipts in one request.
+ for _,k:=range keys{
+  e:=present[k]
+  if e.Ref.Kind!=RefHandle&&e.Ref.Kind!=RefSearch{continue}
+  deps:=r.dependencies(e);if len(deps)==0{continue}
+  common:=false
+  for _,d:=range e.WireDeliveries{
+   if !d.valid()||d.RunID!=runID||d.Attempt!=attempt||d.PayloadSHA256!=payloadSHA256{continue}
+   valid:=true
+   for _,dep:=range deps{
+    parent:=present[dep]
+    if snapshots[dep]==nil||parent.Receipt!=e.Receipt{valid=false;break}
+    found:=false
+    for _,pd:=range parent.WireDeliveries{
+     if pd.valid()&&pd.RunID==runID&&pd.Attempt==attempt&&pd.PayloadSHA256==payloadSHA256&&pd.ObservationBinding==d.ObservationBinding{found=true;break}
+    }
+    if !found{valid=false;break}
+   }
+   if valid{common=true;break}
+  }
+  if !common{continue}
+  valid:=false
+  if e.Ref.Kind==RefHandle{
+   ref,ok:=ParseRef(e.ProfileID)
+   parent:=snapshots[keyFor(scope,ref)]
+   valid=ok&&parent!=nil&&parent.Path==e.Path&&parent.SHA256==e.FullSHA256&&len(e.Matches)==1&&len(e.Matches[e.Path])==1&&derivedCoverageValid(parent,e.Matches[e.Path])
+  }else{
+   valid=e.Complete&&len(e.SourceRefs)>0&&len(e.SourceRefs)==len(e.Matches)
+   for path,ref:=range e.SourceRefs{
+    parent:=snapshots[keyFor(scope,ref)]
+    if parent==nil||parent.Path!=path||!derivedCoverageValid(parent,e.Matches[path]){valid=false;break}
+   }
+  }
+  if valid{entries=append(entries,e)}
  }
  sort.Slice(entries,func(i,j int)bool{return entries[i].Ref.String()<entries[j].Ref.String()})
  return entries,nil

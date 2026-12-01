@@ -106,7 +106,7 @@ func uceCanonicalObservations(x Session)map[string]UCEWireReceipt{
 // strings; Chat Completions translates them to role=tool, content unchanged.
 // Accept either exact format, not instructions/assistant text or summaries.
 func buildUCEWireProjection(x Session,runID string,attempt uint64,digest string,payload []byte)*UCEWireProjection{
-	if len(payload)==0||len(payload)>maxProviderRunPayload||digest!=ProviderPayloadDigest(payload){return nil}
+	if runID==""||len(runID)>128||attempt==0||len(payload)==0||len(payload)>maxProviderRunPayload||digest!=ProviderPayloadDigest(payload){return nil}
 	canonical:=uceCanonicalObservations(x)
 	if len(canonical)==0{return nil}
 	var wire struct{
@@ -130,7 +130,15 @@ func buildUCEWireProjection(x Session,runID string,attempt uint64,digest string,
 		if proof,ok:=canonical[id];ok&&proof.ObservationSHA256==ProviderPayloadDigest([]byte(raw)){out[id]=proof}
 	}
 	for _,item:=range wire.Input{if item.Type=="function_call_output"{add(item.CallID,item.Output)}}
-	for _,item:=range wire.Messages{if item.Role=="tool"{var raw string;if json.Unmarshal(item.Content,&raw)==nil{add(item.CallID,raw)}}}
+	for _,item:=range wire.Messages{
+		if item.Role=="tool"{
+			var raw string
+			// Malformed/non-string duplicate tool outputs also invalidate
+			// the call identity; do not skip them and keep the earlier proof.
+			if json.Unmarshal(item.Content,&raw)!=nil{raw=""}
+			add(item.CallID,raw)
+		}
+	}
 	if len(out)==0||len(out)>maxUCEWireReceipts{return nil}
 	p:=&UCEWireProjection{Version:1,RunID:runID,Attempt:attempt,PayloadSHA256:digest}
 	for _,proof:=range out{p.Receipts=append(p.Receipts,proof)}

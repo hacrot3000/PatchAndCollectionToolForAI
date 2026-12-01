@@ -167,33 +167,28 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 				resolver.PublishedRegisters[ref] = published
 			}
 		case uce.RefFile:
-			if entry.Coverage.ProofVersion != 1 || !entry.HasHistoricalDelivery() {
-				return nil, fmt.Errorf("UCE_UNSEEN: F reference %s lacks confirmed historical delivery; targeted native COLLECT required", ref.String())
-			}
-			resolver.Files[ref] = &uce.Snapshot{
-				Ref: ref, Path: entry.Path, Bytes: data, SHA256: entry.FullSHA256,
-				Coverage: entry.Coverage, EOL: "\n", Trailing: strings.HasSuffix(string(data), "\n"),
-			}
+			snapshot, e := uce.DeliveredSnapshot(entry, data)
+			if e != nil { return nil, e }
+			resolver.Files[ref] = snapshot
 		case uce.RefSearch:
 			resolver.Searches[ref] = &uce.SearchResult{
 				Ref: ref, Files: entry.Matches, Complete: entry.Complete,
 				Literal: entry.SearchLiteral, Pattern: entry.SearchPattern, Regex: entry.SearchRegex, SourceRefs: entry.SourceRefs,
 			}
-			if len(entry.SourceRefs) == 0 {
-				return nil, fmt.Errorf("Q reference lacks pinned source snapshots; targeted COLLECT required")
-			}
 			if !entry.HasHistoricalDelivery() || len(entry.SourceRefs) == 0 {
-				return nil, fmt.Errorf("UCE_UNSEEN: Q reference lacks delivered pinned source snapshots; targeted COLLECT required")
+				return nil, &uce.UCError{Code:uce.CodeUnseen,Op:ref.String(),Msg:"Q reference lacks delivered pinned source snapshots; targeted COLLECT required"}
 			}
 			for path, sourceRef := range entry.SourceRefs {
 				backing, raw, lookupErr := reg.Lookup(lookupScope, sourceRef)
 				if lookupErr != nil {
 					return nil, lookupErr
 				}
-				if sourceRef.Kind != uce.RefFile || backing.Coverage.ProofVersion != 1 || !backing.HasHistoricalDelivery() || backing.Path != path || backing.Receipt != entry.Receipt {
-					return nil, fmt.Errorf("Q snapshot provenance mismatch")
+				if sourceRef.Kind != uce.RefFile || backing.Path != path || backing.Receipt != entry.Receipt {
+					return nil, &uce.UCError{Code:uce.CodeScope,Msg:"Q snapshot provenance mismatch"}
 				}
-				resolver.Files[sourceRef] = &uce.Snapshot{Ref: sourceRef, Path: path, Bytes: raw, SHA256: backing.FullSHA256, Coverage: backing.Coverage}
+				snapshot,e:=uce.DeliveredSnapshot(backing,raw)
+				if e!=nil{return nil,e}
+				resolver.Files[sourceRef] = snapshot
 			}
 		case uce.RefCommand:
 			entry, _, err = reg.Lookup(lookupScope, ref)
@@ -214,10 +209,15 @@ func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.
 				return nil, fmt.Errorf("invalid H span for %s", ref.String())
 			}
 			span := spans[0]
-			if targetEntry.Coverage.ProofVersion != 1 || !targetEntry.HasHistoricalDelivery() || !entry.HasHistoricalDelivery() || targetEntry.Path != entry.Path || targetEntry.FullSHA256 != entry.FullSHA256 || targetEntry.Receipt != entry.Receipt || span.Start < 1 || span.End < span.Start {
-				return nil, fmt.Errorf("H reference provenance mismatch for %s", ref.String())
+			if !entry.HasHistoricalDelivery(){
+				return nil,&uce.UCError{Code:uce.CodeUnseen,Op:ref.String(),Msg:"H reference lacks confirmed historical delivery"}
 			}
-			resolver.Files[targetRef] = &uce.Snapshot{Ref: targetRef, Path: targetEntry.Path, Bytes: targetData, SHA256: targetEntry.FullSHA256, Coverage: targetEntry.Coverage, EOL: "\n", Trailing: strings.HasSuffix(string(targetData), "\n")}
+			if targetEntry.Path != entry.Path || targetEntry.FullSHA256 != entry.FullSHA256 || targetEntry.Receipt != entry.Receipt || span.Start < 1 || span.End < span.Start {
+				return nil, &uce.UCError{Code:uce.CodeScope,Msg:"H reference provenance mismatch"}
+			}
+			snapshot,e:=uce.DeliveredSnapshot(targetEntry,targetData)
+			if e!=nil{return nil,e}
+			resolver.Files[targetRef] = snapshot
 			resolver.Handles[ref] = uce.Target{Ref: targetRef, Span: span}
 		}
 	}

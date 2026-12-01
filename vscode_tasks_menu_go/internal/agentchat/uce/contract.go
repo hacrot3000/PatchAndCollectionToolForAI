@@ -44,6 +44,7 @@ const (
 	CodeUnsupported      ErrorCode = "UCE_UNSUPPORTED"
 	CodeConflict         ErrorCode = "UCE_CONFLICT"
 	CodeRefExpired       ErrorCode = "UCE_REF_EXPIRED"
+	CodeUnseen           ErrorCode = "UCE_UNSEEN"
 	CodeCommandDenied    ErrorCode = "UCE_COMMAND_DENIED"
 	CodeSyntaxRegression ErrorCode = "UCE_SYNTAX_REGRESSION"
 	CodeNoChange ErrorCode = "UCE_NO_CHANGE"
