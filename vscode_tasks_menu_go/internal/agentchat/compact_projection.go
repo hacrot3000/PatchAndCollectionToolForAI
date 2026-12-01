@@ -142,6 +142,11 @@ func CompactUCEFeedback(raw string) (string, bool) {
 		return "", false
 	}
 	out := map[string]json.RawMessage{}
+	for _, key := range []string{"s", "m", "q", "x", "r", "e", "f", "d", "u", "N", "a", "i", "l", "p", "c", "v", "z", "h", "k", "o", "j", "n"} {
+		if value := in[key]; len(value) > 0 && string(value) != "null" {
+			out[key] = value
+		}
+	}
 	for _, field := range [][2]string{
 		{"status", "s"}, {"mutation_state", "m"}, {"patch_queued", "q"}, {"patch_executed", "x"},
 		{"reason_code", "r"}, {"message", "e"}, {"failure_reason", "e"}, {"failure_evidence", "f"},
@@ -159,6 +164,12 @@ func CompactUCEFeedback(raw string) (string, bool) {
 	}
 	if len(out) == 0 {
 		return "", false
+	}
+	if len(out["m"]) == 0 && len(out["s"]) > 0 {
+		out["m"], _ = json.Marshal("UNKNOWN")
+	}
+	if len(out["x"]) == 0 && len(out["s"]) > 0 {
+		out["x"], _ = json.Marshal(false)
 	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
