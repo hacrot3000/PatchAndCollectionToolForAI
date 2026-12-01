@@ -149,24 +149,40 @@ function filterOutput(view,data){
   return current;
 }
 
-function writeOutput(view,data){
+function writeOutput(view,data,{replay=false}={}){
   if(data==null)return;
   // xterm.write is buffered/asynchronous. A WebSocket event alone can reach
   // completion observers before the echoed command and OSC 133 prompt markers
   // are visible in the terminal buffer. The callback signals the true render
   // boundary without exposing or executing a shell completion command.
-  const afterWrite=()=>{if(!view.closed)window.dispatchEvent(new CustomEvent('taskmenu:terminal-rendered',{detail:{view}}));};
-  if(typeof data==='string'){
-    if(data)view.term.write(data,afterWrite);
-    return;
-  }
-  if(data instanceof ArrayBuffer){
-    if(data.byteLength)view.term.write(new Uint8Array(data),afterWrite);
-    return;
-  }
-  if(ArrayBuffer.isView(data)){
-    if(data.byteLength)view.term.write(new Uint8Array(data.buffer,data.byteOffset,data.byteLength),afterWrite);
-  }
+  let payload=data;
+  if(data instanceof ArrayBuffer)payload=new Uint8Array(data);
+  else if(ArrayBuffer.isView(data))payload=new Uint8Array(data.buffer,data.byteOffset,data.byteLength);
+  if((typeof payload!=='string'&&!(payload instanceof Uint8Array))||!payload.length)return;
+  if(replay)view.terminalReplayWrites=(view.terminalReplayWrites||0)+1;
+  let finished=false;
+  const finishReplay=()=>{
+    if(finished)return;
+    finished=true;
+    if(replay)view.terminalReplayWrites=Math.max(0,(view.terminalReplayWrites||0)-1);
+  };
+  const afterWrite=()=>{
+    finishReplay();
+    if(!view.closed)window.dispatchEvent(new CustomEvent('taskmenu:terminal-rendered',{detail:{view}}));
+  };
+  try{view.term.write(payload,afterWrite);}catch(error){finishReplay();throw error;}
+}
+// xterm's CoreService knows whether onData is a user input or an automatic
+// protocol response. Never classify by escape-string content: a live TUI
+// needs its response, while a literal pasted sequence remains user input.
+function routeTerminalProtocolData(view,data){
+  if(view.term?._core?.coreService?.taskdeckDataIsUserInput!==false)return false;
+  view.smartTerminalInputIntercepted=true;
+  const replay=Boolean(view.terminalReplayWrites);
+  globalThis.TaskDeckCompletionTrace?.capture?.(view,'terminal-protocol-response',{replay,bytes:String(data||'').length});
+  if(!replay&&view.canControl&&!view.tabReadOnly&&!browserLeaseLost&&view.ws?.readyState===WebSocket.OPEN)view.ws.send(data);
+  return true;
+}
 }
 
 function showLeaseLost(message='This browser is no longer the active controller.'){
@@ -455,7 +471,7 @@ window.addEventListener('taskmenu:shell-integration',event=>{
 
 function wsURL(id){
   const base=(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/sessions/'+encodeURIComponent(id)+'/ws';
-  return browserLease?base+'?lease='+encodeURIComponent(browserLease):base;
+  return base+'?terminal_replay=1'+(browserLease?'&lease='+encodeURIComponent(browserLease):'');
 }
 
 function canControlSession(meta){
@@ -528,6 +544,7 @@ function attach(meta,activate){
     // Broadcast is another term.onData subscriber: mark reserved inputs so
     // literal \\ai/\\do commands cannot leak to other shells.
     view.smartTerminalInputIntercepted=false;
+    if(routeTerminalProtocolData(view,data))return;
     if(globalThis.TaskDeckSmartTerminal?.onInput?.(view,data)===true){
       view.smartTerminalInputIntercepted=true;
       return;
@@ -756,11 +773,12 @@ async function scanSelection(view,text,context,seq){
 function connect(view,replay){
   if(view.closed||browserLeaseLost)return;
   const ws=new WebSocket(wsURL(view.meta.id));view.ws=ws;ws.binaryType='arraybuffer';
+  let nextIsReplay=false;
   ws.onopen=()=>{
     if(view.closed||view.ws!==ws)return;
     if(replay){
       view.term.reset(); // Preserve previous task runs when the user chose Keep log.
-      if(view.restartLogPrefix)view.term.write(view.restartLogPrefix);
+      if(view.restartLogPrefix)writeOutput(view,view.restartLogPrefix,{replay:true});
     }
     view.socketReconnectAttempt=0;
     clearTimeout(view.reconnectTimer);view.reconnectTimer=null;
@@ -769,8 +787,10 @@ function connect(view,replay){
   ws.onmessage=e=>{
     if(view.closed||view.ws!==ws)return;
     const data=e.data;
+    if(data==='taskdeck:terminal-backlog-v1'){nextIsReplay=true;return;}
+    const isReplay=nextIsReplay;nextIsReplay=false;
     const visibleData=filterOutput(view,data);
-    writeOutput(view,globalThis.TaskDeckTerminalAgents?.filterOutput?.(view,visibleData)??visibleData);
+    writeOutput(view,globalThis.TaskDeckTerminalAgents?.filterOutput?.(view,visibleData)??visibleData,{replay:isReplay});
     window.dispatchEvent(new CustomEvent('taskmenu:output',{detail:{view,data}}));
   };
   ws.onclose=async()=>{

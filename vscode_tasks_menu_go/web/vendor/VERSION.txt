@@ -23,3 +23,5 @@ Local reviewed backports (base xterm 6.0.0):
 - TaskDeck-local scoped repair for xterm #5887/#6045: macOS 229 outside active/sending composition does not arm the input gate; an accepted insertText invalidates pending textarea-diff callbacks, without disabling fallback for a mutation with no input event. Distinct from upstream #6200; synthetic reproductions in test_xterm_ime_backport.cjs. Keep this change under review for future upstream replacement.
 
 - TaskDeck-local macOS ordinary Space fix: plain Space keydown (32) outside active composition does not arm _keyDownSeen because xterm 6.0.0 does not encode it on that path. The existing _keyPressHandled gate still prevents duplicate ordinary Space; modifier chords remain unchanged.
+
+- TaskDeck-local CoreService data-origin bridge: expose taskdeckDataIsUserInput only during synchronous onData delivery, restored with try/finally. Used to distinguish parser replies from user keystrokes; no change to public onData string argument.

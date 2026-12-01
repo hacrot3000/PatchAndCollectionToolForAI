@@ -2434,6 +2434,20 @@ func (s *Server) sessionItem(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Only opted-in browser clients receive the text marker; legacy WebSocket
+// consumers retain the exact binary-only backlog/stream protocol.
+func writeTerminalWebSocketBacklog(ctx context.Context, conn *websocket.Conn, r *http.Request, backlog []byte) error {
+	if len(backlog) == 0 {
+		return nil
+	}
+	if r.URL.Query().Get("terminal_replay") == "1" {
+		if err := conn.Write(ctx, websocket.MessageText, []byte("taskdeck:terminal-backlog-v1")); err != nil {
+			return err
+		}
+	}
+	return conn.Write(ctx, websocket.MessageBinary, backlog)
+}
+
 func (s *Server) sessionWebSocket(w http.ResponseWriter, r *http.Request, id string) {
 	if s.Config.SharedServerEnabled {
 		s.sharedSessionWebSocket(w, r, id)
@@ -2459,10 +2473,8 @@ func (s *Server) sessionWebSocket(w http.ResponseWriter, r *http.Request, id str
 	defer conn.Close(websocket.StatusNormalClosure, "session closed")
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	if len(backlog) > 0 {
-		if err := conn.Write(ctx, websocket.MessageBinary, backlog); err != nil {
-			return
-		}
+	if err := writeTerminalWebSocketBacklog(ctx, conn, r, backlog); err != nil {
+		return
 	}
 	readDone := make(chan struct{})
 	go func() {
@@ -2522,10 +2534,8 @@ func (s *Server) sharedSessionWebSocket(w http.ResponseWriter, r *http.Request, 
 	defer conn.Close(websocket.StatusNormalClosure, "session closed")
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	if len(backlog) > 0 {
-		if err := conn.Write(ctx, websocket.MessageBinary, backlog); err != nil {
-			return
-		}
+	if err := writeTerminalWebSocketBacklog(ctx, conn, r, backlog); err != nil {
+		return
 	}
 	readDone := make(chan bool, 1)
 	go func() {
