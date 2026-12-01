@@ -1813,6 +1813,27 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
    assert.ok(find(rejectedCard,node=>node.tagName==='summary'&&
       node.textContent.includes('Patch rejection feedback')),
      'malformed rejection must show the model-visible diagnostic');
+   // Real Manifest history has observations without Patch tool records.
+   const manifestCalls=[1,2,3,4].map(part=>({type:'function_call',name:'taskdeck_ai_manifest',call_id:'manifest-'+part,arguments:JSON.stringify({name:'DATABASE_SELECT_ACTIVE_BUILDER.md',part})}));
+   const manifestSession={id:'manifest-history',status:'cancelled',history:manifestCalls.flatMap((call,i)=>[call,{type:'function_call_output',call_id:call.call_id,content:JSON.stringify({status:'delivered_part',name:'DATABASE_SELECT_ACTIVE_BUILDER.md',part:i+1,parts:4,content:'doc-part-'+(i+1)})}]),tool_calls:[],events:manifestCalls.slice(0,3).map(call=>({kind:'ai_manifest_acknowledged',call_id:call.call_id})),provider_run:{kind:'ai_manifest',call_id:'manifest-4',phase:'unknown'}};
+   const renderManifest=(session,item)=>vm.runInNewContext('renderAgentTool('+JSON.stringify(session)+','+JSON.stringify(item)+')',context);
+   manifestCalls.forEach((call,i)=>{
+    const card=renderManifest(manifestSession,call);
+    assert.ok(nodeText(card).includes(i===3?'AI Manifest · provider acknowledgement UNKNOWN':'AI Manifest · acknowledged'),'Manifest delivery must be call-bound');
+    assert.ok(!nodeText(card).includes('Unsupported tool request'),'handled Manifest is not unsupported');
+    assert.ok(nodeText(card).includes('doc-part-'+(i+1)),'exact recorded document result is inspectable');
+    assert.ok(!find(card,node=>node.tagName==='button'),'Manifest card must not offer replay or approval');
+   });
+   const manifestPending=renderManifest({...manifestSession,events:[],provider_run:{kind:'ai_manifest',call_id:'manifest-4',phase:'prepared'}},manifestCalls[3]);
+   assert.ok(nodeText(manifestPending).includes('prepared (delivery not confirmed)'));
+   const manifestUnconfirmed=renderManifest({...manifestSession,events:[],provider_run:null},manifestCalls[0]);
+   assert.ok(nodeText(manifestUnconfirmed).includes('result recorded (delivery unconfirmed)'));
+   const manifestDenied=renderManifest({...manifestSession,events:[{kind:'ai_manifest_acknowledged',call_id:'manifest-1'}],history:[manifestCalls[0],{type:'function_call_output',call_id:'manifest-1',content:'{"s":"REJECTED","error":"invalid argument"}'}],provider_run:null},manifestCalls[0]);
+   assert.ok(nodeText(manifestDenied).includes('Manifest request rejected or failed'));
+   assert.ok(!nodeText(manifestDenied).includes('Unsupported tool request'));
+   const manifestUnsupported=renderManifest({...manifestSession,history:[manifestCalls[0]],events:[],tool_calls:[{call_id:'manifest-1',status:'rejected',result:'{"reason_code":"UNSUPPORTED_TOOL"}'}],provider_run:null},manifestCalls[0]);
+   assert.ok(nodeText(manifestUnsupported).includes('Unsupported tool request'));
+   assert.ok(find(manifestUnsupported,node=>node.tagName==='button'&&node.textContent==='Send rejection to AI'),'actual denial retains feedback action');
    // Token readout is scoped to the selected conversation and reports the
    // serialized provider request estimate during SENDING without claiming an
    // exact tokenizer or historical usage for pre-upgrade sessions.

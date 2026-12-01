@@ -1576,6 +1576,36 @@ function renderAgentTool(session,item){
   if(output)box.append(detail('Observed workspace result',String(output.content||''),'collection-result'));
   return box;
  }
+ if(item.name==='taskdeck_ai_manifest'&&record?.status!=='rejected'&&
+    !(session.events||[]).some(e=>e.call_id===item.call_id&&e.kind==='tool_proposal_rejected')){
+  // Manifest is a read-only document tool, not a Patch proposal. Its
+  // observation and provider delivery are separate, call-bound facts.
+  const outputs=(session.history||[]).filter(x=>x.type==='function_call_output'&&x.call_id===item.call_id);
+  const output=outputs.length===1?outputs[0]:null;
+  const events=(session.events||[]).filter(e=>e.call_id===item.call_id);
+  const ack=events.some(e=>e.kind==='ai_manifest_acknowledged');
+  const run=session.provider_run;
+  const phase=run?.kind==='ai_manifest'&&run.call_id===item.call_id?String(run.phase||''):'';
+  let data=null;
+  try{if(output)data=JSON.parse(String(output.content||''));}catch{}
+  const status=String(data?.status||data?.s||'').toUpperCase();
+  const denied=events.some(e=>e.kind==='ai_manifest_rejected')||
+   ['REJECTED','FAILED','NOT_FOUND','ERROR','EXHAUSTED'].includes(status)||Boolean(data?.error);
+  let delivery='awaiting result';
+  if(outputs.length>1)delivery='ambiguous result records';
+  else if(phase==='unknown')delivery='provider acknowledgement UNKNOWN';
+  else if(phase==='sending')delivery='sending to AI';
+  else if(phase==='prepared')delivery='prepared (delivery not confirmed)';
+  else if(output&&ack)delivery='acknowledged';
+  else if(output)delivery='result recorded (delivery unconfirmed)';
+  else if(session.status==='cancelled'||session.status==='failed')delivery='interrupted (no recorded result)';
+  box.append(agentEl('span','','AI Manifest · '+delivery));
+  if(denied)box.append(agentEl('p','agentchat-tool-summary','Manifest request rejected or failed. Inspect the diagnostic before correcting the request.'));
+  if(phase==='unknown')box.append(agentEl('p','agentchat-tool-summary','Do not replay the uncertain provider request. Use the conversation reconciliation controls.'));
+  box.append(detail('Inspect AI Manifest request',String(item.arguments||''),'manifest-request'));
+  if(output)box.append(detail('AI Manifest result',String(output.content||''),'manifest-result'));
+  return box;
+ }
  if(item.name!=='taskdeck_submit_patch'){
   box.append(agentEl('span','','Unsupported tool request · not executed'));
   box.append(agentEl('p','agentchat-tool-summary','Rejected tool: '+String(item.name||'unknown')+'. No command was executed.'));
