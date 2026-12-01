@@ -24,3 +24,10 @@ func TestAgentCollectRequestFullSync(t *testing.T) {
 		t.Fatalf("merged ai_context=%s", raw)
 	}
 }
+
+func TestPriorityManifestSyncAgentIdentityIsServerOwned(t *testing.T){
+ merged,err:=agentMergeCollectAIContext([]byte(`{"actions":[{"type":"overview","path":"."}],"ai_context":{"agent_id":"another-conversation","request_full_sync":true}}`),"agent_chat:actual",false)
+ if err!=nil{t.Fatal(err)}
+ var root struct{Context map[string]any `json:"ai_context"`}
+ if json.Unmarshal(merged,&root)!=nil||root.Context["agent_id"]!="agent_chat:actual"||root.Context["request_full_sync"]!=true{t.Fatal("explicit sync lost or caller overrode conversation identity")}
+}

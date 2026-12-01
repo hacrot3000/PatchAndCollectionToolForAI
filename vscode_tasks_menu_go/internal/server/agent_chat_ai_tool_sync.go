@@ -49,7 +49,7 @@ func agentMergeCollectAIContext(body []byte, agentID string, requestFullSync boo
 		var existing map[string]any
 		if json.Unmarshal(raw, &existing) == nil {
 			for k, v := range existing {
-				ctx[k] = v
+				if k!="agent_id"{ctx[k] = v}
 			}
 			if requestFullSync {
 				ctx["request_full_sync"] = true

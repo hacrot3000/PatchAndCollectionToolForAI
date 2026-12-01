@@ -44,6 +44,9 @@ func agentExpandCollectionToolArguments(raw string, resolvers ...ucc.PathResolve
 	if !agentUCPCompactCollectEnabled() {
 		return "", errors.New("compact collection field c requires UCP mode")
 	}
+	for field:=range envelope{
+		if field!="c"&&field!="limits"&&field!="ai_context"{return "",fmt.Errorf("unsupported compact collection field %q",field)}
+	}
 	var compact string
 	if err := json.Unmarshal(cField, &compact); err != nil || strings.TrimSpace(compact) == "" {
 		return "", errors.New("invalid compact collection field c")
@@ -67,6 +70,20 @@ func agentExpandCollectionToolArguments(raw string, resolvers ...ucc.PathResolve
 		if err != nil {
 			return "", err
 		}
+	}
+	if rawContext,present:=envelope["ai_context"];present{
+		var syncContext map[string]json.RawMessage
+		if json.Unmarshal(rawContext,&syncContext)!=nil||syncContext==nil{return "",errors.New("compact ai_context must be an object")}
+		for k,v:=range syncContext{
+			if k!="request_full_sync"{return "",fmt.Errorf("unsupported compact ai_context field %q",k)}
+			var flag *bool
+			if json.Unmarshal(v,&flag)!=nil||flag==nil{return "",errors.New("request_full_sync must be boolean")}
+		}
+		var body map[string]json.RawMessage
+		if err=json.Unmarshal(compiled,&body);err!=nil{return "",err}
+		body["ai_context"]=rawContext
+		compiled,err=json.Marshal(body)
+		if err!=nil{return "",err}
 	}
 	return string(compiled), nil
 }
