@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+	"unicode"
 )
 
 type Program struct {
@@ -136,6 +137,7 @@ func Parse(raw string) (*Program, error) {
 		case "end":
 			return nil, newError(CodeSyntax, lineNo, 0, "end without open pack block")
 		case "read", "file":
+			if len(tokens)<2 || len(tokens)>4 {return nil,newError(CodeSyntax,lineNo,0,"read requires path [start:end]; e.g. read HANDOFF.md")}
 			if actionCount >= MaxActions {
 				return nil, newError(CodeLimit, lineNo, 0, "action limit exceeded")
 			}
@@ -145,7 +147,7 @@ func Parse(raw string) (*Program, error) {
 			}
 			act := map[string]any{"type": "file", "path": p}
 			if len(tokens) >= 3 {
-				if start, end, ok := atoiLineRange(tokens[2]); ok {
+				if start, end, ok := atoiLineRange(tokens[2]); ok && len(tokens)==3 {
 					act = map[string]any{"type": "range", "path": p, "start_line": start, "end_line": end}
 				} else if len(tokens) >= 4 {
 					start, e1 := strconv.Atoi(tokens[2])
@@ -526,7 +528,13 @@ func Parse(raw string) (*Program, error) {
 			actions = append(actions, act)
 			actionCount++
 		default:
-			return nil, newError(CodeUnknown, lineNo, 0, "unknown UCC verb "+tokens[0])
+			// Only a single file-like token may lower to a native file read.
+			// No shell inference, directory expansion, or bypass of native preflight.
+			if len(tokens)==1 && bareFilePath(tokens[0]) {
+				path,err:=resolvePath(tokens[0],lineNo);if err!=nil{return nil,err}
+				actions=append(actions,map[string]any{"type":"file","path":path});actionCount++
+			} else {return nil,newError(CodeUnknown,lineNo,0,"unknown UCC verb; use read HANDOFF.md")}
+
 		}
 		_ = quoted
 	}
@@ -536,6 +544,7 @@ func Parse(raw string) (*Program, error) {
 	if packOpen {
 		return nil, newError(CodeSyntax, len(lines), 0, "unclosed pack block")
 	}
+	if len(actions)>MaxActions{return nil,newError(CodeLimit,len(lines),0,"action limit exceeded")}
 	if len(actions) == 0 {
 		return nil, newError(CodeSyntax, 0, 0, "UCC program has no actions")
 	}
@@ -549,4 +558,19 @@ func parseInlineJSON(raw string, out any) error {
 		return fmt.Errorf("empty")
 	}
 	return json.Unmarshal([]byte(raw), out)
+}
+
+// Deliberately conservative shorthand: a relative file with an explicit
+// extension, no hidden/traversal segments, control or command punctuation.
+// Paths with spaces can use the explicit read verb and quoted operand.
+func bareFilePath(path string) bool {
+ if path==""||len(path)>MaxPathBytes||strings.HasPrefix(path,"/")||strings.Contains(path,".."){return false}
+ parts:=strings.Split(path,"/")
+ for _,part:=range parts{
+  if part==""||strings.HasPrefix(part,"."){return false}
+  for _,r:=range part{if !unicode.IsLetter(r)&&!unicode.IsDigit(r)&&r!='_'&&r!='-'&&r!='.'{return false}}
+ }
+ last:=parts[len(parts)-1]
+ i:=strings.LastIndexByte(last,'.')
+ return i>0&&i<len(last)-1
 }

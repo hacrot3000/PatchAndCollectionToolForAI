@@ -6,14 +6,14 @@ func compactCollectionToolContract(nativeLimits map[string]any) (map[string]any,
 	props := map[string]any{
 		"c": map[string]any{
 			"type":        "string",
-			"description": "UCC v1 compact collection program; one line per command, LF separated",
+			"description": "UCC v1, LF-separated: read HANDOFF.md; read src/a.go 1:40 (one action per line)",
 		},
 	}
 	required := []string{"c"}
 	if len(nativeLimits) > 0 {
 		props["limits"] = map[string]any{"type": "object", "additionalProperties": true}
 	}
-	guidance := "UCC v1: taskdeck_collect_workspace {c:string}; LF-separated bounded DSL, one action per command. Compact requests omit TaskDeck-generated identity and metadata. Prefer dedicated actions over cmd; use exact native options; source/evidence summaries use s=status, n=native status, v=verified, p=partial, t=requested text, x=text truncated, c=receipt/coverage refs, u=UCE refs, e=error, w=warning, g=coverage state, h=repair hint. Recall verified bytes with `recall Cn path start:end`, `recall Ln start:end`, or `recall Fn/Hn start:end`. Full artifacts remain local; request taskdeck_ai_manifest for authoritative docs."
+	guidance := "UCC v1: taskdeck_collect_workspace {c:string}; LF-separated DSL: read HANDOFF.md; read src/a.go 1:40; quote paths with spaces. Compact requests omit TaskDeck-generated identity and metadata. Prefer dedicated actions over cmd; use exact native options; source/evidence summaries use s=status, n=native status, v=verified, p=partial, t=requested text, x=text truncated, c=receipt/coverage refs, u=UCE refs, e=error, w=warning, g=coverage state, h=repair hint. Recall verified bytes with `recall Cn path start:end`, `recall Ln start:end`, or `recall Fn/Hn start:end`. Full artifacts remain local; request taskdeck_ai_manifest for authoritative docs."
 	return map[string]any{
 		"type":                 "object",
 		"properties":           props,

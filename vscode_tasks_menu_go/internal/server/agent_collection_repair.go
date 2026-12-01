@@ -29,7 +29,10 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  field:=agentCollectionFieldPattern.FindString(message)
  expected:="Use the required/allowed fields in the current native COLLECT schema."
  example:=`{"actions":[{"type":"overview","path":"."}]}`
- if strings.Contains(message,"paths must be a non-empty array"){
+ if strings.Contains(message,"UCC_"){
+  expected="UCC: one verb and operands per line; quote paths with spaces. No shell inference."
+  example=`{"c":"read HANDOFF.md"}`
+ }else if strings.Contains(message,"paths must be a non-empty array"){
   expected="Non-empty JSON array of project-relative strings. Native action indexes are one-based."
   example=`{"type":"pack","paths":["known-relative-file"]}`
  }else if strings.Contains(message,"git.operations"){
