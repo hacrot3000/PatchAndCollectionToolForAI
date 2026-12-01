@@ -15,6 +15,7 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
  "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
  sessionpkg "bletonfc/vscode_tasks_menu/internal/session"
@@ -35,6 +36,7 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
  native:=sessionpkg.NewManager(1<<20);s.Sessions=native
  t.Cleanup(func(){native.Shutdown(2*time.Second)})
  if err=os.WriteFile(filepath.Join(s.Workspace,"reuse-source.txt"),[]byte("keep\nmove-me\nend\n"),0600);err!=nil{t.Fatal(err)}
+ if err=os.WriteFile(filepath.Join(s.Workspace,"guard-sentinel.txt"),[]byte("unchanged sentinel\n"),0600);err!=nil{t.Fatal(err)}
  spec,history:=enableRunAutomationFixture(t,s,spec,true,false)
  var requests atomic.Int32
  var published atomic.Value
@@ -60,8 +62,13 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
   switch n:=requests.Add(1);n{
   case 1:
-   return agentchat.ResponsesResult{ResponseID:"collect",Calls:[]agentchat.FunctionCall{{CallID:"collect-source",Name:"taskdeck_collect_workspace",Arguments:`{"c":"file reuse-source.txt"}`}}},nil
+   return agentchat.ResponsesResult{ResponseID:"sentinel-before",Calls:[]agentchat.FunctionCall{{CallID:"sentinel-before",Name:"taskdeck_collect_workspace",Arguments:`{"c":"read guard-sentinel.txt 1:1"}`}}},nil
   case 2:
+   out,e:=outputFor(payload,"sentinel-before");if e!=nil{return agentchat.ResponsesResult{},e}
+   var status,text string;_=json.Unmarshal(out["s"],&status);_=json.Unmarshal(out["t"],&text)
+   if status!="PASS"||!strings.Contains(text,"unchanged sentinel"){return agentchat.ResponsesResult{},fmt.Errorf("missing sentinel evidence before UCE")}
+   return agentchat.ResponsesResult{ResponseID:"collect",Calls:[]agentchat.FunctionCall{{CallID:"collect-source",Name:"taskdeck_collect_workspace",Arguments:`{"c":"file reuse-source.txt"}`}}},nil
+  case 3:
    out,e:=outputFor(payload,"collect-source");if e!=nil{return agentchat.ResponsesResult{},e}
    var catalog string;_ = json.Unmarshal(out["u"],&catalog)
    for _,line:=range strings.Split(catalog,"\n"){
@@ -72,7 +79,7 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
     }
    }
    return agentchat.ResponsesResult{},fmt.Errorf("native source catalog missing full F: %q",catalog)
-  case 3:
+  case 4:
    out,e:=outputFor(payload,"cut-keep");if e!=nil{return agentchat.ResponsesResult{},e}
    var status,p string
    _=json.Unmarshal(out["s"],&status);_=json.Unmarshal(out["p"],&p)
@@ -84,12 +91,17 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
    // A subsequent proposal can be emitted in this response, but only the
    // actual committed ACK may make its saved source available to approval.
    return proposal("paste-saved","paste "+p+" @h \"second-copy.txt\"")
-  case 4:
+  case 5:
    out,e:=outputFor(payload,"paste-saved");if e!=nil{return agentchat.ResponsesResult{},e}
    var status string
    _=json.Unmarshal(out["s"],&status)
    if status!="PASS"{return agentchat.ResponsesResult{},fmt.Errorf("second native proof missing")}
-   return agentchat.ResponsesResult{ResponseID:"complete",Text:"Saved register reused successfully."},nil
+   return agentchat.ResponsesResult{ResponseID:"sentinel-after",Calls:[]agentchat.FunctionCall{{CallID:"sentinel-after",Name:"taskdeck_collect_workspace",Arguments:`{"c":"read guard-sentinel.txt 1:1"}`}}},nil
+  case 6:
+   out,e:=outputFor(payload,"sentinel-after");if e!=nil{return agentchat.ResponsesResult{},e}
+   var status,text string;_=json.Unmarshal(out["s"],&status);_=json.Unmarshal(out["t"],&text)
+   if status!="PASS"||!strings.Contains(text,"unchanged sentinel"){return agentchat.ResponsesResult{},fmt.Errorf("missing sentinel evidence after UCE")}
+   return agentchat.ResponsesResult{ResponseID:"complete",Text:"Saved register reused and readback verified."},nil
   default:return agentchat.ResponsesResult{},fmt.Errorf("unexpected provider request %d",n)
   }
  }
@@ -138,7 +150,16 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
   if w.Code!=202{t.Fatalf("reconcile %s: %d %s",callID,w.Code,w.Body)}
  }
  waitForAgentRunStatus(t,manager,spec.RunID,agentrun.Completed)
- if requests.Load()!=4{t.Fatalf("unexpected provider requests: %d",requests.Load())}
+ if requests.Load()!=6{t.Fatalf("unexpected provider requests: %d",requests.Load())}
+ rec,found:=manager.Get(spec.RunID);if !found{t.Fatal("completed run missing")}
+ inputs,err:=s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(context.Background(),"local"),rec.Spec);if err!=nil{t.Fatal(err)}
+ g,ok:=readRunCollectionProgress("local",rec.Spec,inputs)
+ if !ok||g.Counters.NativeReads!=3||g.Counters.NewEvidence!=2||g.Counters.UnknownEvidence!=1||g.Counters.DuplicateEvidence!=0||g.Coverage==nil||!g.Coverage.Evicted||len(g.Coverage.Entries)!=1{
+  t.Fatalf("UCE mutation retained historical coverage: %+v",g)
+ }
+ key,ok:=cp.NewCoverageKey(g.Counters.Objective,"guard-sentinel.txt",uce.DigestString("unchanged sentinel\n"))
+ if !ok||g.Coverage.Entries[0].Key!=key{t.Fatal("post-UCE guard retained stale source coverage")}
+ if g.Counters.VerifiedProgressEvents!=0{t.Fatal("native execution fabricated task acceptance")}
  for path,want:=range map[string]string{"reuse-source.txt":"keep\nend\n","first-copy.txt":"move-me\n","second-copy.txt":"move-me\n"}{
   data,e:=os.ReadFile(filepath.Join(s.Workspace,path));if e!=nil||string(data)!=want{t.Fatalf("native result %s=%q %v",path,data,e)}
  }
