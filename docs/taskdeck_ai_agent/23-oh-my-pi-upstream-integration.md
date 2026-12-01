@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 59/72 subtask = 81,94%** (Lane A 21 + Lane B 38; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `469874d84dd4133a20aa8e4b2cb98b34b42cdc9b` (B51 detached register retention and immutable publication lifecycle). Full milestone verification pending; B51 tests not yet executed.
+**Latest Lane B source checkpoint verified on main:** `b5d7b93de7cba1f79388200b74ddc58ebb5032a7` (B52 register revision isolation and compact guidance; OMP-04 source coded). Full milestone verification pending; B52 tests not yet executed.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -834,3 +834,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B52 — register revision isolation and minimal guidance (2026-12-01)
 
 - Parent `cfebf154dd537f001be7ea91461352edb1f92175`. Revision rebuild validates local cut/paste/keep sequence before resolving, distinguishes qualified historical paste, detaches child IR, preserves parent guards/check and rejects changed existing check (fresh proposal required). Fix verified block cut staging to lower the same full block span before byte comparison. P-specific bounded diagnostic, shorten existing provider reuse guidance in place, document minimal examples, no new store. Extend revision fixtures for orphan/qualified paste, duplicate register and pointer isolation, preserve checks. 04.2.3 source credited; OMP-04 CODED; 59/72 (81.94%), source 59/66 (89.39%). Tests authored, not run; no manual CI. Full native integration and token measurement pending. Shared responses.go edit limited to existing UCE register instruction string.
+
+- B52 source `b5d7b93de7cba1f79388200b74ddc58ebb5032a7` verified on main; scoped diff 8 paths. No manual CI; tests authored but not executed.
