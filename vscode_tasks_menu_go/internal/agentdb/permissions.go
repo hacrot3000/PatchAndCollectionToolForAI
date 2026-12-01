@@ -4,6 +4,7 @@ import (
  "crypto/rand"
  "encoding/hex"
  "errors"
+ "reflect"
  "sync"
 )
 
@@ -81,7 +82,10 @@ func(m *Manager)Begin(s Scope,t Target,callID string,r PermissionRequest)(Pendin
  st,err:=m.get(s,true);if err!=nil{return Pending{},err}
  st.mu.Lock();defer st.mu.Unlock()
  if st.retired{return Pending{},ErrStale}
- if st.pending!=nil{return Pending{},ErrStale}
+ if st.pending!=nil{
+  if st.pending.CallID!=callID||st.pending.target!=t||!reflect.DeepEqual(st.pending.Request,r){return Pending{},ErrStale}
+  p:=st.pending.Pending;p.Request=cloneRequest(p.Request);return p,nil
+ }
  var id [24]byte
  if _,err:=rand.Read(id[:]);err!=nil{return Pending{},err}
  p:=Pending{ID:hex.EncodeToString(id[:]),CallID:callID,Request:cloneRequest(r)}
@@ -100,6 +104,12 @@ func(m *Manager)Pending(s Scope)(Pending,bool){
 // current profile and authenticates the actual browser owner + call binding.
 // Unchecked boxes grant nothing; an empty selection is a rejection.
 func(m *Manager)Decide(s Scope,t Target,id,callID string,selected []Choice)([]Grant,error){
+ return m.DecideWithCommit(s,t,id,callID,selected,nil)
+}
+
+// Commit records the owner's exact decision before authority changes.
+// Failed local persistence grants nothing and permits a fresh owner review.
+func(m *Manager)DecideWithCommit(s Scope,t Target,id,callID string,selected []Choice,commit func([]Grant)error)([]Grant,error){
  st,err:=m.get(s,false);if err!=nil{return nil,ErrStale}
  st.mu.Lock();defer st.mu.Unlock()
  p:=st.pending
@@ -115,7 +125,9 @@ func(m *Manager)Decide(s Scope,t Target,id,callID string,selected []Choice)([]Gr
  }
  if len(st.grants)+added>maxGrants{return nil,errors.New("database grant limit reached")}
  out:=make([]Grant,0,len(selected))
- for _,c:=range selected{st.grants[grantKey{t,c}]=true;out=append(out,Grant{t.ProfileID,t.Database,c.Table,c.Operation})}
+ for _,c:=range selected{out=append(out,Grant{t.ProfileID,t.Database,c.Table,c.Operation})}
+ if commit!=nil{if err:=commit(append([]Grant(nil),out...));err!=nil{return nil,err}}
+ for _,c:=range selected{st.grants[grantKey{t,c}]=true}
  st.pending=nil
  return out,nil
 }

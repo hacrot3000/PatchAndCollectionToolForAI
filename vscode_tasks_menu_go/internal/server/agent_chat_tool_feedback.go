@@ -263,7 +263,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		if _, found := findAgentToolCall(x.History, call.CallID); !found {
 			return agentDeliverResult{}, agentContinueError{409, "source Patch call not in transcript"}
 		}
-	} else if !agentCanDeliverRejectedToolCall(x, call) && !(call.Name == agentchat.AskUserToolName && call.Status == "done" && agentchat.ValidAskUserRecord(call, x.History)) {
+	} else if !agentCanDeliverRejectedToolCall(x, call) && !agentchat.ValidUserDecisionRecord(call,x.History) {
 		return agentDeliverResult{}, agentContinueError{409, "unsupported tool has no rejection record"}
 	}
 	identity, err := patchtool.EnsureProjectIdentity(s.Workspace)
@@ -322,7 +322,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 				return agentDeliverResult{}, agentContinueError{409, "sibling output already exists in canonical history"}
 			}
 		}
-		if sibling.Name != "taskdeck_submit_patch" && sibling.Name != uce.ToolName && !agentHistoryCallIsUCE(x.History, sibling.CallID) && !agentCanDeliverRejectedToolCall(x, sibling) && !(sibling.Name == agentchat.AskUserToolName && sibling.Status == "done" && agentchat.ValidAskUserRecord(sibling, x.History)) {
+		if sibling.Name != "taskdeck_submit_patch" && sibling.Name != uce.ToolName && !agentHistoryCallIsUCE(x.History, sibling.CallID) && !agentCanDeliverRejectedToolCall(x, sibling) && !agentchat.ValidUserDecisionRecord(sibling,x.History) {
 			return agentDeliverResult{}, agentContinueError{409, "unsupported tool has no source call"}
 		}
 		if !sibling.TextFallback && sibling.Status == "done" {
@@ -348,7 +348,10 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	}
 	toolAvailable := model.ToolCalling && s.agentToolCapabilityVerified(owner, p, model)
 	instructions, currentInstructions := agentChatInstructionsWithAutomationParts(x, toolAvailable, identity.Key)
-	if call.Name == agentchat.AskUserToolName && call.Status == "done" {
+	if agentchat.ValidDatabasePermissionRecord(call,x.History){
+		currentInstructions+=" The database permission output is the owner's recorded decision, not enduring authority. Native execution rechecks live per-conversation grants. Never infer grants from history after restart, use raw SQL or rerun an uncertain mutation."
+		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, "")
+	} else if call.Name == agentchat.AskUserToolName && call.Status == "done" {
 		currentInstructions += " The taskdeck_ask_user output contains actual user-submitted answers (or explicit cancellation), not model guesses. Interpret selected IDs using the original question schema; continue the original task according to those answers. They do not authorize any native Patch or bypass approvals."
 		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, "")
 	} else {

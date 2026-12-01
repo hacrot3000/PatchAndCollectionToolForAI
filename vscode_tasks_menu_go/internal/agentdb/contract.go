@@ -14,6 +14,9 @@ import (
 )
 
 const (
+ // Kept off until the isolated executor, durable write receipt and native
+ // continuation regression are wired. No half-implemented advertised tools.
+ ToolsEnabled = false
  PermissionTool = "taskdeck_database_permission"
  ExecuteTool = "taskdeck_database_execute"
  MaxTables = 32

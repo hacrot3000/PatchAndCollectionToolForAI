@@ -2,6 +2,7 @@ package server
 
 import (
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uct"
 	"encoding/json"
@@ -233,6 +234,13 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 				x.ToolCalls = append(x.ToolCalls, agentchat.ToolCallRecord{CallID: call.CallID, Name: call.Name, Status: "pending", ModelTurnID: result.ResponseID, ArgumentsSHA256: agentPatchPayloadSHA256(call.Arguments)})
 				x.AppendEvent("user_questions_pending", "waiting_tool", call.CallID, "")
 				registeredCall = true
+			}
+		}
+		if agentdb.ToolsEnabled && toolAvailable && x.Owner=="local" && i==0 && len(result.Calls)==1 && call.Name==agentdb.PermissionTool {
+			if _,err:=agentdb.ParsePermission(call.Arguments);err==nil{
+				x.ToolCalls=append(x.ToolCalls,agentchat.ToolCallRecord{CallID:call.CallID,Name:call.Name,Status:"pending",ModelTurnID:result.ResponseID,ArgumentsSHA256:agentPatchPayloadSHA256(call.Arguments)})
+				x.AppendEvent("database_permission_pending","waiting_tool",call.CallID,"")
+				registeredCall=true
 			}
 		}
 		// Invalid UCE calls use the common bounded denial loop below. Do
