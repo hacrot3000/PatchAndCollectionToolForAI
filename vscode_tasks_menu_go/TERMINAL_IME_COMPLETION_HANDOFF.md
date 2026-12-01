@@ -48,3 +48,9 @@ Tested source commit: 924955c600541fce6fbba614b18a8e6f5d0d2d6c
 - NOT_RUN real Node runner, full Go build/CI and real browser/PTY; git HTTPS from execution container cannot resolve github.com.
 - NOT_RUN physical macOS Telex/VNI, Safari/Chrome/Firefox and SSH high-latency tests. In particular native xterm loss of spaces without composition events is not claimed fixed. The opt-in native IME input modal is implemented; upstream vendor replacement remains deferred pending reproducible traces and reviewed fix.
 - Next: run `node --test test_smartterminal_keyboard.cjs test_smartterminal_path_ui.cjs test_smartterminal_broadcast.cjs test_smartterminal_reserved_prompt.cjs` from vscode_tasks_menu_go; verify direct Telex, IME modal and exact PTY input on macOS, then decide on targeted vendor backport. Keep native COLLECT/PATCH and unrelated work untouched.
+
+## Checkpoint 5 — reviewed xterm backport
+Base: c88b60ab447254fe1cbaa84158f9fb630a246d39
+- [x] Confirmed upstream #6144 closed, PR #6200 merged (f211a26a1cbd34260520ee53b66eba0aee515ca5). Backport only the modifier-key gate change into pinned xterm 6.0.0; preserve exact remaining bundle bytes. Provenance and executable method-level test added.
+- [ ] Execute targeted vendor regression and record outcome.
+- #5887/#6045/#6078 remain distinct open issues; relaxing the general input gate alone can duplicate text. No claim that #6200 alone fixes Vietnamese Telex space loss.

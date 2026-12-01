@@ -16,3 +16,6 @@ Vendored files:
 - addon-fit.js
 - LICENSE-xterm.txt
 - LICENSE-addon-fit.txt
+
+Local reviewed backports (base xterm 6.0.0):
+- xtermjs/xterm.js PR #6200 (merged f211a26a1cbd34260520ee53b66eba0aee515ca5): do not arm _keyDownSeen on Shift/Ctrl/Alt modifier-only keydown. Equivalent minified change in CoreBrowserTerminal._keyDown; no other vendor code changed. See test_xterm_ime_backport.cjs.
