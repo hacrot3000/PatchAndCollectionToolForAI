@@ -188,7 +188,7 @@ test('Up at the first suggestion passes through xterm to shell history',()=>{
  const historyDown=h.key('ArrowDown');
  assert.equal(historyDown.result,true,'Down returns through xterm while browsing history');
  assert.equal(historyDown.event.defaultPrevented,false);
- h.input('x');h.setLine('$ lsx');
+ h.input(' ');h.setLine('$ ls ');
  assert.equal(h.menu.classList.contains('visible'),true,'typing resumes autocomplete');
 });
 test('Up with no suggestion selected is also native history, but Up within list navigates suggestions',()=>{
@@ -223,7 +223,7 @@ test('Ctrl+Up and Ctrl+Down send unmodified history bytes with or without popup'
  assert.equal(down.event.defaultPrevented,true);
  assert.deepEqual(h.sent,['\x1b[A','\x1b[B']);
  assert.ok(h.focuses.length>=2,'keep keyboard focus in terminal');
- h.input('z');h.setLine('$ lsz');
+ h.input(' ');h.setLine('$ ls ');
  assert.equal(h.menu.classList.contains('visible'),true,'typing restores completion after Ctrl+history');
 });
 test('Ctrl+history follows Broadcast queue and honors cancellation',()=>{

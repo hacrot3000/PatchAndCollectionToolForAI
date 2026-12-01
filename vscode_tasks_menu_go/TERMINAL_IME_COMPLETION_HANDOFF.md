@@ -17,3 +17,12 @@ Base: 9eaa95f1b8b2d16b26abb80926330a41b3ab225d
 Source changes: smartterminal.js, keyboard/path UI tests.
 Validation: source implementation only; tests not yet executed. Echo prediction covers end-of-line printable input and simple deletion; unknown edits await changed rendered output. Composition settling is a conservative short UI guard, not a guarantee about browser IME correctness. No vendor changes.
 Next: focused executable regressions, then native input fallback and Unicode safety.
+
+## Checkpoint 2
+Base: a9800d055d0cf7d3d21145224629238d0d02e9b8
+- [x] C1 Native browser IME input button/modal; insert printable single-line text through public xterm input API (normal onData path, never implicit Enter).
+- [x] A3a use xterm cell coordinates rather than UTF-16 offsets; disallow alternate buffer, invalid cursor, and task sessions; cover ordinary input after partial completion and final partial acceptance.
+- [x] D1 upstream review: xterm 6.0.0 is installed. Relevant open reports https://github.com/xtermjs/xterm.js/issues/6144 and https://github.com/xtermjs/xterm.js/issues/6078; no reviewed universal Telex patch established. Do not patch minified vendor speculatively. Native modal is the explicit fallback; direct terminal IME requires real browser traces/validation.
+- [ ] A3b execute focused tests; container cannot resolve github.com, connector-based source testing next.
+- [ ] E1 macOS physical IME validation.
+Next: run focused regressions, update handoff with actual outcomes. Existing IME timer is not a substitute for platform evidence. Unknown edits use changed-render recovery, not a server-side acknowledgement.

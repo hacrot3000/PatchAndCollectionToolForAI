@@ -76,6 +76,8 @@ test('cp Cli suggests Client directory, then Client/as suggests nested assets; T
  assert.equal(tab.allowed,false);
  assert.equal(tab.event.prevented,true);
  assert.deepEqual(h.sent,['ent/']);
+ h.setLine('$ cp Client/');
+ h.context.TaskDeckSmartTerminal.onInput(h.view,'as');
  h.setLine('$ cp Client/as');
  // The second directory lookup reads only Client/, rather than scanning a tree.
  h.context.TaskMenuApp.jsonFetch=url=>{
@@ -462,6 +464,7 @@ test('Ctrl+ArrowRight forwards only accepted text to Broadcast and passes throug
  // The injected guide generator above is intentionally unconditional.
  // Remove it before asserting the no-suggestions pass-through branch.
  h.context.TaskDeckCommandGuides={suggest:()=>[]};
+ h.setLine('$ aaa bbb ccc');
  h.setLine('$ echo no-completion-match-xyz');
  assert.equal(h.key('ArrowRight',{ctrlKey:true}).allowed,true);
 });

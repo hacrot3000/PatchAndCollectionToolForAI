@@ -21,6 +21,11 @@ css.textContent=[
  '.smartterm-option.active,.smartterm-option:hover{background:#2e5679;color:#fff}',
  '.smartterm-ghost{position:fixed;z-index:14890;pointer-events:none;color:#97adc3;background:rgba(10,15,20,.55);white-space:pre;font:13px ui-monospace,monospace;display:none;max-width:40vw;overflow:hidden}',
  '.smartterm-ghost.inline-replace{background:#050607;max-width:none;overflow:visible;border-radius:1px}',
+ '.smartterm-native-input{color:inherit;background:#17212d;border:1px solid #57718c;border-radius:8px;width:min(560px,90vw);padding:16px}',
+ '.smartterm-native-input::backdrop{background:#0007}',
+ '.smartterm-native-input textarea{display:block;width:100%;box-sizing:border-box;font:16px ui-monospace,monospace;resize:vertical;padding:8px;margin:8px 0;color:inherit;background:transparent}',
+ '.smartterm-native-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}',
+ 'html[data-taskmenu-theme="light"] .smartterm-native-input{background:#f7fbff;color:#26384c}',
  '.smartterm-ghost .suggestion-muted,.smartterm-option .suggestion-muted{color:#9db4c9;opacity:.7}',
  '.smartterm-ghost .suggestion-typed{color:#e1edfa}',
  '.smartterm-option .suggestion-typed{color:inherit;font-weight:600}',
@@ -47,7 +52,7 @@ function writable(view){return view?.canControl&&!view.tabReadOnly&&!app.browser
  view.ws?.readyState===WebSocket.OPEN&&!view.closed;}
 function ready(view){
  const shell=integration?.getState(view?.meta?.id);
- return writable(view)&&shell?.seenPrompt&&shell.commandRow!=null&&!shell.executing;
+ return writable(view)&&(!view.meta?.kind||view.meta.kind==='terminal')&&view.term?.buffer?.active?.type!=='alternate'&&shell?.seenPrompt&&shell.commandRow!=null&&!shell.executing;
 }
 // Bash 4.x / remote login shells may omit OSC 133 prompt boundaries. Permit
 // TaskDeck directives only at the *current editable Bash prompt*, never from
@@ -62,15 +67,15 @@ function bashPromptLine(view){
  if(meta.kind&&meta.kind!=='terminal')return null;
  if(![0,-1].includes(meta.task_id==null?0:Number(meta.task_id)))return null;
  const buffer=view.term?.buffer?.active;
- if(!buffer)return null;
+ if(!buffer||buffer.type==='alternate')return null;
  const row=Number(buffer.baseY||0)+Number(buffer.cursorY||0);
  const line=buffer.getLine?.(row);
  if(!line||line.isWrapped)return null;
- const x=Number(buffer.cursorX||0),rendered=line.translateToString(false);
- if(!Number.isFinite(x)||x<1||x>rendered.length)return null;
- // Cursor must be at the end, not editing in the middle of a command.
- if(rendered.slice(x).trim())return null;
- const visible=rendered.slice(0,x);
+ const x=Number(buffer.cursorX||0);
+ if(!Number.isFinite(x)||x<1||x>(line.length??line.translateToString(false).length))return null;
+ // Cursor coordinates are terminal cells, not UTF-16 string offsets.
+ if(lineCells(line,x).trim())return null;
+ const visible=lineCells(line,0,x);
  // Typical Bash prompts: user@host:/cwd$ ... or [user@host cwd]# ...
  const match=/^(?:[\w.-]+@[\w.-]+:[^\r\n]{0,400}|\[[\w.-]+@[\w.-]+ [^\r\n]{0,300}\])[#$] +([^\r\n\x00-\x1f\x7f]{0,1024})$/.exec(visible);
  return match?match[1]:null;
@@ -81,24 +86,29 @@ function readReservedLine(view){
  if(shell?.executing)return null;
  return bashPromptLine(view);
 }
+function lineCells(line,start,end){
+ // The xterm BufferLine public API accepts start/end cell coordinates.
+ // Keep simple string-only test/legacy adapters compatible.
+ if(typeof line.getCell==='function')return line.translateToString(false,start,end);
+ return line.translateToString(false).slice(start,end);
+}
 function commandText(view){
- if(!ready(view))return '';
+ if(!ready(view))return null;
  const shell=integration.getState(view.meta.id),buffer=view.term?.buffer?.active;
- if(!buffer)return '';
+ if(!buffer)return null;
  const start=Number(shell.commandRow),col=Number(shell.commandCol||0);
  const cur=Number(buffer.baseY||0)+Number(buffer.cursorY||0);
- if(start<0||start>cur||cur-start>4)return '';
+ if(start<0||start>cur||cur-start>4)return null;
  let value='';
  for(let row=start;row<=cur;row++){
   const line=buffer.getLine(row);
-  if(!line||(row>start&&!line.isWrapped))return '';
-  const rendered=line.translateToString(false);
-  value+=rendered.slice(row===start?col:0,row===cur?Number(buffer.cursorX||0):rendered.length);
+  if(!line||(row>start&&!line.isWrapped))return null;
+  value+=lineCells(line,row===start?col:0,row===cur?Number(buffer.cursorX||0):undefined);
  }
- if(value.length>1024||/[\r\n\x00-\x1f\x7f]/.test(value))return '';
+ if(value.length>1024||/[\r\n\x00-\x1f\x7f]/.test(value))return null;
  // Do not complete while the cursor sits inside a line instead of at its end.
  const line=buffer.getLine(cur),x=Number(buffer.cursorX||0);
- if(line?.translateToString(true).trimEnd().length>x)return '';
+ if(!line||lineCells(line,x).trim())return null;
  return value;
 }
 // Completion can use the same strictly identified Bash prompt as local Help
@@ -125,7 +135,7 @@ function inputBlocked(view){
 function trackInputEcho(view,data){
  const s=state(view),raw=String(data||'');
  if(!raw)return;
- const actual=suggestionLine(view),prior=s.echoPending;
+ const actual=suggestionLine(view),prior=s.echoPending||(s.partial?.pending?{expected:s.partial.expected,origin:s.partial.origin}:null);
  if(actual===null&&!prior)return;
  // Exact prediction is intentionally limited to end-of-line edits. Other
  // control sequences (cursor editing, history, paste etc.) have no reliable
@@ -134,8 +144,10 @@ function trackInputEcho(view,data){
  let expected=null;
  if(base!==null){
   if(!/[\x00-\x1f\x7f]/.test(raw))expected=base+raw;
-  else if(raw==='\x7f'||raw==='\x08')expected=Array.from(base).slice(0,-1).join('');
-  else if(raw==='\x15')expected='';
+  else if((raw==='\x7f'||raw==='\x08')&&/^[\x20-\x7e]*$/.test(base))expected=base.slice(0,-1);
+ }
+ if(raw==='\x15'){
+  expected='';
  }
  s.echoPending={expected,origin:prior?prior.origin:actual};
 }
@@ -477,7 +489,7 @@ function acceptNextWord(view){
   return true;
  }
  const actual=suggestionLine(view),choice=s.items[s.selected<0?0:s.selected]?.command;
- if(!actual||actual!==s.input||!choice||choice===actual||/[\r\n]/.test(choice))return false;
+ if(!actual||actual!==s.input||!choice||choice===actual||/[\x00-\x1f\x7f]/.test(choice))return false;
  const append=choice.startsWith(actual);
  let start=actual.length;
  if(!append){
@@ -493,7 +505,7 @@ function acceptNextWord(view){
  view.ws.send(input);
  s.partial=next===choice?null:{command:choice,origin:actual,expected:next,pending:true};
  ghost.style.display='none';
- if(!s.partial)hide();
+ if(!s.partial){s.echoPending={expected:next,origin:actual};invalidateInputSuggestion(view);}
  return true;
 }
 // xterm's custom-key-handler return=false only suppresses xterm itself;
@@ -556,9 +568,53 @@ function navigation(view,event){
  if(event.key==='Escape'){consumeKey(event);hide();view.term?.focus();return false;}
  return true;
 }
+// Opt-in native text entry bypasses xterm's hidden textarea IME pipeline.
+// No guessed characters, automatic execution, or direct WebSocket writes.
+function openNativeInput(view){
+ if(!isActive(view)||!writable(view)||typeof view.term?.input!=='function')return false;
+ const s=state(view);
+ if(s.nativeInputDialog?.isConnected)return true;
+ invalidateInputSuggestion(view);
+ const dialog=document.createElement('dialog');dialog.className='smartterm-native-input';
+ dialog.setAttribute('aria-label','IME compatible terminal input');
+ const title=document.createElement('strong');title.textContent='IME compatible input';
+ const hint=document.createElement('p');hint.textContent='Type normally with your input method. Insert sends text at the terminal cursor; it does not press Enter. Use an empty shell line for a new command.';
+ const area=document.createElement('textarea');area.rows=3;area.spellcheck=false;
+ area.setAttribute('autocapitalize','off');area.setAttribute('autocomplete','off');area.setAttribute('aria-label','Terminal text');
+ const status=document.createElement('small');status.setAttribute('role','status');
+ const actions=document.createElement('div');actions.className='smartterm-native-actions';
+ const insert=document.createElement('button');insert.type='button';insert.textContent='Insert text';
+ const close=document.createElement('button');close.type='button';close.textContent='Cancel';
+ let composing=false,settling=false,timer=null;
+ const sync=()=>{insert.disabled=composing||settling||!area.value||/[\x00-\x1f\x7f]/.test(area.value);status.textContent=/[\x00-\x1f\x7f]/.test(area.value)?'Only single-line printable text can be inserted.':'';};
+ area.addEventListener('compositionstart',()=>{clearTimeout(timer);composing=true;settling=false;sync();});
+ area.addEventListener('compositionend',()=>{composing=false;settling=true;sync();timer=setTimeout(()=>{settling=false;sync();},50);});
+ area.addEventListener('input',sync);
+ close.onclick=()=>dialog.close();
+ const socket=view.ws;
+ insert.onclick=()=>{
+  if(insert.disabled||composing||settling)return;
+  if(!isActive(view)||!writable(view)||view.ws!==socket){status.textContent='Terminal is no longer active or connected.';return;}
+  const value=area.value;
+  if(!value||/[\x00-\x1f\x7f]/.test(value))return;
+  // xterm public input(data,true) emits the normal onData event exactly
+  // once, preserving permissions, reserved commands and Broadcast.
+  view.term.input(value,true);
+  dialog.close();
+ };
+ dialog.addEventListener('close',()=>{clearTimeout(timer);s.nativeInputDialog=null;dialog.remove();if(isActive(view)&&!view.closed)view.term.focus();});
+ actions.append(insert,close);dialog.append(title,hint,area,status,actions);document.body.append(dialog);
+ s.nativeInputDialog=dialog;sync();dialog.showModal();area.focus();
+ return true;
+}
 function install(view){
  if(!view?.term||installed.has(view))return;installed.add(view);state(view);
  view.term.attachCustomKeyEventHandler(event=>navigation(view,event));
+ const head=view.pane?.querySelector?.('.pane-head');
+ if(head&&(!view.meta?.kind||view.meta.kind==='terminal')){
+  const button=document.createElement('button');button.type='button';button.className='smartterm-ime-button';button.textContent='IME input';button.title='Native text entry for Vietnamese and other IMEs';
+  button.onclick=()=>openNativeInput(view);head.append(button);
+ }
  const target=view.term.textarea||view.term.element?.querySelector?.('.xterm-helper-textarea');
  if(target?.addEventListener){
   const begin=()=>{const s=state(view);s.composing=true;s.compositionSettling=false;clearTimeout(s.compositionTimer);invalidateInputSuggestion(view);};
@@ -651,6 +707,6 @@ globalThis.TaskDeckSmartTerminal={
   if(ready(view))return true;
   const shell=integration?.getState(view?.meta?.id);
   return !shell?.executing&&bashPromptLine(view)!==null;
- },getInputLine:commandText,readReservedLine
+ },getInputLine(view){return inputBlocked(view)?null:commandText(view);},readReservedLine,openNativeInput
 };
 })();
