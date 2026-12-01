@@ -125,13 +125,28 @@ func (r *Registry) ReplaceProposalLocked(scope RegistryScope, ref Ref, previous,
 		return err
 	}
 	digest := digestBytes(b)
+	if len(b)>maxRegistryArtifact{return errors.New("UCE proposal lifecycle artifact exceeds limit")}
+	// A replacement is not a new reference, but can grow CAS storage.
+	// Count the net digest set under the same transaction, keeping this
+	// P and its dependency closure safe. Roll back in-memory metadata
+	// on any pre-commit failure.
+	priorRefs:=make(map[registryKey]RegisteredRef,len(r.refs))
+	for key,value:=range r.refs{priorRefs[key]=value}
+	delete(r.refs,k)
+	if !r.makeRoomLocked(digest,len(b),r.dependencies(entry)){
+		r.refs=priorRefs
+		return errors.New("UCE registry capacity exhausted by pinned references")
+	}
 	if err = r.storeArtifactLocked(b, digest); err != nil {
+		r.refs=priorRefs
 		return err
 	}
 	entry.FullSHA256 = digest
 	entry.Bytes = len(b)
 	r.refs[k] = entry
-	return r.saveLocked()
+	if err=r.saveLocked();err!=nil{r.refs=priorRefs;return err}
+	r.pruneLocked()
+	return nil
 }
 
 func digestMustJSON(v any) string { b, _ := json.Marshal(v); return digestBytes(b) }

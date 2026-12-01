@@ -247,7 +247,16 @@ func(r *Registry) dependencies(e RegisteredRef)[]registryKey{
 func(r *Registry) protectedLocked(extra []registryKey)map[registryKey]bool{
 	protected:=map[registryKey]bool{}
 	stack:=append([]registryKey(nil),extra...)
-	for k,e:=range r.refs{if e.Pinned{stack=append(stack,k)}}
+	now:=time.Now()
+	for k,e:=range r.refs{
+		if e.Pinned{stack=append(stack,k);continue}
+		// A live derived catalog entry keeps its immutable backing, but
+		// remains evictable itself. Terminal P registers own their bytes;
+		// their original source dependencies need not stay pinned forever.
+		if (e.Ref.Kind==RefHandle||e.Ref.Kind==RefSearch)&&now.Before(e.ExpiresAt){
+			stack=append(stack,r.dependencies(e)...)
+		}
+	}
 	for len(stack)>0{
 		k:=stack[len(stack)-1];stack=stack[:len(stack)-1]
 		if protected[k]{continue};protected[k]=true
@@ -272,10 +281,14 @@ func(r *Registry) evictLocked(now time.Time){
 }
 
 func(r *Registry) makeRoomLocked(addDigest string,addBytes int,extra []registryKey)bool{
-	protected:=r.protectedLocked(extra)
 	now:=time.Now()
-	for k,e:=range r.refs{if !protected[k]&&!now.Before(e.ExpiresAt){delete(r.refs,k)}}
-	for len(r.refs)>=r.maxRefs||r.liveBytesLocked(addDigest,addBytes)>maxRegistryBytes{
+	for {
+		// Recompute after every eviction: removing an unpinned H/Q may
+		// release its parents. Do not evict a still-retained backing F
+		// before the dependent catalog entry itself.
+		protected:=r.protectedLocked(extra)
+		for k,e:=range r.refs{if !protected[k]&&!now.Before(e.ExpiresAt){delete(r.refs,k)}}
+		if len(r.refs)<r.maxRefs&&r.liveBytesLocked(addDigest,addBytes)<=maxRegistryBytes{return true}
 		var oldest registryKey
 		var stamp time.Time
 		found:=false
@@ -287,7 +300,6 @@ func(r *Registry) makeRoomLocked(addDigest string,addBytes int,extra []registryK
 		if !found{return false}
 		delete(r.refs,oldest)
 	}
-	return true
 }
 
 func registryKeyLess(a,b registryKey)bool{
@@ -349,10 +361,14 @@ func(r *Registry) Register(scope RegistryScope,kind RefKind,path string,data []b
 	coverage,err:=NormalizeCoverage(coverage,len(rawLines(data)));if err!=nil{return Ref{},err}
 	done,err:=r.begin();if err!=nil{return Ref{},err};defer done()
 	now:=time.Now().UTC()
+	protected:=r.protectedLocked(nil)
 	for k,prior:=range r.refs{
-		if k.Ref.Kind==kind&&sameScope(prior.Scope,scope)&&prior.Path==filepath.ToSlash(path)&&prior.FullSHA256==digest&&prior.Origin==origin&&prior.Receipt==receipt&&prior.ParentSHA256==parentDigest&&prior.Coverage.ProofVersion==coverage.ProofVersion&&prior.Coverage.Full==coverage.Full&&equalSpans(prior.Coverage.Ranges,coverage.Ranges)&&(prior.Pinned||now.Before(prior.ExpiresAt)){
+		if k.Ref.Kind==kind&&sameScope(prior.Scope,scope)&&prior.Path==filepath.ToSlash(path)&&prior.FullSHA256==digest&&prior.Origin==origin&&prior.Receipt==receipt&&prior.ParentSHA256==parentDigest&&prior.Coverage.ProofVersion==coverage.ProofVersion&&prior.Coverage.Full==coverage.Full&&equalSpans(prior.Coverage.Ranges,coverage.Ranges)&&(protected[k]||now.Before(prior.ExpiresAt)){
 			if _,err=r.readArtifactLocked(digest);err!=nil{return Ref{},err}
-			if pin&&!prior.Pinned{prior.Pinned=true;r.refs[k]=prior;if err=r.saveLocked();err!=nil{return Ref{},err}}
+			changed:=false
+			if pin&&!prior.Pinned{prior.Pinned=true;changed=true}
+			if now.Sub(prior.TouchedAt)>=time.Minute{prior.TouchedAt=now;changed=true}
+			if changed{r.refs[k]=prior;if err=r.saveLocked();err!=nil{return Ref{},err}}
 			return prior.Ref,nil
 		}
 	}

@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-03.2.2/.3 retention/carry and post-state lifecycle; 04.2 register lifecycle; 09.1.3 measurement, 08.2.2, 07.1.1, 05.2.2 remain; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-03.2.3 post-state lifecycle; 04.2 register lifecycle; 09.1.3 measurement, 08.2.2, 07.1.1, 05.2.2 remain; milestone-only CI.
 
-**Tiến độ tổng thể: 54/72 subtask = 75,00%** (Lane A 21 + Lane B 33; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 55/72 subtask = 76,39%** (Lane A 21 + Lane B 34; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `25f0d701d46dde81d70e6a5c4d36709612d1bac8` (B46 exact historical/active snapshot integrity). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 4 | 12 | 33,33% |
 | Task hoàn tất | 15 | 24 | 62,50% |
-| Subtask đã hoàn tất theo scope | 54 | 72 | 75,00% |
-| Preparation + construction (OMP-00..10) | 54 | 66 | 81,82% |
+| Subtask đã hoàn tất theo scope | 55 | 72 | 76,39% |
+| Preparation + construction (OMP-00..10) | 55 | 66 | 83,33% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -27,7 +27,7 @@
 | OMP-00 | Nghiên cứu baseline, quyết định kiến trúc, upstream lock và license | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
-| OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 4/6 | 66,67% | IN_PROGRESS |
+| OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 33/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 34/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -327,7 +327,7 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 03.1.3 Freeze adapter APIs, capability flags, shared Legacy/Unified path and version/migration compatibility.
 - [ ] OMP-03.2 — Snapshot enhancements.
   - [x] 03.2.1 Implement/augment exact seen coverage, historical vs active context, raw hashes and truncation semantics.
-  - [ ] 03.2.2 Adapt proven carry-forward, dedupe/pins/eviction, bounded storage and targeted REF_EXPIRED/UNSEEN response.
+  - [x] 03.2.2 Adapt proven carry-forward, dedupe/pins/eviction, bounded storage and targeted REF_EXPIRED/UNSEEN response.
   - [ ] 03.2.3 Bind post-state refs to native receipt, restart/hot-switch/compaction; preserve full scope and no independent reader.
 
 ### OMP-04 — Register and code reuse [WAIT_UCE]
@@ -800,3 +800,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `a0959df371d3271c9a951306d698fa43d87c9ed0`. Reconciled existing native untruncated companion projection, raw artifact digest, per-line coverage, durable wire delivery and Legacy/Unified diagnostics. Shared DeliveredSnapshot validates immutable native F origin/receipt, exact byte size/SHA and coverage proof; reused for F/H/Q backing in admission. Active wire coverage verifies actual CAS bytes (bounded deterministic 16 MiB), exact derived H/Q parent observation binding and covered raw row bounds, excludes post-state carry; malformed duplicate Chat Completions tool outputs invalidate projection. Historical refs remain reusable in scope with native preflight; no remote-context claim, no independent live reader. Typed UCE_UNSEEN/targeted bounded ref diagnostics. 03.2.1 source credited; retention/restart/post-state integration still open. Added focused tests, not run; no manual CI. 54/72 (75.00%), source 54/66 (81.82%).
 
 - B46 source `25f0d701d46dde81d70e6a5c4d36709612d1bac8` verified on main; scoped diff 10 paths. No manual CI; tests authored but not executed.
+
+### Batch B47 — dependency-aware retention and bounded carry union (2026-12-01)
+
+- Parent `f597ca30a6ddf532b2cd8e16e5dddd8f0872abd1`. Reconcile current retention/CAS and candidate carry with pinned upstream store semantics. Live H/Q protects backing F transitively while retained, but remains evictable; capacity loop recomputes protection after removal. Expired backing no longer available when last live dependency disappears. Exact same receipt/digest/coverage dedup respects dependency protection without extending TTL. Union historical coverage of identical scoped revision via bounded row difference array before applying existing conservative carry; duplicate spans do not exhaust final range budget, pending/foreign/different-version entries excluded. Proposal lifecycle replacement accounts for net CAS budget and prunes old verified artifacts after successful metadata commit, rollback in-memory metadata on failure. Targeted UNSEEN/REF_EXPIRED from B46 retained. 03.2.2 source credited; focused tests authored, not run. 55/72 (76.39%), source 55/66 (83.33%). No manual CI; post-state/restart integration remains open.
