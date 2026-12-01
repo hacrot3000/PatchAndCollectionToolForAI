@@ -184,10 +184,18 @@ func CompactWithStore(m Manifest, scope ucm.Scope, store *ucm.Store) (string, er
 	if err != nil {
 		return "", err
 	}
-	out += "\nrefs " + ucm.Compact(handles)
-	if lineage := compactLineage(m); lineage != "" {
-		out += "\n" + lineage
+	if len(handles) > 0 {
+		lines := strings.SplitN(out, "\n", 2)
+		status := strings.ToUpper(strings.TrimSpace(m.CollectionStatus))
+		if status == "" {
+			status = "UNKNOWN"
+		}
+		out = "C " + handles[0].Ref + " " + status
+		if len(lines) == 2 {
+			out += "\n" + lines[1]
+		}
 	}
+	out += "\nrefs " + ucm.Compact(handles)
 	return out, nil
 }
 

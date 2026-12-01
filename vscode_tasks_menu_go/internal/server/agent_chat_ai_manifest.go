@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,9 +12,27 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
+
+func agentUCPCapabilityHelp(workspace, name string) (patchtool.AIPackDocResponse, bool) {
+	var content string
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "UCC":
+		content = ucc.CompactCatalog()
+	case "UCE":
+		content = uce.CompactCatalog(uce.DefaultCapabilities())
+	default:
+		return patchtool.AIPackDocResponse{}, false
+	}
+	contract := agentInstalledCollectionContract(workspace)
+	sum := sha256.Sum256([]byte(contract))
+	content += " native_schema_sha256=" + hex.EncodeToString(sum[:])
+	return patchtool.AIPackDocResponse{Status: "help", Name: strings.ToUpper(name), Fingerprint: hex.EncodeToString(sum[:]), Content: content}, true
+}
 
 func parseAIManifestRequest(raw string) (name string, part int, err error) {
 	dec := json.NewDecoder(strings.NewReader(strings.TrimSpace(raw)))
@@ -84,20 +104,29 @@ func (s *Server) agentChatRunAIManifest(
 		if err != nil {
 			return result, err
 		}
-		payload, err := patchtool.ReadAIDoc(s.Workspace, executable, name, part)
-		if err != nil {
-			return result, err
+		var payload patchtool.AIPackDocResponse
+		if help, ok := agentUCPCapabilityHelp(s.Workspace, name); ok {
+			payload = help
+		} else {
+			payload, err = patchtool.ReadAIDoc(s.Workspace, executable, name, part)
+			if err != nil {
+				return result, err
+			}
 		}
 		boundIdentity, bindErr := patchtool.ReadProjectIdentity(s.Workspace)
+		var docSyncScope ucm.Scope
+		var docSyncName string
+		var docSyncLedger *ucm.DocSyncLedger
 		if bindErr == nil {
-			scope := ucm.Scope{Workspace: s.Workspace, ProjectKey: boundIdentity.Key, ProjectID: boundIdentity.ID, SessionID: x.ID}
-			docName := name
+			docSyncScope = ucm.Scope{Workspace: s.Workspace, ProjectKey: boundIdentity.Key, ProjectID: boundIdentity.ID, SessionID: x.ID, ProviderID: provider.ID + ":" + model.ID}
+			docSyncName = name
 			if name == "full_sync" && payload.Name != "" {
-				docName = payload.Name
+				docSyncName = payload.Name
 			}
-			if ledger, ledgerErr := ucm.OpenDocSync(s.Workspace); ledgerErr == nil {
-				_ = ledger.Note(scope, ucm.DocSyncState{
-					Name: docName, Status: payload.Status, Part: payload.Part, Parts: payload.Parts, Fingerprint: payload.Fingerprint,
+			if docSyncLedger, bindErr = ucm.OpenDocSync(s.Workspace); bindErr == nil {
+				_ = docSyncLedger.Note(docSyncScope, ucm.DocSyncState{
+					Name: docSyncName, Status: "prepared", Part: payload.Part, Parts: payload.Parts,
+					SyncPart: payload.SyncPart, SyncParts: payload.SyncParts, Fingerprint: payload.Fingerprint, ContentSHA256: payload.ContentSHA256,
 				})
 			}
 		}
@@ -112,7 +141,7 @@ func (s *Server) agentChatRunAIManifest(
 			Type: "function_call", CallID: call.CallID, Name: call.Name, Arguments: call.Arguments,
 		}))
 		x.History = append(x.History, agentchat.HistoryItem{Type: "function_call_output", CallID: call.CallID, Content: string(observed)})
-		x.AppendEvent("ai_manifest_delivered", x.Status, call.CallID, name)
+		x.AppendEvent("ai_manifest_prepared", x.Status, call.CallID, name)
 		saved, err := store.Save(*x, x.Revision)
 		if err != nil {
 			return result, err
@@ -135,13 +164,13 @@ func (s *Server) agentChatRunAIManifest(
 		payloadReq, err := s.agentBuildCachedContextRequest(store, *x, model, provider, key, agentchat.RequestConfig{
 			Model: x.ModelID, Instructions: instructions, CurrentInstructions: currentInstructions,
 			Mode: mode, PreviousResponseID: x.PreviousResponseID, ConversationID: x.ConversationID,
-			Next: []agentchat.HistoryItem{{Type: "function_call_output", CallID: call.CallID, Content: string(observed)}},
+			Next:            []agentchat.HistoryItem{{Type: "function_call_output", CallID: call.CallID, Content: string(observed)}},
 			MaxOutputTokens: limit, ReasoningEffort: reasoning,
-			EnablePatchTool: agentLegacyPatchToolEnabled() && toolAvailable,
-			EnableEditTool: agentUCEToolEnabled() && toolAvailable,
-			EnableCollectionTool: toolAvailable,
+			EnablePatchTool:             agentLegacyPatchToolEnabled() && toolAvailable,
+			EnableEditTool:              agentUCEToolEnabled() && toolAvailable,
+			EnableCollectionTool:        toolAvailable,
 			EnableCompactCollectionTool: agentUCPCompactCollectEnabled() && toolAvailable,
-			NativeCollectionContract: currentContract,
+			NativeCollectionContract:    currentContract,
 		})
 		if err != nil {
 			return result, err
@@ -154,8 +183,15 @@ func (s *Server) agentChatRunAIManifest(
 		}
 		result, err, _ = s.agentChatObservedCall(ctx, x.Owner, "ai_manifest", x.ID, provider, key, payloadReq)
 		if err != nil {
+			if docSyncLedger != nil {
+				_ = docSyncLedger.Note(docSyncScope, ucm.DocSyncState{Name: docSyncName, Status: "unknown", Part: payload.Part, Parts: payload.Parts, SyncPart: payload.SyncPart, SyncParts: payload.SyncParts, Fingerprint: payload.Fingerprint, ContentSHA256: payload.ContentSHA256})
+			}
 			return result, err
 		}
+		if docSyncLedger != nil {
+			_ = docSyncLedger.Note(docSyncScope, ucm.DocSyncState{Name: docSyncName, Status: "acknowledged", Part: payload.Part, Parts: payload.Parts, SyncPart: payload.SyncPart, SyncParts: payload.SyncParts, Fingerprint: payload.Fingerprint, ContentSHA256: payload.ContentSHA256})
+		}
+		x.AppendEvent("ai_manifest_acknowledged", x.Status, call.CallID, docSyncName)
 		markAgentProviderOutcome(x, "acknowledged")
 		recordAgentTokenUsage(x, result)
 		if mode == agentchat.PreviousResponse {

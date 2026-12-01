@@ -13,10 +13,12 @@ func Compact(p *agentchat.TaskPlan) string {
 		return ""
 	}
 	done, total := agentchat.TaskPlanProgress(p)
-	goal := trunc(strings.TrimSpace(p.Goal), 160)
-	lines := []string{fmt.Sprintf("T %s %d/%d %s", strings.TrimSpace(p.State), done, total, goal)}
+	lines := []string{fmt.Sprintf("T %d/%d %s", done, total, trunc(strings.TrimSpace(p.Goal), 120))}
 	if next := agentchat.TaskPlanNext(p); next != nil {
-		lines = append(lines, fmt.Sprintf("next %s %s", next.ID, trunc(next.Title, 80)))
+		lines = append(lines, next.ID+" "+trunc(next.Title, 72))
+		if acceptance := strings.TrimSpace(next.Acceptance); acceptance != "" {
+			lines = append(lines, "accept: "+trunc(acceptance, 160))
+		}
 	}
 	return strings.Join(lines, "\n")
 }

@@ -81,11 +81,11 @@ const AIManifestToolName = "taskdeck_ai_manifest"
 func AIManifestToolSchema() map[string]any {
  return map[string]any{
   "type":"function", "name":AIManifestToolName, "strict":true,
-  "description":"Read the current Patch Tool AI document catalog or one authoritative document by exact name. Use this when you need an AI_TOOL_SYNC contract document (for example DATABASE_SELECT_ACTIVE_BUILDER.md) instead of claiming it was unavailable. 'full_sync' returns the manifest plus every document in bounded sequential parts; request 'part' for a specific part. Never invent document names.",
+  "description":"On-demand UCC/UCE grammar help or authoritative AI docs. name=UCC, UCE, catalog, full_sync or exact document; part is 1-based.",
   "parameters":map[string]any{
    "type":"object", "properties":map[string]any{
-    "name":map[string]string{"type":"string","description":"Exact document name from the catalog, or 'full_sync'"},
-    "part":map[string]any{"type":"integer","minimum":1,"description":"1-based part index for an oversized document; omitted means part 1"},
+    "name":map[string]string{"type":"string","description":"catalog, full_sync, or exact document name"},
+    "part":map[string]any{"type":"integer","minimum":1,"description":"1-based chunk"},
    }, "required":[]string{"name"}, "additionalProperties":false,
   },
  }

@@ -23,4 +23,9 @@ func TestDocSyncLedgerPersistsDelivery(t *testing.T) {
 	if !ok || st.Status != "delivered_part" || st.Part != 1 {
 		t.Fatalf("state=%+v ok=%v", st, ok)
 	}
+	otherProvider := scope
+	otherProvider.ProviderID = "other:model"
+	if _, ok := l2.Last(otherProvider, "DATABASE_SELECT_ACTIVE_BUILDER.md"); ok {
+		t.Fatal("document state leaked across provider context")
+	}
 }

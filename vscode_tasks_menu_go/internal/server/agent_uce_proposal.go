@@ -29,7 +29,11 @@ func (s *Server) agentSyncUCEProposalLifecycle(owner, sessionID, ref string, nat
 	if err != nil {
 		return err
 	}
-	done,err:=reg.Begin();if err!=nil{return err};defer done()
+	done, err := reg.Begin()
+	if err != nil {
+		return err
+	}
+	defer done()
 	return reg.ReplaceProposalLocked(scope, parsed, stored, updated)
 }
 
@@ -96,8 +100,12 @@ func (s *Server) agentPersistBoundUCEProposal(owner, sessionID string, proposal 
 		}
 		stored = bound
 	}
-	if len(resolution)>1{return "",fmt.Errorf("ambiguous UCE register staging")}
-	if len(resolution)==1&&resolution[0]!=nil{stored.Registers=resolution[0].RegisterExports}
+	if len(resolution) > 1 {
+		return "", fmt.Errorf("ambiguous UCE register staging")
+	}
+	if len(resolution) == 1 && resolution[0] != nil {
+		stored.Registers = resolution[0].RegisterExports
+	}
 	reg, scope, err := s.agentUCERegistry(owner, sessionID)
 	if err != nil {
 		return "", err
@@ -120,13 +128,15 @@ func (s *Server) agentReleaseAcknowledgedUCE(owner, sessionID string, call agent
 	}
 	// Authoritative proof is independently selected from local native
 	// History. Never depend on the compact provider-facing representation.
-	if _,_,ok:=s.agentReadUCEPostState(call);!ok{return}
+	if _, _, ok := s.agentReadUCEPostState(call); !ok {
+		return
+	}
 
 	reg, scope, err := s.agentUCERegistry(owner, sessionID)
 	if err != nil {
 		return
 	}
-	_ = reg.ReleaseSuccessfulProposal(scope, call.PackageSHA256, call.RunID, agentchat.ProviderPayloadDigest([]byte(call.Result)),uce.ProposalInvocationBinding{InvocationID:call.CallID,ArgumentsSHA256:call.ArgumentsSHA256})
+	_ = reg.ReleaseSuccessfulProposal(scope, call.PackageSHA256, call.RunID, agentchat.ProviderPayloadDigest([]byte(call.Result)), uce.ProposalInvocationBinding{InvocationID: call.CallID, ArgumentsSHA256: call.ArgumentsSHA256})
 }
 
 // Bounded repair from an already committed ledger, including recently
@@ -175,9 +185,11 @@ func (s *Server) agentUCEProposalRefForPackage(owner, sessionID, packageDigest s
 	if err != nil {
 		return "", false
 	}
-	ref,e:=reg.ProposalForPackage(scope,packageDigest)
-	if e!=nil{return "",false}
-	return ref.String(),true
+	ref, e := reg.ProposalForPackage(scope, packageDigest)
+	if e != nil {
+		return "", false
+	}
+	return ref.String(), true
 }
 
 func (s *Server) agentSyncUCELifecycleFromPatchRecord(owner, sessionID string, call agentchat.ToolCallRecord) {
@@ -207,6 +219,9 @@ func (s *Server) agentUCEProviderFeedback(owner, sessionID string, call agentcha
 	if call.Name != uce.ToolName && !agentHistoryCallIsUCE(history, call.CallID) {
 		return ""
 	}
+	if agentUCPCompactCollectEnabled() {
+		return agentCompactUCEProviderFeedback(call.Result)
+	}
 	proposalID := ""
 	if ref, ok := s.agentUCEProposalRefForPackage(owner, sessionID, call.PackageSHA256); ok {
 		proposalID = ref
@@ -214,10 +229,18 @@ func (s *Server) agentUCEProviderFeedback(owner, sessionID string, call agentcha
 	// Preserve the native receipt JSON, especially its pre-bound catalog.
 	// A compact projection is not the authoritative ledger or wire proof.
 	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(call.Result),&fields)!=nil||fields==nil{return call.Result}
-	if len(fields["uce_catalog"])>0||len(fields["uce_delta"])>0{return call.Result}
-	if proposalID!=""{fields["uce_proposal"],_=json.Marshal(proposalID)}
-	fields["uce_summary"],_=json.Marshal(agentUCECompactFeedbackFromNative(proposalID,call.Result))
-	if raw,e:=json.Marshal(fields);e==nil&&len(raw)<=agentPatchFeedbackLimit{return string(raw)}
+	if json.Unmarshal([]byte(call.Result), &fields) != nil || fields == nil {
+		return call.Result
+	}
+	if len(fields["uce_catalog"]) > 0 || len(fields["uce_delta"]) > 0 {
+		return call.Result
+	}
+	if proposalID != "" {
+		fields["uce_proposal"], _ = json.Marshal(proposalID)
+	}
+	fields["uce_summary"], _ = json.Marshal(agentUCECompactFeedbackFromNative(proposalID, call.Result))
+	if raw, e := json.Marshal(fields); e == nil && len(raw) <= agentPatchFeedbackLimit {
+		return string(raw)
+	}
 	return call.Result
 }

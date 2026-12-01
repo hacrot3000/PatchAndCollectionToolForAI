@@ -1,0 +1,153 @@
+package agentchat
+
+import "encoding/json"
+
+// CompactProviderHistory replaces verbose native COLLECT observation wrappers
+// only in the request projection. Canonical session history and local artifacts
+// remain unchanged; requested source, coverage and diagnostics are retained.
+func CompactProviderHistory(history []HistoryItem) []HistoryItem {
+	if len(history) == 0 {
+		return history
+	}
+	out := append([]HistoryItem(nil), history...)
+	calls := make(map[string]string)
+	for i := range out {
+		item := &out[i]
+		if item.Type == "function_call" {
+			calls[item.CallID] = item.Name
+			continue
+		}
+		if item.Type != "function_call_output" || item.Content == "" {
+			continue
+		}
+		if compact, ok := CompactNativeCollectionObservation(item.Content); ok {
+			item.Content = compact
+			continue
+		}
+		if calls[item.CallID] == "taskdeck_collect_workspace" {
+			if compact, ok := CompactCollectionDiagnostic(item.Content); ok {
+				item.Content = compact
+			}
+		} else if calls[item.CallID] == AIManifestToolName {
+			if compact, ok := CompactAIDocumentObservation(item.Content); ok {
+				item.Content = compact
+			}
+		}
+	}
+	return out
+}
+
+func CompactAIDocumentObservation(raw string) (string, bool) {
+	var in map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &in) != nil || in == nil || len(in["status"]) == 0 {
+		return "", false
+	}
+	out := map[string]json.RawMessage{}
+	for source, target := range map[string]string{
+		"status": "s", "name": "n", "part": "p", "parts": "q", "sync_part": "i",
+		"sync_parts": "j", "content_sha256": "h", "content": "t", "message": "e",
+	} {
+		if value := in[source]; len(value) > 0 && string(value) != "null" {
+			out[target] = value
+		}
+	}
+	if len(in["catalog"]) > 0 {
+		var catalog []struct {
+			Name  string `json:"name"`
+			Parts int    `json:"parts"`
+		}
+		if json.Unmarshal(in["catalog"], &catalog) == nil {
+			compact := make([]map[string]any, 0, len(catalog))
+			for _, item := range catalog {
+				compact = append(compact, map[string]any{"n": item.Name, "p": item.Parts})
+			}
+			out["c"], _ = json.Marshal(compact)
+		}
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil || len(out) == 0 {
+		return "", false
+	}
+	return string(encoded), true
+}
+
+func CompactCollectionDiagnostic(raw string) (string, bool) {
+	var in map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &in) != nil || in == nil {
+		return "", false
+	}
+	var out = map[string]json.RawMessage{}
+	copyFirst := func(to string, keys ...string) {
+		for _, key := range keys {
+			if value := in[key]; len(value) > 0 && string(value) != "null" {
+				out[to] = value
+				return
+			}
+		}
+	}
+	copyFirst("s", "status")
+	copyFirst("r", "code", "reason_code")
+	copyFirst("e", "message", "action")
+	copyFirst("a", "retry_allowed", "retryable_by_ai")
+	var nested map[string]json.RawMessage
+	if json.Unmarshal(in["error"], &nested) == nil {
+		for _, key := range []string{"code", "message", "action", "retry_allowed"} {
+			if len(nested[key]) == 0 {
+				continue
+			}
+			target := map[string]string{"code": "r", "message": "e", "action": "e", "retry_allowed": "a"}[key]
+			if len(out[target]) == 0 {
+				out[target] = nested[key]
+			}
+		}
+	}
+	if len(out) == 0 {
+		return "", false
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
+}
+
+func CompactNativeCollectionObservation(raw string) (string, bool) {
+	var in map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &in) != nil || in == nil {
+		return "", false
+	}
+	var source string
+	if json.Unmarshal(in["source"], &source) != nil || source != "native_patch_tool_collect" {
+		return "", false
+	}
+	out := map[string]json.RawMessage{}
+	copyFirst := func(to string, keys ...string) {
+		for _, key := range keys {
+			if value := in[key]; len(value) > 0 && string(value) != "null" {
+				out[to] = value
+				return
+			}
+		}
+	}
+	copyFirst("s", "status")
+	copyFirst("n", "native_status")
+	copyFirst("v", "evidence_verified")
+	copyFirst("p", "partial_evidence_available")
+	copyFirst("t", "text_excerpt")
+	copyFirst("x", "text_excerpt_truncated")
+	copyFirst("e", "error", "failure_reason", "artifact_error", "text_error")
+	copyFirst("w", "warning", "continuation")
+	copyFirst("g", "uce_coverage_status")
+	copyFirst("h", "uce_next")
+	copyFirst("u", "uce_catalog")
+	copyFirst("d", "uce_delta")
+	copyFirst("c", "ucr_compact")
+	if len(out) == 0 {
+		return "", false
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
+}

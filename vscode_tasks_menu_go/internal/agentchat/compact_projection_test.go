@@ -1,0 +1,75 @@
+package agentchat
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestCompactCollectionDiagnosticKeepsRepairSemantics(t *testing.T) {
+	history := []HistoryItem{
+		{Type: "function_call", CallID: "c1", Name: "taskdeck_collect_workspace", Arguments: `{"c":"find ."}`},
+		{Type: "function_call_output", CallID: "c1", Content: `{"error":{"code":"UCC_SYNTAX","message":"bad option","retry_allowed":true,"action":"remove unknown key"},"project":{"key":"long","id":"uuid"}}`},
+	}
+	out := CompactProviderHistory(history)
+	if strings.Contains(out[1].Content, "project") || !strings.Contains(out[1].Content, `"r":"UCC_SYNTAX"`) || !strings.Contains(out[1].Content, `"a":true`) || !strings.Contains(out[1].Content, "bad option") {
+		t.Fatalf("diagnostic lost repair state or retained metadata: %s", out[1].Content)
+	}
+}
+
+func TestCompactAIDocumentObservationKeepsExactBodyAndSyncProgress(t *testing.T) {
+	raw := `{"status":"delivered_part","fingerprint":"long-catalog-hash","name":"DATABASE_SELECT_ACTIVE_BUILDER.md","part":2,"parts":4,"sync_part":19,"sync_parts":52,"content_sha256":"content-digest","content":"exact authoritative bytes","message":"full_sync part 19/52","catalog":[{"name":"DATABASE_SELECT_ACTIVE_BUILDER.md","purpose":"long purpose","size":90000,"sha256":"doc-hash","parts":4}]}`
+	got, ok := CompactAIDocumentObservation(raw)
+	if !ok || strings.Contains(got, "long-catalog-hash") || strings.Contains(got, "doc-hash") || !strings.Contains(got, "exact authoritative bytes") || !strings.Contains(got, `"i":19`) || !strings.Contains(got, `"j":52`) {
+		t.Fatalf("compact document result lost bytes/progress or retained metadata: %s", got)
+	}
+}
+
+func TestBuildResponsesRequestUsesCompactOnlyCollectionOutput(t *testing.T) {
+	observation := `{"source":"native_patch_tool_collect","status":"INCOMPLETE","evidence_verified":true,"partial_evidence_available":true,"project":{"key":"long-key","id":"long-id"},"result_zip":"artifacts/full.zip","text_excerpt":"requested source","text_excerpt_truncated":false}`
+	body, err := BuildResponsesRequest(RequestConfig{
+		Model: "m", Instructions: "policy", Mode: Stateless,
+		Next: []HistoryItem{
+			{Type: "function_call", CallID: "c1", Name: "taskdeck_collect_workspace", Arguments: `{"c":"overview ."}`},
+			{Type: "function_call_output", CallID: "c1", Content: observation},
+		},
+		MaxOutputTokens: 1024, EnableCollectionTool: true, EnableCompactCollectionTool: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var request struct {
+		Input []struct {
+			Output string `json:"output"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil || len(request.Input) != 2 {
+		t.Fatalf("invalid request: %v", err)
+	}
+	wire := request.Input[1].Output
+	if strings.Contains(wire, "long-key") || strings.Contains(wire, "artifacts/full.zip") || !strings.Contains(wire, `"t":"requested source"`) || !strings.Contains(wire, `"p":true`) {
+		t.Fatalf("provider wire did not replace verbose receipt: %s", wire)
+	}
+}
+
+func TestMatchedToolRoundTripWireShrinksSerializedProviderRequest(t *testing.T) {
+	verboseOutput := `{"source":"native_patch_tool_collect","status":"INCOMPLETE","native_status":"PASS","evidence_verified":true,"partial_evidence_available":true,"project":{"key":"project-long-name","id":"4fb18d97-cbc2-433b-8234-538b32ed0189"},"native_session_id":"session-long-id","run_id":"run-long-id","request_name":"CODE_COLLECTION_REQUEST_long-title","result_zip":"artifacts/patch_tool_code_collections/CODE_COLLECTION_RESULT_long-title.zip","text_excerpt":"verified requested source lines","text_excerpt_truncated":false,"continuation":"Use a narrower native COLLECT action.","ai_tool_sync":{"prepared":true,"documents":{"DATABASE_SELECT_ACTIVE_BUILDER.md":{"status":"delivered","content":"large contract document"}}}}`
+	compactArgs := `{"c":"dir C server/classes\npack\n C/a.nim\n C/b.nim\nend\nsearch-r C max=80 coverage must\n(?i)Damage|Barrier\n"}`
+	verboseArgs := `{"id":"inspect-project-long-unique-id","title":"Inspect project source","project":{"key":"project-long-name","id":"4fb18d97-cbc2-433b-8234-538b32ed0189"},"agent_id":"agent_chat:conversation-long-id","actions":[{"type":"pack","paths":["server/classes/a.nim","server/classes/b.nim"]},{"type":"search","paths":["server/classes"],"query":"(?i)Damage|Barrier","max_matches":80,"report_coverage":true,"must_find":true}]}`
+	compact, err := BuildResponsesRequest(RequestConfig{Model: "m", Instructions: "UCP policy", Mode: Stateless, Next: []HistoryItem{{Type: "function_call", CallID: "c", Name: "taskdeck_collect_workspace", Arguments: compactArgs}, {Type: "function_call_output", CallID: "c", Content: verboseOutput}}, MaxOutputTokens: 2048, EnableCollectionTool: true, EnableCompactCollectionTool: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verbose, err := BuildResponsesRequest(RequestConfig{Model: "m", Instructions: "Legacy native Collection policy", Mode: Stateless, Next: []HistoryItem{{Type: "function_call", CallID: "c", Name: "taskdeck_collect_workspace", Arguments: verboseArgs}, {Type: "function_call_output", CallID: "c", Content: verboseOutput}}, MaxOutputTokens: 2048, EnableCollectionTool: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reduction := 100 * float64(len(verbose)-len(compact)) / float64(len(verbose))
+	if reduction <= 0 {
+		t.Fatalf("serialized provider request did not shrink: compact=%d legacy=%d", len(compact), len(verbose))
+	}
+	t.Logf("serialized matched request bytes: compact=%d legacy=%d reduction=%.1f%%; no tokenizer/provider usage claimed", len(compact), len(verbose), reduction)
+	if strings.Contains(string(compact), "project-long-name") || strings.Contains(string(compact), "large contract document") || !strings.Contains(string(compact), "verified requested source lines") {
+		t.Fatal("compact request lost or retained prohibited payload content")
+	}
+}

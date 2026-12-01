@@ -47,6 +47,12 @@ func agentUCECompactFeedbackFromNative(proposalID, nativeResult string) string {
 }
 
 func agentUCERejectionFeedback(err error) string {
+	finish := func(raw string) string {
+		if agentUCPCompactCollectEnabled() {
+			return agentCompactUCEProviderFeedback(raw)
+		}
+		return raw
+	}
 	// The journal requires canonical JSON for rejected, non-executed calls.
 	// Keep the existing allowlisted reason_code; typed UCE details are
 	// bounded inside message, never copied from arbitrary model tokens.
@@ -55,19 +61,19 @@ func agentUCERejectionFeedback(err error) string {
 		if ue.Code == uce.CodeStaleCandidate {
 			hint := uce.StaleCandidateRepairHint(ue.StaleMapping)
 			if hint != "" {
-				return agentUCEStaleLineageFeedback(ue, hint)
+				return finish(agentUCEStaleLineageFeedback(ue, hint))
 			}
 		}
 		if ue.Code == uce.CodeNoChange && validUCENoChangeSHA(ue.NoChangeSHA256) {
-			return agentUCENoChangeFeedback(ue, false)
+			return finish(agentUCENoChangeFeedback(ue, false))
 		}
 		message := uce.RepairDiagnostic(ue)
 		if advice := uce.UnsupportedAdvice(ue); advice != "" && !strings.Contains(message, advice) {
 			message += " " + advice
 		}
-		return agentRejectedPatchFeedback("UCE_INVALID", message, true)
+		return finish(agentRejectedPatchFeedback("UCE_INVALID", message, true))
 	}
-	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; no file was changed. Use a verified short reference or a fresh targeted COLLECT.", true)
+	return finish(agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; no file was changed. Use a verified short reference or a fresh targeted COLLECT.", true))
 }
 
 func asUCError(err error, target **uce.UCError) bool {
@@ -90,60 +96,86 @@ func asUCError(err error, target **uce.UCError) bool {
 // denial reason and zero-side-effect fields. Repetition is advisory; never
 // suppress the outstanding call output or invent a native success receipt.
 type agentUCENoChangeReceipt struct {
- Status string `json:"status"`
- ReasonCode string `json:"reason_code"`
- Message string `json:"message"`
- PatchQueued bool `json:"patch_queued"`
- PatchExecuted bool `json:"patch_executed"`
- RetryableByAI bool `json:"retryable_by_ai"`
- NoChangeSHA256 string `json:"no_change_sha256"`
- Repeated bool `json:"repeated_no_change,omitempty"`
+	Status         string `json:"status"`
+	ReasonCode     string `json:"reason_code"`
+	Message        string `json:"message"`
+	PatchQueued    bool   `json:"patch_queued"`
+	PatchExecuted  bool   `json:"patch_executed"`
+	RetryableByAI  bool   `json:"retryable_by_ai"`
+	NoChangeSHA256 string `json:"no_change_sha256"`
+	Repeated       bool   `json:"repeated_no_change,omitempty"`
 }
 
 func validUCENoChangeSHA(s string) bool {
- if len(s)!=64{return false}
- for _,c:=range s {if !(c>='0'&&c<='9'||c>='a'&&c<='f'){return false}}
- return true
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func agentUCENoChangeFeedback(e *uce.UCError, repeated bool) string {
- msg:=uce.RepairDiagnostic(e)
- if repeated {msg+="; repeated identical virtual outcome in current repair window; choose a different corrective edit or verify remaining work with native COLLECT"}
- raw,_:=json.Marshal(agentUCENoChangeReceipt{Status:"REJECTED",ReasonCode:"UCE_INVALID",Message:msg,RetryableByAI:true,NoChangeSHA256:e.NoChangeSHA256,Repeated:repeated})
- return string(raw)
+	msg := uce.RepairDiagnostic(e)
+	if repeated {
+		msg += "; repeated identical virtual outcome in current repair window; choose a different corrective edit or verify remaining work with native COLLECT"
+	}
+	raw, _ := json.Marshal(agentUCENoChangeReceipt{Status: "REJECTED", ReasonCode: "UCE_INVALID", Message: msg, RetryableByAI: true, NoChangeSHA256: e.NoChangeSHA256, Repeated: repeated})
+	return string(raw)
 }
 
 func agentUCERejectionFeedbackForHistory(err error, history []agentchat.HistoryItem) string {
- var e *uce.UCError
- if !asUCError(err,&e)||e.Code!=uce.CodeNoChange||!validUCENoChangeSHA(e.NoChangeSHA256){return agentUCERejectionFeedback(err)}
- // Same repair-window boundaries as the existing consecutive-denial
- // guard. Only canonical function outputs count, not assistant text.
- for i:=len(history)-1;i>=0;i-- {
-  item:=history[i]
-  if item.Type=="user"{break}
-  if item.Type!="function_call_output"{continue}
-  if !agentRepairableDenialOutput(item.Content){break}
-  var prev agentUCENoChangeReceipt
-  if item.CallID!=""&&json.Unmarshal([]byte(item.Content),&prev)==nil&&prev.ReasonCode=="UCE_INVALID"&&prev.NoChangeSHA256==e.NoChangeSHA256{
-   return agentUCENoChangeFeedback(e,true)
-  }
- }
- return agentUCENoChangeFeedback(e,false)
+	var e *uce.UCError
+	if !asUCError(err, &e) || e.Code != uce.CodeNoChange || !validUCENoChangeSHA(e.NoChangeSHA256) {
+		return agentUCERejectionFeedback(err)
+	}
+	// Same repair-window boundaries as the existing consecutive-denial
+	// guard. Only canonical function outputs count, not assistant text.
+	for i := len(history) - 1; i >= 0; i-- {
+		item := history[i]
+		if item.Type == "user" {
+			break
+		}
+		if item.Type != "function_call_output" {
+			continue
+		}
+		if !agentRepairableDenialOutput(item.Content) {
+			break
+		}
+		var prev agentUCENoChangeReceipt
+		if item.CallID != "" && json.Unmarshal([]byte(item.Content), &prev) == nil && prev.ReasonCode == "UCE_INVALID" && prev.NoChangeSHA256 == e.NoChangeSHA256 {
+			return agentUCENoChangeFeedback(e, true)
+		}
+	}
+	return agentUCENoChangeFeedback(e, false)
 }
 
 // The ordinary durable rejected ToolCallRecord stores this bounded advisory
 // lineage in Result with the original call ID/argument hash. No separate
 // registry pin or executable candidate is stored, and no consumer may use
 // this historical JSON as approval. Keep full source and package out.
-func agentUCEStaleLineageFeedback(e *uce.UCError,hint string)string{
- message:=uce.RepairDiagnostic(e)+"; advisory only: "+hint
- basic:=agentRejectedPatchFeedback("UCE_INVALID",message,true)
- c:=e.StaleMapping
- if c==nil||c.ParentID==""||!ucePostDigest(c.ParentSHA256)||!ucePostDigest(c.RevisionSHA256)||!ucePostDigest(c.NativeReceiptSHA256){return basic}
- var receipt map[string]json.RawMessage
- if json.Unmarshal([]byte(basic),&receipt)!=nil{return basic}
- raw,err:=json.Marshal(c);if err!=nil||len(raw)>8192{return basic}
- receipt["stale_candidate"]=raw
- b,err:=json.Marshal(receipt);if err!=nil||len(b)>agentPatchFeedbackLimit{return basic}
- return string(b)
+func agentUCEStaleLineageFeedback(e *uce.UCError, hint string) string {
+	message := uce.RepairDiagnostic(e) + "; advisory only: " + hint
+	basic := agentRejectedPatchFeedback("UCE_INVALID", message, true)
+	c := e.StaleMapping
+	if c == nil || c.ParentID == "" || !ucePostDigest(c.ParentSHA256) || !ucePostDigest(c.RevisionSHA256) || !ucePostDigest(c.NativeReceiptSHA256) {
+		return basic
+	}
+	var receipt map[string]json.RawMessage
+	if json.Unmarshal([]byte(basic), &receipt) != nil {
+		return basic
+	}
+	raw, err := json.Marshal(c)
+	if err != nil || len(raw) > 8192 {
+		return basic
+	}
+	receipt["stale_candidate"] = raw
+	b, err := json.Marshal(receipt)
+	if err != nil || len(b) > agentPatchFeedbackLimit {
+		return basic
+	}
+	return string(b)
 }

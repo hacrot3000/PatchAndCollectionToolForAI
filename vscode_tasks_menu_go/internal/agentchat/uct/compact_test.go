@@ -16,7 +16,7 @@ func TestCompactTaskPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := Compact(p)
-	if !strings.Contains(out, "T ") || !strings.Contains(out, "next a Parse") {
+	if !strings.Contains(out, "T 0/2") || !strings.Contains(out, "a Parse") || !strings.Contains(out, "accept: grammar frozen") {
 		t.Fatalf("unexpected compact plan: %q", out)
 	}
 }

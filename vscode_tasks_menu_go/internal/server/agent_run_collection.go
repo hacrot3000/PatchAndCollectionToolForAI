@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
@@ -130,10 +131,18 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	observed := ""
 	nativeRead := false
 	ucmScope := agentUCMScope(inputs.ExecutionWorkspacePath, identity, e.owner, run.Spec.ConversationID, run.Spec.RunID)
+	compactRecall, isRecall, recallParseErr := agentParseCompactRecall(call.Arguments)
 	request, validationErr := agentNativeCollectionRequest(call.Arguments, identity, false, agentUCMPathResolver(inputs.ExecutionWorkspacePath, ucmScope), s.agentUCCurrentResolver(e.owner, run.Spec.ConversationID))
-	request, bindErr := agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: run.Spec.ConversationID, CallID: call.CallID, RunID: run.Spec.RunID, AttemptID: run.Spec.AttemptID, OwnerWorkspace: run.Spec.OwnerWorkspaceID, ExecWorkspace: inputs.ExecutionWorkspacePath, Generation: 1})
-	if bindErr != nil {
-		validationErr = bindErr
+	if isRecall {
+		request = []byte(call.Arguments)
+		validationErr = recallParseErr
+	}
+	if !isRecall {
+		boundRequest, bindErr := agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: run.Spec.ConversationID, CallID: call.CallID, RunID: run.Spec.RunID, AttemptID: run.Spec.AttemptID, OwnerWorkspace: run.Spec.OwnerWorkspaceID, ExecWorkspace: inputs.ExecutionWorkspacePath, Generation: 1})
+		request = boundRequest
+		if bindErr != nil {
+			validationErr = bindErr
+		}
 	}
 	if !s.agentRunCollectionAllowed(e.owner, run.Spec, inputs) {
 		observed = runCollectionDiagnostic("COLLECTION_NOT_AUTHORIZED", "Native Collection is disabled or outside the approved run scope; no files were read.", false)
@@ -144,6 +153,19 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			code = "COLLECTION_IDENTITY_REJECTED"
 		}
 		observed = runCollectionDiagnostic(code, reason, true)
+	} else if isRecall {
+		text, partial, recallErr := agentUCRRecallByHandle(inputs.ExecutionWorkspacePath, identity, ucmScope, compactRecall)
+		if recallErr != nil {
+			observed = runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE", scrubAIContext(recallErr.Error(), 240), false)
+		} else {
+			encoded, _ := json.Marshal(map[string]any{
+				"source": "native_collection_recall", "status": "PASS", "path": compactRecall.Path,
+				"range":   fmt.Sprintf("%d:%d", compactRecall.Start, compactRecall.End),
+				"partial": partial, "text": text,
+			})
+			observed = string(encoded)
+			nativeRead = true
+		}
 	} else {
 		// A repeated request shape is not proof that the source is unchanged.
 		// Every authorized valid read must reach the existing native backend.

@@ -519,6 +519,9 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		if providerPack == "" {
 			providerPack = pack.TextContent
 		}
+		if agentUCPCompactCollectEnabled() {
+			providerPack = agentCompactProviderPack()
+		}
 		if len(providerPack) > 400<<10 {
 			http.Error(w, "AI Pack exceeds bounded context budget", 413)
 			return

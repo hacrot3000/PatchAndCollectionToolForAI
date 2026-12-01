@@ -145,12 +145,19 @@ func (s *Server) agentChatRunCollection(
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "cancelled_before_collection", Round: round + 1, Cause: err}
 		}
 		var nativeRequest []byte
+		var compactRecall *agentUCRRecallRequest
 		typed, fallback := false, false
 		var validationErr error
 		if len(result.Calls) == 1 && result.Calls[0].Name == "taskdeck_collect_workspace" && toolAvailable {
 			typed = true
-			scope := agentUCMScope(s.Workspace, identity, x.Owner, x.ID, "")
-			nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false, agentUCMPathResolver(s.Workspace, scope), s.agentUCCurrentResolver(x.Owner, x.ID))
+			if request, isRecall, recallErr := agentParseCompactRecall(result.Calls[0].Arguments); isRecall {
+				compactRecall = &request
+				validationErr = recallErr
+				nativeRequest = []byte(result.Calls[0].Arguments)
+			} else {
+				scope := agentUCMScope(s.Workspace, identity, x.Owner, x.ID, "")
+				nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false, agentUCMPathResolver(s.Workspace, scope), s.agentUCCurrentResolver(x.Owner, x.ID))
+			}
 		} else if len(result.Calls) == 0 {
 			// Models sometimes emit native COLLECT as standalone assistant JSON
 			// even when the tool schema was advertised. Do not silently treat
@@ -217,6 +224,20 @@ func (s *Server) agentChatRunCollection(
 			}
 			observed = runCollectionDiagnostic(code, reason, true)
 			x.AppendEvent("collect_request_rejected", "requesting_ai", callID, reason)
+		} else if compactRecall != nil {
+			scope := agentUCMScope(s.Workspace, identity, x.Owner, x.ID, "")
+			text, partial, recallErr := agentUCRRecallByHandle(s.Workspace, identity, scope, *compactRecall)
+			if recallErr != nil {
+				observed = runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE", scrubAIContext(recallErr.Error(), 240), false)
+			} else {
+				encoded, _ := json.Marshal(map[string]any{
+					"source": "native_collection_recall", "status": "PASS", "path": compactRecall.Path,
+					"range":   fmt.Sprintf("%d:%d", compactRecall.Start, compactRecall.End),
+					"partial": partial, "text": text,
+				})
+				observed = string(encoded)
+				nativeRead = true
+			}
 		} else if s.AgentCollectionCall != nil {
 			// Only tests install this mock. Production has exactly one Collection
 			// backend: the existing native Python Patch Tool runner/queue.

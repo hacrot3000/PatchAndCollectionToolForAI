@@ -30,12 +30,12 @@ func TestAgentCollectionProjectBoundReadOnly(t *testing.T) {
 	if !ok || fallback.ID != args.ID {
 		t.Fatal("valid project-bound legacy JSON was not recognized")
 	}
-	for _, wrapped := range []string{"> " + request, strings.Repeat("\x60",3) + "json\n" + request + "\n" + strings.Repeat("\x60",3)} {
+	for _, wrapped := range []string{"> " + request, strings.Repeat("\x60", 3) + "json\n" + request + "\n" + strings.Repeat("\x60", 3)} {
 		if recovered, ok := agentCollectionTextFallback(wrapped, identity); !ok || recovered.ID != args.ID {
 			t.Fatalf("quoted/fenced Collection JSON not accepted: %s", wrapped)
 		}
 	}
-	if _, ok := agentCollectionTextFallback("Please run this: " + request, identity); ok {
+	if _, ok := agentCollectionTextFallback("Please run this: "+request, identity); ok {
 		t.Fatal("arbitrary prose was treated as an executable Collection command")
 	}
 	result := executeAgentCollection(root, identity, args)
@@ -171,93 +171,121 @@ func TestAgentChatNativeCollectionFeedsModel(t *testing.T) {
 
 func TestAgentCollectionOversizeBatchKeepsPaginableResults(t *testing.T) {
 	root := t.TempDir()
-	identity := patchtool.ProjectIdentity{Key:"test-workspace",ID:"00000000-0000-0000-0000-000000000001"}
-	for _, name := range []string{"AGENT.md","FEATURE_CHECKLIST.md","TASK_EXECUTION_STATUS.md"} {
-		if err := os.WriteFile(filepath.Join(root,name), []byte(strings.Repeat("Lập kế hoạch và kiểm thử Unicode.\n",450)),0600);err!=nil {t.Fatal(err)}
+	identity := patchtool.ProjectIdentity{Key: "test-workspace", ID: "00000000-0000-0000-0000-000000000001"}
+	for _, name := range []string{"AGENT.md", "FEATURE_CHECKLIST.md", "TASK_EXECUTION_STATUS.md"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(strings.Repeat("Lập kế hoạch và kiểm thử Unicode.\n", 450)), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	args:=agentCollectionArguments{ID:"large-plan",Project:identity,Actions:[]agentCollectionAction{{
-		Type:"pack",Paths:[]string{"AGENT.md","FEATURE_CHECKLIST.md","TASK_EXECUTION_STATUS.md"},
+	args := agentCollectionArguments{ID: "large-plan", Project: identity, Actions: []agentCollectionAction{{
+		Type: "pack", Paths: []string{"AGENT.md", "FEATURE_CHECKLIST.md", "TASK_EXECUTION_STATUS.md"},
 	}}}
-	result:=executeAgentCollection(root,identity,args)
-	if len(result)>agentCollectionMaxOutput {t.Fatalf("unbounded observation %d",len(result))}
+	result := executeAgentCollection(root, identity, args)
+	if len(result) > agentCollectionMaxOutput {
+		t.Fatalf("unbounded observation %d", len(result))
+	}
 	var envelope struct {
-		Error json.RawMessage `json:"error"`
-		ResponseTruncated bool `json:"response_truncated"`
-		ContinuationHint string `json:"continuation_hint"`
-		Results []struct {
+		Error             json.RawMessage `json:"error"`
+		ResponseTruncated bool            `json:"response_truncated"`
+		ContinuationHint  string          `json:"continuation_hint"`
+		Results           []struct {
 			Files []struct {
-				Path string `json:"path"`
-				Content string `json:"content"`
+				Path      string `json:"path"`
+				Content   string `json:"content"`
 				Truncated string `json:"content_truncated"`
 			} `json:"files"`
 		} `json:"results"`
 	}
-	if err:=json.Unmarshal([]byte(result),&envelope);err!=nil {t.Fatalf("invalid JSON after compaction: %v",err)}
-	if len(envelope.Error)!=0 || !envelope.ResponseTruncated || len(envelope.Results)!=1 || len(envelope.Results[0].Files)!=3 {
-		t.Fatalf("source result was discarded on overflow: %s",result)
+	if err := json.Unmarshal([]byte(result), &envelope); err != nil {
+		t.Fatalf("invalid JSON after compaction: %v", err)
 	}
-	if !strings.Contains(envelope.ContinuationHint,"start_line/max_lines") {t.Fatal("missing pagination guidance")}
-	for _,file:=range envelope.Results[0].Files {
-		if file.Path=="" || !strings.Contains(file.Content,"Lập kế hoạch") || file.Truncated!="true" {
-			t.Fatalf("missing partial Unicode evidence or clipping marker: %+v",file)
+	if len(envelope.Error) != 0 || !envelope.ResponseTruncated || len(envelope.Results) != 1 || len(envelope.Results[0].Files) != 3 {
+		t.Fatalf("source result was discarded on overflow: %s", result)
+	}
+	if !strings.Contains(envelope.ContinuationHint, "start_line/max_lines") {
+		t.Fatal("missing pagination guidance")
+	}
+	for _, file := range envelope.Results[0].Files {
+		if file.Path == "" || !strings.Contains(file.Content, "Lập kế hoạch") || file.Truncated != "true" {
+			t.Fatalf("missing partial Unicode evidence or clipping marker: %+v", file)
 		}
 	}
-	pageArgs:=agentCollectionArguments{ID:"page",Project:identity,Actions:[]agentCollectionAction{{
-		Type:"read",Path:"FEATURE_CHECKLIST.md",StartLine:101,MaxLines:3,
+	pageArgs := agentCollectionArguments{ID: "page", Project: identity, Actions: []agentCollectionAction{{
+		Type: "read", Path: "FEATURE_CHECKLIST.md", StartLine: 101, MaxLines: 3,
 	}}}
-	paged:=executeAgentCollection(root,identity,pageArgs)
+	paged := executeAgentCollection(root, identity, pageArgs)
 	var one struct {
 		Results []struct {
 			Files []map[string]string `json:"files"`
 		} `json:"results"`
 	}
-	if err:=json.Unmarshal([]byte(paged),&one);err!=nil {t.Fatal(err)}
-	file:=one.Results[0].Files[0]
-	if file["start_line"]!="101" || file["next_line"]!="104" || file["total_lines"]!="450" ||
-		file["truncated"]!="true" || strings.Count(file["content"],"Lập kế hoạch")!=3 {
-		t.Fatalf("line-paged read omitted or misplaced lines: %+v",file)
+	if err := json.Unmarshal([]byte(paged), &one); err != nil {
+		t.Fatal(err)
 	}
-	for _,invalid :=range []string{
+	file := one.Results[0].Files[0]
+	if file["start_line"] != "101" || file["next_line"] != "104" || file["total_lines"] != "450" ||
+		file["truncated"] != "true" || strings.Count(file["content"], "Lập kế hoạch") != 3 {
+		t.Fatalf("line-paged read omitted or misplaced lines: %+v", file)
+	}
+	for _, invalid := range []string{
 		`{"actions":[{"type":"read","path":"AGENT.md","start_line":-1}]}`,
 		`{"actions":[{"type":"read","path":"AGENT.md","max_lines":201}]}`,
 		`{"actions":[{"type":"tree","path":".","start_line":2}]}`,
 	} {
-		if _,err:=parseAgentCollectionArguments(invalid,identity);err==nil {t.Fatalf("invalid paging was accepted: %s",invalid)}
+		if _, err := parseAgentCollectionArguments(invalid, identity); err == nil {
+			t.Fatalf("invalid paging was accepted: %s", invalid)
+		}
 	}
 }
 
-func TestAgentCollectionReadsPagesOfSourceLargerThan128KiB(t *testing.T){
- root:=t.TempDir()
- const lines=10000
- path:=filepath.Join(root,"longfile.go")
- if err:=os.WriteFile(path,[]byte(strings.Repeat("func Test(){ println(\"Xin chào\") }\n",lines)),0600);err!=nil{t.Fatal(err)}
- got,err:=agentCollectionReadPage(root,"longfile.go",9601,8)
- if err!=nil{t.Fatal(err)}
- if got["start_line"]!="9601"||got["total_lines"]!="10000"||
-  got["next_line"]!="9609"||strings.Count(got["content"],"Xin chào")!=8{
-  t.Fatalf("paged large file read lost evidence: %+v",got)
- }
- last,err:=agentCollectionReadPage(root,"longfile.go",9999,3)
- if err!=nil{t.Fatal(err)}
- if last["truncated"]!="false"||strings.Count(last["content"],"Xin chào")!=2{
-  t.Fatalf("last file page must terminate cleanly: %+v",last)
- }
+func TestAgentCollectionReadsPagesOfSourceLargerThan128KiB(t *testing.T) {
+	root := t.TempDir()
+	const lines = 10000
+	path := filepath.Join(root, "longfile.go")
+	if err := os.WriteFile(path, []byte(strings.Repeat("func Test(){ println(\"Xin chào\") }\n", lines)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := agentCollectionReadPage(root, "longfile.go", 9601, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["start_line"] != "9601" || got["total_lines"] != "10000" ||
+		got["next_line"] != "9609" || strings.Count(got["content"], "Xin chào") != 8 {
+		t.Fatalf("paged large file read lost evidence: %+v", got)
+	}
+	last, err := agentCollectionReadPage(root, "longfile.go", 9999, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last["truncated"] != "false" || strings.Count(last["content"], "Xin chào") != 2 {
+		t.Fatalf("last file page must terminate cleanly: %+v", last)
+	}
 }
-
 
 // UCE replaces the legacy mutation schema, not interactive user decisions.
 func TestAgentChatUCEKeepsAskUserTool(t *testing.T) {
- t.Setenv("TASKDECK_EDIT_MODE", "auto")
- s,id:=newAgentConversationFixture(t,"stateless")
- calls:=0
- s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
-  calls++
-  var req map[string]any
-  if err:=json.Unmarshal(payload,&req);err!=nil{t.Fatal(err)}
-  assertAdvertisedTools(t,req["tools"],"taskdeck_collect_workspace",agentchat.AIManifestToolName,"taskdeck_edit",agentchat.AskUserToolName)
-  return agentchat.ResponsesResult{ResponseID:"uce-question-capability",Text:"Ready."},nil
- }
- w:=invokeAI(t,s.agentChatSessionItemAPI,"POST","/api/agent/sessions/"+id+"/messages",
-  map[string]any{"message":"Inspect project root","confirm_external":true,"expected_revision":1})
- if w.Code!=200||calls!=1{t.Fatalf("UCE request failed: %d, calls=%d, %s",w.Code,calls,w.Body)}
+	t.Setenv("TASKDECK_EDIT_MODE", "auto")
+	s, id := newAgentConversationFixture(t, "stateless")
+	identity, err := patchtool.ReadProjectIdentity(s.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	s.AgentChatCall = func(_ context.Context, _ agentchat.ProviderConfig, _ string, payload []byte) (agentchat.ResponsesResult, error) {
+		calls++
+		var req map[string]any
+		if err := json.Unmarshal(payload, &req); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(payload), identity.ID) || strings.Contains(string(payload), "BEGIN DOCUMENT:") || !strings.Contains(string(payload), "taskdeck_ai_manifest") {
+			t.Fatalf("compact UCP still sends verbose AI Pack or identity metadata: %s", payload)
+		}
+		assertAdvertisedTools(t, req["tools"], "taskdeck_collect_workspace", agentchat.AIManifestToolName, "taskdeck_edit", agentchat.AskUserToolName)
+		return agentchat.ResponsesResult{ResponseID: "uce-question-capability", Text: "Ready."}, nil
+	}
+	w := invokeAI(t, s.agentChatSessionItemAPI, "POST", "/api/agent/sessions/"+id+"/messages",
+		map[string]any{"message": "Inspect project root", "confirm_external": true, "expected_revision": 1})
+	if w.Code != 200 || calls != 1 {
+		t.Fatalf("UCE request failed: %d, calls=%d, %s", w.Code, calls, w.Body)
+	}
 }

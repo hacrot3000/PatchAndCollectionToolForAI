@@ -31,8 +31,8 @@ func TestStorePersistsAcrossRestart(t *testing.T) {
 			cRef = h.Ref
 		}
 	}
-	if cRef == "" {
-		t.Fatal("missing C handle")
+	if cRef != "C1" {
+		t.Fatalf("expected shortest monotonic handle C1, got %q", cRef)
 	}
 	second, err := NewStore(root)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -17,10 +18,11 @@ type Registry struct {
 	handles map[string]Handle
 	files   map[string][]EvidenceFile
 	actions map[string][]EvidenceAction
+	nextIDs map[byte]uint64
 }
 
 func NewRegistry(scope Scope) *Registry {
-	return &Registry{scope: scope, handles: map[string]Handle{}, files: map[string][]EvidenceFile{}, actions: map[string][]EvidenceAction{}}
+	return &Registry{scope: scope, handles: map[string]Handle{}, files: map[string][]EvidenceFile{}, actions: map[string][]EvidenceAction{}, nextIDs: map[byte]uint64{}}
 }
 
 // Publish emits C (collection receipt) plus one D per distinct verified parent
@@ -33,13 +35,20 @@ func (r *Registry) Publish(e Evidence) ([]Handle, error) {
 	if err := Validate(e, r.scope); err != nil {
 		return nil, err
 	}
-	collectionRef := "C" + shortID(e.CollectionID)
-	if h, ok := r.handles[collectionRef]; ok {
-		if h.CollectionID != e.CollectionID || h.Scope != r.scope {
-			return nil, fmt.Errorf("%w: collection handle collision", ErrScope)
+	var collectionHandle Handle
+	for _, h := range r.handles {
+		if h.Kind == RefCollection && h.CollectionID == e.CollectionID {
+			if h.Scope != r.scope || h.SHA256 != e.ReceiptID {
+				return nil, fmt.Errorf("%w: collection handle identity conflict", ErrScope)
+			}
+			collectionHandle = h
+			break
 		}
-	} else {
-		r.handles[collectionRef] = Handle{Ref: collectionRef, Kind: RefCollection, CollectionID: e.CollectionID, Status: e.Status, Scope: r.scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete}
+	}
+	if collectionHandle.Ref == "" {
+		ref := r.nextRef(RefCollection)
+		collectionHandle = Handle{Ref: ref, Kind: RefCollection, CollectionID: e.CollectionID, Status: e.Status, Scope: r.scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete}
+		r.handles[ref] = collectionHandle
 	}
 	dirs := map[string][]EvidenceFile{}
 	for _, f := range e.Files {
@@ -54,23 +63,40 @@ func (r *Registry) Publish(e Evidence) ([]Handle, error) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	out := []Handle{r.handles[collectionRef]}
+	out := []Handle{collectionHandle}
 	for _, dir := range names {
-		ref := "D" + shortID(dir)
-		if h, ok := r.handles[ref]; ok {
-			if h.Path != dir || h.Scope != r.scope {
-				return nil, fmt.Errorf("%w: directory handle collision", ErrScope)
+		var dirHandle Handle
+		for _, h := range r.handles {
+			if h.Kind == RefDirectory && h.Path == dir {
+				if h.Scope != r.scope {
+					return nil, fmt.Errorf("%w: directory handle scope conflict", ErrScope)
+				}
+				dirHandle = h
+				break
 			}
-		} else {
-			b := sha256.Sum256([]byte(r.scope.Workspace + "\x00" + dir))
-			r.handles[ref] = Handle{Ref: ref, Kind: RefDirectory, Path: dir, Scope: r.scope, SHA256: hex.EncodeToString(b[:]), Verified: true}
 		}
-		r.files[ref] = dirs[dir]
-		r.actions[ref] = e.Actions
-		out = append(out, r.handles[ref])
+		if dirHandle.Ref == "" {
+			ref := r.nextRef(RefDirectory)
+			digest := sha256.Sum256([]byte(r.scope.Workspace + "\x00" + dir))
+			dirHandle = Handle{Ref: ref, Kind: RefDirectory, Path: dir, Scope: r.scope, SHA256: hex.EncodeToString(digest[:]), Verified: true}
+			r.handles[ref] = dirHandle
+		}
+		r.files[dirHandle.Ref] = dirs[dir]
+		r.actions[dirHandle.Ref] = e.Actions
+		out = append(out, dirHandle)
 	}
-	r.actions[collectionRef] = e.Actions
+	r.actions[collectionHandle.Ref] = e.Actions
 	return out, nil
+}
+
+func (r *Registry) nextRef(kind byte) string {
+	for {
+		r.nextIDs[kind]++
+		ref := string(kind) + strconv.FormatUint(r.nextIDs[kind], 10)
+		if _, exists := r.handles[ref]; !exists {
+			return ref
+		}
+	}
 }
 
 func (r *Registry) Lookup(ref string) (Handle, bool) {
@@ -153,11 +179,6 @@ func ScopeID(s Scope) string { return _scopeID(s) }
 
 func _scopeID(s Scope) string {
 	return strings.Join([]string{s.Owner, s.Workspace, s.SessionID, s.ProjectKey, s.ProjectID, s.RunID}, "\x00")
-}
-
-func shortID(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:8])
 }
 
 func sha256Hex(raw string) string {

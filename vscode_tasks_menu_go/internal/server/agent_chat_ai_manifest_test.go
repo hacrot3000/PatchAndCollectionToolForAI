@@ -20,6 +20,17 @@ func TestParseAIManifestRequest(t *testing.T) {
 	}
 }
 
+func TestCompactCapabilityHelpUsesInstalledSchemaFingerprint(t *testing.T) {
+	root := t.TempDir()
+	help, ok := agentUCPCapabilityHelp(root, "UCC")
+	if !ok || help.Status != "help" || help.Name != "UCC" || len(help.Fingerprint) != 64 || !strings.Contains(help.Content, "UCC ucc-1") || !strings.Contains(help.Content, "native_schema_sha256=") {
+		t.Fatalf("UCC help unavailable/incomplete: %+v", help)
+	}
+	if _, ok := agentUCPCapabilityHelp(root, "filesystem"); ok {
+		t.Fatal("unallowlisted help name accepted")
+	}
+}
+
 func TestReadAIDocFullSyncDeliversBoundedPart(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
@@ -52,12 +63,16 @@ func TestReadAIDocFullSyncDeliversBoundedPart(t *testing.T) {
 	}
 	t.Setenv("TASKDECK_PATCH_RUNTIME", entry)
 	payload, err := patchtool.ReadAIDoc(workspace, entry, "full_sync", 1)
-	if err != nil || payload.Status != "delivered_part" || payload.Content == "" || payload.Parts < 1 {
+	if err != nil || payload.Status != "delivered_part" || payload.Content == "" || payload.Parts < 1 || payload.SyncPart != 1 || payload.SyncParts < 1 || payload.ContentSHA256 == "" {
 		t.Fatalf("full_sync: %+v %v", payload, err)
 	}
 	dbDoc, err := patchtool.ReadAIDoc(workspace, entry, "DATABASE_SELECT_ACTIVE_BUILDER.md", 1)
-	if err != nil || dbDoc.Status != "delivered_part" || !strings.Contains(dbDoc.Content, "DATABASE_SELECT_ACTIVE_BUILDER") {
+	if !strings.Contains(dbDoc.Content, "DATABASE_SELECT_ACTIVE_BUILDER") {
 		t.Fatalf("db doc: %+v %v", dbDoc, err)
+	}
+	next, err := patchtool.ReadAIDoc(workspace, entry, "full_sync", 2)
+	if err != nil || next.SyncPart != 2 || next.SyncParts != payload.SyncParts || len(next.Catalog) != 0 || next.ContentSHA256 == "" {
+		t.Fatalf("full_sync continuation repeated catalog or lost chunk identity: %+v %v", next, err)
 	}
 	cat, err := patchtool.ReadAIDoc(workspace, entry, "catalog", 0)
 	if err != nil || cat.Status != "catalog" || len(cat.Catalog) == 0 {

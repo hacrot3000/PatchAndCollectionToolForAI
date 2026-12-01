@@ -2,8 +2,8 @@ package server
 
 import (
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
-	"bletonfc/vscode_tasks_menu/internal/agentchat/uct"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uct"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -20,8 +20,7 @@ func agentUCEModeProjectKey(projectKey []string) string {
 // transport builder. It is selected before any legacy prompt fragment can be
 // composed, so no Python/manifest example reaches a UCE-only model request.
 func uceModeInstructions(projectKey, projectID string) string {
-	policy := agentchat.UCEModeInstructions()
-	return policy + " Verified project key: " + projectKey + "; verified project ID: " + projectID + "."
+	return agentchat.UCEModeInstructions()
 }
 
 // These instructions must be identical across user turns and function_call_output
@@ -104,7 +103,9 @@ func agentChatInstructionsWithAutomation(x agentchat.Session, toolsEnabled bool,
 func agentChatInstructionsWithAutomationParts(x agentchat.Session, toolsEnabled bool, projectKey string) (string, string) {
 	if agentUCEToolEnabled() && !agentLegacyPatchToolEnabled() {
 		ucePolicy := uceModeInstructions(projectKey, x.ProjectID)
-		if !toolsEnabled { ucePolicy += " No function tool is available; a single exact project-bound read-only Collection JSON request is permitted by the native text fallback, not a mutation. Do not invent tool results." }
+		if !toolsEnabled {
+			ucePolicy += " No function tool is available; a single exact project-bound read-only Collection JSON request is permitted by the native text fallback, not a mutation. Do not invent tool results."
+		}
 		if x.AutoCollection == nil || *x.AutoCollection {
 			ucePolicy += " This conversation allows TaskDeck to run read-only native COLLECT without another confirmation."
 		} else {
@@ -147,6 +148,9 @@ func agentChatLongTaskInstructions(x agentchat.Session) string {
 	return agentChatLongTaskBaseInstructions() + agentChatTaskPlanInstructions(x)
 }
 func agentChatLongTaskBaseInstructions() string {
+	if agentUCEToolEnabled() {
+		return " For unfinished multi-stage work, take the next authorized native step. TaskPlan acceptance, approvals, STOP and tool receipts are server-owned; a model completion claim is advisory only."
+	}
 	instructions := ""
 	instructions += " Keep every reply within the configured max_output_tokens (which also covers reasoning tokens on some providers). For large tasks, make one complete, independently verifiable change at a time. Never return a truncated Python Patch or partial function-call JSON. If the full task will not fit, send a short checkpoint of achieved and outstanding work rather than a huge unfinished output; do not claim unverified implementation or execution."
 	instructions += " For every unfinished multi-stage task, carry out the next feasible native Collection/Patch step before ending a turn. End each explanatory reply with ONE bounded fenced taskdeck-progress JSON object, with status IN_PROGRESS, NEEDS_CONTINUATION, WAITING_TOOL, BLOCKED, CLAIMED_COMPLETE or UNKNOWN; optional next_action and checkpoint_path, and optional evidence_refs (exact real call IDs only). Use CLAIMED_COMPLETE for a model claim, not proof of completion. This block is scheduling advice ONLY and cannot grant approvals, acceptance, tool execution or provider replay. For incomplete work, provide a concrete next_action (up to 4096 UTF-8 bytes; the entire JSON block must be at most 16 KiB). Do not copy tool/file content into this metadata or invent evidence. If a model cannot output the block, TaskDeck may conservatively interpret a plain progress report."
@@ -156,13 +160,15 @@ func agentChatLongTaskBaseInstructions() string {
 // Current owner-plan facts retain system instruction authority. Do not put
 // these facts in untrusted history just to extend a cache prefix.
 func agentChatTaskPlanInstructions(x agentchat.Session) string {
+	if x.TaskPlan != nil && agentUCEToolEnabled() {
+		line := uct.Compact(x.TaskPlan)
+		if line == "" {
+			return ""
+		}
+		return " TASK " + line + ". The TaskDeck plan is authoritative; only native/owner evidence may satisfy acceptance."
+	}
 	instructions := ""
 	if x.TaskPlan != nil {
-		if agentUCEToolEnabled() {
-			if line := uct.Compact(x.TaskPlan); line != "" {
-				instructions += " UCP_TASK: " + line + "."
-			}
-		}
 		plan := x.TaskPlan
 		done, total := agentchat.TaskPlanProgress(plan)
 		instructions += fmt.Sprintf(" TaskDeck USER-OWNED DURABLE TASK PLAN: goal=%q; state=%s; verified-or-attested milestones=%d/%d. A finished model response is NOT a completed plan. Follow outstanding acceptance criteria in order, use Collection/Patch evidence, and report honest gaps; only the user-owned plan API can mark steps done.", strings.TrimSpace(plan.Goal), plan.State, done, total)
@@ -241,7 +247,9 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 		}
 		// Invalid UCE calls use the common bounded denial loop below. Do
 		// not create an empty rejected record or duplicate its call ID.
-		if isUCE && normErr != nil {continue}
+		if isUCE && normErr != nil {
+			continue
+		}
 		if toolAvailable && i == 0 && len(result.Calls) == 1 && isUCE && normErr == nil {
 			if _, err := parseAgentPatchArguments(call.Arguments); err == nil {
 				x.ToolCalls = append(x.ToolCalls, agentchat.ToolCallRecord{
@@ -308,9 +316,9 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 					"TaskDeck rejected the Patch proposal: "+reason+
 						". No Patch was queued or executed. Submit ONE new taskdeck_submit_patch with a nonempty name and exactly one nonempty patch_python or patch_manifest (not patch_script).", true)
 			}
-			if len(result.Calls)==1&&call.Name==uce.ToolName&&toolAvailable&&agentUCEToolEnabled(){
+			if len(result.Calls) == 1 && call.Name == uce.ToolName && toolAvailable && agentUCEToolEnabled() {
 				_, _, _, parseErr := normalizeAgentCall(call, true)
-				feedback=agentUCERejectionFeedback(parseErr)
+				feedback = agentUCERejectionFeedback(parseErr)
 			}
 			if len(result.Calls) == 1 && call.Name == agentchat.AskUserToolName && toolAvailable && x.Owner == "local" {
 				if _, err := agentchat.ParseAskUser(call.Arguments); err != nil {

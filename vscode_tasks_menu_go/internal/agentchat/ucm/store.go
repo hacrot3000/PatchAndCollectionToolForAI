@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -26,6 +27,7 @@ type StoredScope struct {
 	Handles []Handle                    `json:"handles"`
 	Files   map[string][]EvidenceFile   `json:"files,omitempty"`
 	Actions map[string][]EvidenceAction `json:"actions,omitempty"`
+	NextIDs map[string]uint64           `json:"next_ids,omitempty"`
 }
 
 type storeFile struct {
@@ -153,25 +155,41 @@ func (s *Store) Publish(scope Scope, e Evidence) ([]Handle, error) {
 	if !ok {
 		rec = StoredScope{Scope: scope, Files: map[string][]EvidenceFile{}, Actions: map[string][]EvidenceAction{}}
 	}
+	if rec.NextIDs == nil {
+		rec.NextIDs = map[string]uint64{}
+	}
 	byRef := map[string]Handle{}
 	for _, h := range rec.Handles {
 		byRef[h.Ref] = h
-	}
-	get := func(ref string) (Handle, bool) {
-		h, ok := byRef[ref]
-		return h, ok && h.Scope == scope
 	}
 	put := func(h Handle) {
 		byRef[h.Ref] = h
 		rec.Handles = append(rec.Handles, h)
 	}
-	cRef := "C" + shortID(e.CollectionID)
-	if h, ok := get(cRef); ok {
-		if h.CollectionID != e.CollectionID || h.SHA256 != e.ReceiptID || h.Scope != scope {
-			return nil, fmt.Errorf("%w: collection handle collision", ErrScope)
+	newRef := func(kind byte) string {
+		counterKey := string([]byte{kind})
+		for {
+			rec.NextIDs[counterKey]++
+			ref := counterKey + strconv.FormatUint(rec.NextIDs[counterKey], 10)
+			if _, exists := byRef[ref]; !exists {
+				return ref
+			}
 		}
-	} else {
-		put(Handle{Ref: cRef, Kind: RefCollection, CollectionID: e.CollectionID, Status: e.Status, Scope: scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete})
+	}
+	var cHandle Handle
+	for _, h := range rec.Handles {
+		if h.Kind == RefCollection && h.CollectionID == e.CollectionID {
+			if h.SHA256 != e.ReceiptID || h.Scope != scope {
+				return nil, fmt.Errorf("%w: collection handle identity conflict", ErrScope)
+			}
+			cHandle = h
+			break
+		}
+	}
+	if cHandle.Ref == "" {
+		cRef := newRef(RefCollection)
+		cHandle = Handle{Ref: cRef, Kind: RefCollection, CollectionID: e.CollectionID, Status: e.Status, Scope: scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete}
+		put(cHandle)
 		rec.Actions[cRef] = e.Actions
 		rec.Files[cRef] = append([]EvidenceFile(nil), e.Files...)
 	}
@@ -188,20 +206,26 @@ func (s *Store) Publish(scope Scope, e Evidence) ([]Handle, error) {
 		names = append(names, d)
 	}
 	sort.Strings(names)
-	out := []Handle{byRef[cRef]}
+	out := []Handle{cHandle}
 	for _, dir := range names {
-		ref := "D" + shortID(scope.Workspace+"\x00"+dir)
-		if h, ok := get(ref); ok {
-			if h.Path != dir || h.Scope != scope {
-				return nil, fmt.Errorf("%w: directory handle collision", ErrScope)
+		var dirHandle Handle
+		for _, h := range rec.Handles {
+			if h.Kind == RefDirectory && h.Path == dir {
+				if h.Scope != scope {
+					return nil, fmt.Errorf("%w: directory handle scope conflict", ErrScope)
+				}
+				dirHandle = h
+				break
 			}
-		} else {
-			sum := sumScopeDir(scope, dir)
-			put(Handle{Ref: ref, Kind: RefDirectory, Path: dir, Scope: scope, SHA256: sum, Verified: true})
+		}
+		if dirHandle.Ref == "" {
+			ref := newRef(RefDirectory)
+			dirHandle = Handle{Ref: ref, Kind: RefDirectory, Path: dir, Scope: scope, SHA256: sumScopeDir(scope, dir), Verified: true}
+			put(dirHandle)
 			rec.Files[ref] = dirs[dir]
 			rec.Actions[ref] = e.Actions
 		}
-		out = append(out, byRef[ref])
+		out = append(out, dirHandle)
 	}
 	s.records[key] = rec
 	if err := s.saveLocked(); err != nil {
@@ -262,6 +286,25 @@ func (s *Store) Project(scope Scope, expr string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// LookupHandle returns one immutable handle only from its exact scope.
+func (s *Store) LookupHandle(scope Scope, ref string) (Handle, error) {
+	if s == nil {
+		return Handle{}, fmt.Errorf("%w: store unavailable", ErrExpired)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[ScopeID(scope)]
+	if !ok {
+		return Handle{}, fmt.Errorf("%w: unknown registry scope", ErrExpired)
+	}
+	for _, h := range rec.Handles {
+		if h.Ref == ref && h.Scope == scope {
+			return h, nil
+		}
+	}
+	return Handle{}, fmt.Errorf("%w: unknown or external handle", ErrExpired)
 }
 
 // CollectionFiles returns exact files bound to one C receipt. Partial or

@@ -12,12 +12,15 @@ import (
 // DocSyncState tracks whether an authoritative document was actually delivered
 // into provider-visible context for one scope. Metadata only; bodies stay local.
 type DocSyncState struct {
-	Name        string    `json:"name"`
-	Status      string    `json:"status"`
-	Part        int       `json:"part,omitempty"`
-	Parts       int       `json:"parts,omitempty"`
-	Fingerprint string    `json:"fingerprint,omitempty"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Name          string    `json:"name"`
+	Status        string    `json:"status"`
+	Part          int       `json:"part,omitempty"`
+	Parts         int       `json:"parts,omitempty"`
+	SyncPart      int       `json:"sync_part,omitempty"`
+	SyncParts     int       `json:"sync_parts,omitempty"`
+	Fingerprint   string    `json:"fingerprint,omitempty"`
+	ContentSHA256 string    `json:"content_sha256,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type DocSyncLedger struct {
@@ -27,11 +30,15 @@ type DocSyncLedger struct {
 }
 
 type docSyncFile struct {
-	Version int                               `json:"version"`
+	Version int                                `json:"version"`
 	Scopes  map[string]map[string]DocSyncState `json:"scopes"`
 }
 
 const docSyncVersion = 1
+
+func docSyncScopeID(scope Scope) string {
+	return ScopeID(scope) + "\x00" + scope.ProviderID
+}
 
 var openDocSync sync.Map
 
@@ -113,7 +120,7 @@ func (l *DocSyncLedger) Note(scope Scope, st DocSyncState) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	key := ScopeID(scope)
+	key := docSyncScopeID(scope)
 	rec, ok := l.data[key]
 	if !ok {
 		rec = map[string]DocSyncState{}
@@ -129,7 +136,7 @@ func (l *DocSyncLedger) Last(scope Scope, name string) (DocSyncState, bool) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	rec := l.data[ScopeID(scope)]
+	rec := l.data[docSyncScopeID(scope)]
 	if rec == nil {
 		return DocSyncState{}, false
 	}
