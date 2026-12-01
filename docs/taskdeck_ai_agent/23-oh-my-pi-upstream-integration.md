@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 54/72 subtask = 75,00%** (Lane A 21 + Lane B 33; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `0aa1fe9f3302ceefee9606b8ceb4e308698297d4` (B45 final UCE call fence and exact approval envelope). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `25f0d701d46dde81d70e6a5c4d36709612d1bac8` (B46 exact historical/active snapshot integrity). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -798,3 +798,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B46 — exact historical/active snapshot integrity (2026-12-01)
 
 - Parent `a0959df371d3271c9a951306d698fa43d87c9ed0`. Reconciled existing native untruncated companion projection, raw artifact digest, per-line coverage, durable wire delivery and Legacy/Unified diagnostics. Shared DeliveredSnapshot validates immutable native F origin/receipt, exact byte size/SHA and coverage proof; reused for F/H/Q backing in admission. Active wire coverage verifies actual CAS bytes (bounded deterministic 16 MiB), exact derived H/Q parent observation binding and covered raw row bounds, excludes post-state carry; malformed duplicate Chat Completions tool outputs invalidate projection. Historical refs remain reusable in scope with native preflight; no remote-context claim, no independent live reader. Typed UCE_UNSEEN/targeted bounded ref diagnostics. 03.2.1 source credited; retention/restart/post-state integration still open. Added focused tests, not run; no manual CI. 54/72 (75.00%), source 54/66 (81.82%).
+
+- B46 source `25f0d701d46dde81d70e6a5c4d36709612d1bac8` verified on main; scoped diff 10 paths. No manual CI; tests authored but not executed.
