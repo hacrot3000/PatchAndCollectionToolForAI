@@ -1,0 +1,74 @@
+package agentchat
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
+)
+
+// Identical external test source is injected into both disposable source trees.
+// Scripted arguments are not actual model output or provider token usage.
+func TestOMPCrossRevisionFixture(t *testing.T) {
+	arm := os.Getenv("OMP_COMPARE_ARM")
+	if arm != "baseline" && arm != "candidate" {
+		t.Fatal("explicit comparison arm required")
+	}
+	sum := func(b []byte) string {
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:])
+	}
+	line := "retained long source row with deterministic synthetic content and no private data"
+	fixtures := []struct {
+		id, goal, baseline, candidate string
+		input, want map[string]string
+	}{
+		{"common_substitution", "Change Timeout from 5 to 10.", "@F1\ns 1 \"5\" \"10\"", "@F1\ns 1 \"5\" \"10\"",
+			map[string]string{"1.txt":"Timeout=5\n"}, map[string]string{"1.txt":"Timeout=10\n"}},
+		{"move_and_reuse", "Remove the second row of F1 and append its exact bytes to F2 and F3.",
+			"d F1:2\na F2:1\n+"+line+"\na F3:1\n+"+line, "cut F1:2 @h\npaste @h F2:end\npaste @h F3:end",
+			map[string]string{"1.txt":"one\n"+line+"\nlast\n","2.txt":"B\n","3.txt":"C\n"},
+			map[string]string{"1.txt":"one\nlast\n","2.txt":"B\n"+line+"\n","3.txt":"C\n"+line+"\n"}},
+	}
+	for _, f := range fixtures {
+		t.Run(f.id, func(t *testing.T) {
+			program := f.baseline
+			if arm == "candidate" { program = f.candidate }
+			r := &uce.Resolver{Files:map[uce.Ref]*uce.Snapshot{}}
+			for path, source := range f.input {
+				ref := uce.Ref{Kind:uce.RefFile, ID:strings.TrimSuffix(path,".txt")}
+				r.Files[ref] = &uce.Snapshot{Ref:ref,Path:path,Bytes:[]byte(source),SHA256:sum([]byte(source)),Coverage:uce.Coverage{Full:true},EOL:"\n",Trailing:true}
+			}
+			p, err := uce.Parse(program)
+			if err != nil { t.Fatal(err) }
+			result, err := r.Resolve(p)
+			if err != nil { t.Fatal(err) }
+			if len(result.Files) != len(f.want) { t.Fatal("unexpected virtual file count") }
+			out := map[string]string{}
+			for path,want := range f.want {
+				actual := result.Files[path]
+				if actual == nil || string(actual.Bytes) != want { t.Fatalf("virtual outcome mismatch for %s",path) }
+				out[path] = sum(actual.Bytes)
+			}
+			inputJSON,_ := json.Marshal(f.input)
+			outJSON,_ := json.Marshal(out)
+			args,err := json.Marshal(map[string]string{"e":program})
+			if err != nil { t.Fatal(err) }
+			wire,err := BuildResponsesRequest(RequestConfig{Model:"omp-fixture-model",Mode:Stateless,
+				Instructions:"Use the verified UCE snapshot. Do not invent references.",EnableEditTool:true,MaxOutputTokens:1024,
+				Next:[]HistoryItem{
+					{Type:"user",Content:f.goal+"\nSynthetic source snapshots: "+string(inputJSON)},
+					{Type:"function_call",CallID:"fixture-call",Name:uce.ToolName,Arguments:string(args)},
+					{Type:"function_call_output",CallID:"fixture-call",Content: "{\"status\":\"PASS\",\"fixture\":true}"},
+				}})
+			if err != nil { t.Fatal(err) }
+			row,_ := json.Marshal(map[string]any{"case":f.id,"arm":arm,"source_sha256":sum(inputJSON),"goal_sha256":sum([]byte(f.goal)),
+				"outcome_sha256":sum(outJSON),"program_bytes":len(program),"tool_argument_bytes":len(args),"responses_template_bytes":len(wire)})
+			t.Log("OMP_PAIR "+string(row))
+		})
+	}
+}
