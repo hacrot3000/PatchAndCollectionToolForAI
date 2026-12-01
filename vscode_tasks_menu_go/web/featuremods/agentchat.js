@@ -131,6 +131,10 @@ agentCSS.textContent=[
 '.agentchat-window .agentchat-thinking-toggle[hidden]{display:none}',
 '.agentchat-window .agentchat-thinking-toggle:hover,.agentchat-window .agentchat-thinking-toggle:focus-visible{background:rgba(128,145,165,.18)}',
 'html[data-taskmenu-theme="light"] .agentchat-thinking-content{color:#52647b;border-color:#8296ad}',
+'.agentchat-token-estimated{color:#ffbd75;font-weight:600;font-variant-numeric:tabular-nums}',
+'.agentchat-token-reported{color:#86d9a3;font-weight:600;font-variant-numeric:tabular-nums}',
+'html[data-taskmenu-theme="light"] .agentchat-token-estimated{color:#995000}',
+'html[data-taskmenu-theme="light"] .agentchat-token-reported{color:#176738}',
 '.agentchat-live-status.thinking{color:#a8b9ce;flex-wrap:wrap}',
 'html[data-taskmenu-theme="light"] .agentchat-live-status.thinking{color:#52647b}',
 '.agentchat-live-preview{flex-basis:100%;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;color:inherit}',
@@ -1825,6 +1829,7 @@ function agentHistoryItemEqual(a,b){
   a?.provider_id===b?.provider_id && a?.model_id===b?.model_id &&
   a?.request_effort===b?.request_effort && a?.request_context===b?.request_context &&
   a?.request_at===b?.request_at && a?.request_input_tokens===b?.request_input_tokens &&
+  a?.request_input_reported===b?.request_input_reported &&
   a?.request_output_tokens===b?.request_output_tokens && a?.request_output_estimated===b?.request_output_estimated;
 }
 function agentToolIO(label,content){
@@ -1838,32 +1843,50 @@ function agentRequestClock(value){
  if(!Number.isFinite(date.getTime()))return '';
  return String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
 }
-function agentRequestBadgeText(item,session){
+function agentTokenBadgePart(text,reported){
+ return {text,kind:reported?'reported':'estimated'};
+}
+function agentRequestBadgeParts(item,session){
  const providerID=String(item?.provider_id||session?.provider_id||'');
  const modelID=String(item?.model_id||session?.model_id||'');
- if(!providerID&&!modelID)return '';
+ if(!providerID&&!modelID)return [];
  const provider=agentProviders.find(entry=>entry.id===providerID);
- const parts=[provider?.name||providerID||'Unknown provider'];
- if(modelID)parts.push(modelID);
+ const parts=[{text:provider?.name||providerID||'Unknown provider'}];
+ if(modelID)parts.push({text:modelID});
  // Missing historical metadata must not be invented from current settings.
- if(item?.request_effort)parts.push(item.request_effort==='default'?'Default':agentEffortLabel(item.request_effort));
+ if(item?.request_effort)parts.push({text:item.request_effort==='default'?'Default':agentEffortLabel(item.request_effort)});
  const mode=({stateless:'Stateless',previous_response:'Response chain',conversation:'Conversations'})[item?.request_context];
- if(mode)parts.push(mode);
- const input=Number(item?.request_input_tokens||0);
- if(Number.isSafeInteger(input)&&input>0)parts.push('≈ '+agentFormatTokenCount(input)+' input tokens');
- const output=Number(item?.request_output_tokens||0);
- if(Number.isSafeInteger(output)&&output>0)parts.push((item?.request_output_estimated?'≈ ':'')+agentFormatTokenCount(output)+' output tokens');
+ if(mode)parts.push({text:mode});
+ const input=Number(item?.request_input_tokens||0),inputReported=item?.request_input_reported===true;
+ if(Number.isSafeInteger(input)&&input>0)parts.push(agentTokenBadgePart((inputReported?'':'≈ ')+agentFormatTokenCount(input)+' input tokens',inputReported));
+ const output=Number(item?.request_output_tokens||0),outputReported=item?.request_output_estimated!==true;
+ if(Number.isSafeInteger(output)&&output>0)parts.push(agentTokenBadgePart((outputReported?'':'≈ ')+agentFormatTokenCount(output)+' output tokens',outputReported));
  const time=agentRequestClock(item?.request_at);
- if(time)parts.push(time);
- return parts.join(' · ');
+ if(time)parts.push({text:time});
+ return parts;
+}
+function agentRequestBadgeText(item,session){
+ return agentRequestBadgeParts(item,session).map(p=>p.text).join(' · ');
+}
+function agentRenderBadgeParts(root,parts){
+ const nodes=[];
+ parts.forEach((part,i)=>{
+  if(i)nodes.push(agentEl('span','',' · '));
+  const node=agentEl('span',part.kind?'agentchat-token-'+part.kind:'',part.text);
+  if(part.kind)node.title=part.kind==='reported'?'Provider-reported usage':'TaskDeck estimate (not provider usage)';
+  nodes.push(node);
+ });
+ root.textContent='';
+ root.replaceChildren(...nodes);
 }
 function agentProviderBadge(row,item,session){
  if(!row)return row;
- const label=agentRequestBadgeText(item,session);
- if(!label)return row;
- const badge=agentEl('span','agentchat-provider-badge',label);
+ const parts=agentRequestBadgeParts(item,session);
+ if(!parts.length)return row;
+ const badge=agentEl('span','agentchat-provider-badge');
+ agentRenderBadgeParts(badge,parts);
  if(item?.request_at)badge.title='Request time (local): '+new Date(item.request_at).toLocaleString();
- badge.style.display='block';badge.style.fontSize='10px';badge.style.opacity='.68';badge.style.marginBottom='4px';
+ badge.style.display='block';badge.style.fontSize='10px';badge.style.opacity='.95';badge.style.marginBottom='4px';
  row.prepend(badge);
  return row;
 }
@@ -2125,10 +2148,15 @@ function agentUpdateLiveRow(session){
   /^(Sending |Retrying AI request|Thinking|Receiving response)/.test(phase.message);
  const requestInfo=session.provider_run;
  const hasRequestInfo=sendingOrThinking&&Boolean(requestInfo?.request_at);
- const requestLabel=hasRequestInfo?agentRequestBadgeText(requestInfo,session):'';
- const message=phase.message+(requestLabel?' · '+requestLabel:
-  sendingOrThinking&&requestEstimate>0?' · request input ≈ '+agentFormatTokenCount(requestEstimate)+' tokens':'');
- if(agentLiveText.textContent!==message)agentLiveText.textContent=message;
+ const parts=[{text:phase.message}];
+ const requestParts=hasRequestInfo?agentRequestBadgeParts(requestInfo,session):[];
+ if(requestParts.length)parts.push(...requestParts);
+ else if(sendingOrThinking&&requestEstimate>0)parts.push(agentTokenBadgePart('request input ≈ '+agentFormatTokenCount(requestEstimate)+' tokens',false));
+ const messageKey=JSON.stringify(parts);
+ if(agentLiveText.dataset.tokenMessageKey!==messageKey){
+  agentLiveText.dataset.tokenMessageKey=messageKey;
+  agentRenderBadgeParts(agentLiveText,parts);
+ }
  if(transcript.children[transcript.children.length-1]!==agentLiveRow){
   // append(existingNode) moves it without recreating it. This preserves its
   // animation/state and does not count as removing a history entry.

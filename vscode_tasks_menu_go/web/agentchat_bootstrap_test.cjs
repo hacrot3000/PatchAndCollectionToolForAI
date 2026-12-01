@@ -213,6 +213,13 @@ assert.equal(vm.runInNewContext("agentRequestBadgeText({...historicalRequest,typ
 assert.equal(vm.runInNewContext("agentRequestBadgeText({...historicalRequest,type:'function_call',request_output_tokens:384,request_output_estimated:true},{})",context),'recorded-provider · gpt-6.1-sol · Extra High · Stateless · ≈ 68,200 input tokens · ≈ 384 output tokens · 09:37');
 assert.equal(vm.runInNewContext("agentHistoryItemEqual(historicalRequest,{...historicalRequest,request_output_tokens:1248})",context),false,'output usage must redraw the status');
 assert.equal(vm.runInNewContext("agentHistoryItemEqual({...historicalRequest,request_output_tokens:384},{...historicalRequest,request_output_tokens:384,request_output_estimated:true})",context),false,'estimated usage marker must redraw');
+assert.equal(vm.runInNewContext("agentRequestBadgeText({...historicalRequest,request_input_tokens:86161,request_input_reported:true,request_output_tokens:121},{})",context),'recorded-provider · gpt-6.1-sol · Extra High · Stateless · 86,161 input tokens · 121 output tokens · 09:37');
+assert.equal(vm.runInNewContext("agentHistoryItemEqual(historicalRequest,{...historicalRequest,request_input_reported:true})",context),false,'reported input provenance must redraw');
+const tokenBadgeRow=vm.runInNewContext("agentProviderBadge(agentEl('div'),{...historicalRequest,request_input_reported:true,request_output_tokens:384,request_output_estimated:true},{})",context);
+assert.equal(find(tokenBadgeRow,n=>n.className==='agentchat-token-reported').textContent,'68,200 input tokens');
+assert.equal(find(tokenBadgeRow,n=>n.className==='agentchat-token-estimated').textContent,'≈ 384 output tokens');
+const historicalTokenBadge=vm.runInNewContext("agentProviderBadge(agentEl('div'),historicalRequest,{})",context);
+assert.equal(find(historicalTokenBadge,n=>n.className==='agentchat-token-estimated').textContent,'≈ 68,200 input tokens');
 // Composer remains a single action row, with an independent one-line footer.
 const composerParts=vm.runInNewContext('({composer,actionLine,composerButtons,agentRunSelectorMount,cancel,send,footer,status,sessionStatus,prompt})',context);
 assert.deepEqual(composerParts.actionLine.children,[composerParts.agentRunSelectorMount,composerParts.composerButtons]);
@@ -1872,7 +1879,9 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
    vm.runInNewContext("agentActive='token-session'",context);
    vm.runInNewContext('displayAgentSession('+JSON.stringify(usageSession)+')',context);
    const currentTokens=vm.runInNewContext('agentTokenUsageLine.textContent',context);
-   const sendingTokens=vm.runInNewContext('agentLiveText.textContent',context);
+   const sendingNode=vm.runInNewContext('agentLiveText',context);
+   const sendingTokens=nodeText(sendingNode);
+   assert.ok(find(sendingNode,n=>n.className==='agentchat-token-estimated'),'live estimate uses estimate color');
    assert.match(currentTokens,/Conversation total: 5,100 tokens/);
    assert.match(currentTokens,/2 requests/);
    assert.match(currentTokens,/1 request\(s\) estimated/);

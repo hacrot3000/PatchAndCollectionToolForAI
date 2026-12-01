@@ -30,3 +30,14 @@ func agentResponseOutputTokens(result agentchat.ResponsesResult)(int,bool){
  for _,call:=range result.Calls{out+=contextcompact.Tokens(call.Arguments)}
  return out,true
 }
+
+ // Replace only the display estimate with positive provider-reported usage.
+ // Keep the conservative admission estimate and all provider payloads unchanged.
+func agentCompletedRequestDisplay(d agentchat.RequestDisplay,result agentchat.ResponsesResult) agentchat.RequestDisplay {
+ if result.InputTokens>0{
+  d.RequestInputTokens=result.InputTokens
+  d.RequestInputReported=true
+ }
+ d.RequestOutputTokens,d.RequestOutputEstimated=agentResponseOutputTokens(result)
+ return d
+}

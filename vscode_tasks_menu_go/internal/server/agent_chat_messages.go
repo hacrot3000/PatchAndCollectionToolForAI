@@ -118,7 +118,7 @@ func (s *Server) agentChatObservedCall(ctx context.Context, owner, action, sessi
 	// Attach local metadata after the transport returns, including the exact
 	// payload of the successful retry rather than the current UI selection.
 	if err == nil {
-		requestDisplay.RequestOutputTokens, requestDisplay.RequestOutputEstimated = agentResponseOutputTokens(result)
+		requestDisplay = agentCompletedRequestDisplay(requestDisplay,result)
 	}
 	result.RequestDisplay = requestDisplay
 	return result, err, traceID
