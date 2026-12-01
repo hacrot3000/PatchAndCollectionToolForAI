@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
 	cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
@@ -142,6 +143,7 @@ func (s *Server) agentChatRunCollection(
 	recentReads := newCollectionRequestAdvisories()
 	consecutiveRepairs := agentConsecutiveNativeRepairOutputs(x.History)
 	manifestRounds := 0
+	databaseRounds := 0
 	for round := 0; ; round++ {
 		if err := ctx.Err(); err != nil {
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "cancelled_before_collection", Round: round + 1, Cause: err}
@@ -150,13 +152,19 @@ func (s *Server) agentChatRunCollection(
 		var compactRecall *agentUCRRecallRequest
 		typed, fallback := false, false
 		manifest := len(result.Calls)==1 && result.Calls[0].Name==agentchat.AIManifestToolName && toolAvailable
-		if manifest {typed=true}
+		dbWrite:=len(result.Calls)==1&&result.Calls[0].Name==agentdb.ExecuteTool&&toolAvailable&&s.agentDatabaseToolsAvailable(*x)
+		if manifest||dbWrite {typed=true}
 		var manifestName string
 		var manifestRepair bool
 		var validationErr error
 		if manifest {
 			// Same durable continuation as COLLECT; no separate provider loop.
 			manifestRounds++
+		} else if dbWrite {
+			databaseRounds++
+			if x.ProviderRun==nil||x.ProviderRun.Phase!="acknowledged" {
+				return result,clearProviderRefs,&agentCollectionLocalError{Stage:"database_write_checkpoint",Round:round+1,Cause:errors.New("database write requires an acknowledged provider response")}
+			}
 		} else if len(result.Calls) == 1 && result.Calls[0].Name == "taskdeck_collect_workspace" && toolAvailable {
 			typed = true
 			if request, isRecall, recallErr := agentParseCompactRecall(result.Calls[0].Arguments); isRecall {
@@ -184,7 +192,7 @@ func (s *Server) agentChatRunCollection(
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "refresh_automation", Round: round + 1, Cause: settingsErr}
 		}
 		x.RefreshAutomation(latest)
-		if !manifest && x.AutoCollection != nil && !*x.AutoCollection {
+		if !manifest && !dbWrite && x.AutoCollection != nil && !*x.AutoCollection {
 			// Explicit opt-out: do not access workspace contents, even for a
 			// read-only model request. Finish with an actionable message.
 			return agentchat.ResponsesResult{ResponseID: result.ResponseID,
@@ -204,10 +212,11 @@ func (s *Server) agentChatRunCollection(
 			callID = call.CallID
 			x.History = append(x.History, result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type: "function_call", CallID: call.CallID, Name: call.Name, Arguments: call.Arguments}))
 		}
-		if !manifest {legacyCollectionRequested(x, callID, toolAvailable)}
+		if !manifest && !dbWrite {legacyCollectionRequested(x, callID, toolAvailable)}
 		if x.ProviderRun != nil && x.ProviderRun.Phase == "acknowledged" {
 			checkpoint:="collect_response_checkpoint"
 			if manifest{checkpoint="manifest_response_checkpoint"}
+			if dbWrite{checkpoint="database_write_checkpoint"}
 			x.AppendEvent(checkpoint, x.Status, callID, x.ProviderRun.ID)
 			saved, err := store.Save(*x, x.Revision)
 			if err != nil {
@@ -222,6 +231,8 @@ func (s *Server) agentChatRunCollection(
 			observed,_,manifestName,manifestRepair,err=agentManifestObservation(s.Workspace,result.Calls[0].Arguments)
 			if err!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"manifest_observation",Round:round+1,Cause:err}}
 			if manifestRepair {x.AppendEvent("ai_manifest_rejected",x.Status,callID,"repairable manifest request")} else {x.AppendEvent("ai_manifest_prepared",x.Status,callID,manifestName)}
+		} else if dbWrite {
+			if databaseRounds>32 {observed=agentDBRejected("DB_ROUND_LIMIT","Database execution round limit reached; no write dispatched")} else {observed=s.agentDBExecuteObservation(ctx,*x,result.Calls[0].Arguments)}
 		} else if validationErr != nil {
 			kind := agentCollectionIdentityKind(validationErr)
 			reason := scrubAIContext(validationErr.Error(), 256)
@@ -328,9 +339,9 @@ func (s *Server) agentChatRunCollection(
 			}
 		}
 		guardDecision := cp.Decision{Kind:cp.Continue}
-		if !manifest {guardDecision=legacyCollectionObserved(x, callID, identity, nativeRequest, observed, nativeRead, toolAvailable)}
+		if !manifest && !dbWrite {guardDecision=legacyCollectionObserved(x, callID, identity, nativeRequest, observed, nativeRead, toolAvailable)}
 		requestAdvice := ""
-		if !manifest && validationErr == nil && nativeRead {
+		if !manifest && !dbWrite && validationErr == nil && nativeRead {
 			requestAdvice = recentReads.Observe(nativeRequest)
 		}
 		repairExhausted := false
@@ -342,6 +353,9 @@ func (s *Server) agentChatRunCollection(
 				observed=agentCollectionRepairFeedback(code,message,consecutiveRepairs)
 			}
 			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget || manifestRounds>32
+		} else if dbWrite {
+			if agentDBReceiptStatus(observed)!="PASS"{consecutiveRepairs++}else{consecutiveRepairs=0}
+			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget||databaseRounds>32
 		} else if code, message, repair := agentCollectionRepairError(observed); repair {
 			consecutiveRepairs++
 			observed = agentCollectionRepairFeedback(code, message, consecutiveRepairs)
@@ -360,15 +374,32 @@ func (s *Server) agentChatRunCollection(
 			// function_call ID that the provider did not actually return.
 			next = agentchat.HistoryItem{Type: "user", Content: agentchat.NativeCollectionTextObservationPrefix + observed}
 		}
+		// Every DB receipt must be committed before constructing provider
+		// continuation. A crash after DB egress never re-enters execution.
+		nextCommitted := false
+		if dbWrite {
+			x.History=append(x.History,next)
+			x.AppendEvent("database_write_observed",x.Status,next.CallID,agentDBReceiptStatus(observed))
+			saved,saveErr:=store.Save(*x,x.Revision)
+			if saveErr!=nil{return result,true,&agentCollectionLocalError{Stage:"persist_database_receipt",Round:round+1,Cause:saveErr}}
+			*x=saved
+			nextCommitted=true
+			// An unknown commit must be reconciled by the owner, not continued
+			// into another potentially duplicate model write.
+			if agentDBReceiptStatus(observed)=="UNKNOWN" {
+				x.PreviousResponseID="";x.ConversationID=""
+				return result,true,&agentCollectionLocalError{Stage:"database_write_unconfirmed",Round:round+1,Cause:errors.New("Database write outcome unconfirmed; inspect actual database state before any retry")}
+			}
+		}
 		if ctx.Err() != nil {
-			x.History = append(x.History, next)
+			if !nextCommitted{x.History = append(x.History, next)}
 			x.PreviousResponseID = ""
 			x.ConversationID = ""
 			x.AppendEvent("collect_observed", x.Status, next.CallID, "cancelled_before_egress")
 			return result, true, &agentCollectionLocalError{Stage: "cancelled_after_native_collection", Round: round + 1, Cause: ctx.Err()}
 		}
 		if repairExhausted {
-			x.History = append(x.History, next)
+			if !nextCommitted{x.History = append(x.History, next)}
 			x.PreviousResponseID = ""
 			x.ConversationID = ""
 			x.AppendEvent("collect_repair_checkpoint", "failed", next.CallID, "native tool repair budget exhausted; no new verified evidence")
@@ -377,9 +408,8 @@ func (s *Server) agentChatRunCollection(
 		// A verified stall requires the real receipt to be durably committed
 		// before considering recovery. Ordinary reads still use the existing
 		// single observation+PREPARED CAS, with no extra journal transaction.
-		nextCommitted := false
 		recoveryAdvice := ""
-		if !manifest && legacyCollectionStallCandidate(*x, callID) {
+		if !manifest && !dbWrite && legacyCollectionStallCandidate(*x, callID) {
 			x.History = append(x.History, next)
 			x.AppendEvent("collect_observed", x.Status, next.CallID, "")
 			saved, saveErr := store.Save(*x, x.Revision)
@@ -512,6 +542,7 @@ func (s *Server) agentChatRunCollection(
 		}
 		kind := "collection"
 		if manifest {kind="ai_manifest"}
+		if dbWrite {kind="database_write"}
 		if err = prepareAgentProviderRun(store, x, kind, next.CallID, provider, model, payload); err != nil {
 			s.agentPreparedFailure(*x, kind, payload, err)
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_prepared", Round: round + 1, Cause: err}

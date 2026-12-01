@@ -6,6 +6,7 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
 )
 
 // Recover only an old journal that proves this exact provider run returned
@@ -45,7 +46,7 @@ func agentCloseInterruptedCollection(x *agentchat.Session)bool{
  var event *agentchat.SessionEvent
  for i:=len(x.Events)-1;i>=0;i--{
   e:=&x.Events[i]
-  if (e.Kind=="collect_response_checkpoint"||e.Kind=="manifest_response_checkpoint")&&e.Detail==x.ProviderRun.ID{
+  if (e.Kind=="collect_response_checkpoint"||e.Kind=="manifest_response_checkpoint"||e.Kind=="database_write_checkpoint")&&e.Detail==x.ProviderRun.ID{
    if event!=nil{return false} // contradictory/duplicate marker: no invented output
    event=e
   }
@@ -54,6 +55,7 @@ func agentCloseInterruptedCollection(x *agentchat.Session)bool{
  diagnostic:=`{"status":"FAILED","error":{"code":"COLLECTION_LOCAL_INTERRUPTED","message":"The acknowledged native Collection response was interrupted during local processing. No verified evidence is available for this call. Inspect native history before any potentially mutating operation; do not replay the old request.","retry_allowed":false}}`
  name:="taskdeck_collect_workspace"
  if event.Kind=="manifest_response_checkpoint"{name=agentchat.AIManifestToolName;diagnostic=`{"status":"FAILED","error":{"code":"AI_MANIFEST_LOCAL_INTERRUPTED","message":"Document delivery interrupted; no verified delivery for this call. Request exact name and part in a fresh call if needed.","retry_allowed":false}}`;if event.CallID==""{return false}}
+ if event.Kind=="database_write_checkpoint"{name=agentdb.ExecuteTool;diagnostic=agentDBInterruptedReceipt();if event.CallID==""{return false}}
  if event.CallID!=""{
   source:=-1
   for i,it:=range x.History{
@@ -71,7 +73,7 @@ func agentCloseInterruptedCollection(x *agentchat.Session)bool{
   x.History=append(x.History,agentchat.HistoryItem{Type:"user",Content:"TaskDeck local Collection checkpoint: "+diagnostic})
  }
  x.PreviousResponseID="";x.ConversationID=""
- x.AppendEvent("collect_checkpoint_closed",x.Status,event.CallID,x.ProviderRun.ID)
+ if event.Kind=="database_write_checkpoint"{x.AppendEvent("database_write_checkpoint_closed",x.Status,event.CallID,x.ProviderRun.ID)}else{x.AppendEvent("collect_checkpoint_closed",x.Status,event.CallID,x.ProviderRun.ID)}
  return true
 }
 
