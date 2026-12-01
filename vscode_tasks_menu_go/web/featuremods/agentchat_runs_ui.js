@@ -95,7 +95,7 @@
     const selected=deny?[]:[...draft.selected].map(v=>{const [table,operation]=JSON.parse(v);return {table,operation};});
     const body={action,attempt_id:run.spec.attempt_id,input_snapshot_id:run.spec.context_snapshot_id,expected_revision:draft.revision,arguments_sha256:digest};
     if(action==='recover')body.confirm_external=true;
-    if(action==='decide'){body.confirm_external=true;body.challenge=deny?'':draft.challenge;body.selected=selected;}
+    if(action==='decide'){body.confirm_external=true;body.challenge=deny?'':draft.challenge;body.selected=selected;body.owner_reason=draft.ownerReason||'';}
     const data=await options.jsonFetch('/api/agent/runs/'+encodeURIComponent(run.spec.run_id)+'/tools/'+encodeURIComponent(call.call_id)+'/database-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(currentSession?.id!==run.spec.conversation_id)return;
     if(action==='prepare'){
@@ -114,7 +114,7 @@
    let draft=databaseDrafts.get(key);
    const digest=databaseDigest(run,call);
    if(!draft||draft.revision!==sessionRevision||draft.digest!==digest){
-    draft={revision:sessionRevision,digest,challenge:'',selected:new Set(),request:null,profileName:'',busy:false};databaseDrafts.set(key,draft);
+    draft={revision:sessionRevision,digest,challenge:'',selected:new Set(),request:null,profileName:'',busy:false,ownerReason:draft?.digest===digest?draft.ownerReason||'':''};databaseDrafts.set(key,draft);
    }
    let request=draft.request;if(!request){try{request=JSON.parse(call.arguments||'{}');}catch{request={};}}
    const desc=doc.createElement('div');desc.textContent='Profile: '+String(draft.profileName?draft.profileName+' ('+request?.profile_id+')':request?.profile_id||'unknown')+' · Database: '+String(request?.database||'unknown');section.append(desc);
@@ -132,6 +132,10 @@
      label.append(check);const text=doc.createElement('span');text.textContent=' '+String(table.table)+' · '+String(operation).toUpperCase();label.append(text);section.append(label);
     }
    }
+   const ownerLabel=doc.createElement('label');ownerLabel.textContent='Reason for AI (optional)';
+   const ownerReason=doc.createElement('textarea');ownerReason.rows=3;ownerReason.maxLength=500;ownerReason.value=draft.ownerReason||'';ownerReason.placeholder='Explain your decision; do not enter secrets.';
+   ownerReason.disabled=draft.busy;ownerReason.oninput=()=>{draft.ownerReason=ownerReason.value;};
+   ownerLabel.append(ownerReason);section.append(ownerLabel);
    controls.append(review,grant,deny);section.append(controls);card.append(section);
   }
   const preferencePrefix='taskdeck.agent.next-provider.v1.';

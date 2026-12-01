@@ -1427,75 +1427,91 @@ function renderAgentDatabasePermission(session,item,record,box){
   return box;
  }
  let draft=agentDBPermissionDrafts.get(key);
- if(!draft){draft={selected:new Set(),challenge:'',reviewRevision:null,busy:false};agentDBPermissionDrafts.set(key,draft);}
- const profile=agentEl('p','','Profile '+String(req.profile_id)+' · '+String(req.database));
+ const revision=session.revision,digest=record.arguments_sha256;
+ if(!draft||draft.digest!==digest||draft.revision!==revision){
+  const ownerReason=draft?.digest===digest?draft.ownerReason:'';
+  draft={digest,revision,selected:new Set(),challenge:'',reviewRevision:null,busy:'',ownerReason:ownerReason||'',error:'',autoStarted:false};
+  agentDBPermissionDrafts.set(key,draft);
+ }
+ const profile=agentEl('p','','');
  const fields=agentEl('div','agentchat-questions');
  const error=agentEl('p','agentchat-info','');error.setAttribute('role','alert');
+ const reviewStatus=agentEl('p','agentchat-tool-summary','');
  const inputs=[];
+ const endpoint='/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/database-permission';
+ const base=()=>({expected_revision:draft.revision,arguments_sha256:draft.digest});
+ const isCurrent=()=>agentActive===session.id&&agentCurrentSession?.id===session.id&&agentCurrentSession.revision===draft.revision&&agentDBPermissionDrafts.get(key)===draft;
+ const sync=()=>draft.updateView?.();
  for(const table of req.tables){
   const field=agentEl('fieldset','agentchat-question');
   field.append(agentEl('legend','',String(table.table)));
   for(const operation of table.operations||[]){
    const label=agentEl('label','agentchat-question-choice'),input=agentEl('input');
    const id=JSON.stringify([table.table,operation]);input.type='checkbox';input.checked=draft.selected.has(id);
-   input.addEventListener('change',()=>{if(input.checked)draft.selected.add(id);else draft.selected.delete(id);update();});
-   label.append(input,agentEl('span','',String(operation).toUpperCase()==='CREATE'?'CREATE TABLE':String(operation).toUpperCase()));field.append(label);inputs.push(input);
+   input.addEventListener('change',()=>{if(input.disabled||!isCurrent()||draft.busy==='decide')return;if(input.checked)draft.selected.add(id);else draft.selected.delete(id);sync();});
+   label.append(input,agentEl('span','',String(operation).toUpperCase()==='CREATE'?'CREATE TABLE':String(operation).toUpperCase()));field.append(label);inputs.push({input,id});
   }
   fields.append(field);
  }
- const endpoint='/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/database-permission';
- const base=()=>({expected_revision:agentCurrentSession?.id===session.id?agentCurrentSession.revision:session.revision,arguments_sha256:record.arguments_sha256});
- const prepare=agentButton('Review request',async()=>{
-  if(draft.busy||agentActive!==session.id)return;
-  draft.busy=true;update();error.textContent='';
+ const prepare=agentButton('Review request',()=>reviewRequest());
+ async function reviewRequest(){
+  if(draft.busy||!isCurrent())return;
+  draft.autoStarted=true;draft.busy='prepare';draft.error='';sync();
   try{
    const data=await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),action:'prepare'})});
+   if(!isCurrent())return;
    const challenge=String(data.challenge||'');
-   if(!challenge||!Number.isSafeInteger(data.review_revision))throw new Error('Permission challenge unavailable');
-   if(draft.challenge!==challenge||draft.reviewRevision!==data.review_revision){
-    draft.selected.clear();for(const input of inputs)input.checked=false;
-   }
+   if(!challenge||data.review_revision!==draft.revision)throw new Error('Review revision changed; refresh and review again.');
+   if(draft.challenge&&draft.challenge!==challenge)draft.selected.clear();
    draft.challenge=challenge;draft.reviewRevision=data.review_revision;
    draft.profileName=String(data.profile_name||req.profile_id);
   }catch(e){
-   draft.challenge='';draft.reviewRevision=null;draft.selected.clear();
-   for(const input of inputs)input.checked=false;
-   error.textContent=String(e?.message||e);
-  }
-  finally{draft.busy=false;update();}
- });
+   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();
+   draft.error=String(e?.message||e);
+  }finally{draft.busy='';sync();}
+ }
  const approve=agentButton('Grant selected',()=>decide(false));
  const deny=agentButton('Deny all',()=>decide(true));
+ const reasonLabel=agentEl('label','agentchat-question','Reason for AI (optional; sent with your decision)');
+ const ownerReason=agentEl('textarea');ownerReason.rows=3;ownerReason.maxLength=500;ownerReason.value=draft.ownerReason;
+ ownerReason.placeholder='Explain why you grant or deny these rights. Do not enter secrets.';
+ ownerReason.addEventListener('input',()=>{if(isCurrent()&&draft.busy!=='decide')draft.ownerReason=ownerReason.value;});
+ reasonLabel.append(ownerReason);
  function update(){
-  if(draft.profileName)profile.textContent=draft.profileName+' ('+String(req.profile_id)+') · '+String(req.database);
-  const reviewed=Boolean(draft.challenge)&&draft.reviewRevision===base().expected_revision;
-  prepare.disabled=draft.busy;
-  approve.disabled=draft.busy||!reviewed||draft.selected.size===0;
-  deny.disabled=draft.busy;
-  for(const input of inputs)input.disabled=draft.busy||!reviewed;
+  const current=isCurrent(),reviewed=current&&Boolean(draft.challenge)&&draft.reviewRevision===draft.revision;
+  profile.textContent=reviewed?'Verified profile '+draft.profileName+' ('+String(req.profile_id)+') · '+String(req.database):'Requested profile '+String(req.profile_id)+' · '+String(req.database)+' (not verified)';
+  prepare.disabled=Boolean(draft.busy)||!current;
+  approve.disabled=Boolean(draft.busy)||!reviewed||draft.selected.size===0;
+  deny.disabled=Boolean(draft.busy)||!current;
+  for(const {input,id} of inputs){input.disabled=!current||draft.busy==='decide';input.checked=draft.selected.has(id);}
+  ownerReason.disabled=!current||draft.busy==='decide';
   approve.textContent='Grant selected ('+draft.selected.size+')';
   prepare.textContent=draft.challenge?'Refresh review':'Review request';
+  reviewStatus.textContent=draft.busy==='prepare'?'Checking request… You can select draft rights.':draft.busy==='decide'?'Submitting decision…':reviewed?'Request verified. Select rights and submit your decision.':draft.error?'Review failed. Retry review or deny with a reason. No rights granted.':'Preparing review. You can select rights now; granting requires successful review.';
+  error.textContent=draft.error;
  }
+ draft.updateView=update;
  async function decide(denied){
-  if(draft.busy||agentActive!==session.id||agentSessionBusy(session.id))return;
-  if(!denied&&(!draft.challenge||draft.reviewRevision!==base().expected_revision||draft.selected.size===0))return;
-  draft.busy=true;update();error.textContent='';
+  if(draft.busy||!isCurrent()||agentSessionBusy(session.id))return;
+  if(!denied&&(!draft.challenge||draft.reviewRevision!==draft.revision||draft.selected.size===0))return;
+  draft.busy='decide';draft.error='';sync();
   const selected=denied?[]:[...draft.selected].map(v=>{const [table,operation]=JSON.parse(v);return {table,operation};});
   markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
   try{
-   await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),expected_revision:denied?base().expected_revision:draft.reviewRevision,action:'decide',challenge:draft.challenge,selected,confirm_external:true})});
-   agentDBPermissionDrafts.delete(key);
+   await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),action:'decide',challenge:denied?'':draft.challenge,selected,owner_reason:draft.ownerReason,confirm_external:true})});
+   if(agentDBPermissionDrafts.get(key)===draft)agentDBPermissionDrafts.delete(key);
    if(agentActive===session.id)await selectAgentSession(session.id);
   }catch(e){
-   // A failed/expired challenge never retries a grant without review.
-   draft.challenge='';draft.reviewRevision=null;draft.selected.clear();for(const input of inputs)input.checked=false;
-   error.textContent=String(e?.message||e);
-   if(agentActive===session.id){try{await selectAgentSession(session.id);}catch{}setAgentStatusNotice('Database permissions: '+String(e?.message||e));}
-  }finally{draft.busy=false;agentStopProgressPoll(session.id);markAgentSessionBusy(session.id,false);update();}
+   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();
+   draft.error=String(e?.message||e);
+   if(agentActive===session.id){try{await selectAgentSession(session.id);}catch{}setAgentStatusNotice('Database permissions: '+draft.error);}
+  }finally{draft.busy='';agentStopProgressPoll(session.id);markAgentSessionBusy(session.id,false);sync();}
  }
  const buttons=agentEl('div','agentchat-question-actions');buttons.append(prepare,approve,deny);
- box.append(profile,agentEl('p','',String(req.reason||'')),agentEl('p','agentchat-tool-summary','Only checked operations for this conversation. Rights expire when TaskDeck restarts. CREATE TABLE does not include INSERT/UPDATE/DELETE.'),fields,error,buttons);
+ box.append(profile,agentEl('p','',String(req.reason||'')),agentEl('p','agentchat-tool-summary','Only checked operations for this conversation. Rights expire when TaskDeck restarts. CREATE TABLE does not include INSERT/UPDATE/DELETE.'),fields,reasonLabel,reviewStatus,error,buttons);
  update();
+ // Preparing is read-only: never grants or sends provider feedback.
+ if(!draft.autoStarted&&!draft.busy){draft.autoStarted=true;Promise.resolve().then(()=>{if(isCurrent())return reviewRequest();draft.autoStarted=false;});}
  return box;
 }
 async function showAgentDatabasePermissions(){
@@ -2076,7 +2092,8 @@ function agentToolRenderVersion(item,records,outputs,session){
  }
  const record=records.get(item.call_id);
  return ((item.name==='taskdeck_ask_user'||item.name==='taskdeck_database_permission')?'questionnaire:'+session.status+':':'patch:')+JSON.stringify(record||null)+':output:'+Boolean(outputs.get(item.call_id))+
-  (record&&!record.feedback_sent?':feedback:'+agentFeedbackEnabled(session)+':'+JSON.stringify(session?.auto_feedback_diagnostic||null):'');
+  (record&&!record.feedback_sent?':feedback:'+agentFeedbackEnabled(session)+':'+JSON.stringify(session?.auto_feedback_diagnostic||null):'')+
+  (item.name==='taskdeck_database_permission'&&record?.status==='pending'?':review-revision:'+session.revision:'');
 }
 // Auto-follow recent activity without stealing scroll when the user reads history.
 // Being at the bottom of an older page is not being at the end of the chat.

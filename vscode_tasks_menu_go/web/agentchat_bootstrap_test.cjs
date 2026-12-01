@@ -2395,11 +2395,11 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  const item={call_id:'dbcall',arguments:JSON.stringify({profile_id:'db1',database:'main',reason:'test',tables:[{table:'items',operations:['insert','delete']},{table:'new_table',operations:['create']}]})};
  const record={status:'pending',arguments_sha256:'digest'};
  const requests=[];
- let challenge='c1';
+ let challenge='c1',reviewFailure='',pendingReview=null;
  const local={agentActive:session.id,agentCurrentSession:session,agentSessionBusy:()=>false,agentHasRecordedToolOutput:()=>false,
   agentEl:(tag,cls,text)=>{const n=new FakeElement(tag);n.className=cls||'';n.textContent=text||'';return n;},
   agentButton:(text,fn)=>{const n=new FakeElement('button');n.textContent=text;n.onclick=fn;return n;},
-  agentApp:{jsonFetch:async(url,opts)=>{const body=JSON.parse(opts.body);requests.push({url,body});return body.action==='prepare'?{challenge,review_revision:session.revision,profile_name:'Fixture'}:{};}},
+  agentApp:{jsonFetch:async(url,opts)=>{const body=JSON.parse(opts.body);requests.push({url,body});if(body.action==='prepare'){if(reviewFailure)throw new Error(reviewFailure);if(pendingReview)return await pendingReview;return {challenge,review_revision:session.revision,profile_name:'Fixture'};}return {};}},
   markAgentSessionBusy:()=>{},agentStartProgressPoll:()=>{},agentStopProgressPoll:()=>{},selectAgentSession:async()=>{},setAgentStatusNotice:()=>{},continueAgentTool:()=>Promise.resolve(),showAgentError:e=>{throw e;}
  };
  vm.runInNewContext(source.slice(start,end)+'\nthis.render=renderAgentDatabasePermission;',local);
@@ -2407,26 +2407,41 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  const nodes=(n,p)=>[...(p(n)?[n]:[]),...n.children.flatMap(c=>nodes(c,p))];
  const inputs=n=>nodes(n,x=>x.tagName==='input');
  const button=(n,prefix)=>nodes(n,x=>x.tagName==='button'&&x.textContent.startsWith(prefix))[0];
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ let resolveReview;pendingReview=new Promise(resolve=>{resolveReview=resolve;});
  let card=make();
- assert.ok(inputs(card).every(x=>!x.checked&&x.disabled));
+ assert.ok(inputs(card).every(x=>!x.checked&&!x.disabled));
  assert.equal(button(card,'Grant selected').disabled,true);
  assert.equal(requests.length,0);
- await button(card,'Review request').onclick();
- assert.ok(inputs(card).every(x=>!x.checked&&!x.disabled));
+ await tick();
+ assert.equal(requests.length,1,'automatic review only prepares');
  inputs(card)[0].checked=true;inputs(card)[0].listeners.change[0]();
+ const reason=nodes(card,x=>x.tagName==='textarea')[0];reason.value='Chỉ tạo bảng';reason.listeners.input[0]();
+ card=make();assert.equal(inputs(card)[0].checked,true,'same draft survives redraw during prepare');
+ resolveReview({challenge,review_revision:7,profile_name:'Fixture'});pendingReview=null;
+ await tick();
+ assert.equal(button(card,'Grant selected').disabled,false,'completed review must update newest rendered card');
  assert.equal(requests.length,1,'checkbox itself cannot grant');
- card=make();assert.equal(inputs(card)[0].checked,true,'same challenge retains draft');
  session.revision=8;challenge='c2';
  card=make();assert.equal(button(card,'Grant selected').disabled,true,'stale revision cannot approve');
- await button(card,'Refresh review').onclick();
- assert.ok(inputs(card).every(x=>!x.checked),'new challenge clears old choices');
+ assert.equal(nodes(card,x=>x.tagName==='textarea')[0].value,'Chỉ tạo bảng');
+ await tick();
+ assert.ok(inputs(card).every(x=>!x.checked),'new revision clears old choices');
  inputs(card)[2].checked=true;inputs(card)[2].listeners.change[0]();
  await button(card,'Grant selected').onclick();
  assert.deepEqual(requests.at(-1).body.selected,[{table:'new_table',operation:'create'}]);
  assert.equal(requests.at(-1).body.expected_revision,8);
  assert.equal(requests.at(-1).body.challenge,'c2');
+ assert.equal(requests.at(-1).body.owner_reason,'Chỉ tạo bảng');
  assert.equal(requests.at(-1).url,'/api/agent/sessions/dbsession/tools/dbcall/database-permission');
- card=make();await button(card,'Deny all').onclick();
+ reviewFailure='saved profile unavailable';
+ card=make();await tick();
+ assert.ok(inputs(card).every(x=>!x.disabled),'failed review must not lock draft checkboxes');
+ assert.equal(button(card,'Grant selected').disabled,true,'failed review cannot grant');
+ assert.ok(nodes(card,x=>x.attributes?.role==='alert').some(x=>x.textContent===reviewFailure));
+ const denial=nodes(card,x=>x.tagName==='textarea')[0];denial.value='Chỉ SELECT';denial.listeners.input[0]();
+ await button(card,'Deny all').onclick();
  assert.deepEqual(requests.at(-1).body.selected,[]);
+ assert.equal(requests.at(-1).body.owner_reason,'Chỉ SELECT');
  console.log('PASS: database permission card defaults, partial grants, exact review revision, stale challenge reset and explicit denial');
 })().catch(e=>{console.error(e);process.exitCode=1;});

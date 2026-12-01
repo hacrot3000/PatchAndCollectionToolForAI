@@ -94,9 +94,12 @@ test('Run Manager database review uses independent unchecked checkboxes and exac
   challenge='review-2';await button('Review exact request').onclick();
   assert.ok(checks().every(n=>!n.checked),'new challenge clears selections');
   checks()[0].checked=true;checks()[0].onchange();
+  const reason=nodes().find(n=>n.tag==='textarea');reason.value='Only insert';reason.oninput();
+  await ui.refresh();assert.equal(nodes().find(n=>n.tag==='textarea').value,'Only insert');
   await button('Grant selected').onclick();
   assert.deepEqual(decision.selected,[{table:'items',operation:'insert'}]);
   assert.equal(decision.challenge,'review-2');
+  assert.equal(decision.owner_reason,'Only insert');
   assert.equal(decision.confirm_external,true);
  }finally{await ui.selectConversation(null);}
 });
