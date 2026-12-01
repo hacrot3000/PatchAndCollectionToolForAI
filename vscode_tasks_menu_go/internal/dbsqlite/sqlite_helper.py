@@ -462,6 +462,12 @@ def operation_mutate_rows(connection, payload, read_only):
         ).fetchone()
         if not schema or not str(schema[0] or "").lstrip().upper().startswith("CREATE TABLE "):
             raise ValueError("Agent writes require an ordinary exact base table")
+        # PRAGMA table_list distinguishes virtual-table shadow tables from
+        # ordinary tables; older SQLite versions fail closed in Agent mode.
+        table_types = [row[2] for row in connection.execute("PRAGMA main.table_list")
+                       if row[0] == "main" and row[1] == name]
+        if table_types != ["table"]:
+            raise ValueError("Agent writes reject virtual or shadow tables")
         if connection.execute(
             "SELECT 1 FROM main.sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE LIMIT 1",
             (name,),

@@ -58,6 +58,14 @@ func(s *Server) agentDatabasePermissionDecisionAPI(w http.ResponseWriter,r *http
   resolved,err:=s.agentDBResolve(x,permission.ProfileID,permission.Database)
   if err!=nil{agentDatabaseProfileMu.RUnlock();http.Error(w,err.Error(),403);return}
   pending,err:=agentDatabaseGrants.Begin(scope,resolved.Target,callID,permission)
+  // The canonical current request and revision were validated under the turn
+  // lease. Retire any obsolete pending challenge before issuing a new one.
+  if err==agentdb.ErrStale {
+   if old,ok:=agentDatabaseGrants.Pending(scope);ok {
+    agentDatabaseGrants.Cancel(scope,old.ID,old.CallID)
+    pending,err=agentDatabaseGrants.Begin(scope,resolved.Target,callID,permission)
+   }
+  }
   resolved.clear()
   agentDatabaseProfileMu.RUnlock()
   if err!=nil{http.Error(w,err.Error(),409);return}

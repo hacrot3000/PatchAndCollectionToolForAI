@@ -1232,6 +1232,9 @@ func (h *Handler) browseMetadataWith(ctx context.Context,catalog,name string,que
 	if err != nil {
 		return nil, nil, err
 	}
+	if exact && columnResult.Truncated {
+		return nil,nil,fmt.Errorf("incomplete column metadata")
+	}
 	if len(columnResult.Rows) == 0 {
 		return []mysqlBrowseColumn{}, nil, nil
 	}
@@ -1274,6 +1277,7 @@ func (h *Handler) browseMetadataWith(ctx context.Context,catalog,name string,que
 	if err != nil {
 		return nil, nil, err
 	}
+	if exact && indexResult.Truncated {return nil,nil,fmt.Errorf("incomplete index metadata")}
 	identity, err := chooseMySQLIdentity(indexResult)
 	if err != nil {
 		return nil, nil, err
