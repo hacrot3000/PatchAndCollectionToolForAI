@@ -18,6 +18,18 @@ hoặc nếu launcher đã nằm trong `PATH`:
 vscode_tasks_menu --self-update
 ```
 
+## Release retention (Linux)
+
+Sau khi `install.sh` hoặc `taskdeck --self-update` (kể cả update qua GUI) thành công, TaskDeck tự dọn release cũ trong khi giữ khóa cập nhật toàn user. Lần kiểm tra đã ở revision mới nhất cũng dọn. Giữ tối thiểu bản current, bản rollback chính xác (link `.previous-release`) và các bản mới nhất để có tối đa 3 bản thông thường; release đang được tiến trình cùng user sử dụng hoặc chứa mount point được giữ thêm. Không dọn staging, thư mục không đúng định dạng release, symlink hay release thiếu runtime. Cleanup lỗi chỉ cảnh báo, không rollback update đã thành công.
+
+Có thể dọn ngay mà không cần update:
+
+```bash
+taskdeck --cleanup-releases
+```
+
+Thao tác dùng đúng `TASKDECK_APP_DIR` và `TASKDECK_INSTALL_DIR` của installation; không đụng tới workspace, lịch sử, cấu hình, toolchains hay broker sessions. Release cũ còn daemon/broker/worker sử dụng sẽ được xét lại ở lần cleanup sau; không tự kill tiến trình. Linux dùng `/proc` để kiểm tra tiến trình/mount. Trên macOS/Windows chưa có bộ kiểm tra tương đương nên chưa tự xóa release (fail-safe).
+
 ## Khi GitHub API trả `403 Forbidden` hoặc `429 Too Many Requests`
 
 TaskDeck **ưu tiên Git HTTPS** qua `git ls-remote` khi tra commit mới nhất và danh sách branch. Với repository public, cách này không cần token, không dùng quota REST API và không sửa working tree. Tên ref và SHA 40 ký tự hex được đối chiếu chặt chẽ. **Chỉ khi Git HTTPS không khả dụng**, chương trình mới thử GitHub REST API để tương thích với môi trường chưa cài Git hoặc bị chặn Git HTTPS. Nếu cả hai đường đều lỗi, TaskDeck báo nguyên nhân của từng đường; không đoán revision và không kích hoạt bản cài không xác định.
@@ -41,7 +53,7 @@ bash "$tmpdir/install.sh"
 rm -rf "$tmpdir"
 ```
 
-Installer cài global release theo commit và giữ bản cũ trong `~/.local/lib/taskdeck/releases/`. Lệnh installer thay symlink nhưng không tự thay daemon đang chạy; chỉ restart daemon khi phù hợp với công việc đang chạy. **Không dùng `--restart-daemon` khi còn task/terminal cần giữ**, vì lệnh đó chủ động dừng broker sessions. Sau bootstrap, các lần cập nhật sau dùng `taskdeck --self-update` như thường lệ.
+Installer cài global release theo commit tại `~/.local/lib/taskdeck/releases/` (hoặc `$TASKDECK_APP_DIR/releases`). Lệnh installer thay symlink nhưng không tự thay daemon đang chạy; chỉ restart daemon khi phù hợp với công việc đang chạy. **Không dùng `--restart-daemon` khi còn task/terminal cần giữ**, vì lệnh đó chủ động dừng broker sessions. Sau bootstrap, các lần cập nhật sau dùng `taskdeck --self-update` như thường lệ.
 
 ## Khi update báo Patch runtime source missing PYTHON_PATCH_TOOL_FEATURES_VI.md
 

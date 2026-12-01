@@ -45,6 +45,18 @@ var activeWorkspaceForUpdateCheck string
 const reloadConfigSignal = syscall.Signal(1)
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "activate-installer-release" {
+		if len(os.Args) != 4 {
+			fatalIf(fmt.Errorf("usage: taskdeck activate-installer-release PREPARED_RELEASE RELEASE_ID"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		result, err := selfupdate.ActivateInstallerRelease(ctx, os.Args[2], os.Args[3])
+		fatalIf(err)
+		reportReleaseCleanup(result.Removed, result.Warning)
+		return
+	}
     // Same-user, non-interactive PATCH remote SSH bridge; the bridge itself
     // enforces the profile and read-only command whitelist.
     if len(os.Args) > 1 && os.Args[1] == "patch-ssh-command" {
@@ -102,6 +114,7 @@ func main() {
 	restartDaemon := flag.Bool("restart-daemon", false, "dừng daemon cũ rồi khởi động lại")
 	reloadConfigFlag := flag.Bool("reload-config", false, "nạp lại .vscode/vscode_tasks_menu.ini và restart web daemon, giữ nguyên session broker")
 	selfUpdateFlag := flag.Bool("self-update", false, "kiểm tra, xác nhận và cài bản mới nhất từ GitHub")
+	cleanupReleases := flag.Bool("cleanup-releases", false, "dọn release TaskDeck cũ, giữ bản hiện tại, rollback và release đang sử dụng")
 	selfUpdateAuto := flag.Bool("self-update-auto", false, "tự xác nhận self-update (internal)")
 	sessionBroker := flag.Bool("session-broker", false, "chạy session broker foreground (internal)")
 	versionFlag := flag.Bool("version", false, "in revision của binary rồi thoát")
@@ -128,6 +141,19 @@ func main() {
  restrictedCommands:=flag.String("restricted-commands","","allowed gateway command groups: git,ls,pwd or none")
  restrictedFingerprint:=flag.String("restricted-fingerprint","","immutable policy fingerprint for daemon handoff (internal)")
 	flag.Parse()
+
+	if *cleanupReleases {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		unlock, err := selfupdate.AcquireGlobalUpdateLock(ctx)
+		fatalIf(err)
+		removed, err := selfupdate.PruneGlobalReleases("")
+		unlock()
+		reportReleaseCleanup(removed, err)
+		fatalIf(err)
+		fmt.Printf("Đã dọn %d release TaskDeck cũ.\n", removed)
+		return
+	}
 
 	if adapter := strings.ToLower(strings.TrimSpace(*dbAdapter)); adapter != "" {
 		switch adapter {
@@ -1384,6 +1410,7 @@ func runSelfUpdate(ws string, cfg config.Config) (err error) {
 	releaseReady := selfupdate.GlobalReleaseReady(remote)
 	if !migratingToGlobal && releaseReady && installedRevision == remote {
 		fmt.Printf("Đã là bản mới nhất: %s\n", remote[:12])
+		cleanupReleasesAfterUpdate(activationBefore.Executable)
 		return nil
 	}
 	if markerRevision == remote && installedRevision != remote {
@@ -1460,6 +1487,7 @@ func runSelfUpdate(ws string, cfg config.Config) (err error) {
 		message := "Đã cài TaskDeck + Patch add-on global release: " + global
 		_, _ = selfupdate.Update(ws, req.ID, "completed", message, "", "")
 		fmt.Printf("%s\n", message)
+		cleanupReleasesAfterUpdate(activationBefore.Executable)
 		return nil
 	}
 
@@ -1494,11 +1522,31 @@ func runSelfUpdate(ws string, cfg config.Config) (err error) {
 	}
 	_, _ = selfupdate.Update(ws, req.ID, "completed", message, newState.URL, "")
 	fmt.Printf("%s\n%s\n", message, newState.URL)
+	cleanupReleasesAfterUpdate(activationBefore.Executable)
 	if newState.URL != oldState.URL && cfg.OpenBrowser {
 		_ = openBrowser(newState.URL)
 	}
 	return nil
 }
+// The global update lock is still held here. Cleanup is best effort and
+// must never turn a successful activation into a failed update or rollback.
+func cleanupReleasesAfterUpdate(previous string) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	removed, err := selfupdate.PruneGlobalReleases(previous)
+	reportReleaseCleanup(removed, err)
+}
+
+func reportReleaseCleanup(removed int, err error) {
+	if removed > 0 {
+		fmt.Printf("TaskDeck release cleanup: removed %d old release(s).\n", removed)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "WARNING: TaskDeck release cleanup: %v\n", err)
+	}
+}
+
 func recoverPreviousSelfUpdate(ws string, old state.State, oldExecutable string, activation selfupdate.GlobalActivationSnapshot) error {
 	if err := selfupdate.RestoreGlobalActivation(activation); err != nil {
 		return err

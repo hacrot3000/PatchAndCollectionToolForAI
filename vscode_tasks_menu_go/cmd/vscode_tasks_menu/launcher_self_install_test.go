@@ -87,9 +87,9 @@ func TestInstallScriptBuildsVersionedTaskdeckRelease(t *testing.T) {
 		"./cmd/vscode_tasks_menu",
 		`$STAGED_RELEASE/patchtool/python_patch_entry.py`,
 		`cp -a "$SOURCE_ROOT/_patch_lib" "$STAGED_RELEASE/patchtool/_patch_lib"`,
-		`atomic_symlink "$FINAL_RELEASE" "$CURRENT_LINK"`,
-		`atomic_symlink "$CURRENT_LINK/taskdeck" "$TARGET"`,
-		"$TARGET.revision",
+		`PREPARED_RELEASE="$STAGED_RELEASE"`,
+		`TASKDECK_APP_DIR="$APP_ROOT" TASKDECK_INSTALL_DIR="$BIN_DIR"`,
+		`"$PREPARED_RELEASE/taskdeck" activate-installer-release "$PREPARED_RELEASE" "$RELEASE_ID"`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Fatalf("install.sh missing %q", want)

@@ -438,6 +438,7 @@ if [[ "$REVISION" == "dev" ]]; then
     RELEASE_ID="dev-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 fi
 FINAL_RELEASE="$RELEASES_DIR/$RELEASE_ID"
+PREPARED_RELEASE="$FINAL_RELEASE"
 
 if validate_release "$FINAL_RELEASE" "$REVISION"; then
     echo "TaskDeck release đã tồn tại và hợp lệ: $FINAL_RELEASE"
@@ -470,20 +471,14 @@ else
     chmod 755 "$STAGED_RELEASE/patchtool/python_patch_entry.py" "$STAGED_RELEASE/patchtool/run_python_patches.sh"
 
     validate_release "$STAGED_RELEASE" "$REVISION" || die "Release staging validation thất bại."
-    mv -- "$STAGED_RELEASE" "$FINAL_RELEASE"
-    STAGED_RELEASE=""
+    PREPARED_RELEASE="$STAGED_RELEASE"
 fi
 
-atomic_symlink "$FINAL_RELEASE" "$CURRENT_LINK"
-atomic_symlink "$CURRENT_LINK/taskdeck" "$TARGET"
-
-if [[ "$REVISION" != "dev" ]]; then
-    printf '%s\n' "$REVISION" > "$TARGET.revision.tmp"
-    chmod 600 "$TARGET.revision.tmp"
-    mv -f "$TARGET.revision.tmp" "$TARGET.revision"
-else
-    rm -f "$TARGET.revision"
-fi
+# Activation, rollback snapshot and post-success retention share the global
+# lock with taskdeck --self-update. A hidden staging directory is never pruned.
+TASKDECK_APP_DIR="$APP_ROOT" TASKDECK_INSTALL_DIR="$BIN_DIR" \
+    "$PREPARED_RELEASE/taskdeck" activate-installer-release "$PREPARED_RELEASE" "$RELEASE_ID"
+STAGED_RELEASE=""
 
 echo "Đã cài TaskDeck release: $FINAL_RELEASE"
 echo "TaskDeck current: $CURRENT_LINK"
