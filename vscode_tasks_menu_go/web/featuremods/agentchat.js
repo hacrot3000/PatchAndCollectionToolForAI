@@ -530,6 +530,8 @@ const archive=agentButton('Archive',()=>archiveAgentSession().catch(showAgentErr
 const deleteChat=agentButton('Delete conversation',()=>deleteAgentSession(agentActive).catch(showAgentError));
 const autoPatch=agentButton('Auto apply Patch: OFF',()=>toggleAgentAutomation('patch').catch(showAgentError));
 const autoCollection=agentButton('Auto Collection: ON',()=>toggleAgentAutomation('collection').catch(showAgentError));
+const databasePermissions=agentButton('Database Permissions',()=>showAgentDatabasePermissions().catch(showAgentError));
+databasePermissions.disabled=true;
 const retryMenu=agentEl('div','agentchat-retry-submenu');
 const aiRetry=agentButton('AI retry: OFF',()=>toggleAgentRetryMenu());
 aiRetry.title='Choose the AI provider retry policy. Retries are 10 seconds apart. Use Stop request to cancel; Native Patch is never automatically rerun.';
@@ -597,7 +599,7 @@ function makeAgentHeaderGroup(label,items){
  return group;
 }
 const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,rename,archive,deleteChat,refresh]);
-const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,autoFeedback,autoContinueText,retryMenu]);
+const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
 const toolsGroup=makeAgentHeaderGroup('Tools',[attachButton,preview,planButton,agentTaskPlanButton,agentHandoffButton]);
 const layoutGroup=makeAgentHeaderGroup('Layout',[dockPositionButton,autoHideButton]);
 const agentHeaderGroups=[conversationGroup,automationGroup,toolsGroup,layoutGroup];
@@ -1312,7 +1314,7 @@ function agentHasRecordedToolOutput(session,callID){
 // Preserve unsent draft answers across transcript redraws and tab switches.
 const agentQuestionDrafts=new Map();
 function agentPendingQuestions(session){
- return session?.status==='waiting_tool'&&(session.tool_calls||[]).some(c=>c.name==='taskdeck_ask_user'&&!c.feedback_sent&&['pending','done'].includes(c.status));
+ return session?.status==='waiting_tool'&&(session.tool_calls||[]).some(c=>(c.name==='taskdeck_ask_user'||c.name==='taskdeck_database_permission')&&!c.feedback_sent&&['pending','done'].includes(c.status));
 }
 function renderAgentQuestionnaire(session,item,record,box){
  const key=session.id+':'+item.call_id;
@@ -1406,10 +1408,126 @@ function renderAgentQuestionnaire(session,item,record,box){
  update();return box;
 }
 
+// Dedicated database consent card. The backend alone grants authority.
+const agentDBPermissionDrafts=new Map();
+function renderAgentDatabasePermission(session,item,record,box){
+ const key=session.id+':'+item.call_id;
+ box.append(agentEl('strong','','AI requests database permissions'));
+ let req;try{req=JSON.parse(item.arguments);}catch{}
+ if(!req||!Array.isArray(req.tables)){box.append(agentEl('p','','Invalid database permission request'));return box;}
+ const active=record?.status==='pending'&&session.status==='waiting_tool'&&!session.archived&&!record.feedback_sent&&!agentHasRecordedToolOutput(session,item.call_id);
+ if(!active){
+  agentDBPermissionDrafts.delete(key);
+  box.append(agentEl('p','','Database '+String(req.database||'')+' · profile '+String(req.profile_id||'')));
+  box.append(agentEl('p','agentchat-tool-summary',record?.status==='rejected'?'Permission request rejected':record?.result||'Historical permission decision; only current backend grants are valid.'));
+  box.append(agentEl('p','agentchat-tool-summary','A historical decision is not a live grant. Restart clears all rights.'));
+  if(record&&['done','rejected'].includes(record.status)&&!record.feedback_sent&&!record.feedback_status&&['waiting_tool','tool_rejected'].includes(session.status))box.append(agentButton('Send saved decision to AI',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
+  return box;
+ }
+ let draft=agentDBPermissionDrafts.get(key);
+ if(!draft){draft={selected:new Set(),challenge:'',busy:false};agentDBPermissionDrafts.set(key,draft);}
+ const profile=agentEl('p','','Profile '+String(req.profile_id)+' · '+String(req.database));
+ const fields=agentEl('div','agentchat-questions');
+ const error=agentEl('p','agentchat-info','');error.setAttribute('role','alert');
+ const inputs=[];
+ for(const table of req.tables){
+  const field=agentEl('fieldset','agentchat-question');
+  field.append(agentEl('legend','',String(table.table)));
+  for(const operation of table.operations||[]){
+   const label=agentEl('label','agentchat-question-choice'),input=agentEl('input');
+   const id=JSON.stringify([table.table,operation]);input.type='checkbox';input.checked=draft.selected.has(id);
+   input.addEventListener('change',()=>{if(input.checked)draft.selected.add(id);else draft.selected.delete(id);update();});
+   label.append(input,agentEl('span','',String(operation).toUpperCase()==='CREATE'?'CREATE TABLE':String(operation).toUpperCase()));field.append(label);inputs.push(input);
+  }
+  fields.append(field);
+ }
+ const endpoint='/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/database-permission';
+ const base=()=>({expected_revision:agentCurrentSession?.id===session.id?agentCurrentSession.revision:session.revision,arguments_sha256:record.arguments_sha256});
+ const prepare=agentButton('Review request',async()=>{
+  if(draft.busy||agentActive!==session.id)return;
+  draft.busy=true;update();error.textContent='';
+  try{
+   const data=await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),action:'prepare'})});
+   draft.challenge=String(data.challenge||'');
+   if(!draft.challenge)throw new Error('Permission challenge unavailable');
+   draft.profileName=String(data.profile_name||req.profile_id);
+   profile.textContent=draft.profileName+' · '+String(req.database);
+  }catch(e){draft.challenge='';error.textContent=String(e?.message||e);}
+  finally{draft.busy=false;update();}
+ });
+ const approve=agentButton('Grant selected',()=>decide(false));
+ const deny=agentButton('Deny all',()=>decide(true));
+ function update(){
+  if(draft.profileName)profile.textContent=draft.profileName+' · '+String(req.database);
+  prepare.disabled=draft.busy;
+  approve.disabled=draft.busy||!draft.challenge||draft.selected.size===0;
+  deny.disabled=draft.busy;
+  for(const input of inputs)input.disabled=draft.busy||!draft.challenge;
+  approve.textContent='Grant selected ('+draft.selected.size+')';
+  prepare.textContent=draft.challenge?'Refresh review':'Review request';
+ }
+ async function decide(denied){
+  if(draft.busy||agentActive!==session.id||agentSessionBusy(session.id))return;
+  if(!denied&&(!draft.challenge||draft.selected.size===0))return;
+  draft.busy=true;update();error.textContent='';
+  const selected=denied?[]:[...draft.selected].map(v=>{const [table,operation]=JSON.parse(v);return {table,operation};});
+  markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
+  try{
+   await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),action:'decide',challenge:draft.challenge,selected,confirm_external:true})});
+   agentDBPermissionDrafts.delete(key);
+   if(agentActive===session.id)await selectAgentSession(session.id);
+  }catch(e){
+   // A failed/expired challenge never retries a grant without review.
+   draft.challenge='';draft.selected.clear();for(const input of inputs)input.checked=false;
+   error.textContent=String(e?.message||e);
+   if(agentActive===session.id){try{await selectAgentSession(session.id);}catch{}setAgentStatusNotice('Database permissions: '+String(e?.message||e));}
+  }finally{draft.busy=false;agentStopProgressPoll(session.id);markAgentSessionBusy(session.id,false);update();}
+ }
+ const buttons=agentEl('div','agentchat-question-actions');buttons.append(prepare,approve,deny);
+ box.append(profile,agentEl('p','',String(req.reason||'')),agentEl('p','agentchat-tool-summary','Only checked operations for this conversation. Rights expire when TaskDeck restarts. CREATE TABLE does not include INSERT/UPDATE/DELETE.'),fields,error,buttons);
+ update();
+ return box;
+}
+async function showAgentDatabasePermissions(){
+ const id=agentActive;if(!id)return;
+ const endpoint='/api/agent/sessions/'+encodeURIComponent(id)+'/database-permissions';
+ const panel=agentEl('dialog','agentchat-questions');
+ const content=agentEl('div','agentchat-question-summary');
+ const close=agentButton('Close',()=>panel.close());
+ panel.append(agentEl('strong','','Database Permissions · current conversation'),agentEl('p','','Live backend grants only; restart clears all.'),content,close);
+ document.body.append(panel);
+ panel.addEventListener('close',()=>panel.remove(),{once:true});
+ async function render(){
+  const data=await agentApp.jsonFetch(endpoint);
+  content.replaceChildren();
+  if(data.enabled===false)content.append(agentEl('p','','Database tools are not enabled for this conversation.'));
+  const grants=Array.isArray(data.grants)?data.grants:[];
+  if(!grants.length)content.append(agentEl('p','','No active database permissions.'));
+  async function revoke(body){
+   await agentApp.jsonFetch(endpoint,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   await render();
+  }
+  for(const grant of grants){
+   const row=agentEl('div','agentchat-question-choice');
+   row.append(agentEl('span','',grant.profile_id+' / '+grant.database+'.'+grant.table+' · '+String(grant.operation).toUpperCase()),agentButton('Revoke',()=>revoke({grant}).catch(showAgentError)));content.append(row);
+  }
+  if(grants.length)content.append(agentButton('Revoke all',()=>revoke({all:true}).catch(showAgentError)));
+ }
+ panel.showModal();
+ try{await render();}catch(e){content.append(agentEl('p','',String(e?.message||e)));}
+}
+
 function renderAgentTool(session,item){
  const box=agentEl('div','agentchat-bubble tool');
  const record=(session.tool_calls||[]).find(c=>c.call_id===item.call_id);
  if(item.name==='taskdeck_ask_user')return renderAgentQuestionnaire(session,item,record,box);
+ if(item.name==='taskdeck_database_permission')return renderAgentDatabasePermission(session,item,record,box);
+ if(item.name==='taskdeck_database_execute'){
+  box.append(agentEl('strong','','Native database write'));
+  const output=(session.history||[]).find(x=>x.type==='function_call_output'&&x.call_id===item.call_id)?.content;
+  box.append(agentEl('p','agentchat-tool-summary',output||'Database write awaiting a verified receipt. Do not repeat an uncertain operation.'));
+  return box;
+ }
  const outputRecorded=agentHasRecordedToolOutput(session,item.call_id);
  const rejectionPending=record?.status==='rejected'&&!record.feedback_sent&&!record.feedback_status&&!outputRecorded;
  const appendRecordedRejectionNotice=()=>{
@@ -1733,7 +1851,7 @@ function agentFeedbackWaitMessage(session){
 }
 function agentLivePhase(session){
  if(!session)return null;
- if(agentPendingQuestions(session))return {message:'Waiting for your answers · complete the questionnaire to continue.'};
+ if(agentPendingQuestions(session))return {message:'Waiting for your answers or database permission decision.'};
  if(session.native_work_wait){
   const resource={waiting_for_patch:'PATCH',waiting_for_collect:'COLLECT',waiting_for_workspace:'workspace'}[session.native_work_wait]||'native resource';
   return {message:'Waiting for '+resource+' · AI Agent will start automatically. Stop to cancel.'};
@@ -1909,12 +2027,12 @@ function agentStopProgressPoll(sessionID){
 // canonical evidence. Restore this helper independently of live activity UI.
 function agentToolRenderVersion(item,records,outputs,session){
  if(item.type!=='function_call')return agentReceiptResendMatches(session,item)?'resend:'+JSON.stringify(session.receipt_resend):'';
- if(item.name==='taskdeck_collect_workspace'){
+ if(item.name==='taskdeck_collect_workspace'||item.name==='taskdeck_database_execute'){
   const output=outputs.get(item.call_id);
   return 'collect:'+String(output?.content||'');
  }
  const record=records.get(item.call_id);
- return (item.name==='taskdeck_ask_user'?'questionnaire:'+session.status+':':'patch:')+JSON.stringify(record||null)+':output:'+Boolean(outputs.get(item.call_id))+
+ return ((item.name==='taskdeck_ask_user'||item.name==='taskdeck_database_permission')?'questionnaire:'+session.status+':':'patch:')+JSON.stringify(record||null)+':output:'+Boolean(outputs.get(item.call_id))+
   (record&&!record.feedback_sent?':feedback:'+agentFeedbackEnabled(session)+':'+JSON.stringify(session?.auto_feedback_diagnostic||null):'');
 }
 // Auto-follow recent activity without stealing scroll when the user reads history.
@@ -2806,7 +2924,7 @@ async function sendAgentMessage(resumeCollectionRunID=""){
  // Legacy has one admitted turn per conversation. Pending-turn dispatch is
  // fail-closed. Do not replace its AbortController, live row or polling
  // ownership with a second optimistic send while Run Manager is drain-only.
- if(agentPendingQuestions(current))throw new Error('Answer or skip the pending questionnaire before sending another message.');
+ if(agentPendingQuestions(current))throw new Error('Answer or decline the pending questionnaire/database permission request before sending another message.');
  if(agentBusySessions.has(sessionID)||agentServerTurnBusy(current))
   throw new Error('Conversation is busy. Retry after the active turn finishes; your draft is preserved.');
  const canStartAgentRun=Boolean(agentRunUI?.canSend());
@@ -3464,6 +3582,7 @@ function renderAgentAutomationControls(session){
  const exists=Boolean(session);
  rename.disabled=!exists;archive.disabled=!exists;deleteChat.disabled=!exists||agentConversationUnresolved(session);
  autoPatch.disabled=!exists;autoCollection.disabled=!exists;autoFeedback.disabled=!exists;
+ databasePermissions.disabled=!exists||Boolean(session?.archived)||agentApp.sharedMode;
  autoContinueText.disabled=!exists||(Boolean(session?.task_plan)&&!session?.auto_continue_text);
  aiRetry.disabled=!exists;
  const retryMode=session?.retry_mode||'off';

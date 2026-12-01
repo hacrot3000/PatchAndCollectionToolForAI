@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
 )
 
 // Selection is an explicit owner action, never inferred from model output.
@@ -168,7 +169,9 @@ func (s *Server) agentBuildSelectionPayload(x agentchat.Session, p agentchat.Pro
 	c := agentchat.RequestConfig{Model: m.ID, Instructions: instructions, Mode: agentchat.Stateless, Next: next,
 		ReasoningEffort: effort, MaxOutputTokens: agentInitialOutputBudget(m, effort, tools), EnablePatchTool: agentLegacyPatchToolEnabled() && tools, EnableEditTool: agentUCEToolEnabled() && tools, EnableCollectionTool: tools, EnableCompactCollectionTool: agentUCPCompactCollectEnabled() && tools,
 		EnableAskUserTool:        tools && x.Owner == "local" && !s.Config.SharedServerEnabled,
+		EnableDatabaseTools:      tools && s.agentDatabaseToolsAvailable(x),
 		NativeCollectionContract: agentInstalledCollectionContract(s.Workspace)}
+	if c.EnableDatabaseTools&&!strings.Contains(c.Instructions,agentdb.Instructions){c.Instructions+=" "+agentdb.Instructions}
 	body, e := agentBuildContextRequest(projection, m, p, c)
 	if e != nil {
 		return nil, e

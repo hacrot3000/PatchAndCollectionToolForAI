@@ -1,0 +1,33 @@
+package agentdb
+
+const Instructions = "DB writes: use taskdeck_database_permission for exact saved profile_id, database, tables and operations (create/insert/update/delete). Wait for owner checkbox decision; unselected rights are denied. Then taskdeck_database_execute uses create columns/primary_key or mutations with full row identity and scalar values. Never infer live rights from history, ask_user, Auto Patch, or after restart. No raw SQL, arbitrary WHERE, script/PATCH/COLLECT fallback or replay of UNKNOWN writes. Ask the owner for the saved profile ID if unknown; CREATE does not grant DML."
+
+func ToolSchemas()[]map[string]interface{}{
+ str:=map[string]interface{}{"type":"string"}
+ boolean:=map[string]interface{}{"type":"boolean"}
+ op:=map[string]interface{}{"type":"string","enum":[]string{"create","insert","update","delete"}}
+ obj:=func(required []string,props map[string]interface{})map[string]interface{}{
+  return map[string]interface{}{"type":"object","additionalProperties":false,"required":required,"properties":props}
+ }
+ array:=func(items interface{},max int)map[string]interface{}{
+  return map[string]interface{}{"type":"array","items":items,"minItems":1,"maxItems":max}
+ }
+ tool:=func(name,description string,params map[string]interface{})map[string]interface{}{
+  return map[string]interface{}{"type":"function","name":name,"description":description,"strict":false,"parameters":params}
+ }
+ table:=obj([]string{"table","operations"},map[string]interface{}{"table":str,"operations":array(op,4)})
+ permission:=obj([]string{"profile_id","database","tables","reason"},map[string]interface{}{
+  "profile_id":str,"database":str,"tables":array(table,MaxTables),"reason":str})
+ column:=obj([]string{"name","type"},map[string]interface{}{
+  "name":str,"type":map[string]interface{}{"type":"string","enum":[]string{"integer","bigint","real","boolean","text","blob","varchar"}},
+  "length":map[string]interface{}{"type":"integer","minimum":1,"maximum":4096},"not_null":boolean})
+ create:=obj([]string{"columns"},map[string]interface{}{"columns":array(column,MaxColumns),"primary_key":array(str,MaxColumns)})
+ values:=map[string]interface{}{"type":"object","additionalProperties":map[string]interface{}{"type":[]string{"string","number","boolean","null"}}}
+ mutation:=obj([]string{"action"},map[string]interface{}{"action":map[string]interface{}{"type":"string","enum":[]string{"insert","update","delete"}},"identity":values,"values":values})
+ execute:=obj([]string{"profile_id","database","table"},map[string]interface{}{
+  "profile_id":str,"database":str,"table":str,"create":create,"mutations":array(mutation,100)})
+ return []map[string]interface{}{
+  tool(PermissionTool,"Request per-table database permissions from the actual owner. Only selected operations are granted in this conversation until daemon restart.",permission),
+  tool(ExecuteTool,"Execute authorized structured database write. Exactly one create or mutations. UPDATE/DELETE require complete row identity. No raw SQL. Never replay UNKNOWN.",execute),
+ }
+}

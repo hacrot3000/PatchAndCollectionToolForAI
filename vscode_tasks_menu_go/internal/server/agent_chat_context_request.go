@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/contextcompact"
 )
 
@@ -27,6 +28,8 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 	}
 	// Ask User is an interactive local legacy tool, not a Run Manager worker.
 	c.EnableAskUserTool = (c.EnablePatchTool || c.EnableEditTool) && x.Owner == "local" && !s.Config.SharedServerEnabled
+	c.EnableDatabaseTools=c.EnableCollectionTool&&s.agentDatabaseToolsAvailable(x)
+	if c.EnableDatabaseTools{c.Instructions+=" "+agentdb.Instructions}
 	if x.Owner == "local" {
 		c.Instructions += s.agentNimGatewayInstructions(x.ProjectID)
 	}
@@ -100,7 +103,7 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	policy := agentContextPolicy(x, model, budgetInstructions, c.Next, false)
 	scoped := policy
 	scoped.Next = nil
-	scopeBytes, _ := json.Marshal([]any{"cache-epoch-full-v3", agentchat.RunProviderConfigVersion(p, model), c.Model, c.Mode, c.ReasoningEffort, c.EnablePatchTool, c.EnableEditTool, c.EnableCollectionTool, c.EnableAskUserTool, c.NativeCollectionContract, c.PromptCacheKey, scoped})
+	scopeBytes, _ := json.Marshal([]any{"cache-epoch-full-v3", agentchat.RunProviderConfigVersion(p, model), c.Model, c.Mode, c.ReasoningEffort, c.EnablePatchTool, c.EnableEditTool, c.EnableCollectionTool, c.EnableAskUserTool, c.EnableDatabaseTools, c.NativeCollectionContract, c.PromptCacheKey, scoped})
 	scope := agentchat.BodyDigest(scopeBytes)
 	// Always try the full valid history first. Token estimates, cache misses,
 	// changed instructions and low cache headroom are not compaction triggers.

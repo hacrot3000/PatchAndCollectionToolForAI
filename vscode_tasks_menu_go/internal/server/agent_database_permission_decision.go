@@ -38,7 +38,7 @@ func(s *Server) agentDatabasePermissionDecisionAPI(w http.ResponseWriter,r *http
  if err!=nil||x.Archived||x.Workspace!=s.agentOwnerWorkspace()||x.Status!="waiting_tool"||
   x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||x.Revision!=req.ExpectedRevision||
   !agentFeedbackCallIsCurrent(x,callID){http.Error(w,"database permission request is no longer current; refresh",409);return}
- if s.agentConversationRequiresRunContinuation(owner,id){http.Error(w,"Run Manager permission continuation not enabled",403);return}
+ if !s.agentDatabaseToolsAvailable(x){http.Error(w,"database permission continuation not enabled for this session",403);return}
  identity,err:=patchtool.ReadProjectIdentity(s.Workspace)
  if err!=nil||identity.ID!=x.ProjectID{http.Error(w,"project identity drift",409);return}
  idx:=-1

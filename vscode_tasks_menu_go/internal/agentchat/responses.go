@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
 )
 
 // ContextMode defines how the provider retains previous turns. A provider
@@ -61,6 +62,7 @@ type RequestConfig struct {
 	EnableCollectionTool        bool   // bounded, read-only project inspection
 	EnableCompactCollectionTool bool   // UCC compact schema; metadata omitted from wire
 	EnableAskUserTool           bool   // explicitly interactive legacy conversation tool
+	EnableDatabaseTools        bool   // local native Agent Chat only
 	NativeCollectionContract    string // current installed native schema document, advisory only
 	// ProbeToolName advertises a single harmless function with no required
 	// arguments. It exists only for a user-triggered capability probe and can
@@ -375,6 +377,12 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		tools, _ := req["tools"].([]any)
 		req["tools"] = append(tools, AskUserToolSchema())
 		req["parallel_tool_calls"] = false
+	}
+	if c.EnableDatabaseTools {
+		tools,_:=req["tools"].([]any)
+		for _,tool:=range agentdb.ToolSchemas(){tools=append(tools,tool)}
+		req["tools"]=tools
+		req["parallel_tool_calls"]=false
 	}
 	b, err := json.Marshal(req)
 	if err != nil {

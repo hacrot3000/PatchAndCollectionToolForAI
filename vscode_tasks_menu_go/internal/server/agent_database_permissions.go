@@ -143,5 +143,5 @@ func(s *Server) agentDatabasePermissionsAPI(w http.ResponseWriter,r *http.Reques
   }
  }
  w.Header().Set("Cache-Control","no-store")
- writeJSON(w,200,map[string]interface{}{"grants":agentDatabaseGrants.List(scope)})
+ writeJSON(w,200,map[string]interface{}{"enabled":s.agentDatabaseToolsAvailable(x),"grants":agentDatabaseGrants.List(scope)})
 }
