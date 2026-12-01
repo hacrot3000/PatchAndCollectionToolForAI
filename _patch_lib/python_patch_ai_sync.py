@@ -279,6 +279,8 @@ The request indicates that the AI context knows **{known}** or does not provide 
 **Before generating the next PATCH/COLLECT request, the AI must read every file under `AI_TOOL_SYNC/docs/` in this artifact.**
 These are current authoritative documents, not project source evidence.
 
+**COLLECT FIRST:** Supported read-only evidence must use COLLECT, with dedicated actions before command. Do not use PATCH/UCE to replace or bypass COLLECT. Apply this rule even in an existing conversation.
+
 After reading them, future requests should include:
 
 ```json
