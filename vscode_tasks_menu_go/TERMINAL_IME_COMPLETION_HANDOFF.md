@@ -69,3 +69,9 @@ Base: ed8bdcb3138b01b27bafe2acc7a9305ee9bf9775
 - [x] Add opt-in, target-scoped `ime-dom` event metadata to existing Autocomplete Trace, including event order, input length, space count, 229, composition and xterm gate flags, never literal typed data or textarea value. Existing trace may still expose its documented filename/path samples; review before sharing.
 - [ ] Execute targeted new regressions and record result.
 - [ ] Real Telex/VNI macOS validation; mixed replacement/deletion or composition event shapes beyond synthetic cases remain unverified.
+
+## Checkpoint 8 — preserve reserved directives
+Base: 4b4fc9fbf8177f3fab1310cd6652082508da7550
+- Expanded focused run: 76/79 PASS; the three failures were OSC-less reserved `\\do` command/history and `\\ai`. Cause: prior echo tracking marked the current character pending before the reserved directive classifier could inspect the empty prompt; prior `getInputLine` also returned null for a verified plain Bash fallback.
+- [x] Classify reserved input against the pre-input state, track echo only for native-forwarded input, and read the verified fallback prompt when safe. Preserve the existing help/agent permission and target verification paths; no changes to agent command implementation.
+- [ ] Re-run expanded focused suite.

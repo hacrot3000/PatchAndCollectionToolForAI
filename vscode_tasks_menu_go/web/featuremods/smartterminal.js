@@ -678,7 +678,11 @@ function onInput(view,data){
   trace(view,'ondata',{chars:String(data||'').length,spaceCount:(String(data||'').match(/ /g)||[]).length,category:/[\r\n]/.test(String(data||''))?'enter':String(data||'').startsWith('\\x1b')?'control':'text'});
   if(!writable(view)){trace(view,'input-not-writable');return false;}
   const s=state(view);
-  if(data){trackInputEcho(view,data);invalidateInputSuggestion(view);}
+  // Reserved input is classified against the pre-input prompt, before we
+  // mark an echo outstanding. Locally consumed directives never await a
+  // PTY echo for bytes that were not sent through the native input path.
+  const consumed=globalThis.TaskDeckTerminalAgents?.onInput?.(view,data)===true;
+  if(data){if(!consumed)trackInputEcho(view,data);invalidateInputSuggestion(view);}
   // Native Up/Down from xterm also enters history browsing. Printable input,
   // Enter and other controls resume normal smart suggestions.
   if(/^\x1b(?:\[[0-9;]*[AB]|O[AB])$/.test(String(data||''))){
@@ -686,8 +690,7 @@ function onInput(view,data){
   }else if(data)s.historyNavigation=false;
   if(String(data||'').includes('\r')||String(data||'').includes('\n')){s.selected=-1;hide();}
   else if(data==='\x03'||data==='\x1b'){s.selected=-1;hide();}
-  // Reserved commands are handled by smartterminal_agents.js, never by completion UI.
-  return globalThis.TaskDeckTerminalAgents?.onInput?.(view,data)===true;
+  return consumed;
  }catch(error){console.error('Smart terminal interceptor failed closed',error);return true;}
 }
 menu.addEventListener('wheel',event=>{
@@ -752,6 +755,6 @@ globalThis.TaskDeckSmartTerminal={
   if(ready(view))return true;
   const shell=integration?.getState(view?.meta?.id);
   return !shell?.executing&&bashPromptLine(view)!==null;
- },getInputLine(view){return inputBlocked(view)?null:commandText(view);},readReservedLine,openNativeInput
+ },getInputLine(view){const s=state(view);return s.composing||s.compositionSettling||s.echoPending?null:suggestionLine(view);},readReservedLine,openNativeInput
 };
 })();
