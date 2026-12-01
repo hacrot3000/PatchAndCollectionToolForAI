@@ -79,13 +79,20 @@ with tempfile.TemporaryDirectory(prefix="ptv_collect_command_v6200_") as td:
         result = execute_collect_command(root, normalized)
         assert result["rc"] == 0 and result["output"] == "RESULT two\nRESULT three\n", result
         assert not result["truncated"] and result["console_bytes"] > 1024, result
-        for bad in (["python3", "-c", "print(1)"], ["python3", "../script.py"], ["bash", "missing.sh"]):
+        run_action = dict(action, execution="run")
+        assert execute_collect_command(root, run_action)["output"] == result["output"]
+        for bad in (["python3", "-c", "print(1)"], ["python3", "../script.py"], ["bash", "missing.sh"], ["git", "status"], ["sudo", "id"]):
             try:
-                execute_collect_command(root, {"type": "command", "execution": "script", "argv": bad})
+                execute_collect_command(root, {"type": "command", "execution": "run", "argv": bad})
             except CollectCommandError:
                 pass
             else:
                 raise AssertionError("unsafe script accepted: " + repr(bad))
+
+    if shutil.which("printf"):
+        direct = execute_collect_command(root, {"type": "command", "execution": "run",
+            "argv": ["printf", "%s\\n", "first", "last"], "tail_lines": 1})
+        assert direct["rc"] == 0 and direct["output"] == "last\n", direct
 
     # Bounded local traversal has to use the same conservative grammar as
     # saved-profile SSH; the historical PATCH strict lane remains compatible.

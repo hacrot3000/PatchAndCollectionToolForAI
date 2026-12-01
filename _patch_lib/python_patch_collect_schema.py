@@ -407,7 +407,7 @@ def validate_request_data(data: Any) -> dict[str, Any]:
             except CollectCommandError as exc:
                 raise CollectSchemaError(str(exc)) from exc
             norm["transport"] = norm.get("transport", "local")
-            norm["timeout_seconds"] = norm.get("timeout_seconds", 30)
+            norm["timeout_seconds"] = norm.get("timeout_seconds", 300 if norm.get("execution", "read") != "read" else 30)
             norm["max_output_bytes"] = norm.get("max_output_bytes", 65536)
         elif action_type == "git":
             try:

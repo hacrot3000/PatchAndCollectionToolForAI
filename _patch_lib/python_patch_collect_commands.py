@@ -14,7 +14,10 @@ import subprocess
 import threading
 import time
 
-from python_patch_package_schema import PatchSchemaError, _check_legacy_strict_command
+from python_patch_package_schema import (
+    PatchSchemaError, _check_command, _check_legacy_strict_command,
+    _STRICT_INTERPRETERS, _SECRET_ARG_RE,
+)
 from python_patch_remote_ssh import RemoteSSHError, run_remote_ssh
 
 READONLY = frozenset({"pwd", "ls", "tree", "find", "grep", "rg",
@@ -92,25 +95,31 @@ def validate_command_action(action: dict, label: str = "COLLECT command") -> Non
     ):
         raise CollectCommandError(f"{label}.argv must contain 1..24 bounded literal string tokens")
     execution = action.get("execution", "read")
-    if execution not in ("read", "script"):
-        raise CollectCommandError(f"{label}.execution must be read or script")
+    if execution not in ("read", "script", "run"):
+        raise CollectCommandError(f"{label}.execution must be read, script or run")
     if argv[0] == "nim-gateway":
         if execution != "read":
             raise CollectCommandError(f"{label}: Nim receipt gateway requires read execution")
         _validate_nim_read_action(action)
     elif execution == "read" and argv[0] not in READONLY:
-        raise CollectCommandError(f"{label}: executable outside read-only whitelist; use execution=script for eligible existing project-local scripts")
-    elif execution == "script" and Path(argv[0]).name.lower() in READONLY:
+        raise CollectCommandError(f"{label}: executable outside read-only whitelist; use execution=run for authorized standalone commands or execution=script for legacy_strict scripts")
+    elif execution != "read" and Path(argv[0]).name.lower() in READONLY:
         raise CollectCommandError(f"{label}: read-only commands must use read execution")
     transport = action.get("transport", "local")
     if transport not in {"local", "ssh"}:
         raise CollectCommandError(f"{label}.transport must be local or ssh")
-    if execution == "script" and transport != "local":
-        raise CollectCommandError(f"{label}: script execution requires local transport")
-    timeout = action.get("timeout_seconds", 30)
-    timeout_max = 3600 if execution == "script" else 120
+    if execution != "read" and transport != "local":
+        raise CollectCommandError(f"{label}: command execution requires local transport")
+    timeout = action.get("timeout_seconds", 300 if execution != "read" else 30)
+    timeout_max = 1800 if execution != "read" else 120
     if type(timeout) is not int or not 1 <= timeout <= timeout_max:
         raise CollectCommandError(f"{label}.timeout_seconds must be 1..{timeout_max}")
+    if execution != "read":
+        exe = Path(argv[0].replace("\\", "/")).name.lower()
+        if exe in {"git", "sudo", "su", "doas", "runas", "ssh", "scp", "sftp", "cmd", "cmd.exe", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "busybox", "env", "xargs"}:
+            raise CollectCommandError(f"{label}: direct executable outside authorized COLLECT command lane: {exe}")
+        if any(_SECRET_ARG_RE.search(arg) for arg in argv):
+            raise CollectCommandError(f"{label}: credential-like argument is forbidden")
     if "tail_lines" in action and (type(action["tail_lines"]) is not int or not 1 <= action["tail_lines"] <= 10000):
         raise CollectCommandError(f"{label}.tail_lines must be 1..10000")
     if "grep" in action and (not isinstance(action["grep"], str) or not action["grep"] or len(action["grep"]) > 512 or any(ch in action["grep"] for ch in "\r\n\x00")):
@@ -324,15 +333,27 @@ def _capture_local(root: Path, action: dict, *, log_path: Path | None = None) ->
     if argv[0] == "nim-gateway":
         argv = _nim_read_argv(root, action)
     else:
+        execution = action.get("execution", "read")
         if argv[0] in {"pwd", "ls", "tree", "find"}:
             _validate_collect_basic_args(cwd, argv)
         try:
-            _check_legacy_strict_command(cwd, {"argv": argv, "cwd": "."}, 0)
+            command = {"argv": argv, "cwd": "."}
+            if execution == "run":
+                _check_command(cwd, command, 0, field="collect.commands")
+                # Interpreters and explicit project script paths retain the
+                # existing-script/no-inline rules, rather than opening a shell.
+                name = Path(argv[0].replace("\\", "/")).name.lower()
+                if name in _STRICT_INTERPRETERS or "/" in argv[0] or "\\" in argv[0]:
+                    _check_legacy_strict_command(cwd, command, 0)
+            else:
+                _check_legacy_strict_command(cwd, command, 0)
+                if execution == "script":
+                    _check_command(cwd, command, 0, field="collect.commands")
         except PatchSchemaError as exc:
             raise CollectCommandError(f"local command denied: {exc}") from exc
     selection = _ConsoleSelection(action)
     # Keep live console separately from the compact result returned to AI.
-    log_cap = 16 * 1024 * 1024 if selection.filtered or action.get("execution") == "script" else selection.cap
+    log_cap = 16 * 1024 * 1024 if selection.filtered or action.get("execution", "read") != "read" else selection.cap
     logged = 0
     started = time.monotonic()
     kwargs = {"cwd": cwd, "stdin": subprocess.DEVNULL,
@@ -345,7 +366,7 @@ def _capture_local(root: Path, action: dict, *, log_path: Path | None = None) ->
     # Internal handoff channels must not be passed to a file-search process.
     safe_env = dict(os.environ)
     for key in ("PTV_PATCH_RESULT_FILE", "PTV_COLLECT_RESULT_FILE",
-                "PTV_PATCH_COMMAND_LOG_DIR", "PTV_PARENT_MUTATION_LOCK_TOKEN",
+                "PTV_PATCH_COMMAND_LOG_DIR", "PTV_COLLECT_COMMAND_LOG_DIR", "PTV_PARENT_MUTATION_LOCK_TOKEN",
                 "PTV_PARENT_MUTATION_LOCK_KEY", "TASKDECK_NIM_GATEWAY_LOCAL"):
         safe_env.pop(key, None)
     kwargs["env"] = safe_env
@@ -378,29 +399,32 @@ def _capture_local(root: Path, action: dict, *, log_path: Path | None = None) ->
                 logged += len(part)
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
+    from python_patch_runner import _managed_group_alive, _quiesce_managed_group
     timed_out = False
+    lingering = False
     try:
-        proc.wait(timeout=int(action.get("timeout_seconds", 30)))
+        proc.wait(timeout=int(action.get("timeout_seconds", 300 if action.get("execution", "read") != "read" else 30)))
+        if os.name != "nt" and _managed_group_alive(proc):
+            deadline = time.monotonic() + 0.25
+            while time.monotonic() < deadline and _managed_group_alive(proc):
+                time.sleep(0.02)
+            if _managed_group_alive(proc):
+                lingering = True
+                _quiesce_managed_group(proc, signal.SIGTERM, grace_seconds=0.75)
     except subprocess.TimeoutExpired:
         timed_out = True
-        try:
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=3, check=False)
-            else:
-                os.killpg(proc.pid, signal.SIGKILL)
-        except (OSError, subprocess.TimeoutExpired):
-            proc.kill()
-        proc.wait(timeout=5)
+        _quiesce_managed_group(proc, signal.SIGTERM, grace_seconds=1.0)
+    except BaseException:
+        _quiesce_managed_group(proc, signal.SIGTERM, grace_seconds=1.0)
+        raise
     finally:
-        reader.join(timeout=2)
+        reader.join(timeout=3)
         if proc.stdout is not None:
             proc.stdout.close()
         if log_stream is not None:
             log_stream.close()
-    return {"rc": 124 if timed_out else int(proc.returncode or 0),
-            "timed_out": timed_out,
+    return {"rc": 124 if timed_out else (125 if lingering else int(proc.returncode or 0)),
+            "timed_out": timed_out, "lingering_processes": lingering,
             "elapsed_seconds": round(time.monotonic() - started, 3),
             "log_truncated": log_path is not None and selection.total > logged,
             **selection.finish()}
@@ -459,8 +483,8 @@ def execute_collect_command(root: Path, action: dict, *, log_path: Path | None =
             "timed_out": False, "log_truncated": log_path is not None and selection.total > captured[0],
             **selection.finish(),
         }
-    if action.get("execution") == "script":
-        # Existing command-only PATCH authorization and mutation serialization.
+    if action.get("execution", "read") != "read":
+        # Existing PATCH authorization and mutation serialization.
         # This lane does not accept a source payload or bypass SSH restrictions.
         from python_patch_runner import _acquire_project_mutation_lock, _release_project_mutation_lock
         lock = _acquire_project_mutation_lock(root)
@@ -475,7 +499,7 @@ def execute_collect_command(root: Path, action: dict, *, log_path: Path | None =
 
 def command_report(action: dict, result: dict) -> str:
     header = [
-        "# COLLECT " + ("script command" if action.get("execution") == "script" else "read-only command"), "",
+        "# COLLECT " + ("executed command" if action.get("execution", "read") != "read" else "read-only command"), "",
         "- Transport: " + str(result["transport"]),
         "- Command argv: " + repr(result["argv"]),
         "- Exit code: " + str(result["rc"]),
@@ -488,6 +512,8 @@ def command_report(action: dict, result: dict) -> str:
         header.append("- Console tail lines: " + str(action["tail_lines"]))
     if result.get("log_truncated"):
         header.append("- Saved console log truncated: True")
+    if result.get("lingering_processes"):
+        header.append("- Background descendants terminated: True")
     if result.get("profile_name"):
         header.append("- Saved SSH profile: " + str(result["profile_name"]))
     header.extend(["", "## Console output", "", "<pre>",

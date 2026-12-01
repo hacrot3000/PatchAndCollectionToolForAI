@@ -435,7 +435,7 @@ func agentCollectHasScript(request []byte) bool {
 		return false // native prevalidation rejects malformed requests
 	}
 	for _, action := range body.Actions {
-		if action.Type == "command" && action.Execution == "script" {
+		if strings.EqualFold(strings.TrimSpace(action.Type), "command") && (action.Execution == "script" || action.Execution == "run") {
 			return true
 		}
 	}
