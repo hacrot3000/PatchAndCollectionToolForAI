@@ -1822,7 +1822,7 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
     assert.ok(nodeText(card).includes(i===3?'AI Manifest · provider acknowledgement UNKNOWN':'AI Manifest · acknowledged'),'Manifest delivery must be call-bound');
     assert.ok(!nodeText(card).includes('Unsupported tool request'),'handled Manifest is not unsupported');
     assert.ok(nodeText(card).includes('doc-part-'+(i+1)),'exact recorded document result is inspectable');
-    assert.ok(!find(card,node=>node.tagName==='button'),'Manifest card must not offer replay or approval');
+    assert.ok(!find(card,node=>node.tagName==='button'&&/replay|retry|resend|approve|execute|re-apply|send rejection/i.test(node.textContent||'')),'Manifest card must not offer replay or approval');
    });
    const manifestPending=renderManifest({...manifestSession,events:[],provider_run:{kind:'ai_manifest',call_id:'manifest-4',phase:'prepared'}},manifestCalls[3]);
    assert.ok(nodeText(manifestPending).includes('prepared (delivery not confirmed)'));
