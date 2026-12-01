@@ -1,6 +1,6 @@
 # HANDOFF 24 — Conversation-scoped database permissions
 
-Status: IN_PROGRESS — local Legacy and Run Manager database lanes activated and activation CI passed; installed browser/daemon smoke remains pending.
+Status: SOURCE_IMPLEMENTATION_COMPLETE — local Legacy and Run Manager database lanes activated; focused automated verification PASS. Installed browser/daemon smoke remains NOT_RUN (operator-only); broad final core CI pending at checkpoint.
 Branch: main. Independent from HANDOFF 22/23. Read latest main and preserve other coders' changes.
 
 ## Accepted requirements
@@ -36,7 +36,8 @@ First release local Agent Chat, MySQL and SQLite. Shared/remote mode, production
 - [x] Batch 5a source: native permission/execute tool schemas, local legacy advertisement, system instructions, cache epoch and provider hot-switch propagation, HANDOFF 23 dispatcher integration. Native tool gate remains OFF pending targeted regression.
 - [x] Batch 5b: Run Manager integration and lifecycle verification; targeted CI passed before enabling local-only Run Manager capability. Public Unified run creation remains independently suspended.
 - [x] Batch 5c: local native tools activated after successful focused unit/adapter/server/UI fixture and profile lifecycle CI; activation commit focused CI PASS. Run Manager excluded.
-- [ ] Batch 6: focused end-to-end integration/regression: same conversation reuse, second conversation denial, reload, restart, replay of old approval, partial grants, user cancellation, revoke, profile edit/delete, cross-owner/workspace/project, read-only/production/shared restrictions, DML exact identity, CREATE isolation, injected identifiers/SQL, view/trigger/cascade rejection, ambiguous operation and provider feedback retry, manual schema unchanged. Real MySQL/SQLite verification if environment available.
+- [x] Batch 6 (source and focused automated verification): focused end-to-end integration/regression: same conversation reuse, second conversation denial, reload, restart, replay of old approval, partial grants, user cancellation, revoke, profile edit/delete, cross-owner/workspace/project, read-only/production/shared restrictions, DML exact identity, CREATE isolation, injected identifiers/SQL, view/trigger/cascade rejection, ambiguous operation and provider feedback retry, manual schema unchanged. Real MySQL/SQLite verification if environment available.
+- [ ] Batch 6 operator smoke: installed release daemon and real browser; no installed smoke claimed from CI. Run Manager new-run smoke depends on independent Unified creation policy.
 
 ## Continuation
 
@@ -183,3 +184,9 @@ Batch 5b.3 commit 26d23c7ae92b658ad7b7e9e02a93589eb4579577. CI 46616123868 faile
 ## Batch 6i — observed SQLite target loss invalidation
 
 - Parent 6c1922e480011b077b775cc2b3414c795074ac0e. Dedicated CI 46622971831 at 9462d336 both jobs SUCCESS. Found a shared identity edge case: observed missing/non-regular SQLite path previously returned an error without retiring its cached inode nonce; restoring the old path could revive authorization. Retire the nonce on an observed invalid target and serialize observations; restored paths always get a new fingerprint. Regression tests both missing and directory targets, old grant and pending challenge denial. This is a fail-closed correction to the common DB identity helper, not a Legacy chat workflow change. Changes entirely between observations remain undetectable; no manual PATCH/COLLECT changes. CI for process restart and this correction pending.
+
+## Batch 6j — final automated verification checkpoint
+
+- Source checkpoint f582c873d51965dafa0ac819311d34db32c4d5fb. Activation CI 46621116323 (database focused and MariaDB) and 46621116118 (Agent Chat core and failed queue) all SUCCESS at 9aca17d8. Review digest compatibility CI 46622971831 both jobs SUCCESS. Actual two-process restart regression CI 46623166688 both jobs SUCCESS. Final focused CI [46623347891](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46623347891) both jobs SUCCESS, including executed TestAgentDatabaseObservedUnavailableSQLiteIdentityCannotRevive, TestAgentDatabaseProcessRestart (grant and restart child processes), TestAgentDatabaseLocalLifecycle, TestAgentDatabaseRunManagerLifecycle, checkbox DOM regression, and disposable MariaDB.
+- Broad final core CI [46623347877](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46623347877) was in progress at checkpoint. Do not claim its outcome until verified. No additional manual CI dispatch.
+- Source implementation and focused automated verification complete for HANDOFF 24 scope. Remaining operator-only installed release/browser smoke uses Batch 6h checklist. Actual installed daemon/self-update, physical browser and database-server versions other than verified MariaDB/SQLite fixtures are not claimed tested. No manual PATCH/COLLECT schema or workflow change; normal Legacy behavior retained, with fail-closed SQLite target-loss fix shared by both lanes. No change to separate Unified run creation suspension or concurrent coder work.
