@@ -151,7 +151,6 @@ func (s *Server) agentChatRunCollection(
 		typed, fallback := false, false
 		manifest := len(result.Calls)==1 && result.Calls[0].Name==agentchat.AIManifestToolName && toolAvailable
 		if manifest {typed=true}
-		var manifestDoc patchtool.AIPackDocResponse
 		var manifestName string
 		var manifestRepair bool
 		var validationErr error
@@ -220,7 +219,7 @@ func (s *Server) agentChatRunCollection(
 		nativeRead := false
 		if manifest {
 			var err error
-			observed,manifestDoc,manifestName,manifestRepair,err=agentManifestObservation(s.Workspace,result.Calls[0].Arguments)
+			observed,_,manifestName,manifestRepair,err=agentManifestObservation(s.Workspace,result.Calls[0].Arguments)
 			if err!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"manifest_observation",Round:round+1,Cause:err}}
 			if manifestRepair {x.AppendEvent("ai_manifest_rejected",x.Status,callID,"repairable manifest request")} else {x.AppendEvent("ai_manifest_prepared",x.Status,callID,manifestName)}
 		} else if validationErr != nil {
@@ -533,20 +532,13 @@ func (s *Server) agentChatRunCollection(
 		var callErr error
 		var traceID string
 		var switched bool
-		manifestProvider,manifestModel:=provider.ID,model.ID
-		if manifest&&!manifestRepair {agentNoteManifest(s.Workspace,x.ID,manifestProvider,manifestModel,identity,manifestName,"prepared",manifestDoc)}
 		result, callErr, traceID, switched = s.agentChatBoundCall(ctx, x, &provider, &model, &key, &toolAvailable, payload)
 		if switched {
 			forceStateless = true
 			clearProviderRefs = true
 		}
 		lastTraceID = traceID
-		if manifest&&!manifestRepair {
-			status:="unknown"
-			if callErr==nil&&!switched {status="acknowledged"}
-			agentNoteManifest(s.Workspace,x.ID,manifestProvider,manifestModel,identity,manifestName,status,manifestDoc)
-			if callErr==nil{x.AppendEvent("ai_manifest_acknowledged",x.Status, next.CallID,manifestName)}
-		}
+		if manifest&&callErr==nil{x.AppendEvent("ai_manifest_acknowledged",x.Status,next.CallID,manifestName)}
 		if callErr != nil {
 			markAgentProviderOutcome(x, "unknown")
 			s.recordAgentDebugEvent(x.Owner, x.ID, next.CallID, "collection", "collection.continuation_failed",

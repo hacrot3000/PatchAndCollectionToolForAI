@@ -270,6 +270,9 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    }
   }
   callCtx=agentchat.WithProviderAffinity(callCtx,p,affinityKey)
+  // Record document delivery only against the exact actual attempt payload,
+  // including recovered PREPARED and newly selected provider/model.
+  s.agentNoteManifestAttempt(attemptStore,owner,sessionID,runID,p.ID,replayPayload,"prepared")
   result,err,trace:=s.agentChatObservedCall(callCtx,owner,"provider_request",sessionID,p,key,replayPayload,agentCacheAttemptIdentity{runID:runID,attempt:runAttempt})
   cancel()
   outcome:=agentchat.ClassifyProviderAttemptOutcome(ctx.Err(),err)
@@ -289,6 +292,9 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   }else{lastFailedDigest="";sameDigestFailures=0}
   // User Stop/daemon shutdown is authoritative even when the transport
   // reports a generic provider error after the context was cancelled.
+  manifestStatus:="unknown"
+  if ctx.Err()==nil&&err==nil{manifestStatus="acknowledged"}
+  s.agentNoteManifestAttempt(attemptStore,owner,sessionID,runID,p.ID,replayPayload,manifestStatus)
   if ctx.Err()!=nil{return agentchat.ResponsesResult{},ctx.Err(),trace}
   if err==nil{
    if attemptStore!=nil && agentUCEToolEnabled(){

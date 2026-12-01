@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
@@ -95,4 +96,55 @@ func agentNoteManifest(workspace,sessionID,providerID,modelID string,identity pa
 
 func agentManifestDeliveryStatus(status string)bool{
  switch status{case "help","catalog","delivered_part":return true};return false
+}
+
+
+// Match only the current manifest continuation's canonical call/output and
+// its actual serialized provider input (including the deterministic compact
+// projection). Historical text, an unrelated receipt, or a dropped output
+// cannot become document delivery evidence.
+func agentManifestWireObservation(x agentchat.Session, runID string, wire []byte)(patchtool.AIPackDocResponse,string,bool){
+ var doc patchtool.AIPackDocResponse
+ run:=x.ProviderRun
+ if run==nil||run.ID!=runID||run.Kind!="ai_manifest"||run.Phase!="sending"||run.CallID==""{return doc,"",false}
+ var call,output *agentchat.HistoryItem
+ for i:=range x.History{
+  it:=&x.History[i]
+  if it.CallID!=run.CallID{continue}
+  if it.Type=="function_call"&&it.Name==agentchat.AIManifestToolName&&call==nil&&output==nil{call=it;continue}
+  if it.Type=="function_call_output"&&call!=nil&&output==nil{output=it;continue}
+  return doc,"",false
+ }
+ if call==nil||output==nil||output!=&x.History[len(x.History)-1]{return doc,"",false}
+ name,_,err:=parseAIManifestRequest(call.Arguments)
+ if err!=nil||json.Unmarshal([]byte(output.Content),&doc)!=nil||!agentManifestDeliveryStatus(doc.Status){return doc,"",false}
+ if doc.Status=="catalog"&&len(doc.Catalog)==0{return doc,"",false}
+ if doc.Status!="catalog"&&doc.Content==""{return doc,"",false}
+ if doc.Status=="delivered_part"{
+  sum:=sha256.Sum256([]byte(doc.Content))
+  if doc.Name==""||doc.Part<1||doc.Part>doc.Parts||hex.EncodeToString(sum[:])!=doc.ContentSHA256{return doc,"",false}
+ }
+ var req struct{Input []struct{Type string;CallID string `json:"call_id"`;Output string}}
+ if json.Unmarshal(wire,&req)!=nil{return doc,"",false}
+ compact,_:=agentchat.CompactAIDocumentObservation(output.Content)
+ count:=0
+ for _,it:=range req.Input{
+  if it.Type!="function_call_output"||it.CallID!=run.CallID{continue}
+  if it.Output!=output.Content&&(compact==""||it.Output!=compact){return doc,"",false}
+  count++
+ }
+ if count!=1{return doc,"",false}
+ if doc.Name!=""{name=doc.Name}
+ return doc,name,true
+}
+
+func (s *Server) agentNoteManifestAttempt(store *agentchat.Store,owner,id,runID,providerID string,wire []byte,status string){
+ if store==nil{return}
+ x,err:=store.Get(id,owner)
+ if err!=nil||x.ProviderID!=providerID||x.ModelID!=modelFromAgentPayload(wire){return}
+ doc,name,ok:=agentManifestWireObservation(x,runID,wire)
+ if !ok{return}
+ identity,err:=patchtool.ReadProjectIdentity(s.Workspace)
+ if err!=nil||identity.ID!=x.ProjectID{return}
+ agentNoteManifest(s.Workspace,id,providerID,x.ModelID,identity,name,status,doc)
 }

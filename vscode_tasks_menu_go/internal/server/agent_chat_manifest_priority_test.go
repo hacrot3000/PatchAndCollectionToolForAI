@@ -61,3 +61,24 @@ func TestPriorityManifestSemanticDenial(t *testing.T){
  for _,status:=range []string{"not_found","exhausted",""}{if agentManifestDeliveryStatus(status){t.Fatal("denial marked delivered")}}
  if !agentManifestSuccessfulHelp("{\"status\":\"delivered_part\",\"content\":\"exact\"}"){t.Fatal("document help resets repair window")}
 }
+
+
+func TestPriorityManifestExactWireObservation(t *testing.T){
+ raw:="{\"status\":\"help\",\"name\":\"UCC\",\"content\":\"read HANDOFF.md\"}"
+ x:=agentchat.Session{ProviderRun:&agentchat.ProviderRun{ID:"run",Kind:"ai_manifest",Phase:"sending",CallID:"m"},History:[]agentchat.HistoryItem{{Type:"function_call",Name:agentchat.AIManifestToolName,CallID:"m",Arguments:"{\"name\":\"UCC\"}"},{Type:"function_call_output",CallID:"m",Content:raw}}}
+ compact,ok:=agentchat.CompactAIDocumentObservation(raw);if !ok{t.Fatal("no compact output")}
+ wire:=func(outputs ...string)[]byte{
+  input:=[]map[string]string{}
+  for _,output:=range outputs{input=append(input,map[string]string{"type":"function_call_output","call_id":"m","output":output})}
+  data,e:=json.Marshal(map[string]any{"input":input});if e!=nil{t.Fatal(e)};return data
+ }
+ for _,output:=range []string{raw,compact}{
+  if doc,name,ok:=agentManifestWireObservation(x,"run",wire(output));!ok||name!="UCC"||doc.Content!="read HANDOFF.md"{t.Fatal("valid wire not bound")}
+ }
+ for _,bad:=range [][]byte{wire(),wire(raw,raw),wire("{\"s\":\"help\"}"),wire("altered")}{
+  if _,_,ok:=agentManifestWireObservation(x,"run",bad);ok{t.Fatal("missing/duplicate/altered wire accepted")}
+ }
+ if _,_,ok:=agentManifestWireObservation(x,"other",wire(raw));ok{t.Fatal("foreign run accepted")}
+ x.ProviderRun.Phase="unknown"
+ if _,_,ok:=agentManifestWireObservation(x,"run",wire(raw));ok{t.Fatal("unknown phase accepted")}
+}
