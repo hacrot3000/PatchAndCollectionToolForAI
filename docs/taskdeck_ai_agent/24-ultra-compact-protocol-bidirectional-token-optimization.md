@@ -5,13 +5,13 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** AUDIT_REOPENED · **Next:** OMP-owned saved-register ACK gate, remaining source leaves, then final UCP-A10 campaign · **Code progress:** 51/66 (77.27%) checked · **Technical verification:** 2/5 checked · **Owner acceptance:** PENDING (not counted).
+**Status:** AUDIT_REOPENED · **Next:** OMP-owned saved-register ACK gate, remaining source leaves, then final UCP-A10 campaign · **Code progress:** 52/66 (78.79%) checked · **Technical verification:** 2/5 checked · **Owner acceptance:** PENDING (not counted).
 
 **Evidence:** latest UCP code commits on `main`: `a9800d055` (exact canonical + compact COLLECT observation binding) and `0cc61b5a5` (keep server-only UCP binding out of the native Python schema; allow per-entry coverage only when exact bytes are present despite a globally truncated TXT). Focused `agentchat/...`, `patchtool`, server collection lifecycle, compact wire and binding tests PASS. The native round-trip test now checks the run's execution-workspace registry and reaches native COLLECT/UCE proposal, but still fails at saved-register confirmation (`UCE_SCOPE: saved registers not confirmed by native success and acknowledgement`); this OMP lifecycle gate remains unresolved and is not counted as PASS. No exact tokenizer dependency is present; provider-reported usage requires matched real requests, not byte estimates. Full server suite not rerun (known WSS integration timeout).
 
 **Audit closure:** 9/10 fully closed; A10 exact provider/token/quality gates remain open. Bytes (not tokens): owner 23-path/5-action COLLECT argument 39.5% smaller; matched serialized request 48.2%; synthetic 13-guard/3-edit UCE args 92.6% smaller. COLLECT target >=60% not met; no tokenizer/provider usage/quality/latency measured.
 
-**Tiến độ kỹ thuật tổng: 53/71 = 74.65%** by checked leaves, not verified quality. 72 leaves including owner acceptance; original denominator unchanged.
+**Tiến độ kỹ thuật tổng: 54/71 = 76.06%** by checked leaves, not verified quality. 72 leaves including owner acceptance; original denominator unchanged.
 
 | Phase | Nhóm công việc | Lane | Task | Leaf | % | Status |
 |---|---|---|---:|---:|---:|---|
@@ -19,7 +19,7 @@
 | UCP-01 | Metadata tự sinh và immutable request binding | A/B | 1/2 | 5/6 | 83.33% | IN_PROGRESS |
 | UCP-02 | UCC grammar và common collection operations | A | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-03 | Directory/path/collection references | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
-| UCP-04 | Native COLLECT compiler và gateway integration | A/B | 1/2 | 5/6 | 83.33% | IN_PROGRESS |
+| UCP-04 | Native COLLECT compiler và gateway integration | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 0/2 | 3/6 | 50.00% | IN_PROGRESS |
 | UCP-06 | Dependency guard, post-patch check và command profiles | B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-07 | UCR compact result và evidence recall | A/B | 1/2 | 5/6 | 83.33% | IN_PROGRESS |
@@ -251,7 +251,7 @@ Proposed targets for representative matched workloads (not measured):
 - [ ] UCP-04.2 — Admission và transport
   - [x] 04.2.1 Wire compact collect function into Legacy/Unified same native queue, bind original raw provider history and canonical request digest separately.
   - [x] 04.2.2 Support JSON single string, capability-gated freeform and explicitly framed complete text fallback; prevent execution from source/log/partial stream.
-  - [ ] 04.2.3 Verify routing, approval/permission, idempotency, cancellation, feedback and native artifact association; explicit legacy mode not silent fallback.
+  - [x] 04.2.3 Verify routing, approval/permission, idempotency, cancellation, feedback and native artifact association; explicit legacy mode not silent fallback. Focused native/Unified routing, exact pending-call/artifact, cancellation/no-duplicate, lease and explicit approval tests PASS.
 
 ### UCP-05 — UCE cutover và loại bỏ Python mặc định [TODO]
 - [ ] UCP-05.1 — Compact mutation lane
@@ -372,6 +372,7 @@ Read latest main version of docs/taskdeck_ai_agent/24-ultra-compact-protocol-bid
 | 2026-12-01 | UCP native schema boundary dc9a4a1cf / main 0cc61b5a5 | Strip server-only `ucp_binding` only from the queued native Python request while retaining the bound TaskDeck copy for evidence association; preserve AI sync metadata. Exact file/report entries may grant scoped coverage within a globally truncated TXT only when the complete bytes and header are present in the excerpt; compact wire coverage remains bound to that exact observation. Focused package/server tests PASS. Native round-trip test now reads the run execution-workspace registry and reaches UCE proposal, then still fails at OMP saved-register confirmation (`UCE_SCOPE`); recorded as unresolved, not PASS. | Coordinate OMP-owned saved-register ACK gate; finish remaining source leaves before final A10 campaign; no exact local tokenizer is bundled |
 | 2026-12-01 | UCP-05.1.3 compatibility evidence dfc2c3dc0 | Verify default mutation prompt is UCE-only; Python/manifest PATCH path appears only under explicit legacy mode. Existing focused text-only manual project-binding, pending historical-call rebase, and UCE approval-bridge tests PASS. Updated one source leaf (50/66); no mode change or automatic legacy fallback introduced. | Remaining UCP source leaves and OMP register ACK blocker; A10 final benchmark stays gated on source completion |
 | 2026-12-01 | UCP-06.1.3 native preflight verification | Ran `go test ./internal/agentchat/uce -run 'TestNativeReuseSourcePreflight|TestProposalDependencies' -count=1 -v`; native Python preflight PASS. The fixture verifies read-only source refs become exact hash preconditions, drift/alias is rejected, and destination remains unchanged. Marked 06.1.3; progress 51/66 source, 53/71 technical. | Reconcile remaining unchecked source leaves, OMP saved-register ACK blocker, then final A10 only after SOURCE_COMPLETE |
+| 2026-12-01 | UCP-04.2.3 native admission verification (main 10fa4e0d5) | Focused server tests PASS for original native schema/project identity, production-only native worker routing, exact unresolved call/artifact binding, provider timeout/cancel without duplicate reads, worktree lease, partial artifact preservation, and explicit UCE approval. Marked 04.2.3; progress 52/66 source, 54/71 technical. | Remaining unchecked source leaves, OMP saved-register ACK blocker, then final A10 after SOURCE_COMPLETE |
 | 2026-12-01 | UCP compact-wire batch 40884f34f | Provider-only COLLECT/UCE/doc projections keep canonical history unchanged; compact first-turn and Unified packs; C-handle bounded recall passes actual Legacy + Unified provider round trips; C/D IDs monotonic; full_sync chunk digest/sequence + post-egress ACK; UCC/UCE on-demand help fingerprints. Targeted agentchat/patchtool and server tests PASS. Byte benchmarks: UCC owner corpus 39.5%, full request 49.5%, synthetic UCE 13 guards/3 targets 92.6%. | UCP-A04 remainder / A05 / A08 / A10 |
 
 Decisions: D01 remove fields before abbreviating; D02 readable compact DSL not opaque numbers by default; D03 native schema remains authoritative, explicit lossless advanced extension; D04 internal immutable binding, manual identity preserved; D05 reuse OMP registry and UCE compiler; D06 no model-generated Python default, native Python runtime preserved; D07 docs on demand + true full-sync delivery, not unconditional full prompt; D08 benchmark latest UCE/COLLECT not legacy-only, exact provider metrics separately; D09 owner acceptance excluded from technical progress; D10 code-first 2–3% construction testing. Provisional names/grammar/KPIs subject to measured reconciliation, document changes, do not weaken invariants. Test budget log: none yet. Dependencies: OMP shared runtime active; urgent sync fix not verified; independent Lane A starts now. Root cause of reported missing doc and actual token reduction not yet verified.
