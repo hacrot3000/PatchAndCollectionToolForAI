@@ -545,3 +545,67 @@ func TestAgentRunAutomaticContinuationRevokedAtTransportAdmission(t *testing.T){
   if len(got.History)!=len(x.History)||len(got.ToolCalls)!=len(x.ToolCalls){t.Fatal("admission mutated canonical legacy history or tools")}
  })}
 }
+
+
+// A real manager continuation, with only provider and native COLLECT
+// transport stubbed. No mutation can run without the existing approval.
+func TestPriorityManifestRunMixedContinuation(t *testing.T){
+ s,_,_,spec:=providerToolRunFixture(t,"run-priority-manifest")
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ spec,history:=enableRunAutomationFixture(t,s,spec,true,false)
+ steps:=[]agentchat.FunctionCall{
+  {CallID:"m1",Name:agentchat.AIManifestToolName,Arguments:"{\"name\":\"UCC\"}"},
+  {CallID:"bad-read",Name:"taskdeck_collect_workspace",Arguments:"{\"c\":\"read\"}"},
+  {CallID:"m2",Name:agentchat.AIManifestToolName,Arguments:"{\"part\":1}"},
+  {CallID:"m3",Name:agentchat.AIManifestToolName,Arguments:"{\"name\":\"UCC\"}"},
+  {CallID:"read",Name:"taskdeck_collect_workspace",Arguments:"{\"c\":\"HANDOFF.md\"}"},
+  {CallID:"bad-edit",Name:"taskdeck_edit",Arguments:"{\"e\":\"not-a-verb\"}"},
+  {CallID:"edit",Name:"taskdeck_edit",Arguments:"{\"e\":\"c \\\"new.go\\\"\\n+package p\"}"},
+ }
+ var requests,reads atomic.Int32
+ s.AgentCollectionCall=func(_ string,_ patchtool.ProjectIdentity,_ []byte)string{
+  reads.Add(1);return "{\"source\":\"native_patch_tool_collect\",\"status\":\"PASS\",\"native_status\":\"PASS\",\"rc\":0,\"evidence_verified\":true,\"native_session_id\":\"fixture-native\",\"run_id\":\"fixture-read\",\"text_excerpt\":\"verified-handoff\"}"
+ }
+ s.AgentChatCall=func(_ context.Context,p agentchat.ProviderConfig,_ string,wire []byte)(agentchat.ResponsesResult,error){
+  n:=int(requests.Add(1))
+  if p.ID!=spec.ProviderID||n>len(steps){return agentchat.ResponsesResult{},errors.New("unexpected provider continuation")}
+  var body struct{Tools []struct{Name string};Input []struct{Type string;CallID string `json:"call_id"`;Output string}}
+  if err:=json.Unmarshal(wire,&body);err!=nil{return agentchat.ResponsesResult{},err}
+  allowed:=map[string]bool{}
+  for _,tool:=range body.Tools{allowed[tool.Name]=true}
+  for _,name:=range []string{agentchat.AIManifestToolName,"taskdeck_collect_workspace","taskdeck_edit"}{if !allowed[name]{return agentchat.ResponsesResult{},fmt.Errorf("advertised tool missing: %s",name)}}
+  if allowed["taskdeck_submit_patch"]{return agentchat.ResponsesResult{},errors.New("legacy PATCH advertised in UCE mode")}
+  if n>1{
+   count:=0
+   for _,item:=range body.Input{if item.Type=="function_call_output"&&item.CallID==steps[n-2].CallID{
+    count++
+    if item.Output==""||strings.Contains(item.Output,"UNSUPPORTED_TOOL"){return agentchat.ResponsesResult{},errors.New("wrong continuation output")}
+   }}
+   if count!=1{return agentchat.ResponsesResult{},fmt.Errorf("current output count=%d",count)}
+  }
+  return agentchat.ResponsesResult{ResponseID:fmt.Sprintf("response-%d",n),Calls:[]agentchat.FunctionCall{steps[n-1]}},nil
+ }
+ manager,err:=s.agentRunManager("local");if err!=nil{t.Fatal(err)}
+ defer manager.Close()
+ if _,err=manager.Submit(spec,history);err!=nil{t.Fatal(err)}
+ deadline:=time.Now().Add(5*time.Second)
+ for time.Now().Before(deadline){
+  rec,ok:=manager.Get(spec.RunID)
+  if ok&&rec.Status==agentrun.WaitingTool&&requests.Load()==int32(len(steps)){
+   last:=rec.History[len(rec.History)-1]
+   if last.Type=="function_call"&&last.CallID=="edit"{
+    if reads.Load()!=1{t.Fatal("native read count",reads.Load())}
+    for _,step:=range steps[:len(steps)-1]{
+     count:=0
+     for _,item:=range rec.History{if item.Type=="function_call_output"&&item.CallID==step.CallID{count++}}
+     if count!=1{t.Fatal("missing or duplicate canonical output",step.CallID,count)}
+    }
+    if _,err:=os.Stat(filepath.Join(s.Workspace,"new.go"));!os.IsNotExist(err){t.Fatal("unapproved mutation reached workspace")}
+    return
+   }
+  }
+  time.Sleep(10*time.Millisecond)
+ }
+ rec,_:=manager.Get(spec.RunID)
+ t.Fatalf("mixed run did not reach approval: status=%s requests=%d reads=%d error=%s",rec.Status,requests.Load(),reads.Load(),rec.LastError)
+}

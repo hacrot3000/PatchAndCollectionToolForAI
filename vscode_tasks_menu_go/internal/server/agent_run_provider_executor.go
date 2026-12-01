@@ -230,7 +230,8 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 		// provider. Pinned workspace pack bytes remain locally verified and are
 		// recalled through scoped native tools when needed.
 		instructions = agentchat.UCEModeInstructions() + "\n\n" + agentCompactProviderPack() + runCollectionProgressAdvice(o.owner, spec, inputs)
-		instructions += " CURRENT RUN CAPABILITY: taskdeck_collect_workspace accepts UCC compact c; taskdeck_ai_manifest reads authoritative docs on demand; taskdeck_edit is the approval-controlled native mutation tool. Native approval and receipt are required; never claim submission is execution."
+		instructions += " CURRENT RUN CAPABILITY: taskdeck_edit requires native approval and receipt; submission is not execution."
+		if support.CollectionTool {instructions += " COLLECT and Manifest available per current tool schemas."} else {instructions += " COLLECT and Manifest unavailable in this run. Do not call or bypass them; use only verified existing evidence or report the missing scope."}
 	} else if support.PatchTool {
 		instructions += " CURRENT RUN CAPABILITY (overrides older snapshot tool guidance): taskdeck_submit_patch is advertised for Python and independently eligible non-COLLECT command-only manifests. Use COLLECT execution=run for eligible standalone commands with pinned/current execution consent; use tail_lines/grep for console. TaskDeck executes only after approval in the isolated execution workspace; never claim a proposal was applied. Use the execution workspace's script paths, not owner-host absolute paths."
 		instructions += agentExistingScriptInstructions(identity.ID, identity.Key, true)

@@ -124,8 +124,8 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	if !ok {
 		return e.resolveRunDeniedTools(ctx, run) // Native Patch approval remains manual.
 	}
-	if call.OriginRunID != run.Spec.RunID {
-		return nil, "", errors.New("Collection call has no exact run provenance")
+	if call.OriginRunID != run.Spec.RunID || call.ProviderID != run.Spec.ProviderID || call.ModelID != run.Spec.ModelID || call.ParentTurnID != run.Spec.ParentTurnID {
+		return nil, "", errors.New("native read call provenance mismatch")
 	}
 	s := e.server
 	inputs, err := s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx, e.owner), run.Spec)
@@ -142,17 +142,22 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	}
 	defer release()
 	if call.Name==agentchat.AIManifestToolName {
-		if call.ProviderID!=run.Spec.ProviderID||call.ModelID!=run.Spec.ModelID||call.ParentTurnID!=run.Spec.ParentTurnID{return nil,"",errors.New("manifest call provenance mismatch")}
-		if !s.agentRunCollectionAllowed(e.owner,run.Spec,inputs){return e.resolveRunDeniedTools(ctx,run)}
 		if ctx.Err()!=nil{return nil,"",ctx.Err()}
-		observed,_,_,repair,err:=agentManifestObservation(inputs.ExecutionWorkspacePath,call.Arguments)
-		if err!=nil{return nil,"",err}
-		if repair{observed=agentCollectionRepairFeedback("AI_MANIFEST_INVALID","Use name=UCC, UCE, catalog or exact document and part.",agentConsecutiveNativeRepairOutputs(run.History)+1)}
+		var observed string
+		var repair bool
+		repairCount:=agentRunCollectionRepairCount(run.History,run.Spec.ParentTurnID)
+		if !s.agentRunCollectionAllowed(e.owner,run.Spec,inputs){
+			observed=runCollectionDiagnostic("AI_MANIFEST_NOT_AUTHORIZED","Manifest is outside the current approved run scope. No document was read.",false)
+		}else{
+			observed,_,_,repair,err=agentManifestObservation(inputs.ExecutionWorkspacePath,call.Arguments)
+			if err!=nil{return nil,"",err}
+			if repair{code,message,ok:=agentCollectionRepairError(observed);if !ok{return nil,"",errors.New("invalid manifest repair diagnostic")};observed=agentCollectionRepairFeedback(code,message,repairCount+1)}
+		}
 		result:=agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:observed,OriginRunID:run.Spec.RunID,ProviderID:run.Spec.ProviderID,ModelID:run.Spec.ModelID,ParentTurnID:run.Spec.ParentTurnID}
 		history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
 		store,err:=s.agentContextSnapshotStore(e.owner);if err!=nil{return nil,"",err}
 		snapshot,err:=store.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,inputs.Snapshot.SourceRefs,inputs.Snapshot.Policy);if err!=nil{return nil,"",err}
-		if repair&&agentConsecutiveNativeRepairOutputs(run.History)>=agentCollectionRepairBudget{return []agentchat.HistoryItem{result},snapshot.ID,errors.New("manifest repair budget exhausted")}
+		if repair&&repairCount>=agentCollectionRepairBudget{return []agentchat.HistoryItem{result},snapshot.ID,errors.New("manifest repair budget exhausted")}
 		return []agentchat.HistoryItem{result},snapshot.ID,nil
 	}
 	repairCount := agentRunCollectionRepairCount(run.History, run.Spec.ParentTurnID)
@@ -355,7 +360,7 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 			continue
 		}
 		if call.OriginRunID != run.Spec.RunID || call.ProviderID != run.Spec.ProviderID ||
-			call.ModelID != run.Spec.ModelID || call.CallID == "" {
+			call.ModelID != run.Spec.ModelID || call.ParentTurnID != run.Spec.ParentTurnID || call.CallID == "" {
 			return nil, "", errors.New("unsupported tool call is not bound to the active run")
 		}
 		feedback := agentRejectedUnsupportedToolFeedback(call.Name, code)

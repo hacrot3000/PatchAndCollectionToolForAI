@@ -335,7 +335,12 @@ func (s *Server) agentChatRunCollection(
 		}
 		repairExhausted := false
 		if manifest {
-			if manifestRepair {consecutiveRepairs++;observed=agentCollectionRepairFeedback("AI_MANIFEST_INVALID", "Invalid manifest request. Use name=UCC, UCE, catalog or exact document and part.", consecutiveRepairs)}
+			if manifestRepair {
+				consecutiveRepairs++
+				code,message,ok:=agentCollectionRepairError(observed)
+				if !ok{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"manifest_diagnostic",Round:round+1,Cause:errors.New("invalid manifest repair diagnostic")}}
+				observed=agentCollectionRepairFeedback(code,message,consecutiveRepairs)
+			}
 			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget || manifestRounds>32
 		} else if code, message, repair := agentCollectionRepairError(observed); repair {
 			consecutiveRepairs++

@@ -66,7 +66,7 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
 func agentRunCollectionRepairCount(history []agentchat.HistoryItem,parent string) int {
  calls:=map[string]bool{}
  for _,item:=range history {
-  if item.Type=="function_call"&&(item.Name=="taskdeck_collect_workspace"||item.Name==agentchat.AIManifestToolName)&&item.ParentTurnID==parent {calls[item.CallID]=true}
+  if item.Type=="function_call"&&(item.Name=="taskdeck_collect_workspace"||item.Name==agentchat.AIManifestToolName||item.Name=="taskdeck_edit"||item.Name=="taskdeck_submit_patch")&&item.ParentTurnID==parent {calls[item.CallID]=true}
  }
  n:=0
  for i:=len(history)-1;i>=0;i--{
