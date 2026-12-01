@@ -242,6 +242,13 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 				registeredCall = true
 			}
 		}
+		if toolAvailable && x.Owner=="local" && i==0 && len(result.Calls)==1 && call.Name==agentchat.AutomationPermissionToolName {
+			if _,err:=agentchat.ParseAutomationPermission(call.Arguments);err==nil{
+				x.ToolCalls=append(x.ToolCalls,agentchat.ToolCallRecord{CallID:call.CallID,Name:call.Name,Status:"pending",ModelTurnID:result.ResponseID,ArgumentsSHA256:agentPatchPayloadSHA256(call.Arguments)})
+				x.AppendEvent("automation_permission_pending","waiting_tool",call.CallID,"")
+				registeredCall=true
+			}
+		}
 		if dbAvailable && toolAvailable && x.Owner=="local" && i==0 && len(result.Calls)==1 && call.Name==agentdb.PermissionTool {
 			if _,err:=agentdb.ParsePermission(call.Arguments);err==nil{
 				x.ToolCalls=append(x.ToolCalls,agentchat.ToolCallRecord{CallID:call.CallID,Name:call.Name,Status:"pending",ModelTurnID:result.ResponseID,ArgumentsSHA256:agentPatchPayloadSHA256(call.Arguments)})
@@ -329,6 +336,9 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 					feedback = agentRejectedPatchFeedback("UNSUPPORTED_TOOL", "Questionnaire rejected: "+err.Error()+". Submit ONE taskdeck_ask_user with valid question IDs, types, options and required flags using the advertised schema. No questions were answered.", true)
 				}
 			}
+			if len(result.Calls)==1 && call.Name==agentchat.AutomationPermissionToolName && toolAvailable && x.Owner=="local" {
+				if _,err:=agentchat.ParseAutomationPermission(call.Arguments);err!=nil{feedback=agentRejectedPatchFeedback("UNSUPPORTED_TOOL","Invalid automation permission request: use permissions array and reason. No rights granted.",true)}
+			}
 			if len(result.Calls)==1 && call.Name==agentdb.PermissionTool && dbAvailable && toolAvailable {
 				if _,err:=agentdb.ParsePermission(call.Arguments);err!=nil {
 					feedback=agentRejectedPatchFeedback("UNSUPPORTED_TOOL","Database permission request rejected: "+err.Error()+". Submit one valid taskdeck_database_permission with profile_id, database, reason and tables containing table/operations. No rights were granted.",true)
@@ -384,5 +394,5 @@ func agentCollectCommandConsentInstructions(x agentchat.Session) string {
 	if x.AutoExecuteCollection && (x.AutoCollection == nil || *x.AutoCollection) {
 		return " CURRENT COLLECT COMMAND CONSENT: Auto execute COLLECT commands is ON for this conversation; native validation still applies. Auto apply Patch is independent."
 	}
-	return " CURRENT COLLECT COMMAND CONSENT: unavailable. For needed commands, ask the owner to enable Auto execute COLLECT commands (and Auto Collection if disabled), or explicitly approve a manual COLLECT. Ask-user answers alone do not grant native execution. Do not enable Auto apply Patch for COLLECT or retry an unchanged denial."
+	return " CURRENT COLLECT COMMAND CONSENT: unavailable. For needed commands, call taskdeck_automation_permission if advertised for collect_execute (and collection if disabled), or ask the owner to enable the setting or explicitly approve manual COLLECT. Ask-user answers alone do not grant native execution. Do not enable Auto apply Patch for COLLECT or retry an unchanged denial."
 }

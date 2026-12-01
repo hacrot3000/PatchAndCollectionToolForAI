@@ -34,7 +34,7 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 		c.Instructions += s.agentNimGatewayInstructions(x.ProjectID)
 	}
 	if c.EnableAskUserTool {
-		c.Instructions += " " + agentchat.AskUserInstructions
+		c.Instructions += " " + agentchat.AskUserInstructions + " " + agentchat.AutomationPermissionInstructions
 	}
 	if store == nil {
 		return agentBuildContextRequest(x, model, p, c)

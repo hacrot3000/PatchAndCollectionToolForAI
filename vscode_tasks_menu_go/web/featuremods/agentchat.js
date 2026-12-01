@@ -1316,7 +1316,7 @@ function agentHasRecordedToolOutput(session,callID){
 // Preserve unsent draft answers across transcript redraws and tab switches.
 const agentQuestionDrafts=new Map();
 function agentPendingQuestions(session){
- return session?.status==='waiting_tool'&&(session.tool_calls||[]).some(c=>(c.name==='taskdeck_ask_user'||c.name==='taskdeck_database_permission')&&!c.feedback_sent&&['pending','done'].includes(c.status));
+ return session?.status==='waiting_tool'&&(session.tool_calls||[]).some(c=>(c.name==='taskdeck_ask_user'||c.name==='taskdeck_database_permission'||c.name==='taskdeck_automation_permission')&&!c.feedback_sent&&['pending','done'].includes(c.status));
 }
 function renderAgentQuestionnaire(session,item,record,box){
  const key=session.id+':'+item.call_id;
@@ -1543,10 +1543,82 @@ async function showAgentDatabasePermissions(){
  try{await render();}catch(e){content.append(agentEl('p','',String(e?.message||e)));}
 }
 
+// Independent owner automation consent. Fixed server-defined labels cannot
+// be supplied by the model; only explicitly selected requested rights change.
+const agentAutomationPermissionDrafts=new Map();
+const agentAutomationPermissionLabels={
+ collection:'Auto Collection — read workspace / SELECT evidence',
+ collect_execute:'Auto execute COLLECT commands — eligible local scripts, builds and tests',
+ patch:'Auto apply Patch — automatic approval of native PATCH / UCE source changes'
+};
+function renderAgentAutomationPermission(session,item,record,box){
+ const key=session.id+':'+item.call_id;
+ box.append(agentEl('strong','','AI requests automation permissions'));
+ let req;try{req=JSON.parse(item.arguments);}catch{}
+ const rights=req?.permissions;
+ if(!Array.isArray(rights)||!rights.length||rights.length>3||new Set(rights).size!==rights.length||rights.some(p=>!Object.prototype.hasOwnProperty.call(agentAutomationPermissionLabels,p))){
+  box.append(agentEl('p','','Invalid automation permission request'));
+  if(record?.status==='rejected'&&!record.feedback_sent&&!record.feedback_status)box.append(agentButton('Send rejection to AI',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
+  return box;
+ }
+ box.append(agentEl('p','',String(req.reason||'')));
+ const active=record?.status==='pending'&&session.status==='waiting_tool'&&!session.archived&&!record.feedback_sent&&!agentHasRecordedToolOutput(session,item.call_id);
+ if(!active){
+  agentAutomationPermissionDrafts.delete(key);
+  box.append(agentEl('p','agentchat-tool-summary',record?.result||'Historical request; current Automation settings are authoritative.'));
+  if(record&&['done','rejected'].includes(record.status)&&!record.feedback_sent&&!record.feedback_status&&['waiting_tool','tool_rejected'].includes(session.status))box.append(agentButton('Send saved decision to AI',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
+  return box;
+ }
+ const revision=session.revision,automationRevision=session.automation_revision||0,digest=record.arguments_sha256;
+ let draft=agentAutomationPermissionDrafts.get(key);
+ if(!draft||draft.revision!==revision||draft.automationRevision!==automationRevision||draft.digest!==digest){
+  draft={revision,automationRevision,digest,selected:new Set(),reason:'',busy:false};
+  agentAutomationPermissionDrafts.set(key,draft);
+ }
+ const current=()=>agentActive===session.id&&agentCurrentSession?.id===session.id&&agentCurrentSession.revision===revision&&(agentCurrentSession.automation_revision||0)===automationRevision&&agentAutomationPermissionDrafts.get(key)===draft;
+ const fields=agentEl('fieldset','agentchat-question');fields.append(agentEl('legend','','Choose requested permissions'));
+ const inputs=[];
+ for(const permission of rights){
+  const label=agentEl('label','agentchat-question-choice'),input=agentEl('input');input.type='checkbox';input.checked=draft.selected.has(permission);
+  input.addEventListener('change',()=>{if(!current()||draft.busy||input.disabled)return;if(input.checked)draft.selected.add(permission);else draft.selected.delete(permission);draft.update?.();});
+  label.append(input,agentEl('span','',agentAutomationPermissionLabels[permission]));fields.append(label);inputs.push({input,permission});
+ }
+ const reasonLabel=agentEl('label','agentchat-question','Reason for AI (optional; sent to provider)');
+ const reason=agentEl('textarea');reason.rows=3;reason.maxLength=500;reason.value=draft.reason;reason.placeholder='Explain your decision; do not enter secrets.';
+ reason.addEventListener('input',()=>{if(current()&&!draft.busy)draft.reason=reason.value;});reasonLabel.append(reason);
+ const error=agentEl('p','agentchat-info','');error.setAttribute('role','alert');
+ const approve=agentButton('Grant selected',()=>decide(false)),deny=agentButton('Deny all',()=>decide(true));
+ function update(){
+  const disabled=!current()||draft.busy;
+  for(const {input,permission} of inputs){input.disabled=disabled;input.checked=draft.selected.has(permission);}
+  reason.disabled=disabled;approve.disabled=disabled||draft.selected.size===0;deny.disabled=disabled;
+  approve.textContent='Grant selected ('+draft.selected.size+')';
+ }
+ draft.update=update;
+ async function decide(denied){
+  if(!current()||draft.busy||agentSessionBusy(session.id)||(!denied&&draft.selected.size===0))return;
+  draft.busy=true;update();error.textContent='';
+  markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
+  try{
+   const selected=denied?[]:[...draft.selected];
+   await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/automation-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_revision:revision,automation_revision:automationRevision,arguments_sha256:digest,selected,owner_reason:draft.reason,confirm_external:true,confirm_execution:selected.length>0})});
+   if(agentAutomationPermissionDrafts.get(key)===draft)agentAutomationPermissionDrafts.delete(key);
+   if(agentActive===session.id)await selectAgentSession(session.id);
+  }catch(e){
+   error.textContent=String(e?.message||e);
+   if(agentActive===session.id){try{await selectAgentSession(session.id);}catch{}setAgentStatusNotice('Automation permission: '+error.textContent);}
+  }finally{draft.busy=false;agentStopProgressPoll(session.id);markAgentSessionBusy(session.id,false);draft.update?.();}
+ }
+ const buttons=agentEl('div','agentchat-question-actions');buttons.append(approve,deny);
+ box.append(agentEl('p','agentchat-tool-summary','Only checked rights are enabled for this conversation until revoked in Automation. No other rights are changed. Commands and patches may modify files or external systems; native validation still applies. Denying does not revoke existing rights.'),fields,reasonLabel,error,buttons);
+ update();return box;
+}
+
 function renderAgentTool(session,item){
  const box=agentEl('div','agentchat-bubble tool');
  const record=(session.tool_calls||[]).find(c=>c.call_id===item.call_id);
  if(item.name==='taskdeck_ask_user')return renderAgentQuestionnaire(session,item,record,box);
+ if(item.name==='taskdeck_automation_permission')return renderAgentAutomationPermission(session,item,record,box);
  if(item.name==='taskdeck_database_permission')return renderAgentDatabasePermission(session,item,record,box);
  if(item.name==='taskdeck_database_execute'){
   box.append(agentEl('strong','','Native database write'));

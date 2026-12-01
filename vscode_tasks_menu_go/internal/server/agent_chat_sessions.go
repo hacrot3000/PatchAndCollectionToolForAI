@@ -227,6 +227,9 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 		s.agentChatSyncAPI(w, r, segments[0])
 		return
 	}
+	if len(segments)==4&&segments[0]!=""&&segments[1]=="tools"&&segments[2]!=""&&segments[3]=="automation-permission"{
+		s.agentAutomationPermissionDecisionAPI(w,r,segments[0],segments[2]);return
+	}
 	if len(segments)==4&&segments[0]!=""&&segments[1]=="tools"&&segments[2]!=""&&segments[3]=="database-permission"{
 		s.agentDatabasePermissionDecisionAPI(w,r,segments[0],segments[2])
 		return

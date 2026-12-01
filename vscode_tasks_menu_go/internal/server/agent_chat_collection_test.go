@@ -91,7 +91,7 @@ func TestAgentChatLegacyCollectionFeedsPatchProposal(t *testing.T) {
 			// HANDOFF 21: a local stateless legacy conversation with Patch
 			// enabled also advertises the interactive questionnaire tool.
 			assertAdvertisedTools(t, request["tools"],
-				"taskdeck_collect_workspace", agentchat.AIManifestToolName, "taskdeck_submit_patch", agentchat.AskUserToolName)
+				"taskdeck_collect_workspace", agentchat.AIManifestToolName, "taskdeck_submit_patch", agentchat.AskUserToolName, agentchat.AutomationPermissionToolName)
 			return agentchat.ResponsesResult{ResponseID: "collect-raw", Text: string(legacy)}, nil
 		}
 		if count == 2 {
@@ -280,7 +280,7 @@ func TestAgentChatUCEKeepsAskUserTool(t *testing.T) {
 		if strings.Contains(string(payload), identity.ID) || strings.Contains(string(payload), "BEGIN DOCUMENT:") || !strings.Contains(string(payload), "taskdeck_ai_manifest") {
 			t.Fatalf("compact UCP still sends verbose AI Pack or identity metadata: %s", payload)
 		}
-		assertAdvertisedTools(t, req["tools"], "taskdeck_collect_workspace", agentchat.AIManifestToolName, "taskdeck_edit", agentchat.AskUserToolName)
+		assertAdvertisedTools(t, req["tools"], "taskdeck_collect_workspace", agentchat.AIManifestToolName, "taskdeck_edit", agentchat.AskUserToolName, agentchat.AutomationPermissionToolName)
 		return agentchat.ResponsesResult{ResponseID: "uce-question-capability", Text: "Ready."}, nil
 	}
 	w := invokeAI(t, s.agentChatSessionItemAPI, "POST", "/api/agent/sessions/"+id+"/messages",

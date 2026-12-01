@@ -348,7 +348,10 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	}
 	toolAvailable := model.ToolCalling && s.agentToolCapabilityVerified(owner, p, model)
 	instructions, currentInstructions := agentChatInstructionsWithAutomationParts(x, toolAvailable, identity.Key)
-	if agentchat.ValidDatabasePermissionRecord(call,x.History){
+	if agentchat.ValidAutomationPermissionRecord(call,x.History){
+		currentInstructions+=" The automation permission output is the recorded owner decision. Use current settings, not historical grants. Continue the original task using only currently enabled rights; respect denied rights and owner_reason. Never replay an executed or UNKNOWN operation."
+		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, "")
+	} else if agentchat.ValidDatabasePermissionRecord(call,x.History){
 		currentInstructions+=" The database permission output is the owner's recorded decision, not enduring authority. Native execution rechecks live per-conversation grants. Never infer grants from history after restart, use raw SQL or rerun an uncertain mutation."
 		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, "")
 	} else if call.Name == agentchat.AskUserToolName && call.Status == "done" {

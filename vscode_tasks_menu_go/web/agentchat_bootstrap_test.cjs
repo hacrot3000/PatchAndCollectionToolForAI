@@ -2468,3 +2468,38 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  assert.equal(requests.at(-1).body.owner_reason,'Chỉ SELECT');
  console.log('PASS: database permission card defaults, partial grants, exact review revision, stale challenge reset and explicit denial');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+
+// Independent automation permission card: no request until an owner clicks;
+// exact requested rights, unchecked by default, and stale revision fencing.
+(async()=>{
+ const start=source.indexOf('const agentAutomationPermissionDrafts=new Map();');
+ const end=source.indexOf('function renderAgentTool(session,item){',start);
+ assert.ok(start>=0&&end>start);
+ const session={id:'autosession',revision:7,automation_revision:3,status:'waiting_tool',history:[]};
+ const item={call_id:'autocall',arguments:JSON.stringify({permissions:['collect_execute','patch'],reason:'Decode existing evidence'})};
+ const record={status:'pending',arguments_sha256:'digest'};
+ let posted=[];
+ const local={Map,Set,JSON,Array,String,Boolean,Object,console,encodeURIComponent,agentActive:session.id,agentCurrentSession:session,
+  agentSessionBusy:()=>false,agentHasRecordedToolOutput:()=>false,
+  agentEl:(tag,cls,text)=>{const n=new FakeElement(tag);n.className=cls||'';n.textContent=text||'';return n;},
+  agentButton:(text,fn)=>{const n=new FakeElement('button');n.textContent=text;n.onclick=fn;return n;},
+  agentApp:{jsonFetch:async(url,opts)=>{posted.push({url,body:JSON.parse(opts.body)});return {};}},
+  markAgentSessionBusy:()=>{},agentStartProgressPoll:()=>{},agentStopProgressPoll:()=>{},selectAgentSession:async()=>{},setAgentStatusNotice:()=>{},continueAgentTool:()=>Promise.resolve(),showAgentError:e=>{throw e;}
+ };
+ vm.runInNewContext(source.slice(start,end)+'\nthis.render=renderAgentAutomationPermission;',local);
+ const make=()=>local.render(session,item,record,new FakeElement('div'));
+ const nodes=(n,p)=>[...(p(n)?[n]:[]),...n.children.flatMap(c=>nodes(c,p))];
+ const button=(n,prefix)=>nodes(n,x=>x.tagName==='button'&&x.textContent.startsWith(prefix))[0];
+ let card=make(),inputs=nodes(card,n=>n.tagName==='input');
+ assert.equal(inputs.length,2);assert.ok(inputs.every(n=>!n.checked));assert.ok(button(card,'Grant selected').disabled);assert.equal(posted.length,0);
+ inputs[0].checked=true;inputs[0].dispatchEvent({type:'change'});
+ let reason=nodes(card,n=>n.tagName==='textarea')[0];reason.value='Only decoder';reason.dispatchEvent({type:'input'});
+ card=make();assert.ok(nodes(card,n=>n.tagName==='input')[0].checked);
+ await button(card,'Grant selected').onclick();
+ assert.equal(posted.length,1);assert.equal(posted[0].url,'/api/agent/sessions/autosession/tools/autocall/automation-permission');
+ assert.deepEqual(posted[0].body,{expected_revision:7,automation_revision:3,arguments_sha256:'digest',selected:['collect_execute'],owner_reason:'Only decoder',confirm_external:true,confirm_execution:true});
+ card=make();const stale=button(card,'Deny all');session.automation_revision=4;await stale.onclick();assert.equal(posted.length,1,'stale card sent a decision');
+ card=make();await button(card,'Deny all').onclick();assert.equal(posted.length,2);assert.deepEqual(posted[1].body.selected,[]);assert.equal(posted[1].body.confirm_execution,false);
+ console.log('PASS: independent automation permission card, partial grant, denial, stale generation');
+})().catch(e=>{console.error(e);process.exitCode=1;});

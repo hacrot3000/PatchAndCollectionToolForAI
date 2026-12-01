@@ -33,6 +33,7 @@ func (s *Store) patchArchivePath(id string,n uint64)string {
  return filepath.Join(s.dir,id+".patch."+strconv.FormatUint(n,10)+".json")
 }
 func archivedPatchSummary(call ToolCallRecord,history []HistoryItem)string {
+ if call.Name==AutomationPermissionToolName&&call.Status=="done"{return fmt.Sprintf("Owner automation permission decision | call=%s",call.CallID)}
  if call.Name==AskUserToolName&&call.Status=="done"{
   return fmt.Sprintf("User questionnaire answered or cancelled | call=%s",call.CallID)
  }

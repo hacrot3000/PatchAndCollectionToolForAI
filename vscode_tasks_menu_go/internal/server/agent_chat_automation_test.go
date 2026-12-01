@@ -128,7 +128,7 @@ func TestAgentDeleteConversationDoesNotRemoveRunningNativeWork(t *testing.T) {
  }
 }
 
-func TestAgentAutoCollectionOffBlocksReadWithoutCallingProviderAgain(t *testing.T) {
+func TestAgentAutoCollectionOffBlocksReadAndReturnsPermissionDiagnostic(t *testing.T) {
 	s,id:=newAgentConversationFixture(t,"stateless")
 	store,err:=s.agentChatStore()
 	if err!=nil {t.Fatal(err)}
@@ -143,7 +143,7 @@ func TestAgentAutoCollectionOffBlocksReadWithoutCallingProviderAgain(t *testing.
 	count:=0
 	s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
 		count++
-		if count>1 {t.Fatal("Collection continued despite automation OFF")}
+		if count==2{return agentchat.ResponsesResult{ResponseID:"read-denied",Text:"Automatic Collection is disabled"},nil};if count>2{t.Fatal("unexpected extra continuation")}
 		return agentchat.ResponsesResult{ResponseID:"read-disabled",Calls:[]agentchat.FunctionCall{{
 			CallID:"collect-off",Name:"taskdeck_collect_workspace",
 			Arguments:`{"actions":[{"type":"ls","path":"."}]}`,
@@ -152,7 +152,7 @@ func TestAgentAutoCollectionOffBlocksReadWithoutCallingProviderAgain(t *testing.
 	resp:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,
 		"/api/agent/sessions/"+id+"/messages",
 		map[string]any{"message":"inspect the project files","confirm_external":true,"expected_revision":x.Revision})
-	if resp.Code!=200 || count!=1 || !strings.Contains(resp.Body.String(),"Automatic Collection is disabled") {
+	if resp.Code!=200 || count!=2 || !strings.Contains(resp.Body.String(),"Automatic Collection is disabled") {
 		t.Fatalf("read-only opt-out not enforced: %d %s calls=%d",resp.Code,resp.Body,count)
 	}
 	y,err:=store.Get(id,"local")

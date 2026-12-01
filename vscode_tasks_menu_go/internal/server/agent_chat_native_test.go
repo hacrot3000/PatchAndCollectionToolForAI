@@ -144,7 +144,7 @@ func TestAgentToolContinuationExactCallIDAndOnceOnly(t *testing.T) {
 		// HANDOFF 21: preserve exact tool identities, uniqueness and the
 		// permission condition (local + Patch enabled => ask_user advertised).
 		assertAdvertisedTools(t, req["tools"],
-			"taskdeck_collect_workspace", agentchat.AIManifestToolName, "taskdeck_submit_patch", agentchat.AskUserToolName)
+			"taskdeck_collect_workspace", agentchat.AIManifestToolName, "taskdeck_submit_patch", agentchat.AskUserToolName, agentchat.AutomationPermissionToolName)
 		return agentchat.ResponsesResult{ResponseID: "resp_after_tool", Text: "Patch verified as PASS"}, nil
 	}
 	path := "/api/agent/sessions/" + id + "/tools/call_agent_001/continue"

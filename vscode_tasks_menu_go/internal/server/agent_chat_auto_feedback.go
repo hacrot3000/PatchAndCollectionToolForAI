@@ -127,7 +127,7 @@ func agentAutoFeedbackAdmission(x agentchat.Session)(int,string){
    if !agentFeedbackGrantForCall(x,call){return 0,"auto_feedback_not_authorized_or_repair_limit"}
    return i,""
   default:
-   if (call.Name==agentchat.AskUserToolName||call.Name==agentdb.PermissionTool)&&call.Status=="pending"{return 0,"waiting_user_answers"}
+   if (call.Name==agentchat.AskUserToolName||call.Name==agentdb.PermissionTool||call.Name==agentchat.AutomationPermissionToolName)&&call.Status=="pending"{return 0,"waiting_user_answers"}
    return 0,"native_work_unresolved"
   }
  }

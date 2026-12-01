@@ -192,7 +192,7 @@ func (s *Server) agentChatRunCollection(
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "refresh_automation", Round: round + 1, Cause: settingsErr}
 		}
 		x.RefreshAutomation(latest)
-		if !manifest && !dbWrite && x.AutoCollection != nil && !*x.AutoCollection {
+		if !manifest && !dbWrite && x.AutoCollection != nil && !*x.AutoCollection && (!typed || x.Owner!="local" || s.Config.SharedServerEnabled) {
 			// Explicit opt-out: do not access workspace contents, even for a
 			// read-only model request. Finish with an actionable message.
 			return agentchat.ResponsesResult{ResponseID: result.ResponseID,
@@ -233,6 +233,8 @@ func (s *Server) agentChatRunCollection(
 			if manifestRepair {x.AppendEvent("ai_manifest_rejected",x.Status,callID,"repairable manifest request")} else {x.AppendEvent("ai_manifest_prepared",x.Status,callID,manifestName)}
 		} else if dbWrite {
 			if databaseRounds>32 {observed=agentDBRejected("DB_ROUND_LIMIT","Database execution round limit reached; no write dispatched")} else {observed=s.agentDBExecuteObservation(ctx,*x,result.Calls[0].Arguments)}
+		} else if x.AutoCollection!=nil && !*x.AutoCollection {
+			observed=runCollectionDiagnostic("COLLECTION_NOT_AUTHORIZED","Automatic Collection is disabled. No read or command ran. If advertised, request collection via taskdeck_automation_permission with a reason; include collect_execute only if needed. Wait for owner decision; do not retry unchanged denial.",false)
 		} else if validationErr != nil {
 			kind := agentCollectionIdentityKind(validationErr)
 			reason := scrubAIContext(validationErr.Error(), 256)
@@ -252,7 +254,7 @@ func (s *Server) agentChatRunCollection(
 			observed = runCollectionDiagnostic(code, reason, true)
 			x.AppendEvent("collect_request_rejected", "requesting_ai", callID, reason)
 		} else if agentCollectHasScript(nativeRequest) && !x.AutoExecuteCollection {
-			observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires the independent Auto execute COLLECT commands setting. No command ran. Ask the owner to enable it for this conversation or use an explicitly approved manual COLLECT. Do not enable Auto apply Patch, retry before authorization changes, or bypass policy.", false)
+			observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires the independent Auto execute COLLECT commands setting. No command ran. Call taskdeck_automation_permission for collect_execute if advertised, otherwise ask the owner to enable it or use explicitly approved manual COLLECT. Do not enable Auto apply Patch, retry before authorization changes, or bypass policy.", false)
 		} else if compactRecall != nil {
 			var text string
 			var partial bool

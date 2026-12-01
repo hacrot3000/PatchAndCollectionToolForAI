@@ -377,7 +377,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 	}
 	if c.EnableAskUserTool {
 		tools, _ := req["tools"].([]any)
-		req["tools"] = append(tools, AskUserToolSchema())
+		req["tools"] = append(tools, AskUserToolSchema(), AutomationPermissionToolSchema())
 		req["parallel_tool_calls"] = false
 	}
 	if c.EnableDatabaseTools {

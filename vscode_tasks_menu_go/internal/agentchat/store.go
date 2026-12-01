@@ -492,6 +492,8 @@ func validateSession(x Session) error {
 			if !ValidAskUserRecord(call, x.History) {
 				return invalidSessionField("ask_user_record")
 			}
+		} else if call.Name == AutomationPermissionToolName && call.Status != "rejected" {
+			if !ValidAutomationPermissionRecord(call,x.History){return invalidSessionField("automation_permission_record")}
 		} else if call.Name == agentdb.PermissionTool && call.Status != "rejected" {
 			if !ValidDatabasePermissionRecord(call,x.History){return invalidSessionField("database_permission_record")}
 		} else if call.Name != "taskdeck_submit_patch" && !(call.Name==uce.ToolName&&call.Status!="rejected") {
