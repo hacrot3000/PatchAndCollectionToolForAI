@@ -57,9 +57,6 @@ type Server struct {
 	InternalControlToken   string
 	SSHProfiles            *sshprofile.Store
 	FileTransferProfiles   *filetransferprofile.Store
-	// Internal fixture opt-in, never set by config or HTTP. Production activation
-	// remains controlled by agentdb.ToolsEnabled.
-	agentDBFixtureEnabled bool
 	DBProfiles             *dbprofile.Store
 	DBAdapters             *dbadapter.Registry
 	DBSessions             *dbsession.Manager

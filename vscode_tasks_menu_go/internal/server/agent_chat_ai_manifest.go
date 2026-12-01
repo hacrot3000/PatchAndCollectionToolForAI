@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
@@ -62,10 +63,20 @@ func parseAIManifestRequest(raw string) (name string, part int, err error) {
 
 // Shared read-only manifest resolver; both legacy and Run Manager use it.
 // Invalid arguments are ordinary repairable observations, not provider errors.
-func agentManifestObservation(workspace, arguments string) (string, patchtool.AIPackDocResponse, string, bool, error) {
+func agentManifestObservation(workspace, arguments string, databaseAvailable ...bool) (string, patchtool.AIPackDocResponse, string, bool, error) {
  name,part,err:=parseAIManifestRequest(arguments)
  if err!=nil {
   return runCollectionDiagnostic("AI_MANIFEST_INVALID", scrubAIContext(err.Error(),240)+"; use {\"name\":\"UCC\"} or catalog, exact name + part",true),patchtool.AIPackDocResponse{},"",true,nil
+ }
+ if strings.EqualFold(name,"DATABASE"){
+  if len(databaseAvailable)!=1||!databaseAvailable[0] {
+   return runCollectionDiagnostic("DB_TOOL_UNAVAILABLE","Database write tools are not available in this Agent Chat mode.",false),patchtool.AIPackDocResponse{},name,true,nil
+  }
+  if part>1{return runCollectionDiagnostic("AI_MANIFEST_INVALID","DATABASE grammar has one part; omit part or use part=1.",true),patchtool.AIPackDocResponse{},name,true,nil}
+  sum:=sha256.Sum256([]byte(agentdb.Help))
+  payload:=patchtool.AIPackDocResponse{Status:"help",Name:"DATABASE",Fingerprint:hex.EncodeToString(sum[:]),Content:agentdb.Help}
+  observed,err:=json.Marshal(payload)
+  return string(observed),payload,"DATABASE",false,err
  }
  executable,err:=os.Executable()
  if err!=nil{return "",patchtool.AIPackDocResponse{},"",false,err}
@@ -124,7 +135,7 @@ func agentManifestWireObservation(x agentchat.Session, runID string, wire []byte
   if name!="catalog"||len(doc.Catalog)==0{return doc,"",false}
  case "help":
   grammar:=strings.ToUpper(name)
-  if (grammar!="UCC"&&grammar!="UCE")||part!=1||doc.Name!=grammar||doc.Content==""{return doc,"",false}
+  if (grammar!="UCC"&&grammar!="UCE"&&grammar!="DATABASE")||part!=1||doc.Name!=grammar||doc.Content==""{return doc,"",false}
  case "delivered_part":
   sum:=sha256.Sum256([]byte(doc.Content))
   if doc.Name==""||doc.Part<1||doc.Part>doc.Parts||hex.EncodeToString(sum[:])!=doc.ContentSHA256{return doc,"",false}

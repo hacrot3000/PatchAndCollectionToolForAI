@@ -1,6 +1,6 @@
 # HANDOFF 24 — Conversation-scoped database permissions
 
-Status: IN_PROGRESS — local permission/execution/UI paths implemented; activation gate remains OFF pending end-to-end verification.
+Status: IN_PROGRESS — verified local legacy Agent Chat lane activated; Run Manager and installed browser/daemon smoke remain pending.
 Branch: main. Independent from HANDOFF 22/23. Read latest main and preserve other coders' changes.
 
 ## Accepted requirements
@@ -35,7 +35,7 @@ First release local Agent Chat, MySQL and SQLite. Shared/remote mode, production
 - [x] Batch 4c: isolated SQLite and disposable MariaDB 10.11 adapter execution PASS. Other MySQL/MariaDB versions not verified.
 - [x] Batch 5a source: native permission/execute tool schemas, local legacy advertisement, system instructions, cache epoch and provider hot-switch propagation, HANDOFF 23 dispatcher integration. Native tool gate remains OFF pending targeted regression.
 - [ ] Batch 5b: Run Manager integration and lifecycle verification; do not advertise to Run Manager until complete.
-- [ ] Batch 5c: activate local native tools only after focused unit, adapter, server, UI tests; verify recovery and permission isolation.
+- [x] Batch 5c: local native tools activated after successful focused unit/adapter/server/UI fixture and profile lifecycle CI; activation commit CI pending. Run Manager excluded.
 - [ ] Batch 6: focused end-to-end integration/regression: same conversation reuse, second conversation denial, reload, restart, replay of old approval, partial grants, user cancellation, revoke, profile edit/delete, cross-owner/workspace/project, read-only/production/shared restrictions, DML exact identity, CREATE isolation, injected identifiers/SQL, view/trigger/cascade rejection, ambiguous operation and provider feedback retry, manual schema unchanged. Real MySQL/SQLite verification if environment available.
 
 ## Continuation
@@ -93,3 +93,9 @@ Batch 6d checkpoint 909b1e468122114c44fec3267afac0cc16bfc55e. Run 46612297004: f
 - Added real profile HTTP create/update/credential rotation/read_only/delete regression across two permission scopes, stale challenge denial and no resurrection after restoring prior settings; archive/unarchive/delete API revocation test. SQLite fingerprint now tracks configured path and resolved inode, preventing resurrection after an observed symlink target switch and restoration. External filesystem changes that occur entirely between observations are not claimed detectable.
 - Availability checks workspace ownership. Malformed permission calls now return repair guidance; model must not repeatedly ask for a denied grant. No changes to manual PATCH/COLLECT.
 - Broad protocol core and failed-queue jobs 46612660301 and 46612297034 were SUCCESS. New focused CI pending; activation still OFF.
+
+## Batch 6f — local activation and scoped grammar
+
+- Batch 6e commit 93cd353a5229b6e682741c1db58e9f1c41fa2392, dedicated CI [46613956383](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46613956383): both jobs SUCCESS. Actual HTTP profile rotation/read-only/delete, archive/delete, observed SQLite identity and native write lifecycle tests ran and passed; real MariaDB and UI fixture also passed.
+- Enabled verified local legacy lane (ToolsEnabled=true), removed fixture-only override so server lifecycle tests now exercise production availability. Added explicit unsupported owner/archive/workspace/shared/registry regression and scoped DATABASE grammar help through existing AI Manifest, available only in the enabled local lane. No manual schema/pack changes and no secret/profile listing in help. The Run Manager manifest call uses default unavailable, with no tool advertisement.
+- Activation CI pending. Real installed browser/daemon restart smoke and Run Manager integration remain open. No claim of complete HANDOFF 24. Next: verify activation CI, implement Run Manager durable user decision, admission and receipt integration before advertising either native DB tool there. Keep all existing restrictions.

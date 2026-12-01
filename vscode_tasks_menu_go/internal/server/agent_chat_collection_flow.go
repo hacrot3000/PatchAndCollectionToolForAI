@@ -228,7 +228,7 @@ func (s *Server) agentChatRunCollection(
 		nativeRead := false
 		if manifest {
 			var err error
-			observed,_,manifestName,manifestRepair,err=agentManifestObservation(s.Workspace,result.Calls[0].Arguments)
+			observed,_,manifestName,manifestRepair,err=agentManifestObservation(s.Workspace,result.Calls[0].Arguments,s.agentDatabaseToolsAvailable(*x))
 			if err!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"manifest_observation",Round:round+1,Cause:err}}
 			if manifestRepair {x.AppendEvent("ai_manifest_rejected",x.Status,callID,"repairable manifest request")} else {x.AppendEvent("ai_manifest_prepared",x.Status,callID,manifestName)}
 		} else if dbWrite {

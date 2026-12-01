@@ -32,7 +32,6 @@ func TestAgentDatabaseLocalLifecycle(t *testing.T){
  t.Setenv("TASKDECK_AGENT_DB_TEST_HELPER","1")
  python,err:=dbsqlite.FindPython();if err!=nil{t.Fatal(err)}
  s,id:=newAgentConversationFixture(t,"stateless")
- s.agentDBFixtureEnabled=true
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  manifest,err:=dbsqlite.BuiltinManifest(os.Args[0]);if err!=nil{t.Fatal(err)}
  manifest.Args=[]string{"-test.run=^TestAgentDatabaseSQLiteHelper$"}

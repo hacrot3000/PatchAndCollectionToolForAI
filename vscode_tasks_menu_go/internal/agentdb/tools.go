@@ -1,6 +1,6 @@
 package agentdb
 
-const Instructions = "DB writes: use taskdeck_database_permission for exact saved profile_id, database, tables and operations (create/insert/update/delete). Wait for owner checkbox decision; only selected rights are newly granted. Do not repeat denied requests unless the owner explicitly requests reconsideration. Then taskdeck_database_execute uses create columns/primary_key or mutations with full row identity and scalar values. Never infer live rights from history, ask_user, Auto Patch, or after restart. No raw SQL, arbitrary WHERE, script/PATCH/COLLECT fallback or replay of UNKNOWN writes. Use the exact saved profile ID from existing database discovery or ask the owner if unknown; CREATE does not grant DML. For SQLite use database=main."
+const Instructions = "DB writes: use taskdeck_database_permission for exact saved profile_id, database, tables and operations (create/insert/update/delete). Wait for owner checkbox decision; only selected rights are newly granted. Do not repeat denied requests unless the owner explicitly requests reconsideration. Then taskdeck_database_execute uses create columns/primary_key or mutations with full row identity and scalar values. Never infer live rights from history, ask_user, Auto Patch, or after restart. No raw SQL, arbitrary WHERE, script/PATCH/COLLECT fallback or replay of UNKNOWN writes. Use the exact saved profile ID from existing database discovery or ask the owner if unknown; CREATE does not grant DML. For SQLite use database=main. For concise grammar help call taskdeck_ai_manifest with name=DATABASE."
 
 func ToolSchemas()[]map[string]interface{}{
  str:=map[string]interface{}{"type":"string"}
@@ -31,3 +31,8 @@ func ToolSchemas()[]map[string]interface{}{
   tool(ExecuteTool,"Execute authorized structured database write. Exactly one create or mutations. UPDATE/DELETE require complete row identity. No raw SQL. Never replay UNKNOWN.",execute),
  }
 }
+
+
+// Help contains only static grammar, never profile names, credentials,
+// current permissions or a claim that a historical approval is still live.
+const Help = Instructions + "\npermission: {profile_id,database,reason,tables:[{table,operations:[create|insert|update|delete]}]}\nexecute: {profile_id,database,table,create:{columns:[{name,type,length?,not_null?}],primary_key?}} OR {profile_id,database,table,mutations:[{action,identity?,values?}]}. types: integer,bigint,real,boolean,text,blob,varchar. identity: exact full row key for update/delete. values: JSON scalars. Do not send both create and mutations."

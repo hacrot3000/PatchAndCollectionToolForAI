@@ -17,7 +17,6 @@ import (
 
 func TestAgentDatabaseProfileInvalidationHTTP(t *testing.T){
  s,id:=newAgentConversationFixture(t,"stateless")
- s.agentDBFixtureEnabled=true
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
  s.DBProfiles,err=dbprofile.NewStore(filepath.Join(t.TempDir(),"profiles.json"));if err!=nil{t.Fatal(err)}

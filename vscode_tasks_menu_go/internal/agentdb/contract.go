@@ -14,9 +14,9 @@ import (
 )
 
 const (
- // Kept off until the isolated executor, durable write receipt and native
- // continuation regression are wired. No half-implemented advertised tools.
- ToolsEnabled = false
+ // Local legacy Agent Chat lane has passed focused end-to-end regression.
+ // Server availability still excludes unsupported owners and Run Manager.
+ ToolsEnabled = true
  PermissionTool = "taskdeck_database_permission"
  ExecuteTool = "taskdeck_database_execute"
  MaxTables = 32
