@@ -7,7 +7,7 @@ const vm=require('node:vm');
 
 const read=name=>fs.readFileSync(path.join(__dirname,'web/featuremods',name),'utf8');
 
-function harness({broadcast=null,forcedSuggestion=null,terminalLine='$ ls',oscMarkers=true,expectPopup=true}={}){
+function harness({broadcast=null,forcedSuggestion=null,terminalLine='$ ls',oscMarkers=true,expectPopup=true,traceRecorder=null}={}){
  const listeners=new Map(), sent=[],focuses=[],elements=[],timers=new Map();let timerID=0;
  let keyHandler=null;
  const makeElement=tag=>{
@@ -18,8 +18,8 @@ function harness({broadcast=null,forcedSuggestion=null,terminalLine='$ ls',oscMa
    append(...nodes){this.children.push(...nodes)},
    replaceChildren(...nodes){this.children=[...nodes]},
    setAttribute(key,value){this.attributes[key]=value},
-   addEventListener(name,handler){handlers.set(name,handler)},
-   fire(name,event){return handlers.get(name)?.(event)},
+   addEventListener(name,handler){const list=handlers.get(name)||[];list.push(handler);handlers.set(name,list)},
+   fire(name,event){for(const handler of handlers.get(name)||[])handler({...event,type:name})},
    getBoundingClientRect(){return {left:100,top:200,width:900,height:250}}
   };
   elements.push(element);
@@ -46,7 +46,7 @@ function harness({broadcast=null,forcedSuggestion=null,terminalLine='$ ls',oscMa
  const context={
   console,Map,Set,WeakSet,Date,WebSocket:{OPEN:1},
   TaskMenuApp:app,
-  TaskMenuBroadcast:broadcast,
+  TaskMenuBroadcast:broadcast,TaskDeckCompletionTrace:traceRecorder,
   TaskDeckShellIntegration:{
    getState:()=>shell,
    getCommands:()=>[
@@ -359,4 +359,22 @@ test('Ctrl+C restores the fallback shell prompt after ambiguous queued input',()
  h.input('ls');h.setLine(prompt+'ls');
  assert.equal(h.menu.classList.contains('visible'),true);
  h.key('Tab');assert.deepEqual(h.sent,[' -la']);
+});
+
+test('IME event diagnostics are opt-in, target scoped, and contain no typed text',()=>{
+ const events=[],recorder={enabled:false,target:'tab1',capture(_view,stage,details){if(stage==='ime-dom')events.push(details)}};
+ const h=harness({traceRecorder:recorder});
+ h.textarea.value='private text';
+ h.textarea.fire('input',{data:'private text',inputType:'insertText'});
+ assert.equal(events.length,0);
+ recorder.enabled=true;recorder.target='other';
+ h.textarea.fire('input',{data:'private text',inputType:'insertText'});
+ assert.equal(events.length,0);
+ recorder.target='tab1';
+ h.textarea.fire('input',{data:'private text',inputType:'insertText'});
+ h.textarea.fire('keydown',{key:' ',keyCode:229});
+ assert.equal(events.length,2);
+ assert.equal(events[0].dataLength,12);assert.equal(events[0].spaceCount,1);
+ assert.equal(events[1].keyKind,'space');assert.equal(events[1].legacy229,true);
+ assert.ok(!JSON.stringify(events).includes('private text'));
 });

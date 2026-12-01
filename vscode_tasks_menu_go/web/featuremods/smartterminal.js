@@ -628,6 +628,25 @@ function openNativeInput(view){
  s.nativeInputDialog=dialog;sync();dialog.showModal();area.focus();
  return true;
 }
+function captureIMEEvent(view,target,event){
+ const recorder=globalThis.TaskDeckCompletionTrace;
+ if(!recorder?.enabled||recorder.target!==String(view.meta.id))return;
+ const stateNow=state(view),key=String(event.key||''),data=typeof event.data==='string'?event.data:'';
+ const knownTypes=['insertText','insertCompositionText','insertFromComposition','insertReplacementText','deleteContentBackward','deleteContentForward','insertFromPaste','insertLineBreak'];
+ const kind=key===' '?'space':key==='Tab'?'tab':key==='Enter'?'enter':key==='Backspace'?'backspace':key==='Escape'?'escape':key==='Process'?'process':key.length===1?'printable':key?'other':'none';
+ recorder.capture(view,'ime-dom',{
+  seq:stateNow.imeTraceSeq=(stateNow.imeTraceSeq||0)+1,
+  event:String(event.type||''),keyKind:kind,legacy229:event.keyCode===229,
+  inputType:knownTypes.includes(event.inputType)?event.inputType:'other',
+  dataLength:Array.from(data).length,spaceCount:(data.match(/ /g)||[]).length,
+  textareaLength:String(target.value||'').length,
+  composing:Boolean(event.isComposing),trackedComposition:Boolean(stateNow.composing),
+  shift:Boolean(event.shiftKey),ctrl:Boolean(event.ctrlKey),alt:Boolean(event.altKey),meta:Boolean(event.metaKey),
+  prevented:Boolean(event.defaultPrevented),
+  xtermKeyDownSeen:Boolean(view.term?._core?._keyDownSeen),
+  xtermKeyPressHandled:Boolean(view.term?._core?._keyPressHandled)
+ });
+}
 function install(view){
  if(!view?.term||installed.has(view))return;installed.add(view);state(view);
  view.term.attachCustomKeyEventHandler(event=>navigation(view,event));
@@ -638,6 +657,10 @@ function install(view){
  }
  const target=view.term.textarea||view.term.element?.querySelector?.('.xterm-helper-textarea');
  if(target?.addEventListener){
+  // Passive observation only. No preventDefault, no stopPropagation, no
+  // key text, clipboard contents or textarea value in the diagnostic payload.
+  for(const type of ['keydown','keypress','keyup','beforeinput','input','compositionstart','compositionupdate','compositionend'])
+   target.addEventListener(type,event=>captureIMEEvent(view,target,event),true);
   const begin=()=>{const s=state(view);s.composing=true;s.compositionSettling=false;s.deferredCandidate=null;s.deferredTab=null;clearTimeout(s.compositionTimer);invalidateInputSuggestion(view);};
   const end=()=>{const s=state(view);s.composing=false;s.compositionSettling=true;clearTimeout(s.compositionTimer);
    // xterm commits composition asynchronously. Do not intercept its final key.
@@ -652,7 +675,7 @@ function install(view){
 function onInput(view,data){
  try{
   if(data&&activeID===view.meta.id)ghost.style.display='none';
-  trace(view,'ondata',{chars:String(data||'').length,category:/[\r\n]/.test(String(data||''))?'enter':String(data||'').startsWith('\\x1b')?'control':'text'});
+  trace(view,'ondata',{chars:String(data||'').length,spaceCount:(String(data||'').match(/ /g)||[]).length,category:/[\r\n]/.test(String(data||''))?'enter':String(data||'').startsWith('\\x1b')?'control':'text'});
   if(!writable(view)){trace(view,'input-not-writable');return false;}
   const s=state(view);
   if(data){trackInputEcho(view,data);invalidateInputSuggestion(view);}

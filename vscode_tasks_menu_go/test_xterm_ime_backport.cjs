@@ -15,7 +15,7 @@ function terminal(){
  const sent=[];
  const term={...methods(),browser:{isMac:true},options:{macOptionIsMeta:false},optionsService:{rawOptions:{screenReaderMode:false}},
   _compositionHelper:{keydown:()=>true,cancelPendingTextareaChanges(){}},coreService:{decPrivateModes:{},triggerDataEvent:value=>sent.push(value)},
-  updateCursorStyle(){},_showCursor(){},cancel(){},focus(){},_isThirdLevelShift(){return false}};
+  updateCursorStyle(){},_showCursor(){},cancel(){},focus(){},_onKey:{fire(){}},_isThirdLevelShift(){return false}};
  return {term,sent};
 }
 test('upstream #6200: modifier-only keydown cannot drop an early IME commit',()=>{
@@ -87,4 +87,26 @@ test('non-Mac 229 path retains legacy gate and fallback',()=>{
  const h=directCommitHarness(false);
  h.down('a');h.input('a');h.flush();
  assert.deepEqual(h.sent,['a']);
+});
+
+test('macOS space delivered only by insertText after keydown is not lost',()=>{
+ const {term,sent}=terminal();
+ term._keyDown({key:' ',keyCode:32});
+ term._inputEvent({data:' ',inputType:'insertText',composed:true});
+ assert.deepEqual(sent,[' ']);
+});
+test('macOS ordinary space keypress plus input is still exactly once',()=>{
+ const {term,sent}=terminal();
+ term._keyDown({key:' ',keyCode:32});
+ term._keyPress({key:' ',keyCode:32,charCode:32});
+ term._inputEvent({data:' ',inputType:'insertText',composed:true});
+ assert.deepEqual(sent,[' ']);
+});
+test('macOS modified space retains native keydown gate',()=>{
+ for(const modifier of ['ctrlKey','altKey','metaKey']){
+  const {term,sent}=terminal();
+  term._keyDown({key:' ',keyCode:32,[modifier]:true});
+  term._inputEvent({data:' ',inputType:'insertText',composed:true});
+  assert.deepEqual(sent,[]);
+ }
 });

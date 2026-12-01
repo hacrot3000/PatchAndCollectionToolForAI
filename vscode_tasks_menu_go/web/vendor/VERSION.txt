@@ -21,3 +21,5 @@ Local reviewed backports (base xterm 6.0.0):
 - xtermjs/xterm.js PR #6200 (merged f211a26a1cbd34260520ee53b66eba0aee515ca5): do not arm _keyDownSeen on Shift/Ctrl/Alt modifier-only keydown. Equivalent minified change in CoreBrowserTerminal._keyDown; no other vendor code changed. See test_xterm_ime_backport.cjs.
 
 - TaskDeck-local scoped repair for xterm #5887/#6045: macOS 229 outside active/sending composition does not arm the input gate; an accepted insertText invalidates pending textarea-diff callbacks, without disabling fallback for a mutation with no input event. Distinct from upstream #6200; synthetic reproductions in test_xterm_ime_backport.cjs. Keep this change under review for future upstream replacement.
+
+- TaskDeck-local macOS ordinary Space fix: plain Space keydown (32) outside active composition does not arm _keyDownSeen because xterm 6.0.0 does not encode it on that path. The existing _keyPressHandled gate still prevents duplicate ordinary Space; modifier chords remain unchanged.

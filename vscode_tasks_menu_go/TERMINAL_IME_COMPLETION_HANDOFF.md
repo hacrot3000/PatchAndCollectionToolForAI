@@ -61,3 +61,11 @@ Base: a27721b8cb9b5aba36976d9991d47340f3d366d9
 - [x] Implement scoped local vendor repair for #5887/#6045: macOS non-composition 229 keydown leaves input gate open; accepted insertText invalidates deferred textarea diff via generation. Real composition and non-Mac behavior retain legacy paths. No inferred space or arbitrary DEL synthesis added.
 - [x] Add test sequences for input-first rollover, keyup-first, timer-first, slow, keydown-first, no input event, actual composition and non-Mac.
 - [ ] Run focused vendor tests and compare baseline reproduction; physical Telex/VNI validation pending.
+
+## Checkpoint 7 — ordinary Space and event diagnostics
+Base: ed8bdcb3138b01b27bafe2acc7a9305ee9bf9775
+- [x] Checkpoint 6: 6/6 targeted vendor method tests PASS; vendor parse PASS. Stock baseline fails modifier case and direct rollover (duplicated `git pull`), patched bundle passes. Results are synthetic, not physical IME.
+- [x] Handle macOS unmodified Space keydown with input-only delivery, retaining keypress deduplication and modified-space behavior. No guessed spaces.
+- [x] Add opt-in, target-scoped `ime-dom` event metadata to existing Autocomplete Trace, including event order, input length, space count, 229, composition and xterm gate flags, never literal typed data or textarea value. Existing trace may still expose its documented filename/path samples; review before sharing.
+- [ ] Execute targeted new regressions and record result.
+- [ ] Real Telex/VNI macOS validation; mixed replacement/deletion or composition event shapes beyond synthetic cases remain unverified.
