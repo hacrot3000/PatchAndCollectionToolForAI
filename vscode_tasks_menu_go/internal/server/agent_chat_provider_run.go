@@ -122,13 +122,9 @@ func recordAgentTokenUsage(x *agentchat.Session,result agentchat.ResponsesResult
  if x==nil||x.ProviderRun==nil||x.ProviderRun.UsageRecorded{return}
  estimate:=x.ProviderRun.EstimatedInputTokens
  in:=estimate
- out:=uint64(contextcompact.Tokens(result.Text))
- for _,call:=range result.Calls{
-  out+=uint64(contextcompact.Tokens(call.Arguments))
- }
- approximate:=false
+ output,approximate:=agentResponseOutputTokens(result)
+ out:=uint64(output)
  if result.InputTokens>0{in=uint64(result.InputTokens)}else{approximate=true}
- if result.OutputTokens>0{out=uint64(result.OutputTokens)}else{approximate=true}
  const maxTokens=uint64(100000000000000)
  if x.TokenUsage.InputTokens>maxTokens-in||
     x.TokenUsage.OutputTokens>maxTokens-out{return}

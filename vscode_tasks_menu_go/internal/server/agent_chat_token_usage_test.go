@@ -45,6 +45,14 @@ func TestAgentTokenUsageAccumulatesOnlyAcknowledgedRequests(t *testing.T){
  other,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  z,err:=other.Get(id,"local");if err!=nil{t.Fatal(err)}
  if z.TokenUsage!=y.TokenUsage{t.Fatalf("usage not durable across reload: %+v vs %+v",z.TokenUsage,y.TokenUsage)}
+ var replies []agentchat.HistoryItem
+ for _,item:=range z.History{
+  if item.Type=="assistant"{replies=append(replies,item)}
+  if item.Type=="user"&&item.RequestOutputTokens!=0{t.Fatal("output assigned before response")}
+ }
+ if len(replies)!=2||replies[0].RequestOutputTokens!=30||replies[0].RequestOutputEstimated||
+  replies[1].RequestOutputTokens<=0||!replies[1].RequestOutputEstimated{t.Fatalf("wrong durable per-response usage: %+v",replies)}
+ if uint64(replies[0].RequestOutputTokens+replies[1].RequestOutputTokens)!=z.TokenUsage.OutputTokens{t.Fatal("per-response fallback differs from cumulative usage")}
 }
 func TestAgentTokenUsageIsIdempotentAndUnknownNotCounted(t *testing.T){
  x:=agentchat.Session{ProviderRun:&agentchat.ProviderRun{EstimatedInputTokens:200}}

@@ -209,6 +209,10 @@ assert.equal(vm.runInNewContext("agentRequestBadgeText({provider_id:'recorded-pr
 assert.equal(vm.runInNewContext("agentRequestClock('invalid')",context),'');
 assert.equal(vm.runInNewContext("agentHistoryItemEqual(historicalRequest,{...historicalRequest,request_effort:'medium'})",context),false,'poll must redraw metadata changes');
 assert.equal(vm.runInNewContext("agentHistoryItemEqual(historicalRequest,{...historicalRequest})",context),true);
+assert.equal(vm.runInNewContext("agentRequestBadgeText({...historicalRequest,type:'function_call',request_output_tokens:1248},{})",context),'recorded-provider · gpt-6.1-sol · Extra High · Stateless · ≈ 68,200 input tokens · 1,248 output tokens · 09:37');
+assert.equal(vm.runInNewContext("agentRequestBadgeText({...historicalRequest,type:'function_call',request_output_tokens:384,request_output_estimated:true},{})",context),'recorded-provider · gpt-6.1-sol · Extra High · Stateless · ≈ 68,200 input tokens · ≈ 384 output tokens · 09:37');
+assert.equal(vm.runInNewContext("agentHistoryItemEqual(historicalRequest,{...historicalRequest,request_output_tokens:1248})",context),false,'output usage must redraw the status');
+assert.equal(vm.runInNewContext("agentHistoryItemEqual({...historicalRequest,request_output_tokens:384},{...historicalRequest,request_output_tokens:384,request_output_estimated:true})",context),false,'estimated usage marker must redraw');
 // Composer remains a single action row, with an independent one-line footer.
 const composerParts=vm.runInNewContext('({composer,actionLine,composerButtons,agentRunSelectorMount,cancel,send,footer,status,sessionStatus,prompt})',context);
 assert.deepEqual(composerParts.actionLine.children,[composerParts.agentRunSelectorMount,composerParts.composerButtons]);

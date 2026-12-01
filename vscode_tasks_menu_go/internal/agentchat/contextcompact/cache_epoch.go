@@ -14,6 +14,7 @@ func epochSourceDigest(items []agentchat.HistoryItem)string{
  for i:=range normalized{
   normalized[i].RequestEffort="";normalized[i].RequestContext=""
   normalized[i].RequestAt="";normalized[i].RequestInputTokens=0
+  normalized[i].RequestOutputTokens=0;normalized[i].RequestOutputEstimated=false
  }
  b,_:=json.Marshal(normalized)
  return agentchat.BodyDigest(b)

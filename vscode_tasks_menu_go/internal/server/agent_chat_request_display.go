@@ -3,6 +3,7 @@ package server
 import (
  "time"
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/contextcompact"
 )
 
 // Measure the serialized request, not the mutable conversation selection.
@@ -18,4 +19,14 @@ func agentRequestDisplay(p agentchat.ProviderConfig,payload []byte,at time.Time)
  d:=agentchat.RequestDisplay{ProviderID:p.ID,ModelID:model,RequestEffort:effort,RequestContext:mode,RequestAt:at.UTC().Format(time.RFC3339Nano)}
  if measurement,e:=agentchat.MeasureProviderPayload(p.APIType,payload);e==nil{d.RequestInputTokens=measurement.EstimatedInputTokens}
  return d
+}
+
+// The provider's completed response usage includes tool arguments and may
+// include reasoning. Use the same marked fallback as cumulative accounting
+// only if usage is absent. Never estimate failed or still-streaming replies.
+func agentResponseOutputTokens(result agentchat.ResponsesResult)(int,bool){
+ if result.OutputTokens>0{return result.OutputTokens,false}
+ out:=contextcompact.Tokens(result.Text)
+ for _,call:=range result.Calls{out+=contextcompact.Tokens(call.Arguments)}
+ return out,true
 }

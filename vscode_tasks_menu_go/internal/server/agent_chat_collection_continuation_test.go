@@ -34,7 +34,7 @@ func TestAgentCollectionReadPHPThenProposeVietnamesePatch(t *testing.T) {
 		deadlines = append(deadlines, deadline)
 		if round == 1 {
 			time.Sleep(35*time.Millisecond)
-			return agentchat.ResponsesResult{ResponseID:"inspect-php", Calls:[]agentchat.FunctionCall{{
+			return agentchat.ResponsesResult{ResponseID:"inspect-php", OutputTokens:71, Calls:[]agentchat.FunctionCall{{
 				CallID:"read-php", Name:"taskdeck_collect_workspace",
 				Arguments:`{"actions":[{"type":"read","path":"helloworld.php"}]}`,
 			}}}, nil
@@ -63,7 +63,7 @@ func TestAgentCollectionReadPHPThenProposeVietnamesePatch(t *testing.T) {
 			}
 		}
 		if !found { t.Fatalf("Collection read result missing from provider continuation: %+v", payload.Input) }
-		return agentchat.ResponsesResult{ResponseID:"propose-vi", Calls:[]agentchat.FunctionCall{{
+		return agentchat.ResponsesResult{ResponseID:"propose-vi", OutputTokens:249, Calls:[]agentchat.FunctionCall{{
 			CallID:"patch-vi", Name:"taskdeck_submit_patch", Arguments:string(rawPatch),
 		}}}, nil
 	}
@@ -81,6 +81,15 @@ func TestAgentCollectionReadPHPThenProposeVietnamesePatch(t *testing.T) {
 	if err!=nil { t.Fatal(err) }
 	saved,err:=store.Get(id,"local")
 	if err!=nil { t.Fatal(err) }
+	wantUsage:=map[string]int{"read-php":71,"patch-vi":249}
+	for _,item:=range saved.History{
+		if item.Type!="function_call"{continue}
+		if want,ok:=wantUsage[item.CallID];ok{
+			if item.RequestOutputTokens!=want||item.RequestOutputEstimated{t.Fatalf("wrong per-response usage for %s: %d estimated=%t",item.CallID,item.RequestOutputTokens,item.RequestOutputEstimated)}
+			delete(wantUsage,item.CallID)
+		}
+	}
+	if len(wantUsage)!=0{t.Fatal("missing per-tool usage",wantUsage)}
 	if len(saved.ToolCalls)!=1 || saved.ToolCalls[0].Status!="pending" || saved.ToolCalls[0].Name!="taskdeck_submit_patch" {
 		t.Fatalf("no native Patch proposal after Collection: %+v",saved.ToolCalls)
 	}

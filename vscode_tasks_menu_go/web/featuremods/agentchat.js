@@ -1734,7 +1734,8 @@ function agentHistoryItemEqual(a,b){
   a?.seq===b?.seq && a?.kind===b?.kind && a?.status===b?.status && a?.detail===b?.detail &&
   a?.provider_id===b?.provider_id && a?.model_id===b?.model_id &&
   a?.request_effort===b?.request_effort && a?.request_context===b?.request_context &&
-  a?.request_at===b?.request_at && a?.request_input_tokens===b?.request_input_tokens;
+  a?.request_at===b?.request_at && a?.request_input_tokens===b?.request_input_tokens &&
+  a?.request_output_tokens===b?.request_output_tokens && a?.request_output_estimated===b?.request_output_estimated;
 }
 function agentToolIO(label,content){
  const details=agentEl('details','agentchat-io-details');
@@ -1760,6 +1761,8 @@ function agentRequestBadgeText(item,session){
  if(mode)parts.push(mode);
  const input=Number(item?.request_input_tokens||0);
  if(Number.isSafeInteger(input)&&input>0)parts.push('≈ '+agentFormatTokenCount(input)+' input tokens');
+ const output=Number(item?.request_output_tokens||0);
+ if(Number.isSafeInteger(output)&&output>0)parts.push((item?.request_output_estimated?'≈ ':'')+agentFormatTokenCount(output)+' output tokens');
  const time=agentRequestClock(item?.request_at);
  if(time)parts.push(time);
  return parts.join(' · ');
@@ -1823,13 +1826,13 @@ function agentHistoryRow(session,item,callNames){
      const confirmed=next?.type==='user'&&(
       String(next.content||'').startsWith('TaskDeck native Patch Tool COLLECT returned this observation')||
       String(next.content||'').startsWith('TaskDeck local read-only Collection tool returned this VERIFIED observation'));
-     if(confirmed)return agentToolIO('Collection · result forwarded to AI · view request',raw);
+     if(confirmed)return agentProviderBadge(agentToolIO('Collection · result forwarded to AI · view request',raw),item,session);
      const card=agentEl('div','agentchat-bubble tool');
      card.append(agentEl('strong','','⚠ Collection request NOT executed'),
       agentEl('p','agentchat-tool-summary',
        'AI returned Collection JSON but no matching Collection result was recorded. This is NOT a completed workspace inspection. The conversation may have been marked completed incorrectly.'),
       agentToolIO('AI requested Collection · view request',raw));
-     return card;
+     return agentProviderBadge(card,item,session);
     }
     if(parsed.type==='taskdeck_patch_proposal')return agentProviderBadge(agentToolIO('AI proposed Patch · view request',raw),item,session);
    }catch{}

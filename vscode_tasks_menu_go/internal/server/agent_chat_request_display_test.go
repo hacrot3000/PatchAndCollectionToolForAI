@@ -22,6 +22,7 @@ func TestAgentRequestDisplayUsesSerializedRequestAndPreservesWire(t *testing.T){
   raw,err:=agentchat.BuildResponsesRequest(cfg);if err!=nil{t.Fatal(err)}
   d:=agentRequestDisplay(p,raw,at)
   if d.ProviderID!=p.ID||d.ModelID!=cfg.Model||d.RequestContext!=tc.want||d.RequestEffort!=tc.effort||d.RequestAt!="2026-11-26T02:37:00Z"||d.RequestInputTokens<=0{t.Fatalf("wrong metadata: %+v",d)}
+  d.RequestOutputTokens=127;d.RequestOutputEstimated=true
   stamped:=d.WithHistoryItem(item)
   encoded,err:=json.Marshal(stamped);if err!=nil{t.Fatal(err)}
   var restored agentchat.HistoryItem
@@ -30,6 +31,6 @@ func TestAgentRequestDisplayUsesSerializedRequestAndPreservesWire(t *testing.T){
   wire,err:=agentchat.BuildResponsesRequest(cfg);if err!=nil||!bytes.Equal(wire,raw){t.Fatalf("display metadata modified provider payload: %v",err)}
   x:=agentchat.Session{}
   appendAgentProviderResult(&x,agentchat.ResponsesResult{Text:"done",RequestDisplay:d},false)
-  if len(x.History)!=1||x.History[0].RequestAt!=d.RequestAt||x.History[0].RequestEffort!=d.RequestEffort{t.Fatal("assistant lost pinned request display")}
+  if len(x.History)!=1||x.History[0].RequestAt!=d.RequestAt||x.History[0].RequestEffort!=d.RequestEffort||x.History[0].RequestOutputTokens!=127||!x.History[0].RequestOutputEstimated{t.Fatal("assistant lost pinned request display")}
  }
 }

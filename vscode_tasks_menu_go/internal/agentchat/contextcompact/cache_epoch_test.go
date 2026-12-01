@@ -84,6 +84,7 @@ func TestFullHistoryMetadataEpochCannotSupplyReplay(t *testing.T){
  if old==nil||why!="full_history"||len(old.Visible)!=0||old.VisibleCount!=2{t.Fatal("metadata-only epoch missing")}
  h:=append(append([]agentchat.HistoryItem(nil),history...),p.Next...)
  h[1].RequestInputTokens=100
+ h[1].RequestOutputTokens=25;h[1].RequestOutputEstimated=true
  p.Next=[]agentchat.HistoryItem{{Type:"user",Content:"next"}}
  next,why:=FullHistoryCacheEpoch(h,h,p,scope,old)
  if next==nil||next.ID!=old.ID||why!="append_only"{t.Fatal("display metadata or soft limit invalidated actual prefix")}
