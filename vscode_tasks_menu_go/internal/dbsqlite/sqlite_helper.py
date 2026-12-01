@@ -445,6 +445,11 @@ def canonical_values(metadata, values):
     return output
 
 
+def allow_sqlite_operation(*_):
+    # Restore SQLite's default allow semantics after the guarded transaction.
+    return sqlite3.SQLITE_OK
+
+
 def operation_mutate_rows(connection, payload, read_only):
     if read_only:
         raise ValueError("SQLite connection is read-only")
@@ -499,6 +504,8 @@ def operation_mutate_rows(connection, payload, read_only):
                         return sqlite3.SQLITE_DENY
                     if code in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
                         return sqlite3.SQLITE_OK if code == expected and database == "main" and arg1 == name else sqlite3.SQLITE_DENY
+                    if code == sqlite3.SQLITE_TRANSACTION and arg1 in ("COMMIT", "ROLLBACK"):
+                        return sqlite3.SQLITE_OK
                     if code in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION):
                         return sqlite3.SQLITE_OK
                     return sqlite3.SQLITE_DENY
@@ -544,15 +551,19 @@ def operation_mutate_rows(connection, payload, read_only):
             if len(message) > 4096:
                 message = message[:4096]
             item["error"] = {"code": "MUTATION_FAILED", "message": message}
-        finally:
-            if guarded:
-                connection.set_authorizer(None)
         if guarded and item.get("error"):
-            connection.rollback()
+            try:
+                connection.rollback()
+            finally:
+                connection.set_authorizer(allow_sqlite_operation)
             raise ValueError("Agent mutation batch rolled back: " + item["error"]["code"])
         results.append(item)
 
-    connection.commit()
+    try:
+        connection.commit()
+    finally:
+        if guarded:
+            connection.set_authorizer(allow_sqlite_operation)
     return {"results": results}
 
 
