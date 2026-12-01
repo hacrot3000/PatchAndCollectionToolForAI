@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-04.2 register lifecycle; 09.1.3 measurement, 08.2.2, 07.1.1, 05.2.2 remain; consolidated verification pending; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-04.2.2 scoped register retention/partial and UNKNOWN; 04.2.3 revision/docs; 09.1.3 measurement, 08.2.2, 07.1.1, 05.2.2 remain; milestone-only CI.
 
-**Tiến độ tổng thể: 56/72 subtask = 77,78%** (Lane A 21 + Lane B 35; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 57/72 subtask = 79,17%** (Lane A 21 + Lane B 36; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `b9cbb8ed6af2f7681aa1af8a1bc12c3912186c97` (B49 Unified successful-wire checkpoint recovery; OMP-03 source coded). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
 
@@ -16,8 +16,8 @@
 |---|---:|---:|---:|
 | Phase hoàn tất | 5 | 12 | 41,67% |
 | Task hoàn tất | 16 | 24 | 66,67% |
-| Subtask đã hoàn tất theo scope | 56 | 72 | 77,78% |
-| Preparation + construction (OMP-00..10) | 56 | 66 | 84,85% |
+| Subtask đã hoàn tất theo scope | 57 | 72 | 79,17% |
+| Preparation + construction (OMP-00..10) | 57 | 66 | 86,36% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -28,7 +28,7 @@
 | OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 2/2 | 6/6 | 100% | CODED |
-| OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
+| OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 4/6 | 66,67% | IN_PROGRESS |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 35/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 36/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -336,7 +336,7 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 04.1.2 Implement immutable register content, explicit scope, range validation, order/overlap/empty checks and repeated paste.
   - [x] 04.1.3 Compile reuse to native OPS targets/preflight; reject implicit overwrite and ambiguous cut; no extra AI old-code output.
 - [ ] OMP-04.2 — Register lifecycle.
-  - [ ] 04.2.1 Stage batch-local changes; publish persistent register state only on authoritative landed evidence.
+  - [x] 04.2.1 Stage batch-local changes; publish persistent register state only on authoritative landed evidence.
   - [ ] 04.2.2 Persist scoped state/pins and retention through restart/provider change; handle partial/UNKNOWN safely.
   - [ ] 04.2.3 Add minimal prompt/diagnostic examples and revision compatibility; avoid duplicate registry.
 
@@ -818,3 +818,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `2424511eb5ab239920ebd7f409f3ad80b9cc2f59`. After complete successful transport and final UCE call fence, Unified observer stages exact scoped hash-only delivery checkpoint with outer attempt identity before final run event publication; second atomic registry metadata replacement promotes matching prior bindings and retires checkpoint. Registry reload automatically completes interrupted checkpoint under existing process/OS lock, invalid checksum discarded, no provider/native replay, no ACK or active context inference. Existing post-router confirmation remains fallback and idempotent. No source/prompt data, no new execution lane or provider request; checkpoint failure diagnostic only, registry access fails closed on recovery persistence failure. B48 Legacy and compact post-state binding retained. Focused tests simulate first-write crash, reopen/hot-switch, invalid/unbound evidence, repeated confirmation and post-state active exclusion. Source credit 03.2.3, OMP-03 CODED; 56/72 (77.78%), source 56/66 (84.85%). Tests authored, not run; no manual CI. Full Unified and restart integration verification pending OMP-11. Missing checkpoint from earlier versions or storage failure cannot be reconstructed by guessing.
 
 - B49 source `b9cbb8ed6af2f7681aa1af8a1bc12c3912186c97` verified on main; scoped diff 8 paths. No manual CI; tests authored but not executed.
+
+### Batch B50 — staged register provenance and authoritative publication (2026-12-01)
+
+- Parent `3375d319911bd26473e3438387d7f48ad1458fb9`. Reconcile existing batch-local cut/keep exports and P receipt/ACK gate. Validate exact staged name set, original program canonical/digest, delivered F/H source, raw span and byte equality under registry transaction before new P storage and first publication; no live reader. Require independent native post-state digest in publication binding in addition to exact invocation/args/package and ACK from existing server gate; retain stable feedback digest and separate native proof hash; deny conflicting terminal status/run. Already published legacy P remains readable, pending legacy exports must revalidate. Updated focused fixture with real scoped delivered F records and negative forged bytes/missing proof checks. 04.2.1 source credited; retention and revision still open. 57/72 (79.17%), source 57/66 (86.36%). No manual CI, tests not run; full native round trip pending.

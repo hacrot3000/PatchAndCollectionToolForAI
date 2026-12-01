@@ -128,15 +128,17 @@ func (s *Server) agentReleaseAcknowledgedUCE(owner, sessionID string, call agent
 	}
 	// Authoritative proof is independently selected from local native
 	// History. Never depend on the compact provider-facing representation.
-	if _, _, ok := s.agentReadUCEPostState(call); !ok {
-		return
-	}
+	_, proof, ok := s.agentReadUCEPostState(call)
+	if !ok {return}
+	proofBytes,err:=json.Marshal(proof)
+	if err!=nil{return}
+	nativeProofSHA:=agentchat.ProviderPayloadDigest(proofBytes)
 
 	reg, scope, err := s.agentUCERegistry(owner, sessionID)
 	if err != nil {
 		return
 	}
-	_ = reg.ReleaseSuccessfulProposal(scope, call.PackageSHA256, call.RunID, agentchat.ProviderPayloadDigest([]byte(call.Result)), uce.ProposalInvocationBinding{InvocationID: call.CallID, ArgumentsSHA256: call.ArgumentsSHA256})
+	_ = reg.ReleaseSuccessfulProposal(scope, call.PackageSHA256, call.RunID, agentchat.ProviderPayloadDigest([]byte(call.Result)), uce.ProposalInvocationBinding{InvocationID: call.CallID, ArgumentsSHA256: call.ArgumentsSHA256, NativeProofSHA256:nativeProofSHA})
 }
 
 // Bounded repair from an already committed ledger, including recently

@@ -56,6 +56,7 @@ type RegisteredRef struct {
 	PackageDigest string `json:"package_digest,omitempty"`
 	TerminalReceipt string `json:"terminal_receipt,omitempty"`
 	TerminalRunID string `json:"terminal_run_id,omitempty"`
+	TerminalNativeProofSHA256 string `json:"terminal_native_proof_sha256,omitempty"`
 	ObservationBindings []ObservationBinding `json:"observation_bindings,omitempty"`
 	Delivery *DeliveryEvidence `json:"delivery,omitempty"`
 	WireDeliveries []DeliveryEvidence `json:"wire_deliveries,omitempty"`

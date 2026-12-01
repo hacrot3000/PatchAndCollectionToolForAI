@@ -89,6 +89,7 @@ func (r *Registry) RegisterProposal(scope RegistryScope, stored *StoredProposal,
 		}
 		return ref, nil
 	}
+	if err=r.validateRegisterStageLocked(scope,stored);err!=nil{return Ref{},err}
 	now := time.Now().UTC()
 	entry := RegisteredRef{Ref: ref, Scope: scope, Kind: "proposal", FullSHA256: digest, Bytes: len(b), Coverage: Coverage{Full: true, Digest: stored.Digest}, Origin: "uce_proposal", CreatedAt: now, ExpiresAt: now.Add(r.ttl), Pinned: pin, TouchedAt: now, Dependencies: proposalDependencies(&stored.Proposal), PackageDigest: stored.PackageDigest}
 	if !r.makeRoomLocked(digest, len(b), r.dependencies(entry)) {
@@ -181,7 +182,7 @@ func (r *Registry) LoadProposal(scope RegistryScope, ref Ref) (*StoredProposal, 
 // immutable P artifact. Only a server caller that has committed the exact
 // native success and provider acknowledgement may invoke it. No native
 // mutation, retry or provider acknowledgement is performed here.
-type ProposalInvocationBinding struct{ InvocationID, ArgumentsSHA256 string }
+type ProposalInvocationBinding struct{ InvocationID, ArgumentsSHA256, NativeProofSHA256 string }
 
 func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest, runID, receiptDigest string, binding ...ProposalInvocationBinding) error {
 	if len(binding)>1 || !validDigest(packageDigest) || !validDigest(receiptDigest) || runID == "" || len(runID) > 128 {
@@ -211,7 +212,11 @@ func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest,
 		if json.Unmarshal(raw, &stored) != nil || stored.ID != e.Ref.String() || stored.PackageDigest != packageDigest {
 			continue
 		}
-		if len(stored.Registers)>0&&len(binding)!=1{return errors.New("saved register publication requires exact invocation binding")}
+		if len(stored.Registers)>0&&(len(binding)!=1||!validDigest(binding[0].NativeProofSHA256)){return errors.New("saved register publication requires exact invocation and native proof binding")}
+		if stored.Terminal&&(stored.Status!="PASS"||stored.NativeRunID!=runID){return errors.New("UCE terminal lifecycle conflicts with successful publication")}
+		if e.TerminalReceipt==""{
+			if err=r.validateRegisterStageLocked(scope,&stored);err!=nil{return err}
+		}
 		if len(binding)==1&&(stored.InvocationID!=binding[0].InvocationID||!validDigest(binding[0].ArgumentsSHA256)||(stored.ArgumentsSHA256!=binding[0].ArgumentsSHA256&&stored.NormalizedArgumentsSHA!=binding[0].ArgumentsSHA256)){return errors.New("UCE terminal invocation/argument mismatch")}
 		if stored.ValidateIdentity()!=nil||!validateSavedRegisters(stored.Registers){return errors.New("invalid UCE terminal proposal artifact")}
 		if found {
@@ -226,6 +231,7 @@ func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest,
 	e := r.refs[key]
 	if e.TerminalReceipt != "" {
 		if e.TerminalReceipt == receiptDigest && e.TerminalRunID == runID {
+			if e.TerminalNativeProofSHA256!=""&&(len(binding)!=1||binding[0].NativeProofSHA256!=e.TerminalNativeProofSHA256){return errors.New("conflicting UCE native proof")}
 			return nil
 		}
 		return errors.New("conflicting UCE terminal receipt")
@@ -233,6 +239,7 @@ func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest,
 	e.PackageDigest = packageDigest
 	e.TerminalReceipt = receiptDigest
 	e.TerminalRunID = runID
+	if len(binding)==1{e.TerminalNativeProofSHA256=binding[0].NativeProofSHA256}
 	e.Pinned = false
 	// Dependencies are protected by the closure of any other still-pinned P.
 	// Do not clear independent explicit pins left by previous versions.
