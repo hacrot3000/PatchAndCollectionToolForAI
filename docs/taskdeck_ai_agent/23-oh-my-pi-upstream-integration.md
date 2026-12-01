@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 61/72 subtask = 84,72%** (Lane A 21 + Lane B 40; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `b521344589515d3a204638cd2470b54def225eb8` (B55 exact predecessor reconciliation; OMP-08 source coded). B55 tests authored, not executed; consolidated verification pending.
+**Latest Lane B source checkpoint verified on main:** `3979065b97b28d1827abc9885dafa7d959944502` (B56 paired projection measurement and compact history compatibility). B56 benchmark/test authored, not executed; measured provider input/output pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -858,3 +858,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B56 — paired projection measurement and compact history compatibility (2026-12-01)
 
 - Parent `0cc61b5a5411b5c488093747d49bc9b1dd41393b`. Correct B42 baseline from full native History proof to actual incoming feedback; measure post-state and final compact binding as distinct local byte stages (not token usage). Reuse DeliveredSnapshot for exact full delta base. Compact history recognizes raw UCE/normalized UCE pairs and short status/mutation/failure/P fields, omits source catalog from assistant summaries; no change to canonical journal or active delivery grants. Add paired Responses/Chat Completions wire-template fixture benchmark using existing builder/measurement, same context/tools/instructions; existing provider usage accounting is separate. Tests authored, not run; actual paired provider input/output usage and benchmark execution remain pending, no 09.1.3 credit. 61/72 (84.72%), source 61/66 (92.42%). No manual CI, no invented token savings. Next final integration.
+
+- B56 source `3979065b97b28d1827abc9885dafa7d959944502` verified on main; scoped diff 9 paths. No manual CI; paired benchmark not executed.
