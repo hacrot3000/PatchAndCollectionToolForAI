@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 53/72 subtask = 73,61%** (Lane A 21 + Lane B 32; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `fea765febd43eb23ba4f4436ee8765fca0c0a625` (B44 ephemeral provisional preview UI and transport bridge). B32 core lifecycle/plan failure unresolved; B33–B44 milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `0aa1fe9f3302ceefee9606b8ceb4e308698297d4` (B45 final UCE call fence and exact approval envelope). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -792,3 +792,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B45 — UCE final-call fence and exact wire envelope (2026-12-01)
 
 - Parent `e806bb7daa2a459910bb1005722e1e914b114081`. Existing automatic B44 CI 46554229285: Go agentchat/uce race PASS, agent-failed-queue PASS; core stops on CLP20 native COLLECT unsupported ucp_binding, historical AI Pack GIT_SAFE_OPERATIONS.md missing, stale schema lineage. Workflow 46554229390 fails three release hashes in AI sync files; leave other coder ownership intact. No manual rerun. Harden Unified UCE only: do not promote buffered complete JSON into missing final call; require exactly one identical final call per observed UCE call. Handle Responses item.done suffix; leave non-UCE behavior unchanged. Exact single lower-case e field, no duplicates/aliases/null/trailing object, via shared approval normalizer. Preview DTO remains non-executable and ephemeral; no change to approval/native queue/retry policy. Added focused tests, not run at B45. 09.2.3 source credited; full restart/approval verification deferred to milestone. 53/72 (73.61%), source 53/66 (80.30%).
+
+- B45 source `0aa1fe9f3302ceefee9606b8ceb4e308698297d4` verified on main; scoped diff 6 paths. Existing B44 CI inspected once, no manual rerun; B45 tests not yet executed.
