@@ -116,36 +116,61 @@ func TestMatchedToolRoundTripWireShrinksSerializedProviderRequest(t *testing.T) 
 	}
 }
 
-
-func TestPriorityManifestAndCollectionDiagnosticKeepsRepairExample(t *testing.T){
- raw:=""+
- `{"status":"REJECTED","error":{"code":"AI_MANIFEST_INVALID","message":"invalid name","retry_allowed":true},"validation":{"example":"{\"name\":\"UCC\"}","error_fingerprint":"unused"},"repair_attempt":2,"queued":false,"executed":false}`
- for _,name:=range []string{AIManifestToolName,"taskdeck_collect_workspace"}{
-  h:=[]HistoryItem{{Type:"function_call",CallID:"c",Name:name},{Type:"function_call_output",CallID:"c",Content:raw}}
-  once:=CompactProviderHistory(h)
-  twice:=CompactProviderHistory(once)
-  var got struct{S,R,E,H string;A,Q,X *bool;I int}
-  if json.Unmarshal([]byte(twice[1].Content),&got)!=nil||got.S!="REJECTED"||got.R!="AI_MANIFEST_INVALID"||got.H!="{\"name\":\"UCC\"}"||got.A==nil||!*got.A||got.Q==nil||*got.Q||got.X==nil||*got.X||got.I!=2{t.Fatal(twice[1].Content)}
-  if h[1].Content!=raw||once[1].Content!=twice[1].Content{t.Fatal("projection mutated canonical or was not idempotent")}
- }
- raw=`{"status":"PASS","results":[{"path":"a.go","text":"verified"}]}`
- if _,ok:=CompactCollectionDiagnostic(raw);ok{t.Fatal("success evidence treated as diagnostic")}
+func TestPriorityManifestAndCollectionDiagnosticKeepsRepairExample(t *testing.T) {
+	raw := "" +
+		`{"status":"REJECTED","error":{"code":"AI_MANIFEST_INVALID","message":"invalid name","retry_allowed":true},"validation":{"example":"{\"name\":\"UCC\"}","error_fingerprint":"unused"},"repair_attempt":2,"queued":false,"executed":false}`
+	for _, name := range []string{AIManifestToolName, "taskdeck_collect_workspace"} {
+		h := []HistoryItem{{Type: "function_call", CallID: "c", Name: name}, {Type: "function_call_output", CallID: "c", Content: raw}}
+		once := CompactProviderHistory(h)
+		twice := CompactProviderHistory(once)
+		var got struct {
+			S, R, E, H string
+			A, Q, X    *bool
+			I          int
+		}
+		if json.Unmarshal([]byte(twice[1].Content), &got) != nil || got.S != "REJECTED" || got.R != "AI_MANIFEST_INVALID" || got.H != "{\"name\":\"UCC\"}" || got.A == nil || !*got.A || got.Q == nil || *got.Q || got.X == nil || *got.X || got.I != 2 {
+			t.Fatal(twice[1].Content)
+		}
+		if h[1].Content != raw || once[1].Content != twice[1].Content {
+			t.Fatal("projection mutated canonical or was not idempotent")
+		}
+	}
+	raw = `{"status":"PASS","results":[{"path":"a.go","text":"verified"}]}`
+	if _, ok := CompactCollectionDiagnostic(raw); ok {
+		t.Fatal("success evidence treated as diagnostic")
+	}
 }
 
 func TestPriorityManifestHistoricalNativeStructuredEvidencePreserved(t *testing.T) {
- for _,key:=range []string{"results","text","files","content","report","matches","rows"} {
-  raw,e:=json.Marshal(map[string]any{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,key:[]string{"exact historical source"}})
-  if e!=nil{t.Fatal(e)}
-  history:=[]HistoryItem{{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"old",Arguments:`{"actions":[{"type":"file","path":"old.go"}]}`},{Type:"function_call_output",CallID:"old",Content:string(raw)}}
-  if _,ok:=CompactNativeCollectionObservation(string(raw));ok{t.Fatal("structured evidence was treated as removable metadata",key)}
-  if got:=CompactProviderHistory(history);got[1].Content!=string(raw){t.Fatal("historical native evidence lost",key)}
-  for _,compact:=range []bool{false,true}{
-   wire,e:=BuildResponsesRequest(RequestConfig{Model:"m",Mode:Stateless,Instructions:"policy",Next:history,EnableCollectionTool:true,EnableCompactCollectionTool:compact,MaxOutputTokens:1024})
-   if e!=nil{t.Fatal(e)}
-   var got struct{Input []struct{Type string;Output string}}
-   if json.Unmarshal(wire,&got)!=nil||len(got.Input)!=2||got.Input[1].Output!=string(raw){t.Fatal("request projection lost historical evidence",key,compact)}
-  }
- }
+	for _, key := range []string{"results", "text", "files", "content", "report", "matches", "rows"} {
+		raw, e := json.Marshal(map[string]any{"source": "native_patch_tool_collect", "status": "PASS", "evidence_verified": true, key: []string{"exact historical source"}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		history := []HistoryItem{{Type: "function_call", Name: "taskdeck_collect_workspace", CallID: "old", Arguments: `{"c":"x"}`}, {Type: "function_call_output", CallID: "old", Content: string(raw)}}
+		if _, ok := CompactNativeCollectionObservation(string(raw)); ok {
+			t.Fatal("structured evidence was treated as removable metadata", key)
+		}
+		if got := CompactProviderHistory(history); got[1].Content != string(raw) {
+			t.Fatal("historical native evidence lost", key)
+		}
+		for _, compact := range []bool{false, true} {
+			wire, e := BuildResponsesRequest(RequestConfig{Model: "m", Mode: Stateless, Instructions: "policy", Next: history, EnableCollectionTool: true, EnableCompactCollectionTool: compact, MaxOutputTokens: 1024})
+			if e != nil {
+				t.Fatal(e)
+			}
+			var got struct {
+				Input []struct {
+					Type   string
+					Output string
+				}
+			}
+			if json.Unmarshal(wire, &got) != nil || len(got.Input) != 2 || got.Input[1].Output != string(raw) {
+				t.Fatal("request projection lost historical evidence", key, compact)
+			}
+		}
+	}
+
 }
 
 func TestPriorityManifestNativeCompanionProofAndExplicitSync(t *testing.T){
