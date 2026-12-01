@@ -315,11 +315,10 @@ func ReadAIDoc(workspace, executable, name string, part int) (AIPackDocResponse,
 		}
 		want := chunks[part-1]
 		contentSHA := sha256.Sum256([]byte(want.body))
-		response := AIPackDocResponse{Status: "delivered_part", Name: want.docName,
+		response := AIPackDocResponse{Status: "delivered_part", Fingerprint: fingerprint, Name: want.docName,
 			Part: want.p, Parts: want.total, SyncPart: part, SyncParts: len(chunks), ContentSHA256: hex.EncodeToString(contentSHA[:]), Content: want.body,
 			Message: fmt.Sprintf("full_sync part %d/%d (document part %d/%d)", part, len(chunks), want.p, want.total)}
 		if part == 1 {
-			response.Fingerprint = fingerprint
 			response.Catalog = catalog
 		}
 		return response, nil
@@ -331,15 +330,13 @@ func ReadAIDoc(workspace, executable, name string, part int) (AIPackDocResponse,
 		if part < 1 {
 			part = 1
 		}
-		parts := (len(doc.Data) + aiDocCatalogPartBytes - 1) / aiDocCatalogPartBytes
-		if parts < 1 {
-			parts = 1
-		}
+		pages:=aiDocPages(doc.Data)
+		parts:=len(pages)
 		if part > parts {
 			return AIPackDocResponse{Status: "exhausted", Fingerprint: fingerprint, Name: name,
 				Part: part, Parts: parts, Message: fmt.Sprintf("part must be between 1 and %d", parts)}, nil
 		}
-		content := string(aiDocPages(doc.Data)[part-1])
+		content := string(pages[part-1])
 		contentSHA := sha256.Sum256([]byte(content))
 		return AIPackDocResponse{Status: "delivered_part", Fingerprint: fingerprint, Name: name,
 			Part: part, Parts: parts, SyncPart: part, SyncParts: parts, ContentSHA256: hex.EncodeToString(contentSHA[:]), Content: content}, nil

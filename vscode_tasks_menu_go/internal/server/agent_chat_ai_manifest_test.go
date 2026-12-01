@@ -1,7 +1,11 @@
 package server
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"unicode/utf8"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,10 +66,26 @@ func TestReadAIDocFullSyncDeliversBoundedPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TASKDECK_PATCH_RUNTIME", entry)
+	// Construct a valid UTF-8 document of exactly two old fixed pages that
+	// needs three aligned pages. Direct and full_sync must agree exactly.
+	const page=24<<10
+	unicodeDoc:=append(bytes.Repeat([]byte("a"),page-1),[]byte("ế")...)
+	unicodeDoc=append(unicodeDoc,bytes.Repeat([]byte("b"),2*page-len(unicodeDoc))...)
+	if err:=os.WriteFile(filepath.Join(docsRoot,required[0]),unicodeDoc,0600);err!=nil{t.Fatal(err)}
 	payload, err := patchtool.ReadAIDoc(workspace, entry, "full_sync", 1)
 	if err != nil || payload.Status != "delivered_part" || payload.Content == "" || payload.Parts < 1 || payload.SyncPart != 1 || payload.SyncParts < 1 || payload.ContentSHA256 == "" {
 		t.Fatalf("full_sync: %+v %v", payload, err)
 	}
+	if payload.Parts!=3{t.Fatalf("expected three aligned pages, got %d",payload.Parts)}
+	var rebuilt []byte
+	for i:=1;i<=payload.Parts;i++{
+		direct,e:=patchtool.ReadAIDoc(workspace,entry,required[0],i);if e!=nil{t.Fatal(e)}
+		full,e:=patchtool.ReadAIDoc(workspace,entry,"full_sync",i);if e!=nil{t.Fatal(e)}
+		digest:=sha256.Sum256([]byte(direct.Content))
+		if direct.Status!="delivered_part"||direct.Parts!=payload.Parts||direct.Content!=full.Content||direct.ContentSHA256!=hex.EncodeToString(digest[:])||direct.ContentSHA256!=full.ContentSHA256||direct.Fingerprint!=payload.Fingerprint||full.Fingerprint!=payload.Fingerprint||!utf8.ValidString(direct.Content)||len(direct.Content)>page{t.Fatal("inconsistent Unicode document page",i)}
+		rebuilt=append(rebuilt,[]byte(direct.Content)...)
+	}
+	if !bytes.Equal(rebuilt,unicodeDoc){t.Fatal("Unicode document reconstruction differs")}
 	dbDoc, err := patchtool.ReadAIDoc(workspace, entry, "DATABASE_SELECT_ACTIVE_BUILDER.md", 1)
 	if !strings.Contains(dbDoc.Content, "DATABASE_SELECT_ACTIVE_BUILDER") {
 		t.Fatalf("db doc: %+v %v", dbDoc, err)

@@ -119,7 +119,7 @@ func agentManifestWireObservation(x agentchat.Session, runID string, wire []byte
  name,_,err:=parseAIManifestRequest(call.Arguments)
  if err!=nil||json.Unmarshal([]byte(output.Content),&doc)!=nil||!agentManifestDeliveryStatus(doc.Status){return doc,"",false}
  if doc.Status=="catalog"&&len(doc.Catalog)==0{return doc,"",false}
- if doc.Status!="catalog"&&doc.Content==""{return doc,"",false}
+ if doc.Status=="help"&&doc.Content==""{return doc,"",false}
  if doc.Status=="delivered_part"{
   sum:=sha256.Sum256([]byte(doc.Content))
   if doc.Name==""||doc.Part<1||doc.Part>doc.Parts||hex.EncodeToString(sum[:])!=doc.ContentSHA256{return doc,"",false}
