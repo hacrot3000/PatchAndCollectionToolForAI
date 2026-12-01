@@ -118,3 +118,5 @@ Batch 6d checkpoint 909b1e468122114c44fec3267afac0cc16bfc55e. Run 46612297004: f
 ## Batch 5b.3 — challenge provenance hardening
 
 - Batch 5b.2 commit 443013f30ab1b8e9b34cc59e6811f34812ca8931. Namespaced RAM challenge binding by run/attempt/input snapshot/call (SHA-256), so a reused provider call ID cannot transfer consent between runs in one conversation. Permission decision now holds the same-host run fence and cross-checks canonical on-disk waiting record before grant. Generic multi-call continuation cannot fabricate owner-decision results. Added regression for different run/attempt challenge keys. Still no Run Manager advertisement; actual server API must use DatabasePermissionChallengeKey when creating pending challenge.
+
+Batch 5b.3 commit 26d23c7ae92b658ad7b7e9e02a93589eb4579577. CI 46616123868 failed compilation due to swapped selected/revision arguments to DecideAtRevision; corrected against actual signature. No feature activation; latest CI still required.

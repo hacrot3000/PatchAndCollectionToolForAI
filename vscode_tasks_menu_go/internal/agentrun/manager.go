@@ -459,7 +459,7 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	// transaction. Holding the manager mutex prevents provider continuation
 	// until that transaction has installed the selected rights in RAM.
 	if decision!=nil{
-		if _,err:=decision.grants.DecideAtRevision(decision.scope,decision.target,decision.challenge,decision.challengeKey,decision.revision,decision.selected,func(_ []agentdb.Grant)error{return m.saveLocked(record)});err!=nil{
+		if _,err:=decision.grants.DecideAtRevision(decision.scope,decision.target,decision.challenge,decision.challengeKey,decision.selected,decision.revision,func(_ []agentdb.Grant)error{return m.saveLocked(record)});err!=nil{
 			m.mu.Unlock();return Record{},err
 		}
 	}else if err := m.saveLocked(record); err != nil {
