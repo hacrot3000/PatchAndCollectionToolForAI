@@ -53,6 +53,7 @@ type RegisteredRef struct {
 	Matches       map[string][]Span `json:"matches,omitempty"`
 	SourceRefs map[string]Ref `json:"source_refs,omitempty"`
 	Dependencies []Ref `json:"dependencies,omitempty"`
+	DependencyVersion int `json:"dependency_version,omitempty"`
 	PackageDigest string `json:"package_digest,omitempty"`
 	TerminalReceipt string `json:"terminal_receipt,omitempty"`
 	TerminalRunID string `json:"terminal_run_id,omitempty"`
@@ -169,7 +170,9 @@ func(r *Registry) reloadLocked()error{
 			n,e:=strconv.ParseUint(entry.Ref.ID[1:],36,64);if e==nil&&n>stored.NextID{stored.NextID=n}
 		}
 	}
-	r.refs=refs;r.nextID=stored.NextID;r.pendingDelivery=stored.PendingDelivery;return nil
+	r.refs=refs;r.nextID=stored.NextID;r.pendingDelivery=stored.PendingDelivery
+	r.reconcileLegacyDependenciesLocked(stored.Refs)
+	return nil
 }
 
 func stringsHasAllocatorPrefix(s string)bool{return len(s)>1&&s[0]=='n'}

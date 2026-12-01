@@ -111,7 +111,7 @@ func (r *Registry) RegisterProposal(scope RegistryScope, stored *StoredProposal,
 	if err=r.validateRegisterStageLocked(scope,stored);err!=nil{return Ref{},err}
 	if err=r.validateSavedRegisterUsesLocked(scope,stored);err!=nil{return Ref{},err}
 	now := time.Now().UTC()
-	entry := RegisteredRef{Ref: ref, Scope: scope, Kind: "proposal", FullSHA256: digest, Bytes: len(b), Coverage: Coverage{Full: true, Digest: stored.Digest}, Origin: "uce_proposal", CreatedAt: now, ExpiresAt: now.Add(r.ttl), Pinned: pin, TouchedAt: now, Dependencies: proposalDependencies(&stored.Proposal), PackageDigest: stored.PackageDigest}
+	entry := RegisteredRef{Ref: ref, Scope: scope, Kind: "proposal", FullSHA256: digest, Bytes: len(b), Coverage: Coverage{Full: true, Digest: stored.Digest}, Origin: "uce_proposal", CreatedAt: now, ExpiresAt: now.Add(r.ttl), Pinned: pin, TouchedAt: now, Dependencies: proposalDependencies(&stored.Proposal), DependencyVersion: proposalDependencyVersion, PackageDigest: stored.PackageDigest}
 	if !r.makeRoomLocked(digest, len(b), r.dependencies(entry)) {
 		return Ref{}, errors.New("UCE registry capacity exhausted by pinned references")
 	}
