@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
 )
 
 const (
@@ -353,7 +354,7 @@ func (m *Manager) ContinueWithToolResults(runID string, results []agentchat.Hist
 
 // A nonempty expectedAttempt identifies an automatic, still-live continuation.
 // It must never resurrect a stopped/interrupted run or continue a newer attempt.
-func (m *Manager) continueWithToolResults(runID string, results []agentchat.HistoryItem, snapshotID, expectedAttempt string, terminalErr error) (Record, error) {
+func (m *Manager) continueWithToolResults(runID string, results []agentchat.HistoryItem, snapshotID, expectedAttempt string, terminalErr error, databaseDecision ...*databasePermissionDecision) (Record, error) {
 	if snapshotID == "" || len(snapshotID) > 256 || len(results) == 0 {
 		return Record{}, errors.New("tool continuation requires result items and a new context snapshot")
 	}
@@ -389,6 +390,9 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 			delete(pending, item.CallID)
 		}
 	}
+	var decision *databasePermissionDecision
+	if len(databaseDecision)==1{decision=databaseDecision[0]}else if len(databaseDecision)>1{m.mu.Unlock();return Record{},errors.New("multiple database decisions")}
+	if err:=guardRunDatabasePermissionContinuation(record,results,decision,m.epoch,waitingActive);err!=nil{m.mu.Unlock();return Record{},err}
 	if err:=m.guardDatabaseWriteContinuation(record,results,terminalErr!=nil);err!=nil{
 		m.mu.Unlock()
 		return Record{},err
@@ -444,7 +448,14 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	record.WorkerEpoch = ""
 	record.FinishedAt = nil
 	record.UpdatedAt = time.Now().UTC()
-	if err := m.saveLocked(record); err != nil {
+	// A DB approval uses the grant registry's journal-before-authority
+	// transaction. Holding the manager mutex prevents provider continuation
+	// until that transaction has installed the selected rights in RAM.
+	if decision!=nil{
+		if _,err:=decision.grants.DecideAtRevision(decision.scope,decision.target,decision.challenge,decision.callID,decision.revision,decision.selected,func(_ []agentdb.Grant)error{return m.saveLocked(record)});err!=nil{
+			m.mu.Unlock();return Record{},err
+		}
+	}else if err := m.saveLocked(record); err != nil {
 		m.mu.Unlock()
 		return Record{}, err
 	}

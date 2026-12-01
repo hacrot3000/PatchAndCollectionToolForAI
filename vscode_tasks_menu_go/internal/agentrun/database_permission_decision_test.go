@@ -1,0 +1,36 @@
+package agentrun
+
+import (
+ "testing"
+
+ "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentdb"
+)
+func TestDatabasePermissionDecisionCommitsBeforeWake(t *testing.T){
+ m,r:=databaseJournalFixture(t)
+ r.History[0].Name=agentdb.PermissionTool
+ r.History[0].Arguments=`{"profile_id":"db","database":"main","reason":"fixture","tables":[{"table":"items","operations":["insert","delete"]}]}`
+ m.runs[r.Spec.RunID]=r
+ if e:=m.saveLocked(r);e!=nil{t.Fatal(e)}
+ grants:=agentdb.NewManager()
+ scope:=agentdb.Scope{Owner:"local",Workspace:"/fixture",ProjectID:"project",ConversationID:r.Spec.ConversationID}
+ target:=agentdb.Target{ProfileID:"db",Database:"main",Fingerprint:"fixture"}
+ permission,e:=agentdb.ParsePermission(r.History[0].Arguments);if e!=nil{t.Fatal(e)}
+ pending,e:=grants.BeginAtRevision(scope,target,"write",permission,7);if e!=nil{t.Fatal(e)}
+ req:=DatabasePermissionDecision{AttemptID:r.Spec.AttemptID,InputSnapshotID:r.Spec.ContextSnapshotID,CallID:"write",ArgumentsSHA256:agentchat.BodyDigest([]byte(r.History[0].Arguments)),Challenge:pending.ID,Revision:7,Selected:[]agentdb.Choice{{Table:"items",Operation:agentdb.Insert}}}
+ result,e:=DatabasePermissionResult(r,req.Selected);if e!=nil{t.Fatal(e)}
+ if _,e=m.ContinueWithToolResults(r.Spec.RunID,[]agentchat.HistoryItem{result},"next");e==nil{t.Fatal("generic continuation fabricated approval")}
+ wrong:=req;wrong.InputSnapshotID="old"
+ if _,e=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",wrong,grants,scope,target);e==nil{t.Fatal("stale snapshot approved")}
+ wrong=req;wrong.Revision++
+ if _,e=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",wrong,grants,scope,target);e==nil{t.Fatal("stale review revision approved")}
+ if len(grants.List(scope))!=0{t.Fatal("stale review installed grant")}
+ updated,e:=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",req,grants,scope,target)
+ if e!=nil||updated.Status!=Queued{t.Fatal(updated.Status,e)}
+ select{case <-m.waiting[r.Spec.RunID]:default:t.Fatal("missing wake")}
+ durable,e:=readRunRecord(m.file(r.Spec.RunID));if e!=nil||durable.History[len(durable.History)-1]!=result{t.Fatal("decision missing from journal",e)}
+ if e=grants.WithAuthorization(scope,target,req.Selected,func()error{return nil});e!=nil{t.Fatal("worker awakened without grant",e)}
+ if e=grants.WithAuthorization(scope,target,[]agentdb.Choice{{Table:"items",Operation:agentdb.Delete}},func()error{return nil});e==nil{t.Fatal("unchecked right granted")}
+ if _,e=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"other",req,grants,scope,target);e==nil{t.Fatal("old decision replayed")}
+ if e=agentdb.NewManager().WithAuthorization(scope,target,req.Selected,func()error{return nil});e==nil{t.Fatal("restart restored historical approval")}
+}
