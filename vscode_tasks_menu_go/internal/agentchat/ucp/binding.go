@@ -75,6 +75,34 @@ func MergeAIContext(body []byte, binding ToolBinding) ([]byte, error) {
 	return json.Marshal(request)
 }
 
+// StripBinding removes server-only UCP metadata before the request is sent to
+// the native Python COLLECT schema. The owning TaskDeck request retains its
+// separate bound copy for receipt projection and evidence association.
+func StripBinding(body []byte) ([]byte, error) {
+	var request map[string]json.RawMessage
+	if err := json.Unmarshal(body, &request); err != nil {
+		return nil, err
+	}
+	if request == nil || len(request["ai_context"]) == 0 {
+		return body, nil
+	}
+	var context map[string]json.RawMessage
+	if err := json.Unmarshal(request["ai_context"], &context); err != nil {
+		return nil, err
+	}
+	delete(context, "ucp_binding")
+	if len(context) == 0 {
+		delete(request, "ai_context")
+	} else {
+		encoded, err := json.Marshal(context)
+		if err != nil {
+			return nil, err
+		}
+		request["ai_context"] = encoded
+	}
+	return json.Marshal(request)
+}
+
 // RejectClientBinding prevents a model/tool payload from supplying its own
 // ucp_binding. The binding is server-only metadata and is injected after this
 // check; client-supplied project identity remains validated by native code.

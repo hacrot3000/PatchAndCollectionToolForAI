@@ -434,6 +434,12 @@ func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, req
 		}
 		request = merged
 	}
+	if agentUCPCompactCollectEnabled() {
+		request, err = ucp.StripBinding(request)
+		if err != nil {
+			return "", err
+		}
+	}
 	if s.Config.SharedServerEnabled || owner != "local" {
 		return "", errors.New("native Agent COLLECT requires an authorized local workspace; shared-server execution is not enabled")
 	}

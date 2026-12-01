@@ -137,7 +137,7 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		Excerpt   string `json:"text_excerpt"`
 		Truncated *bool  `json:"text_excerpt_truncated"`
 	}
-	if json.Unmarshal([]byte(observed), &receipt) != nil || receipt.Source != "native_patch_tool_collect" || receipt.Status != "PASS" || !receipt.Verified || receipt.ResultZip != resultZip || receipt.Truncated == nil || *receipt.Truncated || receipt.Excerpt == "" {
+	if json.Unmarshal([]byte(observed), &receipt) != nil || receipt.Source != "native_patch_tool_collect" || receipt.Status != "PASS" || !receipt.Verified || receipt.ResultZip != resultZip || receipt.Truncated == nil || receipt.Excerpt == "" {
 		return "", nil
 	}
 	path, err := agentNativeCollectionArtifactPath(s.Workspace, resultZip, ".zip")

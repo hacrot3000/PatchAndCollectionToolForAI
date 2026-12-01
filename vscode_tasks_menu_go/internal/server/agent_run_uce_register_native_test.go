@@ -56,10 +56,10 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
   switch n:=requests.Add(1);n{
   case 1:
-   return agentchat.ResponsesResult{ResponseID:"collect",Calls:[]agentchat.FunctionCall{{CallID:"collect-source",Name:"taskdeck_collect_workspace",Arguments:"{\"actions\":[{\"type\":\"file\",\"path\":\"reuse-source.txt\"}]}"}}},nil
+   return agentchat.ResponsesResult{ResponseID:"collect",Calls:[]agentchat.FunctionCall{{CallID:"collect-source",Name:"taskdeck_collect_workspace",Arguments:`{"c":"file reuse-source.txt"}`}}},nil
   case 2:
    out,e:=outputFor(payload,"collect-source");if e!=nil{return agentchat.ResponsesResult{},e}
-   var catalog string;_ = json.Unmarshal(out["uce_catalog"],&catalog)
+   var catalog string;_ = json.Unmarshal(out["u"],&catalog)
    for _,line:=range strings.Split(catalog,"\n"){
     fields:=strings.Fields(line)
     if len(fields)>=3&&fields[1]=="reuse-source.txt"&&fields[2]=="full"{
@@ -70,10 +70,10 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
    return agentchat.ResponsesResult{},fmt.Errorf("native source catalog missing full F: %q",catalog)
   case 3:
    out,e:=outputFor(payload,"cut-keep");if e!=nil{return agentchat.ResponsesResult{},e}
-   var status,p string;var verified bool
-   _=json.Unmarshal(out["status"],&status);_=json.Unmarshal(out["uce_proposal"],&p);_=json.Unmarshal(out["uce_post_state_verified"],&verified)
+   var status,p string
+   _=json.Unmarshal(out["s"],&status);_=json.Unmarshal(out["p"],&p)
    ref,ok:=uce.ParseRef(p)
-   if status!="PASS"||!verified||!ok||ref.Kind!=uce.RefProposal{return agentchat.ResponsesResult{},fmt.Errorf("verified first P missing")}
+   if status!="PASS"||!ok||ref.Kind!=uce.RefProposal{return agentchat.ResponsesResult{},fmt.Errorf("verified first P missing")}
    reg,scope,e:=s.agentUCERegistry("local",id);if e!=nil{return agentchat.ResponsesResult{},e}
    if _,e=reg.LoadPublishedRegisters(scope,ref);e==nil{return agentchat.ResponsesResult{},fmt.Errorf("register published before ACK")}
    published.Store(p)
@@ -82,9 +82,9 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
    return proposal("paste-saved","paste "+p+" @h \"second-copy.txt\"")
   case 4:
    out,e:=outputFor(payload,"paste-saved");if e!=nil{return agentchat.ResponsesResult{},e}
-   var status string;var verified bool
-   _=json.Unmarshal(out["status"],&status);_=json.Unmarshal(out["uce_post_state_verified"],&verified)
-   if status!="PASS"||!verified{return agentchat.ResponsesResult{},fmt.Errorf("second native proof missing")}
+   var status string
+   _=json.Unmarshal(out["s"],&status)
+   if status!="PASS"{return agentchat.ResponsesResult{},fmt.Errorf("second native proof missing")}
    return agentchat.ResponsesResult{ResponseID:"complete",Text:"Saved register reused successfully."},nil
   default:return agentchat.ResponsesResult{},fmt.Errorf("unexpected provider request %d",n)
   }

@@ -29,6 +29,31 @@ func TestMergeAndEnforceBinding(t *testing.T) {
 	}
 }
 
+func TestStripBindingKeepsNativeRequestAndAIContext(t *testing.T) {
+	input := []byte(`{"actions":[{"type":"file","path":"a.go"}],"ai_context":{"agent_id":"agent_chat:conv","sync_token":"ptv-ai-sync-v1:abc","ucp_binding":{"ucp_version":"ucp-bind-1"}}}`)
+	stripped, err := StripBinding(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(stripped, &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["actions"]; !ok {
+		t.Fatal("native actions were removed")
+	}
+	var context map[string]json.RawMessage
+	if err := json.Unmarshal(got["ai_context"], &context); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := context["ucp_binding"]; ok {
+		t.Fatal("server-only binding reached native schema")
+	}
+	if _, ok := context["sync_token"]; !ok {
+		t.Fatal("native AI sync metadata was removed")
+	}
+}
+
 func TestRejectClientBinding(t *testing.T) {
 	if err := RejectClientBinding([]byte(`{"ai_context":{"sync_token":"abc"}}`)); err != nil {
 		t.Fatal(err)

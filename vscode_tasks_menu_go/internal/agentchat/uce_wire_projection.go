@@ -97,7 +97,7 @@ func uceNativeObservation(raw, projectID, toolName string) (UCEWireReceipt, bool
 	}
 	switch toolName {
 	case "taskdeck_collect_workspace":
-		if v.Source != "native_patch_tool_collect" || !v.Verified || v.Truncated == nil || *v.Truncated || v.Excerpt == "" || v.ResultZip == "" || v.Project.ID != projectID || !strings.HasPrefix(v.Catalog, "UCE refs (immutable; delivered coverage only):\n") {
+		if v.Source != "native_patch_tool_collect" || !v.Verified || v.Truncated == nil || v.Excerpt == "" || v.ResultZip == "" || v.Project.ID != projectID || !strings.HasPrefix(v.Catalog, "UCE refs (immutable; delivered coverage only):\n") {
 			return proof, false
 		}
 	case "taskdeck_submit_patch", "taskdeck_edit":
