@@ -80,7 +80,7 @@ func agentExistingScriptInstructions(projectID, projectKey string, functions boo
 	if !functions {
 		route = " Emit one project-bound COLLECT JSON request for manual approval if needed: "
 	}
-	return " AUTOMATIC LOCAL COMMAND EXECUTION: Use COLLECT execution=run for approved standalone build/test/existing scripts or other eligible local argv commands. Select console with tail_lines and grep. Auto apply Patch consent is required for execution; otherwise use manual COLLECT approval. Never replay for missing console or bypass native policy. PATCH command-only remains legacy-compatible only for independently eligible unsupported operations." + route + string(encoded)
+	return " AUTOMATIC LOCAL COMMAND EXECUTION: Use COLLECT execution=run for approved standalone build/test/existing scripts or other eligible local argv commands. Do not ask the user to run an eligible script manually. Select console with tail_lines and grep. Auto apply Patch consent is required for execution; otherwise use manual COLLECT approval. Never replay for missing console or bypass native policy. PATCH command-only remains legacy-compatible only for independently eligible unsupported operations." + route + string(encoded)
 }
 
 // Match the prompts to the user's persisted per-conversation Automation

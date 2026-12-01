@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
@@ -261,15 +262,21 @@ func agentNativeCollectionTextExcerpt(root, relative string) (string, bool, erro
 		return "", false, err
 	}
 	max := int64(agentNativeCollectionTextBudget)
-	if st.Size() <= max {
-		data, e := io.ReadAll(io.LimitReader(file, max+1))
+	const compactReadLimit = int64(16 << 20)
+	if st.Size() <= compactReadLimit {
+		data, e := io.ReadAll(io.LimitReader(file, compactReadLimit+1))
 		if e != nil {
 			return "", false, e
 		}
-		return scrubAIContext(strings.ToValidUTF8(string(data), ""), agentNativeCollectionTextBudget), false, nil
+		text := strings.ToValidUTF8(string(data), "")
+		text, _ = agentchat.CompactNativeCollectionCompanion(text)
+		if int64(len(text)) <= max {
+			return scrubAIContext(text, agentNativeCollectionTextBudget), false, nil
+		}
+		return compactNativeCollectionTextWindow(text), true, nil
 	}
-	// Preserve the manual TXT's identity/manifest opening AND final diagnostic
-	// sections without ever buffering the complete (possibly huge) companion.
+	// Very large companions remain bounded: retain both ends, then remove
+	// wrapper metadata from complete entries before sending the partial view.
 	prefix := make([]byte, max/2)
 	n, e := io.ReadFull(file, prefix)
 	if e != nil && e != io.EOF && e != io.ErrUnexpectedEOF {
@@ -280,8 +287,20 @@ func agentNativeCollectionTextExcerpt(root, relative string) (string, bool, erro
 	if e != nil && e != io.EOF {
 		return "", false, e
 	}
-	combined := strings.ToValidUTF8(string(prefix[:n]), "") + "\n[TRUNCATED: native COLLECT TXT is larger than model budget; full ZIP/TXT preserved in Patch Tool History]\n" + strings.ToValidUTF8(string(suffix[:k]), "")
+	combined := strings.ToValidUTF8(string(prefix[:n]), "") + "\n[TRUNCATED: native COLLECT TXT exceeds the bounded read window; full ZIP/TXT preserved in Patch Tool History]\n" + strings.ToValidUTF8(string(suffix[:k]), "")
+	combined, _ = agentchat.CompactNativeCollectionCompanion(combined)
 	return scrubAIContext(combined, agentNativeCollectionTextBudget+256), true, nil
+}
+
+func compactNativeCollectionTextWindow(text string) string {
+	max := agentNativeCollectionTextBudget
+	if len(text) <= max {
+		return scrubAIContext(text, max)
+	}
+	prefix := text[:max/2]
+	suffix := text[len(text)-max/2:]
+	combined := prefix + "\n[TRUNCATED: requested COLLECT evidence exceeds model budget; full ZIP/TXT preserved in Patch Tool History]\n" + suffix
+	return scrubAIContext(combined, max+256)
 }
 
 func agentNativeCollectionObservation(root string, identity patchtool.ProjectIdentity, nativeSession string,
@@ -438,7 +457,7 @@ type collectScriptGrantKey struct{}
 func agentCollectHasScript(request []byte) bool {
 	var body struct {
 		Actions []struct {
-			Type string `json:"type"`
+			Type      string `json:"type"`
 			Execution string `json:"execution"`
 		} `json:"actions"`
 	}

@@ -212,7 +212,7 @@ func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testin
 						count++
 						// Explicit legacy mode must retain the exact verbose receipt.
 						if item.Content != receipt {
-							t.Fatalf("provider receipt projection changed for %s", callID)
+							t.Fatalf("legacy provider receipt changed for %s", callID)
 						}
 					}
 				}
