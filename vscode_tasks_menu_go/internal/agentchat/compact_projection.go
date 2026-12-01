@@ -262,8 +262,27 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 		}
 	}
 	copyFirst("x", "text_excerpt_truncated")
-	copyFirst("e", "error", "failure_reason", "artifact_error", "text_error")
+	// Empty failure_reason must not shadow a useful artifact/text error.
+	for _, key := range []string{"error","failure_reason","artifact_error","text_error"} {
+		if value:=in[key];len(value)>0 && string(value)!="null" && string(value)!=`""` {
+			out["e"]=value
+			break
+		}
+	}
 	copyFirst("w", "warning", "continuation")
+	// Warning and recovery are independent: do not discard the latter.
+	if warning := in["warning"]; len(warning)>0 && string(warning)!="null" && string(warning)!=`""` {
+		copyFirst("k", "continuation")
+	}
+	// Retain only the exact project-relative native ZIP locator for verified
+	// evidence. Its presence is not permission to run a decoder or a write.
+	if string(in["evidence_verified"]) == "true" {
+		var status, zipPath string
+		if json.Unmarshal(in["status"], &status)==nil && (status=="PASS" || status=="INCOMPLETE") &&
+			json.Unmarshal(in["result_zip"], &zipPath)==nil && compactNativeCollectionZIPPath(zipPath) {
+			out["z"] = in["result_zip"]
+		}
+	}
 	copyFirst("g", "uce_coverage_status")
 	copyFirst("h", "uce_next")
 	copyFirst("u", "uce_catalog")
@@ -289,6 +308,17 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 		return "", false
 	}
 	return string(encoded), true
+}
+
+// Match the native collector's result directory, never expose arbitrary
+// historical or absolute host paths through the compact locator.
+func compactNativeCollectionZIPPath(s string) bool {
+	const prefix = "artifacts/patch_tool_code_collections/CODE_COLLECTION_RESULT_"
+	if !strings.HasPrefix(s,prefix) || !strings.HasSuffix(s,".zip") || strings.ContainsAny(s,"\\:\r\n\x00") {
+		return false
+	}
+	name:=strings.TrimPrefix(s,prefix)
+	return len(name)>len(".zip") && !strings.Contains(name,"/")
 }
 
 // CompactNativeCollectionCompanion removes clear-text ZIP wrapper metadata

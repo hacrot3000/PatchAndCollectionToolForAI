@@ -68,7 +68,7 @@ func TestCompactAIDocumentObservationKeepsExactBodyAndSyncProgress(t *testing.T)
 }
 
 func TestBuildResponsesRequestUsesCompactOnlyCollectionOutput(t *testing.T) {
-	observation := `{"source":"native_patch_tool_collect","status":"INCOMPLETE","evidence_verified":true,"partial_evidence_available":true,"project":{"key":"long-key","id":"long-id"},"result_zip":"artifacts/full.zip","text_excerpt":"requested source","text_excerpt_truncated":false}`
+	observation := `{"source":"native_patch_tool_collect","status":"INCOMPLETE","evidence_verified":true,"partial_evidence_available":true,"project":{"key":"long-key","id":"long-id"},"result_zip":"artifacts/patch_tool_code_collections/CODE_COLLECTION_RESULT_full.zip","text_excerpt":"requested source","text_excerpt_truncated":false,"warning":"wrapper incomplete","continuation":"fresh targeted SELECT"}`
 	body, err := BuildResponsesRequest(RequestConfig{
 		Model: "m", Instructions: "policy", Mode: Stateless,
 		Next: []HistoryItem{
@@ -89,7 +89,7 @@ func TestBuildResponsesRequestUsesCompactOnlyCollectionOutput(t *testing.T) {
 		t.Fatalf("invalid request: %v", err)
 	}
 	wire := request.Input[1].Output
-	if strings.Contains(wire, "long-key") || strings.Contains(wire, "artifacts/full.zip") || !strings.Contains(wire, `"t":"requested source"`) || !strings.Contains(wire, `"p":true`) {
+	if strings.Contains(wire, "long-key") || !strings.Contains(wire, `"z":"artifacts/patch_tool_code_collections/CODE_COLLECTION_RESULT_full.zip"`) || !strings.Contains(wire, `"w":"wrapper incomplete"`) || !strings.Contains(wire, `"k":"fresh targeted SELECT"`) || !strings.Contains(wire, `"t":"requested source"`) || !strings.Contains(wire, `"p":true`) {
 		t.Fatalf("provider wire did not replace verbose receipt: %s", wire)
 	}
 }
@@ -190,5 +190,21 @@ func TestPriorityManifestNativeCompanionProofAndExplicitSync(t *testing.T){
   if e!=nil{t.Fatal(e)}
   projected,ok:=CompactNativeCollectionObservation(string(receipt))
   if !ok||strings.Contains(projected,"exact requested contract")!=(reason=="request_full_sync"){t.Fatal("explicit sync intent not respected",reason)}
+ }
+}
+
+func TestCompactNativeCollectionKeepsOnlyVerifiedNativeZIPLocator(t *testing.T) {
+ const zipPath="artifacts/patch_tool_code_collections/CODE_COLLECTION_RESULT_history437.zip"
+ for _, tc:=range []struct{status,path string; verified,want bool}{
+  {"PASS",zipPath,true,true},{"INCOMPLETE",zipPath,true,true},
+  {"FAILED",zipPath,true,false},{"PASS",zipPath,false,false},
+  {"PASS","/home/private.zip",true,false},{"PASS","artifacts/private.zip",true,false},
+  {"PASS","artifacts/patch_tool_code_collections/CODE_COLLECTION_RESULT_a/../b.zip",true,false},
+ }{
+  raw,_:=json.Marshal(map[string]any{"source":"native_patch_tool_collect","status":tc.status,"result_zip":tc.path,"evidence_verified":tc.verified,"failure_reason":"","artifact_error":"fixture artifact issue"})
+  compact,ok:=CompactNativeCollectionObservation(string(raw));if !ok{t.Fatal("not compact")}
+  var got map[string]any
+  if json.Unmarshal([]byte(compact),&got)!=nil{t.Fatal(compact)}
+  if (got["z"]!=nil)!=tc.want || (tc.want&&got["z"]!=tc.path) || got["e"]!="fixture artifact issue"{t.Fatal(compact)}
  }
 }

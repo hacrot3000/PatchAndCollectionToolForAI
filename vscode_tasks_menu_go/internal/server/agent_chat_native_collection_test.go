@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
+	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/session"
 )
 
@@ -130,6 +131,14 @@ func TestAgentNativeCollectionPartialArtifactSurvivesFailedWrapperRC3(t *testing
 	}
 	if observed["result_zip"] != zipRel || observed["result_text"] != txtRel {
 		t.Fatal("manual ZIP/TXT companion was not retained")
+	}
+	if observed["continuation"] != agentchat.NativeCollectionRecoveryGuidance {
+		t.Fatal("missing targeted recovery for native partial result")
+	}
+	raw,_:=json.Marshal(observed)
+	projected,ok:=agentchat.CompactNativeCollectionObservation(string(raw))
+	if !ok || !strings.Contains(projected,zipRel) || !strings.Contains(projected,"database_select exact row/key") {
+		t.Fatal("compact feedback lost verified ZIP or targeted database recovery",projected)
 	}
 	// A different project must NEVER inherit the positive evidence status.
 	other := patchtool.ProjectIdentity{Key: "foreign", ID: identity.ID}

@@ -383,8 +383,8 @@ func agentNativeCollectionObservation(root string, identity patchtool.ProjectIde
 			outcome["warning"] = "Native ZIP was verified, but its TXT companion could not be safely read"
 		}
 	}
-	if outcome["status"] == "INCOMPLETE" {
-		outcome["continuation"] = "Usable partial native COLLECT evidence is available; do not infer absence from missing data. Use a narrower native COLLECT action (search/file/range/head/tail/symbol/decompile) based on the original result. Do not rerun an identical broad request."
+	if outcome["status"] == "INCOMPLETE" || (outcome["status"] == "PASS" && outcome["text_excerpt_truncated"] == true) {
+		outcome["continuation"] = agentchat.NativeCollectionRecoveryGuidance
 	} else if outcome["status"] == "FAILED" {
 		outcome["continuation"] = "Native COLLECT did not provide a verified result ZIP. Inspect the existing native session/History; do not claim source inspection succeeded."
 	}
