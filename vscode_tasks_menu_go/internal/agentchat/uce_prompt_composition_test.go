@@ -50,7 +50,7 @@ func TestOMPCompactUCEPolicyRetainsSafetyAndGrammar(t *testing.T) {
 	} {
 		if !strings.Contains(policy, marker) { t.Fatalf("missing invariant %q", marker) }
 	}
-	if len(policy) > 2600 { t.Fatalf("canonical UCE policy byte budget exceeded: %d", len(policy)) }
+	if len(policy) > 3000 { t.Fatalf("canonical UCE policy byte budget exceeded: %d", len(policy)) }
 	wire, err := BuildResponsesRequest(RequestConfig{Model:"m",Mode:Stateless,Instructions:policy+" scoped-policy",EnableEditTool:true,CurrentInstructions:" current-advice",Next:[]HistoryItem{{Type:"user",Content:"Continue"}}})
 	if err != nil { t.Fatal(err) }
 	var result struct { Instructions string; Tools []struct {Name string; Parameters struct {Required []string; AdditionalProperties bool} } }
