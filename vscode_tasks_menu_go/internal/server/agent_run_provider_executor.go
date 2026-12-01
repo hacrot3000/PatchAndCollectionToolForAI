@@ -34,7 +34,14 @@ func (e ownerBoundAgentRunExecutor) Execute(ctx context.Context, spec agentchat.
 	if agentUCEToolEnabled() {
 		if inputs, resolveErr := e.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx, e.owner), spec); resolveErr == nil {
 			executionServer = e.server.agentExecutionServer(inputs.ExecutionWorkspacePath)
-			ctx = agentchat.WithUCEWireObserver(ctx, inputs.ProjectID, func(p *agentchat.UCEWireProjection) { projection = p })
+			ctx = agentchat.WithUCEWireObserver(ctx, inputs.ProjectID, func(p *agentchat.UCEWireProjection) {
+				projection = p
+				// Observer runs after the complete transport response and
+				// final UCE call fence, before publishing final run events.
+				// Save only opaque observation hashes in the exact
+				// execution workspace registry; no ACK or run replay.
+				executionServer.agentCheckpointUCEUnifiedDelivery(e.owner,spec.ConversationID,inputs.ProjectID,spec.AttemptID,p)
+			})
 		}
 	}
 	if err := router.Execute(agentrun.WithPrincipalOwner(ctx, e.owner), spec, history, sink); err != nil {

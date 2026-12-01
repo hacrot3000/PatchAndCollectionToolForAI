@@ -55,6 +55,13 @@ func(r *Registry) ConfirmHistoricalDelivery(scope RegistryScope,evidence []Deliv
  if len(evidence)==0||len(evidence)>32{return 0,nil}
  for _,e:=range evidence{if !e.valid(){return 0,errors.New("invalid UCE wire delivery evidence")}}
  done,err:=r.begin();if err!=nil{return 0,err};defer done()
+ count:=r.confirmHistoricalDeliveryLocked(scope,evidence)
+ if count==0{return 0,nil}
+ if err=r.saveLocked();err!=nil{return 0,err}
+ return count,nil
+}
+
+func(r *Registry) confirmHistoricalDeliveryLocked(scope RegistryScope,evidence []DeliveryEvidence)int{
  count:=0
  now:=time.Now();protected:=r.protectedLocked(nil)
  for k,entry:=range r.refs{
@@ -78,9 +85,7 @@ func(r *Registry) ConfirmHistoricalDelivery(scope RegistryScope,evidence []Deliv
   }
   if changed{r.refs[k]=entry;count++}
  }
- if count==0{return 0,nil}
- if err=r.saveLocked();err!=nil{return 0,err}
- return count,nil
+ return count
 }
 
 func(e RegisteredRef) HasHistoricalDelivery()bool{

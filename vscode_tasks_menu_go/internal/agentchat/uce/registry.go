@@ -70,6 +70,7 @@ type registryFile struct {
 	Version int             `json:"version"`
 	Refs    []RegisteredRef `json:"refs"`
 	NextID  uint64          `json:"next_id,omitempty"`
+	PendingDelivery *wireDeliveryCheckpoint `json:"pending_delivery,omitempty"`
 }
 
 const maxRegistryMetadata = 32 << 20
@@ -92,6 +93,7 @@ type Registry struct {
 	maxRefs int
 	refs map[registryKey]RegisteredRef
 	nextID uint64
+	pendingDelivery *wireDeliveryCheckpoint
 }
 
 // A fresh transaction reloads the last committed metadata under one shared
@@ -135,6 +137,7 @@ func(r *Registry) begin()(func(),error){
 	if err!=nil{m.Unlock();r.mu.Unlock();return nil,err}
 	done:=func(){unlock();m.Unlock();r.mu.Unlock()}
 	if err=r.reloadLocked();err!=nil{done();return nil,err}
+	if err=r.recoverWireDeliveryLocked();err!=nil{done();return nil,err}
 	return done,nil
 }
 
@@ -150,7 +153,7 @@ func readRegistryFile(path string, limit int64)([]byte,error){
 
 func(r *Registry) reloadLocked()error{
 	b,err:=readRegistryFile(r.metadataPath(),maxRegistryMetadata)
-	if errors.Is(err,os.ErrNotExist){r.refs=map[registryKey]RegisteredRef{};r.nextID=0;return nil}
+	if errors.Is(err,os.ErrNotExist){r.refs=map[registryKey]RegisteredRef{};r.nextID=0;r.pendingDelivery=nil;return nil}
 	if err!=nil{return err}
 	var stored registryFile
 	if json.Unmarshal(b,&stored)!=nil||stored.Version!=1||len(stored.Refs)>8192{return errors.New("UCE registry unreadable; refusing to reuse reference namespace")}
@@ -165,7 +168,7 @@ func(r *Registry) reloadLocked()error{
 			n,e:=strconv.ParseUint(entry.Ref.ID[1:],36,64);if e==nil&&n>stored.NextID{stored.NextID=n}
 		}
 	}
-	r.refs=refs;r.nextID=stored.NextID;return nil
+	r.refs=refs;r.nextID=stored.NextID;r.pendingDelivery=stored.PendingDelivery;return nil
 }
 
 func stringsHasAllocatorPrefix(s string)bool{return len(s)>1&&s[0]=='n'}
@@ -322,7 +325,7 @@ func(r *Registry) saveLocked()error{
 	keys:=make([]registryKey,0,len(r.refs));for k:=range r.refs{keys=append(keys,k)}
 	sort.Slice(keys,func(i,j int)bool{return registryKeyLess(keys[i],keys[j])})
 	refs:=make([]RegisteredRef,0,len(keys));for _,k:=range keys{refs=append(refs,r.refs[k])}
-	b,err:=json.MarshalIndent(registryFile{Version:1,Refs:refs,NextID:r.nextID},"","  ")
+	b,err:=json.MarshalIndent(registryFile{Version:1,Refs:refs,NextID:r.nextID,PendingDelivery:r.pendingDelivery},"","  ")
 	if err!=nil{return err}
 	if len(b)>maxRegistryMetadata{return errors.New("UCE registry metadata limit exceeded")}
 	if err=registryAtomicWrite(r.metadataPath(),append(b,'\n'));err!=nil{return err}

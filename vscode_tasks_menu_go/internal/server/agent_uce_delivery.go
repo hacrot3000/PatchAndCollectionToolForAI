@@ -14,14 +14,33 @@ import (
 func(s *Server) agentRecordUCEWireDelivery(owner,sessionID string,p *agentchat.UCEWireProjection){
  if p==nil||!agentUCEToolEnabled(){return}
  reg,scope,err:=s.agentUCERegistry(owner,sessionID);if err!=nil{return}
+ rows:=uceWireDeliveryRows(p)
+ _,_ = reg.ConfirmHistoricalDelivery(scope,rows)
+}
+
+func uceWireDeliveryRows(p *agentchat.UCEWireProjection)[]uce.DeliveryEvidence{
+ if p==nil{return nil}
  rows:=make([]uce.DeliveryEvidence,0,len(p.Receipts))
+ now:=time.Now().UTC()
  for _,v:=range p.Receipts{
   rows=append(rows,uce.DeliveryEvidence{
    ObservationBinding:uce.ObservationBinding{ObservationSHA256:v.ObservationSHA256,CatalogSHA256:v.CatalogSHA256},
-   RunID:p.RunID,Attempt:p.Attempt,PayloadSHA256:p.PayloadSHA256,At:time.Now().UTC(),
+   RunID:p.RunID,Attempt:p.Attempt,PayloadSHA256:p.PayloadSHA256,At:now,
   })
  }
- _,_ = reg.ConfirmHistoricalDelivery(scope,rows)
+ return rows
+}
+
+// Called synchronously by the successful-response observer, not a stream
+// delta callback. Failure is diagnostic only and cannot retry provider or
+// authorize execution. The existing post-router confirmation is a fallback.
+func(s *Server) agentCheckpointUCEUnifiedDelivery(owner,sessionID,projectID,executionAttemptID string,p *agentchat.UCEWireProjection){
+ if p==nil||!agentUCEToolEnabled(){return}
+ reg,scope,err:=s.agentUCERegistry(owner,sessionID)
+ if err!=nil||scope.ProjectID!=projectID{return}
+ if err=reg.RecordSuccessfulWireDelivery(scope,executionAttemptID,uceWireDeliveryRows(p));err!=nil{
+  s.recordAgentDebugEvent(owner,sessionID,"","uce_coverage","wire.checkpoint_failed","","Delivery checkpoint unavailable; no provider replay")
+ }
 }
 
 

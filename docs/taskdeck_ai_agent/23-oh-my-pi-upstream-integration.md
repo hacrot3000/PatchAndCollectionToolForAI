@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-03.2.3 Unified durable delivery recovery and integration; B48 compact post-state binding + Legacy recovery coded; 04.2 register lifecycle; 09.1.3, 08.2.2, 07.1.1, 05.2.2 remain; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-04.2 register lifecycle; 09.1.3 measurement, 08.2.2, 07.1.1, 05.2.2 remain; consolidated verification pending; milestone-only CI.
 
-**Tiến độ tổng thể: 55/72 subtask = 76,39%** (Lane A 21 + Lane B 34; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 56/72 subtask = 77,78%** (Lane A 21 + Lane B 35; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `6f472402b08bebcf3a680f0e6e63b390b38a7d38` (B48 compact post-state binding and Legacy delivery recovery). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
 
@@ -14,10 +14,10 @@
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
-| Phase hoàn tất | 4 | 12 | 33,33% |
-| Task hoàn tất | 15 | 24 | 62,50% |
-| Subtask đã hoàn tất theo scope | 55 | 72 | 76,39% |
-| Preparation + construction (OMP-00..10) | 55 | 66 | 83,33% |
+| Phase hoàn tất | 5 | 12 | 41,67% |
+| Task hoàn tất | 16 | 24 | 66,67% |
+| Subtask đã hoàn tất theo scope | 56 | 72 | 77,78% |
+| Preparation + construction (OMP-00..10) | 56 | 66 | 84,85% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -27,7 +27,7 @@
 | OMP-00 | Nghiên cứu baseline, quyết định kiến trúc, upstream lock và license | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
-| OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
+| OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 2/2 | 6/6 | 100% | CODED |
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 3/6 | 50% | IN_PROGRESS |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 34/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 35/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -325,10 +325,10 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 03.1.1 Read latest HANDOFF 22/source checkpoint, confirm scope ownership and exact HEAD.
   - [x] 03.1.2 Map existing parser/IR/registry/preview/revision to PORT_MAP; mark reuse vs missing; no duplicate implementation.
   - [x] 03.1.3 Freeze adapter APIs, capability flags, shared Legacy/Unified path and version/migration compatibility.
-- [ ] OMP-03.2 — Snapshot enhancements.
+- [x] OMP-03.2 — Snapshot enhancements.
   - [x] 03.2.1 Implement/augment exact seen coverage, historical vs active context, raw hashes and truncation semantics.
   - [x] 03.2.2 Adapt proven carry-forward, dedupe/pins/eviction, bounded storage and targeted REF_EXPIRED/UNSEEN response.
-  - [ ] 03.2.3 Bind post-state refs to native receipt, restart/hot-switch/compaction; preserve full scope and no independent reader.
+  - [x] 03.2.3 Bind post-state refs to native receipt, restart/hot-switch/compaction; preserve full scope and no independent reader.
 
 ### OMP-04 — Register and code reuse [WAIT_UCE]
 - [x] OMP-04.1 — Register IR and virtual resolution.
@@ -812,3 +812,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `9028042459bdc00e82db0dc03645a4a1680474cc`. Concurrent compact UCE feedback uses short keys; exact old observation hash would otherwise be lost, preventing historical delivery of new F after PATCH. Rebind only unchanged post-state catalog to exact compact bytes under original native receipt and scoped registry transaction; no new coverage/ref or actual delivery. Fallback to original verbose bound receipt if rebind unavailable. Compact wire candidates require PASS/local-only/post-state catalog and exact canonical tool output; private binding still gates actual historical delivery, never active source. Reuse durable successful current Legacy projection on completed journal recovery/sync, no transport replay or native action; skip expired unprotected refs. Tests authored for reopen, scope, changed catalog, idempotent confirm and active exclusion. Unified durable post-response crash recovery remains open; no new checklist credit, 55/72 (76.39%), source 55/66 (83.33%). No manual CI or test execution.
 
 - B48 source `6f472402b08bebcf3a680f0e6e63b390b38a7d38` verified on main; scoped diff 10 paths. No manual CI; tests authored but not executed. OMP-03.2.3 remains partial until Unified durable recovery is integrated.
+
+### Batch B49 — Unified successful-wire checkpoint recovery (2026-12-01)
+
+- Parent `2424511eb5ab239920ebd7f409f3ad80b9cc2f59`. After complete successful transport and final UCE call fence, Unified observer stages exact scoped hash-only delivery checkpoint with outer attempt identity before final run event publication; second atomic registry metadata replacement promotes matching prior bindings and retires checkpoint. Registry reload automatically completes interrupted checkpoint under existing process/OS lock, invalid checksum discarded, no provider/native replay, no ACK or active context inference. Existing post-router confirmation remains fallback and idempotent. No source/prompt data, no new execution lane or provider request; checkpoint failure diagnostic only, registry access fails closed on recovery persistence failure. B48 Legacy and compact post-state binding retained. Focused tests simulate first-write crash, reopen/hot-switch, invalid/unbound evidence, repeated confirmation and post-state active exclusion. Source credit 03.2.3, OMP-03 CODED; 56/72 (77.78%), source 56/66 (84.85%). Tests authored, not run; no manual CI. Full Unified and restart integration verification pending OMP-11. Missing checkpoint from earlier versions or storage failure cannot be reconstructed by guessing.
