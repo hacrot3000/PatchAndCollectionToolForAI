@@ -141,8 +141,17 @@ func TestAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T){
 // Exercise real native line proofs after external writes between provider turns.
 // No replacement collector, no external provider, no implicit Patch approval.
 func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) {
-	// This fixture asserts the exact verbose legacy wire contract, not UCP.
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+ testAgentCLP20NativeRangeExternalMutation(t,false)
+}
+
+// Selected by the existing early PriorityManifest gate.
+func TestPriorityManifestNativeCompactRangeCoverage(t *testing.T) {
+ testAgentCLP20NativeRangeExternalMutation(t,true)
+}
+
+func testAgentCLP20NativeRangeExternalMutation(t *testing.T,compact bool) {
+ mode:="legacy";if compact{mode="uce"}
+ t.Setenv("TASKDECK_EDIT_MODE", mode)
  s, id := newAgentConversationFixture(t, "stateless")
  s.AgentCollectionCall = nil
  _, testFile, _, ok := runtime.Caller(0)
@@ -161,6 +170,7 @@ func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) 
  const b = "package fixture\n// CLP20_REVISION_B\n"
  if err := os.WriteFile(path, []byte(a), 0600); err != nil { t.Fatal(err) }
  expected := []string{a,a,b,b,a}
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  revisions := []string{}
  receipts := map[string]string{}
  runs := map[string]bool{}
@@ -180,6 +190,15 @@ func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) 
     }
    }
    if n != 1 || receipt == "" { t.Fatal("missing or duplicate current receipt") }
+   wireReceipt:=receipt
+   if compact {
+    saved,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+    canonical:="";count:=0
+    for _,item:=range saved.History{if item.Type=="function_call_output"&&item.CallID==key{canonical=item.Content;count++}}
+    projected,ok:=agentchat.CompactNativeCollectionObservation(canonical)
+    if count!=1||!ok||receipt!=projected||receipt==canonical{t.Fatal("compact wire does not match durable native receipt")}
+    receipt=canonical
+   }
    receipts[key] = receipt
    var o struct {
     Status string
@@ -205,7 +224,7 @@ func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) 
    if err != nil || string(current) != expected[calls-2] { t.Fatal("native collection modified source") }
    marker := "CLP20_REVISION_A"
    if expected[calls-2] == b { marker = "CLP20_REVISION_B" }
-   if !strings.Contains(o.Text, marker) { t.Fatal("native observation stale after external edit") }
+   if !strings.Contains(o.Text, marker)||!strings.Contains(wireReceipt,marker) { t.Fatal("native observation stale after external edit") }
   }
   if calls == 6 { return agentchat.ResponsesResult{ResponseID:"done", Text:"Verified the changing source."},nil }
   if calls > 6 { t.Fatalf("unexpected provider call %d", calls) }
@@ -214,6 +233,7 @@ func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) 
    if err := os.WriteFile(path, []byte(expected[calls-1]), 0600); err != nil { t.Fatal(err) }
   }
   args := fmt.Sprintf(`{"id":"mutation-%d","actions":[{"type":"range","path":"clp20_mutation.go","start_line":1,"end_line":2}]}`,calls)
+  if compact {raw,e:=json.Marshal(map[string]string{"c":"read clp20_mutation.go 1:2"});if e!=nil{t.Fatal(e)};args=string(raw)}
   return agentchat.ResponsesResult{ResponseID:fmt.Sprintf("reply-%d",calls),Calls:[]agentchat.FunctionCall{{CallID:fmt.Sprintf("mutation-read-%d",calls),Name:"taskdeck_collect_workspace",Arguments:args}}},nil
  }
  w := invokeAI(t,s.agentChatSessionItemAPI,"POST","/api/agent/sessions/"+id+"/messages",map[string]any{"message":"Audit the file read-only","confirm_external":true,"expected_revision":1})
@@ -221,8 +241,6 @@ func TestAgentCLP20NativeRangeExternalMutationInvalidatesCoverage(t *testing.T) 
  if revisions[0] != revisions[1] || revisions[2] != revisions[3] || revisions[0] == revisions[2] || revisions[0] != revisions[4] {
   t.Fatalf("source revision mismatch: %v",revisions)
  }
- store, err := s.agentChatStore()
- if err != nil { t.Fatal(err) }
  saved, err := store.Get(id,"local")
  if err != nil { t.Fatal(err) }
  g, ok := saved.ReadCollectionGuard()

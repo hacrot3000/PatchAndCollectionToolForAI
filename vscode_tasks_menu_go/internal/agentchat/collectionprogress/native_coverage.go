@@ -2,6 +2,9 @@ package collectionprogress
 
 import (
  "encoding/json"
+ "crypto/sha256"
+ "fmt"
+ "strings"
 )
 
 const maxRetainedCoverageIntervals=1024
@@ -57,6 +60,27 @@ func requestedLineRange(a map[string]any,total uint64)(LineRange,bool){
  return LineRange{first,last},true
 }
 
+// NativeLineReportVisible verifies complete numbered report bytes in the
+// delivered excerpt. Clipped unrelated sync documents do not invalidate
+// these bytes. This alone proves neither native provenance nor edit authority.
+func NativeLineReportVisible(excerpt string, action int, kind, digest string) bool {
+ if action<1||action>1024||!validDigest(digest)||len(excerpt)>(96<<10)+256{return false}
+ switch kind{case "file","range","head","tail":default:return false}
+ header:=fmt.Sprintf("\nPath        : reports/%03d_%s.md\n",action,kind)
+ if strings.Count(excerpt,header)!=1{return false}
+ rest:=excerpt[strings.Index(excerpt,header)+len(header):]
+ const begin="[BEGIN TEXT CONTENT]\n"
+ const end="\n[END TEXT CONTENT]\n"
+ i:=strings.Index(rest,begin)
+ if i<0||i>2048||strings.Contains(rest[:i],"[PTV CLEAR-TEXT ENTRY")||
+  strings.Contains(rest[:i],"[TRUNCATED")||
+  !strings.Contains(rest[:i],"SHA-256     : "+digest+"\n"){return false}
+ body:=rest[i+len(begin):]
+ j:=strings.Index(body,end)
+ if j<0||j>96<<10{return false}
+ return fmt.Sprintf("%x",sha256.Sum256([]byte(body[:j])))==digest
+}
+
 // ObserveNativeRead compares only the exact current authenticated native
 // receipt. All actions must have complete, request-bound proof. Older
 // full-file receipts keep their exact-content comparison; range, symbol and
@@ -80,11 +104,12 @@ func ObserveNativeRead(exact EvidenceIndex,coverage *CoverageIndex,b ObjectiveBi
   Partial bool `json:"partial_evidence_available"`
   Truncated *bool `json:"text_excerpt_truncated"`
   Lines json.RawMessage `json:"native_line_reads"`
+  Excerpt string `json:"text_excerpt"`
  }
  if json.Unmarshal([]byte(receipt),&o)!=nil{return unknown()}
  if len(o.Lines)==0{return fallback()}
  if o.Source!="native_patch_tool_collect"||o.Project.Key!=projectKey||o.Project.ID!=projectID||o.SessionID==""||o.RunID==""||
-  o.Status!="PASS"||o.NativeStatus!="PASS"||o.RC==nil||*o.RC!=0||!o.Verified||o.Partial||o.Truncated==nil||*o.Truncated{return unknown()}
+  o.Status!="PASS"||o.NativeStatus!="PASS"||o.RC==nil||*o.RC!=0||!o.Verified||o.Partial||o.Truncated==nil{return unknown()}
  expected,err:=BindCollectionScope(b,projectKey,projectID,request,scope.SourceRevisionDigest)
  if err!=nil||expected!=scope{return unknown()}
  obj,err:=canonicalRequest(request);if err!=nil{return unknown()}
@@ -95,6 +120,7 @@ func ObserveNativeRead(exact EvidenceIndex,coverage *CoverageIndex,b ObjectiveBi
  for _,p:=range proofs{
   i:=p.ActionIndex-1
   if i<0||i>=len(actions)||seen[i]||!validDigest(p.ReportSHA256){return unknown()}
+  if *o.Truncated&&!NativeLineReportVisible(o.Excerpt,p.ActionIndex,p.Type,p.ReportSHA256){return unknown()}
   a,ok:=actions[i].(map[string]any);if !ok||a["path"]!=p.Path||a["type"]!=p.Type{return unknown()}
   key,ok:=NewCoverageKey(b,p.Path,p.SourceRevisionSHA256);if !ok{return unknown()}
   rr,ok:=requestedLineRange(a,p.TotalLines);if !ok||rr!=(LineRange{p.StartLine,p.EndLine}){return unknown()}

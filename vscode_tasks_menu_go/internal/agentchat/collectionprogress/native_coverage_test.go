@@ -2,6 +2,7 @@ package collectionprogress
 
 import(
  "encoding/json"
+ "crypto/sha256"
  "fmt"
  "strings"
  "testing"
@@ -98,4 +99,29 @@ func BenchmarkNativeCoverageMetadata(b *testing.B){
    }
   })
  }
+}
+
+func TestNativeLineReportVisibleClippedCompanion(t *testing.T) {
+ report:="# range reader\n\nPath: `a.go`\nTotal lines: 1\nSelected: 1-1\n\n```text\n1: a\n```\n\n"
+ digest:=fmt.Sprintf("%x",sha256.Sum256([]byte(report)))
+ prefix:="\nPath        : reports/001_range.md\nSHA-256     : "+digest+"\n[BEGIN TEXT CONTENT]\n"
+ suffix:="\n[END TEXT CONTENT]\n[TRUNCATED: unrelated sync docs]\n"
+ excerpt:=prefix+report+suffix
+ if !NativeLineReportVisible(excerpt,1,"range",digest){t.Fatal("complete visible report rejected")}
+ for _,bad:=range []string{prefix+report[:len(report)-1]+suffix,prefix+report,prefix+"[TRUNCATED]"+report+suffix,strings.Replace(excerpt,"001_range","002_range",1),excerpt+excerpt,strings.Replace(excerpt,digest,strings.Repeat("f",64),1)}{
+  if NativeLineReportVisible(bad,1,"range",digest){t.Fatal("clipped, changed or ambiguous report accepted")}
+ }
+ b:=counterFixture(t).Objective
+ req:=[]byte(`{"project":{"key":"key","id":"id"},"actions":[{"type":"range","path":"a.go","start_line":1,"end_line":1}]}`)
+ scope,err:=BindCollectionScope(b,"key","id",req,"");if err!=nil{t.Fatal(err)}
+ o:=map[string]any{"source":"native_patch_tool_collect","project":map[string]string{"key":"key","id":"id"},"native_session_id":"native","run_id":"read","status":"PASS","native_status":"PASS","rc":0,"evidence_verified":true,"text_excerpt_truncated":true,"text_excerpt":excerpt,"native_line_reads":[]any{map[string]any{"path":"a.go","type":"range","action_index":1,"total_lines":1,"start_line":1,"end_line":1,"source_revision_sha256":strings.Repeat("a",64),"report_sha256":digest}}}
+ raw,_:=json.Marshal(o)
+ exact,index,n:=ObserveNativeRead(NewEvidenceIndex(b),nil,b,scope,"key","id",req,string(raw))
+ if n!=VerifiedNew||index==nil{t.Fatal("exact visible native proof not counted",n)}
+ _,_,n=ObserveNativeRead(exact,index,b,scope,"key","id",req,string(raw))
+ if n!=VerifiedDuplicate{t.Fatal("exact duplicate not counted",n)}
+ o["text_excerpt"]=prefix+report
+ raw,_=json.Marshal(o)
+ _,_,n=ObserveNativeRead(exact,index,b,scope,"key","id",req,string(raw))
+ if n!=UnknownNovelty{t.Fatal("undelivered proof acquired coverage",n)}
 }

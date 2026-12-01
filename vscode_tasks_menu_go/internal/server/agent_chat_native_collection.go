@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
@@ -336,12 +337,22 @@ func agentNativeCollectionObservation(root string, identity patchtool.ProjectIde
 				outcome["uce_coverage_status"] = "UNSEEN_TRUNCATED"
 				outcome["uce_next"] = "No new F/H/Q authority from this clipped observation. Use a narrower native COLLECT file/range/head/tail/search action for the required path and lines; do not repeat the same broad request. Full ZIP/TXT stays in native History."
 			}
-			// Full-file evidence is derived from the exact native ZIP, never the
-			// model-facing excerpt. Keep the legacy no-truncation requirement.
-			if outcome["status"] == "PASS" && !truncated {
+			// Retain full-file and UCE no-truncation gates. CLP20 line
+			// novelty uses exact native ZIP reports only when all their
+			// bytes survived the companion excerpt.
+			if outcome["status"] == "PASS" {
 				full, lines := agentNativeReadProofs(root, zipPath, identity)
-				if len(full) > 0 {
+				if !truncated && len(full) > 0 {
 					outcome["native_full_file_reads"] = full
+				}
+				if truncated {
+					visible := lines[:0]
+					for _, proof := range lines {
+						if cp.NativeLineReportVisible(excerpt, proof.ActionIndex, proof.Type, proof.ReportSHA256) {
+							visible = append(visible, proof)
+						}
+					}
+					lines = visible
 				}
 				if len(lines) > 0 {
 					outcome["native_line_reads"] = lines
