@@ -18,6 +18,7 @@ type DatabasePermissionDecision struct {
  AttemptID, InputSnapshotID, CallID, ArgumentsSHA256, Challenge string
  Revision uint64
  Selected []agentdb.Choice
+ OwnerReason string
 }
 type databasePermissionDecision struct{
  DatabasePermissionDecision
@@ -53,9 +54,9 @@ func PendingDatabasePermission(record Record)(agentchat.HistoryItem,bool){
  return agentchat.HistoryItem{},false
 }
 
-func databasePermissionResult(record Record,call agentchat.HistoryItem,selected []agentdb.Choice)(agentchat.HistoryItem,error){
+func databasePermissionResult(record Record,call agentchat.HistoryItem,selected []agentdb.Choice,ownerReason ...string)(agentchat.HistoryItem,error){
  req,err:=agentdb.ParsePermission(call.Arguments);if err!=nil{return agentchat.HistoryItem{},err}
- output,err:=agentchat.EncodeDatabasePermissionResult(req,selected);if err!=nil{return agentchat.HistoryItem{},err}
+ output,err:=agentchat.EncodeDatabasePermissionResult(req,selected,ownerReason...);if err!=nil{return agentchat.HistoryItem{},err}
  return agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:output,OriginRunID:record.Spec.RunID,ProviderID:record.Spec.ProviderID,ModelID:record.Spec.ModelID,ParentTurnID:record.Spec.ParentTurnID},nil
 }
 
@@ -69,9 +70,9 @@ func DatabasePermissionChallengeKey(record Record,callID string)string{
 
 // DatabasePermissionResult prepares the exact canonical result for building
 // the successor context snapshot. It does not install rights or queue work.
-func DatabasePermissionResult(record Record,selected []agentdb.Choice)(agentchat.HistoryItem,error){
+func DatabasePermissionResult(record Record,selected []agentdb.Choice,ownerReason ...string)(agentchat.HistoryItem,error){
  c,ok:=PendingDatabasePermission(record);if !ok{return agentchat.HistoryItem{},errDatabaseDecision}
- return databasePermissionResult(record,c,selected)
+ return databasePermissionResult(record,c,selected,ownerReason...)
 }
 
 // ContinueWithDatabasePermissionDecision is the only native approval path.
@@ -84,7 +85,7 @@ func(m *Manager) ContinueWithDatabasePermissionDecision(runID,newSnapshotID stri
  record,ok:=m.Get(runID);if !ok{return Record{},errDatabaseDecision}
  c,ok:=PendingDatabasePermission(record);if !ok{return Record{},errDatabaseDecision}
  selected:=append([]agentdb.Choice(nil),req.Selected...)
- result,err:=databasePermissionResult(record,c,selected);if err!=nil{return Record{},err}
+ result,err:=databasePermissionResult(record,c,selected,req.OwnerReason);if err!=nil{return Record{},err}
  req.Selected=selected
  decision:=&databasePermissionDecision{DatabasePermissionDecision:req,grants:grants,scope:scope,target:target,challengeKey:DatabasePermissionChallengeKey(record,c.CallID),challenge:req.Challenge,revision:req.Revision,selected:selected}
  return m.continueWithToolResults(runID,[]agentchat.HistoryItem{result},newSnapshotID,req.AttemptID,nil,decision)
@@ -111,7 +112,7 @@ func guardRunDatabasePermissionContinuation(record Record,results []agentchat.Hi
   decision.scope.ConversationID!=record.Spec.ConversationID||decision.challengeKey!=DatabasePermissionChallengeKey(record,c.CallID)||decision.grants==nil||len(results)!=1{return errDatabaseDecision}
  req,err:=agentdb.ParsePermission(c.Arguments)
  if err!=nil||req.ProfileID!=decision.target.ProfileID||req.Database!=decision.target.Database{return errDatabaseDecision}
- expected,err:=databasePermissionResult(record,c,decision.selected)
+ expected,err:=databasePermissionResult(record,c,decision.selected,decision.OwnerReason)
  if err!=nil||results[0]!=expected{return errDatabaseDecision}
  return nil
 }

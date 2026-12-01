@@ -54,6 +54,7 @@ type agentRunDBDecisionRequest struct {
  Challenge string `json:"challenge,omitempty"`
  Selected []agentdb.Choice `json:"selected,omitempty"`
  ConfirmExternal bool `json:"confirm_external,omitempty"`
+ OwnerReason string `json:"owner_reason,omitempty"`
 }
 
 func agentRunDBPermissionBinding(run agentrun.Record, inputs AgentRunInputs, req agentRunDBDecisionRequest, callID string)(agentchat.HistoryItem,error){
@@ -78,8 +79,8 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  var extra any
  if d.Decode(&extra)!=io.EOF||req.AttemptID==""||req.InputSnapshotID==""||
   (req.Action!="prepare"&&req.Action!="decide"&&req.Action!="recover")||
-  (req.Action=="recover"&&(req.Challenge!=""||len(req.Selected)!=0))||
-  (req.Action=="prepare"&&(req.Challenge!=""||len(req.Selected)!=0)){
+  (req.Action=="recover"&&(req.Challenge!=""||len(req.Selected)!=0||req.OwnerReason!=""))||
+  (req.Action=="prepare"&&(req.Challenge!=""||len(req.Selected)!=0||req.OwnerReason!="")){
   http.Error(w,"invalid database permission decision binding",400);return
  }
  if (req.Action=="decide"||req.Action=="recover")&&!req.ConfirmExternal{http.Error(w,"explicit owner and provider consent required",403);return}
@@ -162,8 +163,8 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
   writeJSON(w,200,map[string]any{"challenge":pending.ID,"profile_name":profileName,"review_revision":x.Revision,"request":pending.Request,"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID,"arguments_sha256":req.ArgumentsSHA256})
   return
  }
- result,err:=agentrun.DatabasePermissionResult(run,req.Selected)
- if err!=nil{http.Error(w,"invalid or unrequested grant selection",400);return}
+ result,err:=agentrun.DatabasePermissionResult(run,req.Selected,req.OwnerReason)
+ if err!=nil{http.Error(w,"invalid grant selection or owner reason (max 1500 UTF-8 bytes; bounded receipt)",400);return}
  history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
  snapshots,err:=s.agentContextSnapshotStore(owner)
  if err!=nil{http.Error(w,"snapshot store unavailable",503);return}
@@ -171,7 +172,7 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  snapshot,err:=snapshots.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,sources,inputs.Snapshot.Policy)
  if err!=nil{http.Error(w,"database permission continuation snapshot could not be saved",409);return}
  if r.Context().Err()!=nil{return}
- decision:=agentrun.DatabasePermissionDecision{AttemptID:req.AttemptID,InputSnapshotID:req.InputSnapshotID,CallID:callID,ArgumentsSHA256:req.ArgumentsSHA256,Challenge:req.Challenge,Revision:x.Revision,Selected:req.Selected}
+ decision:=agentrun.DatabasePermissionDecision{AttemptID:req.AttemptID,InputSnapshotID:req.InputSnapshotID,CallID:callID,ArgumentsSHA256:req.ArgumentsSHA256,Challenge:req.Challenge,Revision:x.Revision,Selected:req.Selected,OwnerReason:req.OwnerReason}
  updated,err:=manager.ContinueWithDatabasePermissionDecision(runID,snapshot.ID,decision,agentDatabaseGrants,scope,target)
  if err!=nil{http.Error(w,"database permission decision not committed; refresh and review",409);return}
  s.resumeWorkflowForContinuedRun(owner,runID)

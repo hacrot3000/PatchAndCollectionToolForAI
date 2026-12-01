@@ -2,6 +2,8 @@ package agentchat
 
 import (
  "encoding/json"
+ "strings"
+ "unicode/utf8"
 
  "bletonfc/vscode_tasks_menu/internal/agentdb"
 )
@@ -12,14 +14,18 @@ type DatabasePermissionResult struct{
  Status string `json:"status"`
  Granted map[string][]agentdb.Operation `json:"granted"`
  Scope string `json:"scope"`
+ OwnerReason string `json:"owner_reason,omitempty"`
 }
-func EncodeDatabasePermissionResult(req agentdb.PermissionRequest,choices []agentdb.Choice)(string,error){
+func EncodeDatabasePermissionResult(req agentdb.PermissionRequest,choices []agentdb.Choice,ownerReason ...string)(string,error){
+ if len(ownerReason)>1{return "",ErrInvalidSession}
+ reason:=""
+ if len(ownerReason)==1{reason=strings.TrimSpace(ownerReason[0]);if !utf8.ValidString(reason)||len(reason)>1500{return "",ErrInvalidSession}}
  if err:=req.Validate();err!=nil{return "",err}
  allowed:=map[agentdb.Choice]bool{}
  for _,t:=range req.Tables{for _,op:=range t.Operations{allowed[agentdb.Choice{Table:t.Table,Operation:op}]=true}}
  seen:=map[agentdb.Choice]bool{}
  for _,c:=range choices{if !allowed[c]||seen[c]{return "",agentdb.ErrDenied};seen[c]=true}
- out:=DatabasePermissionResult{Status:"DENIED",Granted:map[string][]agentdb.Operation{},Scope:"conversation_until_daemon_restart"}
+ out:=DatabasePermissionResult{Status:"DENIED",Granted:map[string][]agentdb.Operation{},Scope:"conversation_until_daemon_restart",OwnerReason:reason}
  if len(choices)>0{out.Status="GRANTED"}
  for _,t:=range req.Tables{for _,op:=range t.Operations{if seen[agentdb.Choice{Table:t.Table,Operation:op}]{out.Granted[t.Table]=append(out.Granted[t.Table],op)}}}
  raw,err:=json.Marshal(out)
@@ -44,7 +50,7 @@ func ValidDatabasePermissionRecord(call ToolCallRecord,history []HistoryItem)boo
  if askUserDecode(call.Result,&result)!=nil{return false}
  var choices []agentdb.Choice
  for table,ops:=range result.Granted{for _,op:=range ops{choices=append(choices,agentdb.Choice{Table:table,Operation:op})}}
- expected,err:=EncodeDatabasePermissionResult(req,choices)
+ expected,err:=EncodeDatabasePermissionResult(req,choices,result.OwnerReason)
  return err==nil&&expected==call.Result
 }
 

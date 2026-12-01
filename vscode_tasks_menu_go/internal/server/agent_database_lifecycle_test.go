@@ -62,7 +62,7 @@ func TestAgentDatabaseLocalLifecycle(t *testing.T){
   switch calls{
   case 1:result.Calls=[]agentchat.FunctionCall{{Name:agentdb.PermissionTool,CallID:"permission-1",Arguments:permission}}
   case 2:
-   if !strings.Contains(string(body),"GRANTED"){t.Fatal("permission result missing")}
+   if !strings.Contains(string(body),"GRANTED")||!strings.Contains(string(body),"fixture owner approval"){t.Fatal("permission result or owner reason missing")}
    result.Calls=[]agentchat.FunctionCall{{Name:agentdb.ExecuteTool,CallID:"write-1",Arguments:insert}}
   case 3:
    x:=get()
@@ -83,7 +83,9 @@ func TestAgentDatabaseLocalLifecycle(t *testing.T){
  endpoint:="/api/agent/sessions/"+id+"/tools/permission-1/database-permission"
  decision:=func(action,challenge string,selected []agentdb.Choice,revision uint64) (int,string){
   t.Helper()
-  w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint,map[string]any{"action":action,"challenge":challenge,"selected":selected,"confirm_external":true,"arguments_sha256":x.ToolCalls[0].ArgumentsSHA256,"expected_revision":revision})
+  req:=map[string]any{"action":action,"challenge":challenge,"selected":selected,"confirm_external":true,"arguments_sha256":x.ToolCalls[0].ArgumentsSHA256,"expected_revision":revision}
+  if action=="decide"{req["owner_reason"]="fixture owner approval"}
+  w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint,req)
   return w.Code,w.Body.String()
  }
  review:=func()string{

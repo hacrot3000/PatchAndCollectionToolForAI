@@ -77,7 +77,7 @@ func(s *Server) agentDBResolve(x agentchat.Session,profileID,database string)(ag
   return out,agentdb.ErrDenied
  }
  store,err:=s.databaseProfileStore();if err!=nil{return out,errors.New("database profile store unavailable")}
- profile,err:=store.Get(profileID);if err!=nil{return out,errors.New("saved database profile unavailable")}
+ profile,err:=store.Get(profileID);if err!=nil{return out,errors.New("saved database profile unavailable: use the exact saved profile ID, not its display name; deny and ask AI to correct the request")}
  if profile.ReadOnly||databaseProfileProduction(profile)||profile.Transport!=dbprofile.TransportDirect{
   return out,errors.New("read-only, production and non-direct profiles are not enabled for Agent database writes")
  }

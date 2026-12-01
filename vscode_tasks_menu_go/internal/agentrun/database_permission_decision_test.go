@@ -49,7 +49,8 @@ func TestDatabasePermissionDenialWithoutLiveProfile(t *testing.T) {
  scope:=agentdb.Scope{Owner:"local",Workspace:"/fixture",ProjectID:"project",ConversationID:r.Spec.ConversationID}
  target:=agentdb.Target{ProfileID:"db",Database:"main"}
  req:=DatabasePermissionDecision{AttemptID:r.Spec.AttemptID,InputSnapshotID:r.Spec.ContextSnapshotID,CallID:"write",ArgumentsSHA256:agentchat.BodyDigest([]byte(r.History[0].Arguments)),Revision:7}
- result,err:=DatabasePermissionResult(r,nil)
+ req.OwnerReason="Read-only SELECT only; no writes."
+ result,err:=DatabasePermissionResult(r,nil,req.OwnerReason)
  if err!=nil{t.Fatal(err)}
  wrong:=req;wrong.AttemptID="stale"
  if _,err=m.ContinueWithDatabasePermissionDecision(r.Spec.RunID,"next",wrong,grants,scope,target);err==nil{t.Fatal("stale denial accepted")}

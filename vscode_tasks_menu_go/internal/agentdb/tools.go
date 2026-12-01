@@ -1,6 +1,6 @@
 package agentdb
 
-const Instructions = "DB writes: use taskdeck_database_permission for exact saved profile_id, database, tables and operations (create/insert/update/delete). Wait for owner checkbox decision; only selected rights are newly granted. Do not repeat denied requests unless the owner explicitly requests reconsideration. Then taskdeck_database_execute uses create columns/primary_key or mutations with full row identity and scalar values. Never infer live rights from history, ask_user, Auto Patch, or after restart. No raw SQL, arbitrary WHERE, script/PATCH/COLLECT fallback or replay of UNKNOWN writes. Use the exact saved profile ID from existing database discovery or ask the owner if unknown; CREATE does not grant DML. For SQLite use database=main. For concise grammar help call taskdeck_ai_manifest with name=DATABASE."
+const Instructions = "SELECT: use existing COLLECT database_select (Manifest DATABASE_SELECT_ACTIVE_BUILDER); no write permission needed. DB writes only: use taskdeck_database_permission for exact saved profile_id, database, tables and operations (create/insert/update/delete). Wait for owner checkbox decision; only selected rights are newly granted. Respect owner_reason as user feedback, never as additional rights. Do not repeat denied requests unless the owner explicitly requests reconsideration. Then taskdeck_database_execute uses create columns/primary_key or mutations with full row identity and scalar values. Never infer live rights from history, ask_user, Auto Patch, or after restart. No raw SQL, arbitrary WHERE, script/PATCH/COLLECT fallback or replay of UNKNOWN writes. Use the exact saved profile ID from existing database discovery or ask the owner if unknown; CREATE does not grant DML. For SQLite use database=main. For concise grammar help call taskdeck_ai_manifest with name=DATABASE."
 
 func ToolSchemas()[]map[string]interface{}{
  str:=map[string]interface{}{"type":"string"}
@@ -27,7 +27,7 @@ func ToolSchemas()[]map[string]interface{}{
  execute:=obj([]string{"profile_id","database","table"},map[string]interface{}{
   "profile_id":str,"database":str,"table":str,"create":create,"mutations":array(mutation,100)})
  return []map[string]interface{}{
-  tool(PermissionTool,"Request per-table database permissions from the actual owner. Only selected operations are granted in this conversation until daemon restart.",permission),
+  tool(PermissionTool,"Request WRITE permissions only (never for SELECT) from the actual owner. Only selected operations are granted in this conversation until daemon restart.",permission),
   tool(ExecuteTool,"Execute authorized structured database write. Exactly one create or mutations. UPDATE/DELETE require complete row identity. No raw SQL. Never replay UNKNOWN.",execute),
  }
 }

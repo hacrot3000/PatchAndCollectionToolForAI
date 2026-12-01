@@ -61,6 +61,7 @@ func TestAgentDatabaseRunManagerLifecycle(t *testing.T){
   case 1:result.Calls=[]agentchat.FunctionCall{{Name:agentdb.PermissionTool,CallID:"db-permission",Arguments:permission}}
   case 2:
    if e:=check("db-permission","GRANTED");e!=nil{return result,e}
+   if !strings.Contains(string(payload),"fixture owner reason"){return result,fmt.Errorf("owner reason missing from provider feedback")}
    result.Calls=[]agentchat.FunctionCall{{Name:agentdb.ExecuteTool,CallID:"db-write",Arguments:insert}}
   case 3:
    if e:=check("db-write","PASS");e!=nil{return result,e}
@@ -83,7 +84,9 @@ func TestAgentDatabaseRunManagerLifecycle(t *testing.T){
  if list.Bindings[spec.RunID]!=expectedBinding{t.Fatal("review binding differs from canonical call",list.Bindings)}
  if len(agentRunDBReviewBindings([]agentrun.Record{run},false))!=0{t.Fatal("disabled mode leaked review binding")}
  decision:=func(action,challenge string,selected []agentdb.Choice,rev uint64)(int,string){
-  w:=invokeAI(t,s.agentRunItemAPI,http.MethodPost,"/api/agent/runs/"+spec.RunID+"/tools/"+call.CallID+"/database-permission",map[string]any{"action":action,"challenge":challenge,"selected":selected,"expected_revision":rev,"arguments_sha256":agentchat.BodyDigest([]byte(call.Arguments)),"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID,"confirm_external":true})
+  req:=map[string]any{"action":action,"challenge":challenge,"selected":selected,"expected_revision":rev,"arguments_sha256":agentchat.BodyDigest([]byte(call.Arguments)),"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID,"confirm_external":true}
+  if action=="decide"{req["owner_reason"]="fixture owner reason"}
+  w:=invokeAI(t,s.agentRunItemAPI,http.MethodPost,"/api/agent/runs/"+spec.RunID+"/tools/"+call.CallID+"/database-permission",req)
   return w.Code,w.Body.String()
  }
  var prepared struct{Challenge string `json:"challenge"`}

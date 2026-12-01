@@ -25,12 +25,13 @@ func(s *Server) agentDatabasePermissionDecisionAPI(w http.ResponseWriter,r *http
   Challenge string `json:"challenge,omitempty"`
   Selected []agentdb.Choice `json:"selected,omitempty"`
   ConfirmExternal bool `json:"confirm_external,omitempty"`
+  OwnerReason string `json:"owner_reason,omitempty"`
  }
  d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,32<<10));d.DisallowUnknownFields()
  if d.Decode(&req)!=nil{http.Error(w,"invalid database permission decision",400);return}
  var extra interface{};if d.Decode(&extra)!=io.EOF{http.Error(w,"exactly one decision required",400);return}
  if req.Action!="prepare"&&req.Action!="decide"{http.Error(w,"invalid decision action",400);return}
- if req.Action=="prepare"&&(req.Challenge!=""||len(req.Selected)!=0){http.Error(w,"prepare cannot grant",400);return}
+ if req.Action=="prepare"&&(req.Challenge!=""||len(req.Selected)!=0||req.OwnerReason!=""){http.Error(w,"prepare cannot grant",400);return}
  if req.Action=="decide"&&!req.ConfirmExternal{http.Error(w,"explicit owner and provider consent required",403);return}
  release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),owner,id);if !ok{http.Error(w,"conversation busy",409);return};defer release()
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"conversation unavailable",500);return}
@@ -72,8 +73,8 @@ func(s *Server) agentDatabasePermissionDecisionAPI(w http.ResponseWriter,r *http
   writeJSON(w,200,map[string]interface{}{"challenge":pending.ID,"profile_name":resolved.Profile.Name,"review_revision":x.Revision,"request":pending.Request})
   return
  }
- result,err:=agentchat.EncodeDatabasePermissionResult(permission,req.Selected)
- if err!=nil{http.Error(w,"invalid or unrequested grant selection",400);return}
+ result,err:=agentchat.EncodeDatabasePermissionResult(permission,req.Selected,req.OwnerReason)
+ if err!=nil{http.Error(w,"invalid grant selection or owner reason (max 1500 UTF-8 bytes; bounded receipt)",400);return}
  commit:=func(_ []agentdb.Grant)error{
   candidate:=x
   candidate.ToolCalls=append([]agentchat.ToolCallRecord(nil),x.ToolCalls...)
