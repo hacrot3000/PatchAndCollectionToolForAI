@@ -115,6 +115,7 @@ func (r ExecuteRequest) Validate()error{
  if len(r.Mutations)>dbadapter.MaxMutations{return errors.New("too many mutations")}
  for _,m:=range r.Mutations{
   if op:=Operation(m.Action);op!=Insert&&op!=Update&&op!=Delete{return errors.New("unsupported mutation")}
+  for _,v:=range m.Identity{if v==nil{return errors.New("row identity cannot be null")}}
   for _,values:=range []map[string]interface{}{m.Identity,m.Values}{
    for k,v:=range values{
     if !ValidIdentifier(k){return errors.New("invalid column identifier")}
@@ -126,7 +127,7 @@ func (r ExecuteRequest) Validate()error{
  return err
 }
 func (r ExecuteRequest) MutatePayload() dbadapter.MutateRowsPayload {
- return dbadapter.MutateRowsPayload{Catalog:r.Database,Kind:"table",Name:r.Table,Mutations:r.Mutations}
+ return dbadapter.MutateRowsPayload{Catalog:r.Database,Kind:"table",Name:r.Table,Mutations:r.Mutations,AgentGuarded:true}
 }
 func (r ExecuteRequest) Required() []Choice{
  if r.Create!=nil{return []Choice{{r.Table,Create}}}
@@ -177,7 +178,9 @@ func (r ExecuteRequest) CreateSQL(dialect string)(string,error){
   pk=append(pk,q(k))
  }
  if len(pk)>0{parts=append(parts,"PRIMARY KEY ("+strings.Join(pk,", ")+")")}
- return "CREATE TABLE "+q(r.Database)+"."+q(r.Table)+" ("+strings.Join(parts,", ")+")",nil
+ suffix:=""
+ if dialect=="mysql"{suffix=" ENGINE=InnoDB"}
+ return "CREATE TABLE "+q(r.Database)+"."+q(r.Table)+" ("+strings.Join(parts,", ")+")"+suffix,nil
 }
 
 // Reject duplicate keys before typed decoding: user review and execution

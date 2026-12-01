@@ -170,6 +170,7 @@ func (h *Handler) Handle(ctx context.Context, request dbadapter.Envelope) (inter
 		if err != nil {
 			return nil, mysqlProtocolError("INVALID_MUTATION", err)
 		}
+		if normalized.AgentGuarded {return h.mutateRowsAgentGuarded(ctx,normalized)}
 		return h.mutateRows(ctx, normalized)
 	case dbadapter.OpObjectAction:
 		if protocolErr := h.requireConnected(); protocolErr != nil {
@@ -1217,11 +1218,17 @@ func (h *Handler) browseRows(ctx context.Context, payload dbadapter.BrowseRowsPa
 }
 
 func (h *Handler) browseMetadata(ctx context.Context, catalog, name string) ([]mysqlBrowseColumn, []string, error) {
+	return h.browseMetadataWith(ctx,catalog,name,h.query,false)
+}
+
+func (h *Handler) browseMetadataWith(ctx context.Context,catalog,name string,query func(context.Context,string,int)(dbadapter.ExecuteResult,error), exact bool)([]mysqlBrowseColumn,[]string,error){
+	binary := ""
+	if exact {binary="BINARY "}
 	columnsQuery := "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE AS nullable, " +
 		"CHARACTER_SET_NAME AS character_set, COLLATION_NAME AS collation " +
-		"FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = " + mysqlTextExpression(catalog, h.config.Charset) +
-		" AND TABLE_NAME = " + mysqlTextExpression(name, h.config.Charset) + " ORDER BY ORDINAL_POSITION"
-	columnResult, err := h.query(ctx, columnsQuery, dbadapter.MaxRows)
+		"FROM information_schema.COLUMNS WHERE "+binary+"TABLE_SCHEMA = " + mysqlTextExpression(catalog, h.config.Charset) +
+		" AND "+binary+"TABLE_NAME = " + mysqlTextExpression(name, h.config.Charset) + " ORDER BY ORDINAL_POSITION"
+	columnResult, err := query(ctx, columnsQuery, dbadapter.MaxRows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1260,10 +1267,10 @@ func (h *Handler) browseMetadata(ctx context.Context, catalog, name string) ([]m
 	}
 
 	indexQuery := "SELECT INDEX_NAME AS index_name, COLUMN_NAME AS column_name, SEQ_IN_INDEX AS seq, " +
-		"NULLABLE AS nullable FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = " + mysqlTextExpression(catalog, h.config.Charset) +
-		" AND TABLE_NAME = " + mysqlTextExpression(name, h.config.Charset) + " AND NON_UNIQUE = 0 " +
+		"NULLABLE AS nullable FROM information_schema.STATISTICS WHERE "+binary+"TABLE_SCHEMA = " + mysqlTextExpression(catalog, h.config.Charset) +
+		" AND "+binary+"TABLE_NAME = " + mysqlTextExpression(name, h.config.Charset) + " AND NON_UNIQUE = 0 " +
 		"ORDER BY CASE WHEN INDEX_NAME = 'PRIMARY' THEN 0 ELSE 1 END, INDEX_NAME, SEQ_IN_INDEX"
-	indexResult, err := h.query(ctx, indexQuery, dbadapter.MaxRows)
+	indexResult, err := query(ctx, indexQuery, dbadapter.MaxRows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1478,6 +1485,7 @@ func decodePayload(raw json.RawMessage, target interface{}) error {
 		raw = json.RawMessage("{}")
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	if _,ok:=target.(*dbadapter.MutateRowsPayload);ok{decoder.UseNumber()}
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		return fmt.Errorf("invalid MySQL adapter payload: %w", err)

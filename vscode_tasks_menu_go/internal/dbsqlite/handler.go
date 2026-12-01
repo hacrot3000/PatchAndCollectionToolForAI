@@ -342,6 +342,7 @@ func decodeSQLitePayload(raw json.RawMessage, target interface{}) error {
 		raw = json.RawMessage("{}")
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	if _,ok:=target.(*dbadapter.MutateRowsPayload);ok{decoder.UseNumber()}
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		return fmt.Errorf("invalid SQLite adapter payload: %w", err)

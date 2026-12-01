@@ -451,6 +451,29 @@ def operation_mutate_rows(connection, payload, read_only):
     name = str(payload.get("name", "")).strip()
     if not name:
         raise ValueError("SQLite object name is required")
+    guarded = payload.get("agent_guarded") is True
+    if guarded:
+        # Hold the same connection's write lock from metadata validation
+        # until commit; concurrent DDL cannot insert a trigger in between.
+        connection.execute("BEGIN IMMEDIATE")
+        schema = connection.execute(
+            "SELECT sql FROM main.sqlite_master WHERE type='table' AND name=? COLLATE BINARY",
+            (name,),
+        ).fetchone()
+        if not schema or not str(schema[0] or "").lstrip().upper().startswith("CREATE TABLE "):
+            raise ValueError("Agent writes require an ordinary exact base table")
+        if connection.execute(
+            "SELECT 1 FROM main.sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE LIMIT 1",
+            (name,),
+        ).fetchone():
+            raise ValueError("Agent writes reject tables with triggers")
+        # Refuse both inbound and outbound foreign keys. This also avoids
+        # relying on the ordinary Workbench connection's FK setting.
+        tables = connection.execute("SELECT name FROM main.sqlite_master WHERE type='table'").fetchall()
+        for (other,) in tables:
+            for fk in pragma_rows(connection, "foreign_key_list", other):
+                if other.lower() == name.lower() or str(fk[2]).lower() == name.lower():
+                    raise ValueError("Agent writes reject tables participating in foreign keys")
     metadata = object_metadata(connection, name)
     if metadata["kind"] != "table":
         raise ValueError("SQLite views are not editable")
@@ -461,6 +484,19 @@ def operation_mutate_rows(connection, payload, read_only):
         action = str(mutation.get("action", "")).strip().lower()
         item = {"index": index, "action": action, "affected_rows": 0}
         try:
+            if guarded:
+                expected = {"insert": sqlite3.SQLITE_INSERT, "update": sqlite3.SQLITE_UPDATE, "delete": sqlite3.SQLITE_DELETE}.get(action)
+                if expected is None:
+                    raise ValueError("unsupported Agent mutation")
+                def authorize(code, arg1, arg2, database, source):
+                    if source is not None:
+                        return sqlite3.SQLITE_DENY
+                    if code in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
+                        return sqlite3.SQLITE_OK if code == expected and database == "main" and arg1 == name else sqlite3.SQLITE_DENY
+                    if code in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION):
+                        return sqlite3.SQLITE_OK
+                    return sqlite3.SQLITE_DENY
+                connection.set_authorizer(authorize)
             if action == "insert":
                 values = canonical_values(metadata, mutation.get("values") or {})
                 if not values:
@@ -502,6 +538,12 @@ def operation_mutate_rows(connection, payload, read_only):
             if len(message) > 4096:
                 message = message[:4096]
             item["error"] = {"code": "MUTATION_FAILED", "message": message}
+        finally:
+            if guarded:
+                connection.set_authorizer(None)
+        if guarded and item.get("error"):
+            connection.rollback()
+            raise ValueError("Agent mutation batch rolled back: " + item["error"]["code"])
         results.append(item)
 
     connection.commit()

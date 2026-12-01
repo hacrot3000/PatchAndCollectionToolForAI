@@ -72,6 +72,8 @@ type MutateRowsPayload struct {
 	Kind      string        `json:"kind,omitempty"`
 	Name      string        `json:"name"`
 	Mutations []RowMutation `json:"mutations"`
+	// Internal Agent Chat safety mode; never accepted from the browser workbench.
+	AgentGuarded bool `json:"agent_guarded,omitempty"`
 }
 
 type RowMutationResult struct {
