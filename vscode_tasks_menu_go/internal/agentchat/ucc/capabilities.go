@@ -42,5 +42,5 @@ func CompactCatalog() string {
 	for _, e := range entries {
 		parts = append(parts, e.NativeType+"="+strings.Join(e.Verbs, ","))
 	}
-	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ")
+	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads."
 }

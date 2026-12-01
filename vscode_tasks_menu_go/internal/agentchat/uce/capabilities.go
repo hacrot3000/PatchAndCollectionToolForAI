@@ -62,7 +62,7 @@ func CompactCatalog(c Capabilities) string {
 		langs = append(langs, lang+":"+strings.Join(features, ","))
 	}
 	sort.Strings(langs)
-	return fmt.Sprintf("UCE %s ops=%s regex=%s lang=%s command=%t revision=%t", c.Version, strings.Join(ops, ","), c.RegexDialect, strings.Join(langs, ";"), c.Command, c.Revision)
+	return fmt.Sprintf("UCE %s ops=%s regex=%s lang=%s command=%t revision=%t; COLLECT FIRST: run only eligible non-COLLECT commands", c.Version, strings.Join(ops, ","), c.RegexDialect, strings.Join(langs, ";"), c.Command, c.Revision)
 }
 
 // Only the implemented Go AST and strict Markdown subset are advertised.
