@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Bounded, whitelist-only COLLECT command evidence (local or saved SSH profile)."""
+"""Bounded console evidence and explicitly authorized existing-script execution."""
 from __future__ import annotations
 import os
+from collections import deque
 import re
 import json
 import hashlib
@@ -90,16 +91,30 @@ def validate_command_action(action: dict, label: str = "COLLECT command") -> Non
         not isinstance(x, str) or not x or len(x) > 512 for x in argv
     ):
         raise CollectCommandError(f"{label}.argv must contain 1..24 bounded literal string tokens")
+    execution = action.get("execution", "read")
+    if execution not in ("read", "script"):
+        raise CollectCommandError(f"{label}.execution must be read or script")
     if argv[0] == "nim-gateway":
+        if execution != "read":
+            raise CollectCommandError(f"{label}: Nim receipt gateway requires read execution")
         _validate_nim_read_action(action)
-    elif argv[0] not in READONLY:
-        raise CollectCommandError(f"{label}: executable outside read-only whitelist; scripts and interpreters forbidden")
+    elif execution == "read" and argv[0] not in READONLY:
+        raise CollectCommandError(f"{label}: executable outside read-only whitelist; use execution=script for eligible existing project-local scripts")
+    elif execution == "script" and Path(argv[0]).name.lower() in READONLY:
+        raise CollectCommandError(f"{label}: read-only commands must use read execution")
     transport = action.get("transport", "local")
     if transport not in {"local", "ssh"}:
         raise CollectCommandError(f"{label}.transport must be local or ssh")
+    if execution == "script" and transport != "local":
+        raise CollectCommandError(f"{label}: script execution requires local transport")
     timeout = action.get("timeout_seconds", 30)
-    if type(timeout) is not int or not 1 <= timeout <= 120:
-        raise CollectCommandError(f"{label}.timeout_seconds must be 1..120")
+    timeout_max = 3600 if execution == "script" else 120
+    if type(timeout) is not int or not 1 <= timeout <= timeout_max:
+        raise CollectCommandError(f"{label}.timeout_seconds must be 1..{timeout_max}")
+    if "tail_lines" in action and (type(action["tail_lines"]) is not int or not 1 <= action["tail_lines"] <= 10000):
+        raise CollectCommandError(f"{label}.tail_lines must be 1..10000")
+    if "grep" in action and (not isinstance(action["grep"], str) or not action["grep"] or len(action["grep"]) > 512 or any(ch in action["grep"] for ch in "\r\n\x00")):
+        raise CollectCommandError(f"{label}.grep must be a nonempty single-line literal of at most 512 characters")
     bound = action.get("max_output_bytes", MAX_OUTPUT)
     if type(bound) is not int or not 1024 <= bound <= MAX_OUTPUT:
         raise CollectCommandError(f"{label}.max_output_bytes must be 1024..65536")
@@ -237,6 +252,68 @@ def collect_command_log_path(root: Path, index: int) -> tuple[Path | None, str]:
         return None, ""
 
 
+class _ConsoleSelection:
+    """Filter the entire stream before the response byte limit, without a shell."""
+    def __init__(self, action: dict):
+        self.cap = int(action.get("max_output_bytes", MAX_OUTPUT))
+        self.tail = action.get("tail_lines")
+        self.grep = action.get("grep")
+        self.filtered = self.tail is not None or self.grep is not None
+        self.data = bytearray()
+        self.lines = deque()
+        self.size = 0
+        self.pending = bytearray()
+        self.total = 0
+        self.clipped = False
+        self.line_clipped = False
+
+    def _line(self, line: bytes) -> None:
+        if self.grep is not None and self.grep not in line.decode("utf-8", errors="replace"):
+            return
+        if self.tail is None:
+            remaining = max(0, self.cap - len(self.data))
+            self.data.extend(line[:remaining])
+            self.clipped |= len(line) > remaining
+            return
+        if len(line) > self.cap:
+            line = line[-self.cap:]
+            self.clipped = True
+        self.lines.append(line)
+        self.size += len(line)
+        while len(self.lines) > self.tail:
+            self.size -= len(self.lines.popleft())
+        while self.size > self.cap:
+            self.size -= len(self.lines.popleft())
+            self.clipped = True
+
+    def feed(self, chunk: bytes) -> None:
+        self.total += len(chunk)
+        if not self.filtered:
+            remaining = max(0, self.cap - len(self.data))
+            self.data.extend(chunk[:remaining])
+            self.clipped |= len(chunk) > remaining
+            return
+        pieces = chunk.split(b"\n")
+        for index, piece in enumerate(pieces):
+            # Long individual lines are bounded; report clipping explicitly.
+            remaining = max(0, MAX_OUTPUT - len(self.pending))
+            self.pending.extend(piece[:remaining])
+            if len(piece) > remaining:
+                self.line_clipped = True
+            if index != len(pieces) - 1:
+                self._line(bytes(self.pending) + b"\n")
+                self.pending.clear()
+
+    def finish(self) -> dict:
+        if self.pending:
+            self._line(bytes(self.pending))
+            self.pending.clear()
+        data = b"".join(self.lines) if self.tail is not None else bytes(self.data)
+        return {"output": data.decode("utf-8", errors="replace"),
+                "truncated": self.clipped or self.line_clipped,
+                "console_bytes": self.total}
+
+
 def _capture_local(root: Path, action: dict, *, log_path: Path | None = None) -> dict:
     from python_patch_package_schema import resolve_project_path
     argv = action["argv"]
@@ -253,9 +330,10 @@ def _capture_local(root: Path, action: dict, *, log_path: Path | None = None) ->
             _check_legacy_strict_command(cwd, {"argv": argv, "cwd": "."}, 0)
         except PatchSchemaError as exc:
             raise CollectCommandError(f"local command denied: {exc}") from exc
-    cap = int(action.get("max_output_bytes", MAX_OUTPUT))
-    data = bytearray()
-    total = [0]
+    selection = _ConsoleSelection(action)
+    # Keep live console separately from the compact result returned to AI.
+    log_cap = 16 * 1024 * 1024 if selection.filtered or action.get("execution") == "script" else selection.cap
+    logged = 0
     started = time.monotonic()
     kwargs = {"cwd": cwd, "stdin": subprocess.DEVNULL,
               "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}
@@ -286,19 +364,18 @@ def _capture_local(root: Path, action: dict, *, log_path: Path | None = None) ->
             log_stream.close()
         raise
     def pump() -> None:
+        nonlocal logged
         assert proc.stdout is not None
         while True:
             chunk = os.read(proc.stdout.fileno(), 4096)
             if not chunk:
                 break
-            total[0] += len(chunk)
-            remaining = max(0, cap - len(data))
-            if remaining:
-                part = chunk[:remaining]
-                data.extend(part)
-                if log_stream is not None:
-                    log_stream.write(part)
-                    log_stream.flush()  # View console while COLLECT is RUNNING
+            selection.feed(chunk)
+            if log_stream is not None and logged < log_cap:
+                part = chunk[:log_cap - logged]
+                log_stream.write(part)
+                log_stream.flush()
+                logged += len(part)
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
     timed_out = False
@@ -323,9 +400,10 @@ def _capture_local(root: Path, action: dict, *, log_path: Path | None = None) ->
         if log_stream is not None:
             log_stream.close()
     return {"rc": 124 if timed_out else int(proc.returncode or 0),
-            "timed_out": timed_out, "truncated": total[0] > cap,
+            "timed_out": timed_out,
             "elapsed_seconds": round(time.monotonic() - started, 3),
-            "output": bytes(data).decode("utf-8", errors="replace")}
+            "log_truncated": log_path is not None and selection.total > logged,
+            **selection.finish()}
 
 
 def execute_collect_command(root: Path, action: dict, *, log_path: Path | None = None) -> dict:
@@ -334,8 +412,11 @@ def execute_collect_command(root: Path, action: dict, *, log_path: Path | None =
     transport = action.get("transport", "local")
     cap = int(action.get("max_output_bytes", MAX_OUTPUT))
     if transport == "ssh":
+        selection = _ConsoleSelection(action)
         log_stream = None
         captured = [0]
+        streamed = [False]
+        log_cap = 16 * 1024 * 1024 if selection.filtered else cap
         remote_output_lock = threading.Lock()
         if log_path is not None:
             log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -345,11 +426,11 @@ def execute_collect_command(root: Path, action: dict, *, log_path: Path | None =
             except OSError:
                 pass
         def on_remote_output(channel: str, chunk: bytes) -> None:
-            if log_stream is None:
-                return
             with remote_output_lock:
-                remaining = max(0, cap - captured[0])
-                if remaining:
+                streamed[0] = True
+                selection.feed(chunk)
+                remaining = max(0, log_cap - captured[0])
+                if remaining and log_stream is not None:
                     piece = chunk[:remaining]
                     log_stream.write(piece)
                     log_stream.flush()
@@ -367,27 +448,46 @@ def execute_collect_command(root: Path, action: dict, *, log_path: Path | None =
             if log_stream is not None:
                 log_stream.close()
         content = (str(result.get("stdout") or "") + str(result.get("stderr") or "")).encode("utf-8", errors="replace")
-        if log_path is not None and captured[0] == 0:
-            log_path.write_bytes(content[:cap])
+        if not streamed[0]:
+            selection.feed(content)
+            if log_path is not None:
+                log_path.write_bytes(content[:log_cap])
+                captured[0] = min(len(content), log_cap)
         return {
             "transport": transport, "profile_name": action["profile_name"],
             "argv": argv, "rc": int(result.get("rc") or 0),
-            "timed_out": False, "truncated": len(content) > cap,
-            "output": content[:cap].decode("utf-8", errors="replace"),
+            "timed_out": False, "log_truncated": log_path is not None and selection.total > captured[0],
+            **selection.finish(),
         }
-    return {"transport": transport, "argv": argv,
-            **_capture_local(root, action, log_path=log_path)}
+    if action.get("execution") == "script":
+        # Existing command-only PATCH authorization and mutation serialization.
+        # This lane does not accept a source payload or bypass SSH restrictions.
+        from python_patch_runner import _acquire_project_mutation_lock, _release_project_mutation_lock
+        lock = _acquire_project_mutation_lock(root)
+        try:
+            result = _capture_local(root, action, log_path=log_path)
+        finally:
+            _release_project_mutation_lock(lock)
+    else:
+        result = _capture_local(root, action, log_path=log_path)
+    return {"transport": transport, "argv": argv, **result}
 
 
 def command_report(action: dict, result: dict) -> str:
     header = [
-        "# COLLECT read-only command", "",
+        "# COLLECT " + ("script command" if action.get("execution") == "script" else "read-only command"), "",
         "- Transport: " + str(result["transport"]),
         "- Command argv: " + repr(result["argv"]),
         "- Exit code: " + str(result["rc"]),
         "- Timeout: " + str(result["timed_out"]),
         "- Output truncated: " + str(result["truncated"]),
     ]
+    if action.get("grep") is not None:
+        header.append("- Console grep (literal): " + repr(action["grep"]))
+    if action.get("tail_lines") is not None:
+        header.append("- Console tail lines: " + str(action["tail_lines"]))
+    if result.get("log_truncated"):
+        header.append("- Saved console log truncated: True")
     if result.get("profile_name"):
         header.append("- Saved SSH profile: " + str(result["profile_name"]))
     header.extend(["", "## Console output", "", "<pre>",

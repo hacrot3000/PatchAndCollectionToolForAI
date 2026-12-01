@@ -2498,17 +2498,18 @@ def _run_request(root: Path, request_zip: Path) -> tuple[Path, Path, int, str]:
                             emit_command_state(dict(live))
                             _publish_collect_command_rows(root, command_rows)
                         if isinstance(exc, CollectCommandError):
-                            raise ValueError(f"COLLECT read-only command rejected: {exc}") from exc
+                            raise ValueError(f"COLLECT command rejected: {exc}") from exc
                         raise
+                    rc = int(command_result.get("rc") or 0)
+                    successful = rc == 0 or (rc == 1 and action.get("execution", "read") == "read" and action["argv"][0] in ("grep", "rg"))
                     if live is not None:
-                        rc = int(command_result.get("rc") or 0)
-                        live.update({"status": "PASS" if rc in (0, 1) else "FAIL", "rc": rc,
+                        live.update({"status": "PASS" if successful else "FAIL", "rc": rc,
                                      "timed_out": bool(command_result.get("timed_out")),
                                      "elapsed_seconds": round(time.monotonic() - started_monotonic, 3)})
                         emit_command_state(dict(live))
                         _publish_collect_command_rows(root, command_rows)
                     builder.add_report(index, kind, title, command_report(action, command_result))
-                    if command_result.get("truncated") or command_result.get("timed_out") or int(command_result.get("rc") or 0) not in (0, 1):
+                    if command_result.get("truncated") or command_result.get("timed_out") or not successful:
                         builder.mark_incomplete(action=index, kind=kind, reasons=[
                             f"command_evidence_incomplete: rc={command_result.get('rc')}, output_clipped={command_result.get('truncated')}, deadline_reached={command_result.get('timed_out')}"
                         ])

@@ -65,6 +65,28 @@ with tempfile.TemporaryDirectory(prefix="ptv_collect_command_v6200_") as td:
     assert result["rc"] == 0 and "needle string" in result["output"], result
     assert result["transport"] == "local"
 
+    # Existing project-local scripts are explicit and use the same PATCH
+    # legacy_strict authorization. Filter across output beyond the byte cap.
+    import shutil
+    if shutil.which("python3"):
+        (root / "script.py").write_text(
+            "for i in range(3000): print('noise', i)\n"
+            "print('RESULT one')\nprint('RESULT two')\nprint('RESULT three')\n",
+            encoding="utf-8")
+        action = {"type": "command", "execution": "script", "argv": ["python3", "script.py"],
+                  "max_output_bytes": 1024, "grep": "RESULT", "tail_lines": 2}
+        normalized = validate_request_data({"actions": [action]})["actions"][0]
+        result = execute_collect_command(root, normalized)
+        assert result["rc"] == 0 and result["output"] == "RESULT two\nRESULT three\n", result
+        assert not result["truncated"] and result["console_bytes"] > 1024, result
+        for bad in (["python3", "-c", "print(1)"], ["python3", "../script.py"], ["bash", "missing.sh"]):
+            try:
+                execute_collect_command(root, {"type": "command", "execution": "script", "argv": bad})
+            except CollectCommandError:
+                pass
+            else:
+                raise AssertionError("unsafe script accepted: " + repr(bad))
+
     # Bounded local traversal has to use the same conservative grammar as
     # saved-profile SSH; the historical PATCH strict lane remains compatible.
     for argv in (
