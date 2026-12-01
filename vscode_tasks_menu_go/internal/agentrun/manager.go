@@ -389,6 +389,10 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 			delete(pending, item.CallID)
 		}
 	}
+	if err:=m.guardDatabaseWriteContinuation(record,results,terminalErr!=nil);err!=nil{
+		m.mu.Unlock()
+		return Record{},err
+	}
 	seen := map[string]bool{}
 	for _, result := range results {
 		if result.Type != "function_call_output" || !validSnapshotHistoryItem(result) || !pending[result.CallID] || seen[result.CallID] {
@@ -473,6 +477,10 @@ func (m *Manager) retry(runID string, reviewed bool) (Record, error) {
 	if !ok {
 		m.mu.Unlock()
 		return Record{}, os.ErrNotExist
+	}
+	if err:=m.guardDatabaseWriteRetry(record);err!=nil{
+		m.mu.Unlock()
+		return Record{},err
 	}
 	safeFailure := record.Status == Failed && record.RetrySafe
 	reviewedUncertain := reviewed && (record.Status == Interrupted || record.Status == Failed || record.Status == Stopped)
