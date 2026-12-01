@@ -229,7 +229,8 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 		// Only the compact UCE policy and on-demand doc catalog reach the
 		// provider. Pinned workspace pack bytes remain locally verified and are
 		// recalled through scoped native tools when needed.
-		instructions = agentchat.UCEModeInstructions() + "\n\n" + agentCompactProviderPack() + runCollectionProgressAdvice(o.owner, spec, inputs)
+		instructions = agentchat.UCEModeInstructions() + runCollectionProgressAdvice(o.owner, spec, inputs)
+		if support.CollectionTool {instructions += "\n\n" + agentCompactProviderPack()}
 		instructions += " CURRENT RUN CAPABILITY: taskdeck_edit requires native approval and receipt; submission is not execution."
 		if support.CollectionTool {instructions += " COLLECT and Manifest available per current tool schemas."} else {instructions += " COLLECT and Manifest unavailable in this run. Do not call or bypass them; use only verified existing evidence or report the missing scope."}
 	} else if support.PatchTool {

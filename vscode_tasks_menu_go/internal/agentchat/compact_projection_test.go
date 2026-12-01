@@ -134,7 +134,7 @@ func TestPriorityManifestHistoricalNativeStructuredEvidencePreserved(t *testing.
  for _,key:=range []string{"results","text","files","content","report","matches","rows"} {
   raw,e:=json.Marshal(map[string]any{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,key:[]string{"exact historical source"}})
   if e!=nil{t.Fatal(e)}
-  history:=[]HistoryItem{{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"old"},{Type:"function_call_output",CallID:"old",Content:string(raw)}}
+  history:=[]HistoryItem{{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"old",Arguments:`{"actions":[{"type":"file","path":"old.go"}]}`},{Type:"function_call_output",CallID:"old",Content:string(raw)}}
   if _,ok:=CompactNativeCollectionObservation(string(raw));ok{t.Fatal("structured evidence was treated as removable metadata",key)}
   if got:=CompactProviderHistory(history);got[1].Content!=string(raw){t.Fatal("historical native evidence lost",key)}
   for _,compact:=range []bool{false,true}{

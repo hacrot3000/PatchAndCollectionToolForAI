@@ -200,7 +200,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		}
 	}
 	var collectionParameters map[string]any
-	if c.EnableCollectionTool || c.NativeCollectionContract != "" {
+	if c.EnableCollectionTool {
 		var guidance string
 		if c.EnableCompactCollectionTool {
 			collectionParameters, guidance = compactCollectionToolContract(nil)
@@ -210,6 +210,10 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		c.Instructions += "\n\n" + guidance
 	}
 	c.Instructions += c.CurrentInstructions
+	if !c.EnableCollectionTool {
+		// Final capability boundary overrides stale policy/pack examples.
+		c.Instructions += "\nCURRENT CAPABILITY: taskdeck_collect_workspace and taskdeck_ai_manifest are unavailable in this request. Do not call or bypass them; use only verified existing evidence or report the missing scope."
+	}
 
 	if strings.TrimSpace(c.Model) == "" || len(c.Model) > 128 {
 		return nil, errors.New("invalid model")

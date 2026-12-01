@@ -58,3 +58,14 @@ func TestOMPCompactUCEPolicyRetainsSafetyAndGrammar(t *testing.T) {
 	if result.Instructions != policy+" scoped-policy current-advice" { t.Fatal("policy duplicated or scoped guidance lost") }
 	if len(result.Tools)!=1 || result.Tools[0].Name!="taskdeck_edit" || len(result.Tools[0].Parameters.Required)!=1 || result.Tools[0].Parameters.Required[0]!="e" || result.Tools[0].Parameters.AdditionalProperties { t.Fatal("UCE schema changed") }
 }
+
+func TestPriorityManifestDisabledCollectionOmitsNativeSchemaGuidance(t *testing.T){
+ for _,edit:=range []bool{false,true}{
+  c:=RequestConfig{Model:"m",Mode:Stateless,Instructions:"Pinned policy",EnableEditTool:edit,NativeCollectionContract:`{"tool_version":"disabled-contract-marker","actions":{"search":{"required":["query"]}}}`,CurrentInstructions:"\nCurrent trusted guidance.",Next:[]HistoryItem{{Type:"user",Content:"Continue"}}}
+  body,err:=BuildResponsesRequest(c);if err!=nil{t.Fatal(err)}
+  var wire struct{Instructions string;Tools []struct{Name string}}
+  if err=json.Unmarshal(body,&wire);err!=nil{t.Fatal(err)}
+  if strings.Contains(wire.Instructions,"disabled-contract-marker")||!strings.HasSuffix(wire.Instructions,"report the missing scope.")||!strings.Contains(wire.Instructions,"taskdeck_ai_manifest are unavailable"){t.Fatal("disabled collection guidance leaked or capability boundary absent",wire.Instructions)}
+  for _,tool:=range wire.Tools{if tool.Name=="taskdeck_collect_workspace"||tool.Name==AIManifestToolName{t.Fatal("disabled read tool advertised")}}
+ }
+}
