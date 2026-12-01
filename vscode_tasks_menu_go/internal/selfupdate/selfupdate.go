@@ -894,12 +894,17 @@ func RestoreGlobalActivation(snapshot GlobalActivationSnapshot) error {
 }
 
 func InstallGlobalRelease(prepared, revision string) error {
-	if prepared == "" {
-		return fmt.Errorf("invalid prepared release path")
-	}
 	finalRelease, err := GlobalReleaseDir(revision)
 	if err != nil {
 		return err
+	}
+	return installGlobalReleaseAt(prepared, finalRelease, revision)
+}
+
+// The caller holds the global update lock for installation and activation.
+func installGlobalReleaseAt(prepared, finalRelease, revision string) error {
+	if prepared == "" {
+		return fmt.Errorf("invalid prepared release path")
 	}
 	if filepath.Clean(prepared) != filepath.Clean(finalRelease) {
 		if _, err := os.Lstat(finalRelease); err == nil {
@@ -935,7 +940,11 @@ func InstallGlobalRelease(prepared, revision string) error {
 	if err := atomicSymlink(filepath.Join(current, "taskdeck"), global); err != nil {
 		return fmt.Errorf("switch global taskdeck entry: %w", err)
 	}
-	if err := writeRevisionMarker(global, revision); err != nil {
+	if revision == "" {
+		if err := os.Remove(MarkerPath(global)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove development release revision marker: %w", err)
+		}
+	} else if err := writeRevisionMarker(global, revision); err != nil {
 		return err
 	}
 	return nil
