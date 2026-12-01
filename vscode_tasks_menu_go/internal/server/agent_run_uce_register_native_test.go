@@ -38,6 +38,10 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
  spec,history:=enableRunAutomationFixture(t,s,spec,true,false)
  var requests atomic.Int32
  var published atomic.Value
+ registryForRun:=func()(*uce.Registry,uce.RegistryScope,error){
+  inputs,e:=s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(context.Background(),"local"),spec);if e!=nil{return nil,uce.RegistryScope{},e}
+  return s.agentExecutionServer(inputs.ExecutionWorkspacePath).agentUCERegistry("local",id)
+ }
  outputFor:=func(payload []byte,id string)(map[string]json.RawMessage,error){
   var wire struct{Input []struct{Type string;CallID string `json:"call_id"`;Output string}}
   if err:=json.Unmarshal(payload,&wire);err!=nil{return nil,err}
@@ -74,7 +78,7 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
    _=json.Unmarshal(out["s"],&status);_=json.Unmarshal(out["p"],&p)
    ref,ok:=uce.ParseRef(p)
    if status!="PASS"||!ok||ref.Kind!=uce.RefProposal{return agentchat.ResponsesResult{},fmt.Errorf("verified first P missing")}
-   reg,scope,e:=s.agentUCERegistry("local",id);if e!=nil{return agentchat.ResponsesResult{},e}
+   reg,scope,e:=registryForRun();if e!=nil{return agentchat.ResponsesResult{},e}
    if _,e=reg.LoadPublishedRegisters(scope,ref);e==nil{return agentchat.ResponsesResult{},fmt.Errorf("register published before ACK")}
    published.Store(p)
    // A subsequent proposal can be emitted in this response, but only the
@@ -109,7 +113,7 @@ func TestAgentRunUCESavedRegisterNativeRoundTrip(t *testing.T){
   if rec.Status!=agentrun.WaitingTool||len(rec.History)==0||rec.History[len(rec.History)-1].CallID!=callID{t.Fatalf("missing %s: %s %s",callID,rec.Status,rec.LastError)}
   if callID=="paste-saved"{
    ref,_:=uce.ParseRef(published.Load().(string))
-   reg,scope,e:=s.agentUCERegistry("local",id);if e!=nil{t.Fatal(e)}
+   reg,scope,e:=registryForRun();if e!=nil{t.Fatal(e)}
    saved,e:=reg.LoadPublishedRegisters(scope,ref);if e!=nil||string(saved["@h"].Data)!="move-me\n"{t.Fatalf("register not published after ACK: %v",e)}
   }
   approve:=func(confirm bool)int{
