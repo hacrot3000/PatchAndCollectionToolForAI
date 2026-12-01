@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 60/72 subtask = 83,33%** (Lane A 21 + Lane B 39; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `e878c354cad9c9180aa0e5493271ee483d5ecaef` (B53 shared block adapter and capability parity; OMP-05 source coded). B52 automatic CI UCE package race PASS; CLP20/provider selection core failures remain; B53 tests not yet executed.
+**Latest Lane B source checkpoint verified on main:** `3ef27d16783e3e9f0b6390c3e6833c8c24937258` (B54 parser slip inventory and ambiguity rejection; actual production sample pending). B52 automatic CI UCE package race PASS; CLP20/provider selection core failures remain; B54 tests not yet executed.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -846,3 +846,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B54 — parser slip inventory and explicit ambiguity rejection (2026-12-01)
 
 - Parent `7dd72a78c26f995fdda6a1d50034799a0f44fab3`. Pinned upstream parser.rs reviewed: bare range/snapshot auto-PUT, empty PUT auto-CUT, minus-row inference, bare prefix stripping, overlap normalization and tolerant streaming finish must not be imported as authoritative UCE repairs. Existing repository fixture cases are synthetic evidence, not production incidence. Reject bare CR (never strip an EOF CR), quoted edit coordinate/selection, empty revision blocks, nested check/guard; bound guard count. Preserve literal + rows and raw e identity. Fixed `slip=` hints in existing source-free denial feedback, no new raw logs or telemetry. Update MAP-06/compatibility and focused regressions. Actual production UCE denial samples unavailable in repo/context; 07.1.1 remains open; no checklist credit, 60/72 (83.33%), source 60/66 (90.91%). Tests authored not run; no manual CI. Continue 08.2.2 rather than block construction on production sample collection.
+
+- B54 source `3ef27d16783e3e9f0b6390c3e6833c8c24937258` verified on main; scoped diff 8 paths. No manual CI; tests authored not executed; 07.1.1 production evidence pending.
