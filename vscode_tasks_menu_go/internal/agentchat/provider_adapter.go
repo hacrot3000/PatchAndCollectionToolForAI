@@ -113,7 +113,7 @@ func (a *toolCallAccumulator) add(event StreamEvent) (FunctionCall, bool) {
 		// A completed item carries the full argument text; replace the
 		// accumulated fragments instead of appending them twice.
 		if event.Arguments != "" {
-			if isUCEStreamTool(call.name) {
+			if isUCEStreamTool(call.name) || isDatabaseStreamTool(call.name) {
 				// Responses publishes the missing suffix, whereas some
 				// injected transports repeat the complete argument object.
 				if strings.HasPrefix(event.Arguments,call.arguments.String()){
@@ -329,6 +329,9 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 			if e:=verifyFinalUCEStreamCalls(accumulator,result.Calls);e!=nil{
 				return ResponsesResult{},streamedText,publishedCalls,e
 			}
+			if e:=verifyFinalDatabaseStreamCalls(accumulator,result.Calls);e!=nil{
+				return ResponsesResult{},streamedText,publishedCalls,e
+			}
 		}
 		if err == nil && len(streamedCalls) > 0 {
 			seen := make(map[string]bool, len(result.Calls))
@@ -336,7 +339,7 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 				seen[call.CallID] = true
 			}
 			for _, callID := range streamedCallIDs {
-				if !seen[callID] && !isUCEStreamTool(streamedCalls[callID].Name) {
+				if !seen[callID] && !isUCEStreamTool(streamedCalls[callID].Name) && !isDatabaseStreamTool(streamedCalls[callID].Name) {
 					result.Calls = append(result.Calls, streamedCalls[callID])
 				}
 			}

@@ -3,6 +3,7 @@ package server
 import (
  "context"
  "errors"
+ "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/agentdb"
@@ -53,9 +54,20 @@ func(e ownerBoundAgentRunExecutor) resolveRunDatabaseTool(ctx context.Context,ru
  if err=agentRunDBInputBinding(run,inputs,call.CallID);err!=nil{return fail(err)}
  identity,err:=patchtool.ReadProjectIdentity(inputs.ExecutionWorkspacePath)
  if err!=nil||identity.ID!=inputs.ProjectID{return fail(errors.New("native database execution workspace identity mismatch"))}
- release,ok:=lockAgentTurn(inputs.OwnerWorkspacePath,e.owner,run.Spec.ConversationID)
- if !ok{return fail(errors.New("conversation busy; native database tool not started"))}
+ // WaitingTool becomes visible just before this resolver runs. A fast
+ // explicit owner review can briefly hold the conversation lease. Wait
+ // boundedly before native admission instead of failing a valid run.
+ leaseDeadline:=time.NewTimer(3*time.Second);defer leaseDeadline.Stop()
+ tick:=time.NewTicker(10*time.Millisecond);defer tick.Stop()
+ var release func()
+ for{
+  var ok bool
+  release,ok=lockAgentTurn(inputs.OwnerWorkspacePath,e.owner,run.Spec.ConversationID)
+  if ok{break}
+  select{case <-ctx.Done():return fail(ctx.Err());case <-leaseDeadline.C:return fail(errors.New("conversation busy; native database tool not started"));case <-tick.C:}
+ }
  defer release()
+ if ctx.Err()!=nil{return fail(ctx.Err())}
  store,err:=s.agentChatStore()
  if err!=nil{return fail(err)}
  x,err:=store.Get(run.Spec.ConversationID,e.owner)
@@ -63,6 +75,10 @@ func(e ownerBoundAgentRunExecutor) resolveRunDatabaseTool(ctx context.Context,ru
  if !s.agentRunDatabaseAvailable(e.owner,run.Spec,inputs,x,enabled){return false,nil,"",nil}
  manager,err:=s.agentRunManager(e.owner)
  if err!=nil{return fail(err)}
+ // Approval/stop may have won while the worker was waiting for the lease.
+ // A stale resolver must not retire grants or dispatch any write.
+ current,ok:=manager.Get(run.Spec.RunID)
+ if !ok||current.Status!=agentrun.WaitingTool||current.Spec.AttemptID!=run.Spec.AttemptID||current.Spec.ContextSnapshotID!=run.Spec.ContextSnapshotID{return true,nil,"",nil}
  scope:=agentDBScope(x)
  if manager.DatabaseWriteReviewRequired(run,agentRunDBOwnerTurn(run,inputs)){
   agentDatabaseGrants.Clear(scope)

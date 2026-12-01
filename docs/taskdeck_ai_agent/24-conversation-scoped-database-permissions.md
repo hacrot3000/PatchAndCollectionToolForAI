@@ -153,3 +153,8 @@ Batch 5b.3 commit 26d23c7ae92b658ad7b7e9e02a93589eb4579577. CI 46616123868 faile
 
 - Parent d60a6cb5cd60d87b6d683956c11dd5447d65bade. Added real Run Manager/provider stub/API/SQLite lifecycle test (partial approval, actual insert, denied delete, durable result before provider continuation, stale decision, cross-conversation isolation). Added interrupted fresh-challenge and known/unknown receipt recovery tests. Dedicated CI now runs manager DB tests and Run UI DOM tests and watches native Run DB files.
 - Previous core CI 46618898013 and dedicated database CI 46618897740 PASS at 85a29991; newer recovery and end-to-end evidence still pending. Gate remains OFF. No manual dispatch or Legacy change.
+
+## Batch 5b.10 — stream finality and owner lease contention
+
+- Parent a2ffd6c71c7536549ca3a2056331b55f79ffdfb5. Dedicated CI 46620079409 BOTH jobs SUCCESS at a2ffd6c7. Actual TestAgentDatabaseRunManagerLifecycle, manager DB regression, Run Manager checkbox DOM fixture and Legacy lifecycle tests executed successfully. MariaDB disposable service also PASS.
+- Native database calls require exact unique final transport confirmation, not streamed fragments; existing UCE/PATCH/COLLECT behavior untouched. Added database-specific stream regression. Worker waits boundedly for brief owner conversation lease contention, then rechecks current attempt before native dispatch. Gate remains OFF pending final verification and outstanding stop/revoke and feedback tests.
