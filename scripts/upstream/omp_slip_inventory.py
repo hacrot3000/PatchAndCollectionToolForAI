@@ -17,7 +17,7 @@ MAX_BYTES = 32 << 20
 MAX_FILES = 128
 SLIPS = frozenset(("line_ending", "indent_header", "body_frame", "quoted_control",
                    "literal_quote", "control_block", "missing_ref", "unknown_op"))
-HEADER = re.compile(r"^code=(UCE_SYNTAX|UCE_UNKNOWN_OP|UCE_BAD_REFERENCE) slip=([a-z_]+)(?: |;|$)")
+HEADER = re.compile(r"^code=(UCE_SYNTAX|UCE_UNKNOWN_OP|UCE_BAD_REF) slip=([a-z_]+)(?: |;|$)")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 NATIVE_FIELDS = ("queue_path", "package_sha256", "package_size", "patch_session_id",
                  "native_started_at", "prompt_id", "selected_index", "run_id", "attempts")

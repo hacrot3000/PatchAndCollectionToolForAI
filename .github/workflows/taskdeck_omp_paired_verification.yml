@@ -1,0 +1,52 @@
+name: TaskDeck OMP paired verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/taskdeck_omp_paired_verification.yml'
+      - 'scripts/upstream/omp_cross_revision.py'
+      - 'scripts/upstream/omp_slip_inventory.py'
+      - 'scripts/upstream/test_omp_slip_inventory.py'
+      - 'dev/upstream/omp-reference/cross_revision_fixture.go.txt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: taskdeck-omp-paired-verification
+  cancel-in-progress: false
+
+jobs:
+  paired-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: vscode_tasks_menu_go/go.sum
+      - name: Check synthetic slip inventory
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/upstream/test_omp_slip_inventory.py
+      - name: Compare pinned UCE baseline with candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/upstream/omp_cross_revision.py --candidate "$GITHUB_SHA" --output "$RUNNER_TEMP/omp-paired-receipt"
+      - name: Preserve benchmark logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omp-paired-verification
+          path: |
+            ${{ runner.temp }}/omp-paired-receipt/receipt.json
+            ${{ runner.temp }}/omp-paired-receipt/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
