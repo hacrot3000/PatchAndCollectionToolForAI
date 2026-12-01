@@ -84,7 +84,7 @@ func ActivateInstallerRelease(ctx context.Context, prepared, id string) (Release
 		return ReleaseCleanupResult{}, err
 	}
 	root := filepath.Join(app, "releases")
-	info, err := os.Lstat(root)
+	info, err := os.Stat(root)
 	if err != nil || !info.IsDir() {
 		return ReleaseCleanupResult{}, fmt.Errorf("unsafe installer releases directory %q", root)
 	}
@@ -109,6 +109,9 @@ func ActivateInstallerRelease(ctx context.Context, prepared, id string) (Release
 	}
 	if err := validateReleaseBinary(ctx, prepared, binaryRevision); err != nil {
 		return ReleaseCleanupResult{}, err
+	}
+	if prepared == final && !managedReleaseDirectory(root, id) {
+		return ReleaseCleanupResult{}, fmt.Errorf("unsafe existing release %q", final)
 	}
 	if prepared != final {
 		if _, err := os.Lstat(final); err == nil {
@@ -152,13 +155,16 @@ func PruneGlobalReleases(previousExecutable string) (int, error) {
 		return 0, err
 	}
 	configuredRoot := filepath.Join(app, "releases")
-	info, err := os.Lstat(configuredRoot)
+	info, err := os.Stat(configuredRoot)
 	if err != nil || !info.IsDir() {
 		return 0, fmt.Errorf("unsafe releases directory %q", configuredRoot)
 	}
 	root, err := filepath.EvalSymlinks(configuredRoot)
 	if err != nil {
 		return 0, err
+	}
+	if filepath.Dir(root) == root {
+		return 0, fmt.Errorf("refusing filesystem-root release cleanup")
 	}
 	currentLink := filepath.Join(app, "current")
 	if info, err := os.Lstat(currentLink); err != nil || info.Mode()&os.ModeSymlink == 0 {

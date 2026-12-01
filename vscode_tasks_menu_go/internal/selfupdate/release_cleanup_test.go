@@ -2,7 +2,9 @@ package selfupdate
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +14,7 @@ func TestPruneReleaseDirectoriesProtectsCurrentRollbackAndLive(t *testing.T) {
 	root := t.TempDir()
 	names := []string{}
 	for i := 0; i < 7; i++ {
-		name := strings.Repeat(string(rune('a'+i)), 40)
+		name := strings.Repeat(string(rune('1'+i)), 40)
 		names = append(names, name)
 		path := filepath.Join(root, name)
 		makeFakeRelease(t, path)
@@ -83,5 +85,73 @@ func TestPruneRejectsUnknownCurrent(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPruneGlobalReleasesPreservesActualRunningProcessAndRollback(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux process inventory")
+	}
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("sleep unavailable")
+	}
+	program, err := os.ReadFile(sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(t.TempDir(), "Project Data", "taskdeck")
+	bin := filepath.Join(t.TempDir(), "bin")
+	t.Setenv("TASKDECK_APP_DIR", app)
+	t.Setenv("TASKDECK_INSTALL_DIR", bin)
+	root := filepath.Join(app, "releases")
+	names := []string{}
+	for i := 0; i < 6; i++ {
+		name := strings.Repeat(string(rune('1'+i)), 40)
+		names = append(names, name)
+		path := filepath.Join(root, name)
+		makeFakeRelease(t, path)
+		stamp := time.Unix(int64(i+1), 0)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := filepath.Join(root, names[0])
+	previous := filepath.Join(root, names[1])
+	live := filepath.Join(root, names[2], "taskdeck")
+	if err := InstallGlobalRelease(current, names[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(live, program, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(live, "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	removed, err := PruneGlobalReleases(filepath.Join(previous, "taskdeck"))
+	if err != nil || removed != 2 {
+		t.Fatalf("removed=%d err=%v; want 2", removed, err)
+	}
+	if _, err := os.Stat(live); err != nil {
+		t.Fatalf("live executable was removed: %v", err)
+	}
+	if got := releaseIDForPath(root, filepath.Join(app, previousReleaseLink)); got != names[1] {
+		t.Fatalf("wrong rollback marker: %q", got)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	removed, err = PruneGlobalReleases("")
+	if err != nil || removed != 1 {
+		t.Fatalf("after process exit removed=%d err=%v; want 1", removed, err)
+	}
+	if _, err := os.Stat(filepath.Join(previous, "taskdeck")); err != nil {
+		t.Fatalf("rollback release was removed: %v", err)
 	}
 }
