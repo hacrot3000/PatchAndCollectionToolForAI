@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
@@ -299,18 +300,26 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 	// Emit a small number of AST-backed H refs from exactly the same
 	// immutable native snapshot. Never use a symbol name or report alone.
 	// Unsupported or partially seen declarations retain F range fallback.
-	handleBudget:=32
-	for _,p:=range paths{
-		if handleBudget==0{break}
-		e:=sources[p]
-		if !strings.HasSuffix(p,".go"){continue}
-		blocks,blockErr:=uce.VerifiedGoBlocks(p,e.raw,e.coverage,handleBudget)
-		if blockErr!=nil{continue}
-		for _,block:=range blocks{
-			h,allocErr:=reg.AllocateRecord(scope,uce.RefHandle,uce.RegisteredRef{Kind:"symbol",Path:p,FullSHA256:e.coverage.Digest,Origin:"native_collect_symbol",Receipt:resultZip,Language:"go",SymbolName:block.Name,ProfileID:refs[p].String(),Matches:map[string][]uce.Span{p:{block.Span}}})
-			if allocErr!=nil{continue}
-			catalogRefs=append(catalogRefs,h)
-			fmt.Fprintf(&catalog,"%s %s %s %d:%d\n",h.String(),refs[p].String(),block.Name,block.Span.Start,block.Span.End)
+	handleBudget := 32
+	for _, p := range paths {
+		if handleBudget == 0 {
+			break
+		}
+		e := sources[p]
+		if !strings.HasSuffix(p, ".go") {
+			continue
+		}
+		blocks, blockErr := uce.VerifiedGoBlocks(p, e.raw, e.coverage, handleBudget)
+		if blockErr != nil {
+			continue
+		}
+		for _, block := range blocks {
+			h, allocErr := reg.AllocateRecord(scope, uce.RefHandle, uce.RegisteredRef{Kind: "symbol", Path: p, FullSHA256: e.coverage.Digest, Origin: "native_collect_symbol", Receipt: resultZip, Language: "go", SymbolName: block.Name, ProfileID: refs[p].String(), Matches: map[string][]uce.Span{p: {block.Span}}})
+			if allocErr != nil {
+				continue
+			}
+			catalogRefs = append(catalogRefs, h)
+			fmt.Fprintf(&catalog, "%s %s %s %d:%d\n", h.String(), refs[p].String(), block.Name, block.Span.Start, block.Span.End)
 			handleBudget--
 		}
 	}
@@ -369,15 +378,21 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		fmt.Fprintf(&catalog, "%s search files=%d\n", q.String(), len(bindings))
 	}
 	text := strings.TrimSpace(catalog.String())
-	if len(catalogRefs)==0 {
-		return "",nil
-	}
-	final := withUCECatalog(observed, text)
-	if len(text)>64<<10||len(final) > 512<<10 {
+	if len(catalogRefs) == 0 {
 		return "", nil
 	}
-	if err = reg.BindNativeObservation(scope, resultZip, catalogRefs, uce.ObservationBinding{ObservationSHA256: uce.DigestString(final), CatalogSHA256: uce.DigestString(text)}); err != nil {
-		return "", err
+	final := withUCECatalog(observed, text)
+	if len(text) > 64<<10 || len(final) > 512<<10 {
+		return "", nil
+	}
+	bindings := []uce.ObservationBinding{{ObservationSHA256: uce.DigestString(final), CatalogSHA256: uce.DigestString(text)}}
+	if compact, ok := agentchat.CompactNativeCollectionObservation(final); ok {
+		bindings = append(bindings, uce.ObservationBinding{ObservationSHA256: uce.DigestString(compact), CatalogSHA256: uce.DigestString(text)})
+	}
+	for _, binding := range bindings {
+		if err = reg.BindNativeObservation(scope, resultZip, catalogRefs, binding); err != nil {
+			return "", err
+		}
 	}
 	return text, nil
 }
