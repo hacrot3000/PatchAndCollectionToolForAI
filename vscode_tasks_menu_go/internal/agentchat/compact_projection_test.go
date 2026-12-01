@@ -129,3 +129,19 @@ func TestPriorityManifestAndCollectionDiagnosticKeepsRepairExample(t *testing.T)
  raw=`{"status":"PASS","results":[{"path":"a.go","text":"verified"}]}`
  if _,ok:=CompactCollectionDiagnostic(raw);ok{t.Fatal("success evidence treated as diagnostic")}
 }
+
+func TestPriorityManifestHistoricalNativeStructuredEvidencePreserved(t *testing.T) {
+ for _,key:=range []string{"results","text","files","content","report","matches","rows"} {
+  raw,e:=json.Marshal(map[string]any{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,key:[]string{"exact historical source"}})
+  if e!=nil{t.Fatal(e)}
+  history:=[]HistoryItem{{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"old"},{Type:"function_call_output",CallID:"old",Content:string(raw)}}
+  if _,ok:=CompactNativeCollectionObservation(string(raw));ok{t.Fatal("structured evidence was treated as removable metadata",key)}
+  if got:=CompactProviderHistory(history);got[1].Content!=string(raw){t.Fatal("historical native evidence lost",key)}
+  for _,compact:=range []bool{false,true}{
+   wire,e:=BuildResponsesRequest(RequestConfig{Model:"m",Mode:Stateless,Instructions:"policy",Next:history,EnableCollectionTool:true,EnableCompactCollectionTool:compact,MaxOutputTokens:1024})
+   if e!=nil{t.Fatal(e)}
+   var got struct{Input []struct{Type string;Output string}}
+   if json.Unmarshal(wire,&got)!=nil||len(got.Input)!=2||got.Input[1].Output!=string(raw){t.Fatal("request projection lost historical evidence",key,compact)}
+  }
+ }
+}

@@ -210,7 +210,8 @@ func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testin
 				for _, item := range saved.History {
 					if item.Type == "function_call_output" && item.CallID == callID {
 						count++
-						if expectedAgentProviderToolOutput("taskdeck_collect_workspace", item.Content) != receipt {
+						// Explicit legacy mode must retain the exact verbose receipt.
+						if item.Content != receipt {
 							t.Fatalf("provider receipt projection changed for %s", callID)
 						}
 					}

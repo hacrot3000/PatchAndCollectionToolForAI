@@ -216,6 +216,14 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 	if json.Unmarshal(in["source"], &source) != nil || source != "native_patch_tool_collect" {
 		return "", false
 	}
+	// Historical native wrappers can carry their only requested evidence
+	// in structured fields rather than text_excerpt. Do not silently drop
+	// these bytes when upgrading a conversation to compact mode.
+	for _, key := range []string{"results", "text", "files", "content", "report", "matches", "rows"} {
+		if value := in[key]; len(value) > 0 && string(value) != "null" && string(value) != "[]" && string(value) != `""` {
+			return "", false
+		}
+	}
 	out := map[string]json.RawMessage{}
 	copyFirst := func(to string, keys ...string) {
 		for _, key := range keys {
