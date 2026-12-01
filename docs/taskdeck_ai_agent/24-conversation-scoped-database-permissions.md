@@ -27,12 +27,12 @@ First release local Agent Chat, MySQL and SQLite. Shared/remote mode, production
 
 - [x] Batch 2a: daemon-owned manager, saved profile/adapter/secret/SQLite file fingerprint, direct non-production relational-only scope, profile mutation lock/invalidation hooks, conversation archive/delete revocation, owner-scoped GET/DELETE database-permissions endpoint (read/revoke only).
 - [x] Batch 2b source: dedicated permission call record, exact current owner/call/arguments digest/revision/session checks, fresh process challenge, decision journal committed before RAM grant, denial even if profile unavailable, once-only native feedback. Tool remains gated OFF until executor and UI complete.
-- [ ] Batch 2c: focused server lifecycle/restart tests.
+- [x] Batch 2c: real server lifecycle/restart-equivalent grant RAM clear tests PASS; actual daemon self-update/restart smoke test remains in Batch 6.
 - [x] Batch 3 source: dedicated Agent Chat permission card, independent unchecked operations, explicit Review/Grant selected/Deny all; stale challenge clears selection; Automation Database Permissions dialog lists live backend grants and revokes selected/all.
-- [ ] Batch 3b: browser and API regression.
+- [x] Batch 3b: actual UI card code in minimal DOM + HTTP fixture and real server decision API regression PASS; real browser smoke test remains in Batch 6.
 - [x] Batch 4a source: internal guarded adapter DML mode, blocked on browser Workbench API; MySQL exact InnoDB table, transaction-duration metadata lock, global metadata visibility proof, no trigger/FK participants, all-or-nothing row identity writes; SQLite BEGIN IMMEDIATE, ordinary base table, no trigger/FK participants, authorizer restricts writes to exact table/op, rollback failed batch. Preserve JSON numeric precision in adapter mutation decode. CREATE MySQL uses InnoDB.
 - [x] Batch 4b source: private one-use adapter manager, current profile/credential revalidation, permission check held across write, bounded safe receipt, durable exact acknowledged tool checkpoint + receipt before provider egress, distinct database_write provider continuation kind, interrupted checkpoint closes UNKNOWN without replay. Unknown write stops the turn for explicit state reconciliation.
-- [ ] Batch 4c: focused adapter and real DB checks.
+- [x] Batch 4c: isolated SQLite and disposable MariaDB 10.11 adapter execution PASS. Other MySQL/MariaDB versions not verified.
 - [x] Batch 5a source: native permission/execute tool schemas, local legacy advertisement, system instructions, cache epoch and provider hot-switch propagation, HANDOFF 23 dispatcher integration. Native tool gate remains OFF pending targeted regression.
 - [ ] Batch 5b: Run Manager integration and lifecycle verification; do not advertise to Run Manager until complete.
 - [ ] Batch 5c: activate local native tools only after focused unit, adapter, server, UI tests; verify recovery and permission isolation.
@@ -82,3 +82,8 @@ Batch 6a commit: 9367537512b604e6f7ca2fb0d88ae621b5ada232. Focused run 466105578
 - Added focused manager revision test and actual permission-card interaction test using existing minimal DOM/HTTP fixture: initially unchecked, explicit review, independent choices, retained same-challenge draft, cleared changed-challenge draft, partial grant and deny all. Included in dedicated CI. Not a real Firefox browser test.
 
 Batch 6d checkpoint 909b1e468122114c44fec3267afac0cc16bfc55e. Run 46612297004: focused lifecycle including unknown-write fencing PASS; live MariaDB job FAILED before Go execution because the generated workflow shell command lost its closing regex quote. Fixed CI command; no real MariaDB result yet. Keep gate OFF.
+
+## Verification checkpoint — Batch 6d
+
+- 4fe3e255174cde6bba233acf8dd4bec985247977 fixed the quoted MariaDB CI invocation. Dedicated CI [46612899005](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46612899005): BOTH jobs SUCCESS. Scope/race, approval revision, native tool schema/record, real SQLite guarded CRUD and rollback, full native server lifecycle with actual SQLite subprocess, unknown-write fence, Agent Chat bootstrap and permission-card UI fixture, and real MariaDB 10.11 InnoDB transaction regression passed. MariaDB test actually executed (0.62s, not skipped). No saved user database used.
+- The local lane is implemented and these targeted tests pass, but production gate remains OFF. Next batch: verify profile mutation/secret rotation invalidation through actual HTTP endpoints, archive/delete and denied/unsupported modes, actual process restart and browser smoke where available, provider wire/manifest/compact capability consistency and broad integration status; then activate only verified local legacy lane. Run Manager remains explicitly unadvertised until its durable approval/execution integration is complete. Do not infer actual browser or installed-daemon verification from the fixtures.
