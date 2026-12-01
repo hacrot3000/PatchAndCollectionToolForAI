@@ -31,3 +31,30 @@ func TestCollectFirstModeRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestOMPCompactUCEPolicyRetainsSafetyAndGrammar(t *testing.T) {
+	policy := UCEModeInstructions()
+	for _, marker := range []string{
+		"COLLECT FIRST:", "prefer dedicated actions over command", "Nim gateway", "do not evade",
+		"taskdeck_collect_workspace", "taskdeck_edit", "verified immutable F/H/Q/X/P",
+		"F1:42:block", "body F1:42:block", "F:after:line:block", "F:before:line:block",
+		"explicit numeric F ranges", "no guessed relocation", "cut F1:100:299 @h",
+		"each cut needs local paste", "keep @h", "native PASS+ACK", "paste Pabc @h F3:end",
+		"expired/unpublished P: targeted COLLECT", "not staged exports",
+		"rev P42", "drop OP7", "set OP8", "run X1 args", "recall F1 1:80",
+		"recall L1 1:80", "recall C1 path 1:80",
+		"UCE_INVALID", "not native receipt", "UCE_NO_CHANGE", "UCE_UNSUPPORTED",
+		"COLLECT FAIL/INCOMPLETE", "Native FAIL/PARTIAL/PREFLIGHT_FAIL", "not rollback proof",
+		"never replay uncertain mutation", "no direct shell/terminal/manual script",
+		"Native validation, preview, approval and lifecycle",
+	} {
+		if !strings.Contains(policy, marker) { t.Fatalf("missing invariant %q", marker) }
+	}
+	if len(policy) > 2600 { t.Fatalf("canonical UCE policy byte budget exceeded: %d", len(policy)) }
+	wire, err := BuildResponsesRequest(RequestConfig{Model:"m",Mode:Stateless,Instructions:policy+" scoped-policy",EnableEditTool:true,CurrentInstructions:" current-advice",Next:[]HistoryItem{{Type:"user",Content:"Continue"}}})
+	if err != nil { t.Fatal(err) }
+	var result struct { Instructions string; Tools []struct {Name string; Parameters struct {Required []string; AdditionalProperties bool} } }
+	if err := json.Unmarshal(wire,&result);err!=nil { t.Fatal(err) }
+	if result.Instructions != policy+" scoped-policy current-advice" { t.Fatal("policy duplicated or scoped guidance lost") }
+	if len(result.Tools)!=1 || result.Tools[0].Name!="taskdeck_edit" || len(result.Tools[0].Parameters.Required)!=1 || result.Tools[0].Parameters.Required[0]!="e" || result.Tools[0].Parameters.AdditionalProperties { t.Fatal("UCE schema changed") }
+}

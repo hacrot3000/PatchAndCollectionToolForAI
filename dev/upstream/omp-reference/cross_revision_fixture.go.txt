@@ -71,8 +71,15 @@ func TestOMPCrossRevisionFixture(t *testing.T) {
 					{Type:"function_call_output",CallID:"fixture-call",Content: "{\"status\":\"PASS\",\"fixture\":true}"},
 				}})
 			if err != nil { t.Fatal(err) }
+			var parts map[string]json.RawMessage
+			if err := json.Unmarshal(wire, &parts); err != nil { t.Fatal(err) }
+			for _, key := range []string{"instructions","tools","input"} { if len(parts[key]) == 0 { t.Fatalf("missing wire component %s", key) } }
+			var instructions string
+			if err := json.Unmarshal(parts["instructions"], &instructions); err != nil { t.Fatal(err) }
 			row,_ := json.Marshal(map[string]any{"case":f.id,"arm":arm,"source_sha256":sum(inputJSON),"goal_sha256":sum([]byte(f.goal)),
-				"outcome_sha256":sum(outJSON),"program_bytes":len(program),"tool_argument_bytes":len(args),"responses_template_bytes":len(wire)})
+				"outcome_sha256":sum(outJSON),"program_bytes":len(program),"tool_argument_bytes":len(args),"responses_template_bytes":len(wire),
+				"instructions_text_bytes":len(instructions),"instructions_json_bytes":len(parts["instructions"]),"tools_json_bytes":len(parts["tools"]),"input_json_bytes":len(parts["input"]),
+				"other_wire_bytes":len(wire)-len(parts["instructions"])-len(parts["tools"])-len(parts["input"])})
 			t.Log("OMP_PAIR "+string(row))
 		})
 	}

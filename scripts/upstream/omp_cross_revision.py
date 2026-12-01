@@ -21,7 +21,9 @@ UPSTREAM = "fbac17db52765f7e09916c08f9020000ef37a824"
 TEMPLATE = ROOT / "dev/upstream/omp-reference/cross_revision_fixture.go.txt"
 CASES = {"common_substitution", "move_and_reuse"}
 SHA = re.compile(r"[0-9a-f]{40}")
-FIELDS = ("program_bytes", "tool_argument_bytes", "responses_template_bytes")
+FIELDS = ("program_bytes", "tool_argument_bytes", "responses_template_bytes",
+          "instructions_text_bytes", "instructions_json_bytes", "tools_json_bytes",
+          "input_json_bytes", "other_wire_bytes")
 
 
 def git(*args):
@@ -96,6 +98,9 @@ def run_arm(arm, commit, target, output, fixture):
                 raise ValueError("duplicate or invalid row")
             if any(type(row[k]) is not int or row[k] <= 0 for k in FIELDS):
                 raise ValueError("invalid measurement")
+            if row["responses_template_bytes"] != sum(row[k] for k in (
+                    "instructions_json_bytes", "tools_json_bytes", "input_json_bytes", "other_wire_bytes")):
+                raise ValueError("wire component accounting mismatch")
             if any(not re.fullmatch("[0-9a-f]{64}", row[k])
                    for k in ("source_sha256", "goal_sha256", "outcome_sha256")):
                 raise ValueError("invalid fixture binding")

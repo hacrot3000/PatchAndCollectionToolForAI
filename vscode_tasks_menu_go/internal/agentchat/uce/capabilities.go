@@ -33,8 +33,11 @@ func DefaultCapabilities() Capabilities {
 	}
 }
 
-// BlockGuidance is shared by provider policy and tool schema.
-const BlockGuidance = "Block shorthand: r/d/i/a F1:42:block uses a verified Go or root ATX Markdown opener; body F1:42:block replaces only an existing whole-line Go body with + content. cp/mv/cut/use reuse F:line:block; cp/mv/paste destinations use F:after:line:block or F:before:line:block. Unseen, ambiguous, shared/single-line or unsupported (including Nim) anchors require explicit numeric F ranges; no guessed relocation."
+// BlockGuidance is shared by provider policy. Preserve fail-closed physical coverage.
+const BlockGuidance = "Block: r/d/i/a F1:42:block at verified Go/root ATX Markdown opener; body F1:42:block replaces existing whole-line Go body (+ rows). cp/mv/cut/use F:line:block; cp/mv/paste F:after:line:block or F:before:line:block. Unseen/ambiguous/shared/single-line/unsupported (incl. Nim): explicit numeric F ranges, no guessed relocation."
+
+// RegisterGuidance belongs to the canonical policy, not a repeated builder suffix.
+const RegisterGuidance = "cut F1:100:299 @h; paste @h F2:end (each cut needs local paste). keep @h publishes only after native PASS+ACK. Reuse: paste Pabc @h F3:end (exact P from p/uce_proposal). rev rebuilds local registers, not staged exports; expired/unpublished P: targeted COLLECT."
 
 // ValidateRegex pins the dialect and rejects unbounded/dangerous patterns
 // before any bulk operation is compiled.
