@@ -19,8 +19,12 @@ func TestDefaultMutationPromptUsesUCEAndLegacyRequiresOptIn(t *testing.T) {
 	}
 	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
 	legacyPrompt, _ := agentChatInstructionsWithAutomationParts(x, true, "project-key")
-	if !strings.Contains(legacyPrompt, "taskdeck_submit_patch") || !strings.Contains(legacyPrompt, "patch_python") {
-		t.Fatalf("explicit legacy mode did not preserve the old package path: %q", legacyPrompt)
+	if !strings.Contains(legacyPrompt, "taskdeck_submit_patch") || !strings.Contains(legacyPrompt, "Python patch") || strings.Contains(legacyPrompt, "patch_python") {
+		t.Fatalf("legacy prompt must identify the tool without duplicating its field schema: %q", legacyPrompt)
+	}
+	wire, err := agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model: "m", Instructions: legacyPrompt, Mode: agentchat.Stateless, Next: []agentchat.HistoryItem{{Type: "user", Content: "test"}}, EnablePatchTool: true})
+	if err != nil || !strings.Contains(string(wire), `"patch_python"`) {
+		t.Fatalf("legacy tool schema missing patch_python: err=%v", err)
 	}
 }
 

@@ -51,7 +51,9 @@ func verifyNativeTaskRunMetadata(workspace string,shared bool,x agentchat.Sessio
   return failed("only native Task executions can prove a Task result")
  }
  if x.Owner=="local"&&!shared {
-  if meta.OwnerUserID!=""||meta.ProjectID!=""{return failed("Task ownership does not match this local conversation")}
+  legacyUnscoped:=meta.OwnerUserID==""&&meta.ProjectID==""
+  locallyScoped:=meta.OwnerUserID=="local"&&meta.ProjectID==x.ProjectID
+  if !legacyUnscoped&&!locallyScoped{return failed("Task ownership does not match this local conversation")}
  }else if meta.OwnerUserID==""||meta.ProjectID!=x.ProjectID||x.Owner!="user:"+meta.OwnerUserID {
   return failed("Task owner or project identity does not match")
  }

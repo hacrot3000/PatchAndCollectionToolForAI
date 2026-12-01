@@ -35,7 +35,7 @@ func TestDurableNativeTaskReceiptSurvivesSessionEvictionAndRejectsForgedHistory(
   t.Helper()
   script:="exit 0"
   if code!=0{script="exit 7"}
-  meta,err:=manager.Start(tasks.Execution{TaskID:42,Label:"Test Task",Command:"/bin/sh",
+  meta,err:=manager.Start(tasks.Execution{SessionKind:tasks.SessionKindTask,OwnerUserID:"local",ProjectID:x.ProjectID,TaskID:42,Label:"Test Task",Command:"/bin/sh",
    Args:[]string{"-c",script},Cwd:s.Workspace,Env:os.Environ(),Preview:"/bin/sh -c "+script})
   if err!=nil{t.Fatal(err)}
   return waitTaskRunSession(t,manager,meta.ID)

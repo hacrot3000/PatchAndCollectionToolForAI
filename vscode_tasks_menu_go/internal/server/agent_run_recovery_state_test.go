@@ -70,7 +70,8 @@ func TestRunRecoveryBudgetCannotBeRefilled(t *testing.T) {
 	rawEvent, _ := json.Marshal(event)
 	sum := sha256.Sum256(rawEvent)
 	counters := cp.CounterState{Version: cp.Version, LastSequence: 3, NativeReads: 1,
-		LastEventDigest: hex.EncodeToString(sum[:])}
+		LastEventDigest: hex.EncodeToString(sum[:]),
+		Progress: cp.State{DuplicateStreak: policy.DuplicateStreak + policy.DuplicateCooldown, DuplicateAdvised: true}}
 	binding, err := cp.BindObjective(cp.ObjectiveScope{Owner: "local", ProjectID: "p", OwnerWorkspace: "w",
 		ExecutionWorkspace: "w", ConversationID: "c", Goal: "Continue", StepID: strings.Repeat("a", 64), Generation: 1})
 	if err != nil { t.Fatal(err) }
