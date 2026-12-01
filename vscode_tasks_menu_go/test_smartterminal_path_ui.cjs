@@ -51,7 +51,7 @@ function harness({line='$ cp Cli',entries=[{name:'Client',dir:true}],fetcher=nul
  return {
   menu,ghost,requests,aliasRequests,sent,view,shell,context,
   activate(){listeners.get('taskmenu:view-activated')({detail:{id:'term1'}})},
-  setLine(next){visibleLine=next;buffer.cursorX=next.length;listeners.get('taskmenu:output')({detail:{view}});},
+  setLine(next){visibleLine=next;buffer.cursorX=next.length;listeners.get('taskmenu:terminal-rendered')({detail:{view}});},
   async flush(){
    for(const timer of timers.splice(0))if(!timer.cancelled)timer.fn(); // do not await intentionally delayed network responses
    await Promise.resolve();await Promise.resolve();

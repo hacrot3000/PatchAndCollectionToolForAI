@@ -110,6 +110,48 @@ function suggestionLine(view){
  return shell?.executing?null:bashPromptLine(view);
 }
 function suggestionReady(view){return suggestionLine(view)!==null;}
+// Input is sent before its echo is rendered. Do not use the old screen as
+// evidence that a newly typed character is absent from Readline.
+function invalidateInputSuggestion(view){
+ const s=state(view);
+ s.items=[];s.selected=-1;s.input='';s.partial=null;
+ invalidatePathLookup(view);
+ if(activeID===view.meta.id)hide();
+}
+function inputBlocked(view){
+ const s=state(view);
+ return Boolean(s.composing||s.compositionSettling||s.echoPending);
+}
+function trackInputEcho(view,data){
+ const s=state(view),raw=String(data||'');
+ if(!raw)return;
+ const actual=suggestionLine(view),prior=s.echoPending;
+ if(actual===null&&!prior)return;
+ // Exact prediction is intentionally limited to end-of-line edits. Other
+ // control sequences (cursor editing, history, paste etc.) have no reliable
+ // local model; wait for rendered output and do not reuse an old candidate.
+ const base=prior?prior.expected:actual;
+ let expected=null;
+ if(base!==null){
+  if(!/[\x00-\x1f\x7f]/.test(raw))expected=base+raw;
+  else if(raw==='\x7f'||raw==='\x08')expected=Array.from(base).slice(0,-1).join('');
+  else if(raw==='\x15')expected='';
+ }
+ s.echoPending={expected,origin:prior?prior.origin:actual};
+}
+function renderedInput(view){
+ const s=state(view),pending=s.echoPending;
+ if(!pending)return;
+ const actual=suggestionLine(view);
+ // Unknown edits must not authorize a destructive fuzzy replacement on
+ // stale output. Resume on a changed rendered line, or a confirmed prompt.
+ if(actual!==null&&(pending.expected!==null?actual===pending.expected:actual!==pending.origin)){
+  s.echoPending=null;
+ }
+}
+function resetInputEcho(view){
+ const s=state(view);s.echoPending=null;s.partial=null;
+}
 function trace(view,stage,details){globalThis.TaskDeckCompletionTrace?.capture?.(view,stage,details);}
 // Snapshot works even when autocomplete is being suppressed. It never sends
 // input to the terminal or reads arbitrary PTY scrollback content.
@@ -221,6 +263,7 @@ function render(view){
   trace(view,'render-skipped',{active:isActive(view),snapshot:globalThis.TaskDeckCompletionTrace?.enabled?diagnose(view):null});hide();return;
  }
  const s=state(view),text=suggestionLine(view);
+ if(inputBlocked(view)){hide();return;}
  // After passing Up/Down to Bash Readline, do not immediately reopen the
  // autocomplete popup on the history command echoed by the shell.
  if(s.historyNavigation){hide();return;}
@@ -389,9 +432,9 @@ function schedule(view){
  requestAnimationFrame(()=>{s.pending=false;if(!view.closed)render(view);});
 }
 function accept(view){
- const s=state(view);if(!isActive(view)||!suggestionReady(view)||!s.items.length)return false;
+ const s=state(view);if(!isActive(view)||inputBlocked(view)||!suggestionReady(view)||!s.items.length)return false;
  const actual=suggestionLine(view),choice=s.items[s.selected<0?0:s.selected]?.command;
- if(!actual||actual!==s.input||!choice||!writable(view)||s.partial?.pending)return false;
+ if(!actual||actual!==s.input||!choice||/[\x00-\x1f\x7f]/.test(choice)||!writable(view)||s.partial?.pending)return false;
  const append=choice.startsWith(actual);
  // Only the explicitly selected completion is sent: ghost text and arrow
  // navigation never transmit anything to either PTY or Broadcast recipients.
@@ -403,8 +446,9 @@ function accept(view){
   const broadcast=globalThis.TaskMenuBroadcast;
   if(broadcast?.forwardCompletion?.(view,input,{replacesLine:!append})===false)return false;
   view.ws.send(input);
+  s.echoPending={expected:choice,origin:actual};
  }
- s.selected=-1;s.partial=null;hide();return true;
+ invalidateInputSuggestion(view);return true;
 }
 // Consume the next shell word and its trailing separators, not the whole command.
 function nextWordEnd(command,offset){
@@ -416,7 +460,7 @@ function nextWordEnd(command,offset){
 }
 function acceptNextWord(view){
  const s=state(view);
- if(!isActive(view)||!suggestionReady(view)||!s.items.length||!writable(view))return false;
+ if(!isActive(view)||inputBlocked(view)||!suggestionReady(view)||!s.items.length||!writable(view))return false;
  if(s.partial?.pending){
   // Two quick keypresses can precede the first PTY echo. WebSocket sends are
   // ordered: extend the outstanding prefix instead of inserting it twice.
@@ -459,8 +503,9 @@ function consumeKey(event){
  event.stopPropagation();
 }
 function navigation(view,event){
- if(event.type!=='keydown'||event.isComposing||!isActive(view))return true;
+ if(event.type!=='keydown'||!isActive(view))return true;
  const s=state(view);
+ if(event.isComposing||event.keyCode===229||event.key==='Process'||s.composing||s.compositionSettling)return true;
  // xterm normally sends modified-arrow escape sequences for Ctrl+Up/Down.
  // Bash Readline history expects ordinary arrow bytes, so explicitly forward
  // those bytes to the original PTY even when no autocomplete menu is visible.
@@ -514,14 +559,26 @@ function navigation(view,event){
 function install(view){
  if(!view?.term||installed.has(view))return;installed.add(view);state(view);
  view.term.attachCustomKeyEventHandler(event=>navigation(view,event));
+ const target=view.term.textarea||view.term.element?.querySelector?.('.xterm-helper-textarea');
+ if(target?.addEventListener){
+  const begin=()=>{const s=state(view);s.composing=true;s.compositionSettling=false;clearTimeout(s.compositionTimer);invalidateInputSuggestion(view);};
+  const end=()=>{const s=state(view);s.composing=false;s.compositionSettling=true;clearTimeout(s.compositionTimer);
+   // xterm commits composition asynchronously. Do not intercept its final key.
+   s.compositionTimer=setTimeout(()=>{s.compositionSettling=false;schedule(view);},50);
+  };
+  target.addEventListener('compositionstart',begin,true);
+  target.addEventListener('compositionend',end,true);
+  target.addEventListener('blur',()=>{if(state(view).composing)end();},true);
+ }
 }
 // Hook called synchronously BEFORE xterm onData forwards to the PTY.
 function onInput(view,data){
  try{
-  if(data)ghost.style.display='none'; // cancel stale preview BEFORE PTY echo
+  if(data&&activeID===view.meta.id)ghost.style.display='none';
   trace(view,'ondata',{chars:String(data||'').length,category:/[\r\n]/.test(String(data||''))?'enter':String(data||'').startsWith('\\x1b')?'control':'text'});
   if(!writable(view)){trace(view,'input-not-writable');return false;}
   const s=state(view);
+  if(data){trackInputEcho(view,data);invalidateInputSuggestion(view);}
   // Native Up/Down from xterm also enters history browsing. Printable input,
   // Enter and other controls resume normal smart suggestions.
   if(/^\x1b(?:\[[0-9;]*[AB]|O[AB])$/.test(String(data||''))){
@@ -553,12 +610,12 @@ window.addEventListener('taskmenu:output',event=>{const view=event.detail?.view;
  // Multiple output chunks are coalesced by schedule() into one frame.
 window.addEventListener('taskmenu:terminal-rendered',event=>{
  const view=event.detail?.view;
- if(view&&isActive(view))schedule(view);
+ if(view){renderedInput(view);if(isActive(view))schedule(view);}
 });
 window.addEventListener('resize',()=>{const v=app.views.get(activeID);if(v)schedule(v);});
 window.addEventListener('taskmenu:shell-integration',event=>{
  const detail=event.detail,view=detail?.view;
- if(view?.meta?.id&&['command-finished','prompt-start'].includes(detail?.type))invalidatePathLookup(view);
+ if(view?.meta?.id&&['command-finished','prompt-start','prompt'].includes(detail?.type)){resetInputEcho(view);invalidatePathLookup(view);}
  if(detail?.type==='command-finished'&&view?.meta?.id&&detail.command?.command){
   sessionProjectHistory.push({sessionID:view.meta.id,command:String(detail.command.command),
    finishedAt:Number(detail.command.finishedAt||Date.now())});

@@ -25,10 +25,11 @@ function harness({broadcast=null,forcedSuggestion=null,terminalLine='$ ls',oscMa
   return element;
  };
  const shell={seenPrompt:oscMarkers,commandRow:oscMarkers?0:null,commandCol:2,executing:false};
+ const textarea=makeElement('textarea');
  const line={isWrapped:false,translateToString:()=>terminalLine};
  const buffer={baseY:0,cursorY:0,cursorX:terminalLine.length,length:1,getLine:()=>line};
  const term={
-  options:{fontSize:13},buffer:{active:buffer},
+  options:{fontSize:13},buffer:{active:buffer},textarea,
   _core:{_renderService:{dimensions:{css:{cell:{width:8,height:16}}}}},
   element:{querySelector:()=>({getBoundingClientRect:()=>({left:100,top:200,width:900,height:250})})},
   attachCustomKeyEventHandler(fn){keyHandler=fn},
@@ -87,7 +88,8 @@ function harness({broadcast=null,forcedSuggestion=null,terminalLine='$ ls',oscMa
   if(value==='Tab'&&!event.defaultPrevented)browserFocus='browser-back';
   return {event,result};
  }
- return {key,view,sent,focuses,menu,shell,
+ return {key,view,sent,focuses,menu,shell,textarea,
+  setLine(value){terminalLine=value;buffer.cursorX=value.length;listeners.get('taskmenu:terminal-rendered')({detail:{view}});},
   input(data){context.TaskDeckSmartTerminal.onInput(view,data);},
   output(){listeners.get('taskmenu:output')({detail:{view}});},
   get browserFocus(){return browserFocus}};
@@ -186,7 +188,7 @@ test('Up at the first suggestion passes through xterm to shell history',()=>{
  const historyDown=h.key('ArrowDown');
  assert.equal(historyDown.result,true,'Down returns through xterm while browsing history');
  assert.equal(historyDown.event.defaultPrevented,false);
- h.input('x');h.output();
+ h.input('x');h.setLine('$ lsx');
  assert.equal(h.menu.classList.contains('visible'),true,'typing resumes autocomplete');
 });
 test('Up with no suggestion selected is also native history, but Up within list navigates suggestions',()=>{
@@ -221,7 +223,7 @@ test('Ctrl+Up and Ctrl+Down send unmodified history bytes with or without popup'
  assert.equal(down.event.defaultPrevented,true);
  assert.deepEqual(h.sent,['\x1b[A','\x1b[B']);
  assert.ok(h.focuses.length>=2,'keep keyboard focus in terminal');
- h.input('z');h.output();
+ h.input('z');h.setLine('$ lsz');
  assert.equal(h.menu.classList.contains('visible'),true,'typing restores completion after Ctrl+history');
 });
 test('Ctrl+history follows Broadcast queue and honors cancellation',()=>{
@@ -268,4 +270,27 @@ test('arbitrary user-like output without Bash prompt does not enable completion'
  const h=harness({oscMarkers:false,terminalLine:'Connected to 10.9.1.20.',expectPopup:false});
  assert.equal(h.key('Tab').result,true);
  assert.deepEqual(h.sent,[]);
+});
+
+
+test('stale echo cannot accept completion after another character was sent',()=>{
+ const h=harness({terminalLine:'$ sup',forcedSuggestion:'supervisorctl status'});
+ h.input('c');h.output();
+ assert.equal(h.menu.classList.contains('visible'),false);
+ h.key('Tab');assert.deepEqual(h.sent,[]);
+ h.setLine('$ supc');
+ h.key('Tab');assert.deepEqual(h.sent,['\x15supervisorctl status']);
+});
+
+test('IME composition never lets Smart Terminal consume Space Tab Enter or arrows',()=>{
+ const h=harness();
+ h.textarea.fire('compositionstart',{});
+ for(const key of [' ','Tab','Enter','ArrowDown']){
+  const result=h.key(key);
+  assert.equal(result.result,true);
+  assert.equal(result.event.defaultPrevented,false);
+ }
+ h.output();assert.deepEqual(h.sent,[]);
+ assert.equal(h.menu.classList.contains('visible'),false);
+ assert.equal(h.key('Tab',{keyCode:229}).result,true);
 });
