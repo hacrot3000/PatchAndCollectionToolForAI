@@ -9,6 +9,9 @@ import (
 )
 
 // Advisory transport projection only; native Python preflight is authoritative.
+// CollectFirstInstructions is the shared model-routing policy; native runtime permissions are unchanged.
+const CollectFirstInstructions = "COLLECT FIRST: all supported read-only evidence (source, search, logs, Git, database, commands and Nim gateway status/log/receipt/results) MUST use native COLLECT; prefer dedicated actions over command. Never substitute a command-only, Python or OPS PATCH, or UCE run, or bypass COLLECT restrictions. Use PATCH/UCE only for authorized edits or eligible existing scripts/build/test/commands not served by COLLECT. If COLLECT is disabled or denied, repair/narrow the request or report the limitation; do not evade it."
+
 const collectionShapeGuidance = `Native COLLECT: typed function calls MUST omit project (TaskDeck binds the verified active identity); standalone text JSON MUST include the exact project object with key and id, never a string. An action with paths requires a non-empty JSON array of project-relative strings, not path or a comma-delimited string. pack/zip require paths; file/range use singular path; range requires start_line and end_line. git.operations is an array of objects with op, e.g. [{"op":"status"}], never ["status"]. For unknown files start with {"actions":[{"type":"overview","path":"."}]} and use observed paths. Never invent paths. On schema rejection repair the exact field, use one smaller action, and never claim the rejected request provided evidence.`
 
 type collectionActionContract struct {
