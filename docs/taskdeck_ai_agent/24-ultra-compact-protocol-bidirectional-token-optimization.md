@@ -5,13 +5,13 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** AUDIT_REOPENED · **Next:** OMP-owned saved-register ACK gate, remaining source leaves, then final UCP-A10 campaign · **Code progress:** 54/66 (81.82%) checked · **Technical verification:** 2/5 checked · **Owner acceptance:** PENDING (not counted).
+**Status:** AUDIT_REOPENED · **Next:** OMP-owned saved-register ACK gate, remaining source leaves, then final UCP-A10 campaign · **Code progress:** 55/66 (83.33%) checked · **Technical verification:** 2/5 checked · **Owner acceptance:** PENDING (not counted).
 
 **Evidence:** latest UCP code commits on `main`: `a9800d055` (exact canonical + compact COLLECT observation binding) and `0cc61b5a5` (keep server-only UCP binding out of the native Python schema; allow per-entry coverage only when exact bytes are present despite a globally truncated TXT). Focused `agentchat/...`, `patchtool`, server collection lifecycle, compact wire and binding tests PASS. The native round-trip test now checks the run's execution-workspace registry and reaches native COLLECT/UCE proposal, but still fails at saved-register confirmation (`UCE_SCOPE: saved registers not confirmed by native success and acknowledgement`); this OMP lifecycle gate remains unresolved and is not counted as PASS. No exact tokenizer dependency is present; provider-reported usage requires matched real requests, not byte estimates. Full server suite not rerun (known WSS integration timeout).
 
 **Audit closure:** 9/10 fully closed; A10 exact provider/token/quality gates remain open. Bytes (not tokens): owner 23-path/5-action COLLECT argument 39.5% smaller; matched serialized request 48.2%; synthetic 13-guard/3-edit UCE args 92.6% smaller. COLLECT target >=60% not met; no tokenizer/provider usage/quality/latency measured.
 
-**Tiến độ kỹ thuật tổng: 56/71 = 78.87%** by checked leaves, not verified quality. 72 leaves including owner acceptance; original denominator unchanged.
+**Tiến độ kỹ thuật tổng: 57/71 = 80.28%** by checked leaves, not verified quality. 72 leaves including owner acceptance; original denominator unchanged.
 
 | Phase | Nhóm công việc | Lane | Task | Leaf | % | Status |
 |---|---|---|---:|---:|---:|---|
@@ -20,7 +20,7 @@
 | UCP-02 | UCC grammar và common collection operations | A | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-03 | Directory/path/collection references | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-04 | Native COLLECT compiler và gateway integration | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
-| UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 0/2 | 3/6 | 50.00% | IN_PROGRESS |
+| UCP-05 | UCE cutover và loại bỏ Python mặc định | B | 1/2 | 4/6 | 66.67% | IN_PROGRESS |
 | UCP-06 | Dependency guard, post-patch check và command profiles | B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-07 | UCR compact result và evidence recall | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-08 | Compact schema, prompt, docs sync và capability discovery | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
@@ -254,8 +254,8 @@ Proposed targets for representative matched workloads (not measured):
   - [x] 04.2.3 Verify routing, approval/permission, idempotency, cancellation, feedback and native artifact association; explicit legacy mode not silent fallback. Focused native/Unified routing, exact pending-call/artifact, cancellation/no-duplicate, lease and explicit approval tests PASS.
 
 ### UCP-05 — UCE cutover và loại bỏ Python mặc định [TODO]
-- [ ] UCP-05.1 — Compact mutation lane
-  - [ ] 05.1.1 Reconcile latest UCE/OMP grammar and guards; reuse compiler, parser, snapshot and proposal registry; do not rewrite native engine.
+- [x] UCP-05.1 — Compact mutation lane
+  - [x] 05.1.1 Reconcile latest UCE/OMP grammar and guards; reuse compiler, parser, snapshot and proposal registry; do not rewrite native engine. Verified against OMP B53 via `go test ./internal/agentchat/uce -count=1` (PASS).
   - [x] 05.1.2 Ensure all default model-facing edit requests are UCE data-only; no Python/manifest/title/project fields or old examples in UCP mode.
   - [x] 05.1.3 Preserve explicit owner legacy/manual packages and pending historic calls; separate settings and eligibility, no automatic Python fallback. Verified prompt default UCE vs explicit legacy and focused text/manual/orphan-history + UCE approval tests.
 - [x] UCP-05.2 — Admission/preview/recovery
@@ -375,6 +375,7 @@ Read latest main version of docs/taskdeck_ai_agent/24-ultra-compact-protocol-bid
 | 2026-12-01 | UCP-04.2.3 native admission verification (main 10fa4e0d5) | Focused server tests PASS for original native schema/project identity, production-only native worker routing, exact unresolved call/artifact binding, provider timeout/cancel without duplicate reads, worktree lease, partial artifact preservation, and explicit UCE approval. Marked 04.2.3; progress 52/66 source, 54/71 technical. | Remaining unchecked source leaves, OMP saved-register ACK blocker, then final A10 after SOURCE_COMPLETE |
 | 2026-12-01 | UCP-07.2.3 exact active-input evidence (main aee9c0a8e) | Focused tests PASS for OMP wire checkpoint/recovery, exact compact COLLECT projection, protected history compaction, mandatory receipt recovery, provider switch, pending collection recovery and Legacy/Unified C/F/H/L recall. The registry authorizes only refs proven in the exact current provider payload; no remote-context retention is inferred, so changed/compacted input fails closed. Marked 07.2.3; progress 53/66 source, 55/71 technical. | Complete remaining unchecked leaves; OMP saved-register ACK blocker remains; final A10 still gated on SOURCE_COMPLETE |
 | 2026-12-01 | UCP-10.1.3 observability verification (main c2bfec127) | Existing Conversation UI shows input/output token totals and count of estimated requests; safe AI Debug JSON exposes request/result bytes, provider/tool payload budget, compact result byte savings and exact input ref counts. Added assertions that redacted debug report retains schema/result byte budgets and ref diagnostics; token usage, debug authorization/redaction and UCE projection measurement tests PASS. No telemetry is added to provider prompts. Marked 10.1.3; progress 54/66 source, 56/71 technical. | Remaining source leaves, OMP saved-register ACK blocker, then final A10 after SOURCE_COMPLETE |
+| 2026-12-01 | UCP-05.1.1 UCE/OMP grammar reconcile (main f686deb3b) | `go test ./internal/agentchat/uce -count=1` PASS against current OMP B53 parser/compiler/resolver/guard package; reuses native UCE snapshot/proposal and verified block lowering, no parallel engine. Marked 05.1.1; progress 55/66 source, 57/71 technical. | UCP-05.2 admission/recovery leaves remain open; OMP saved-register ACK and final A10 still pending |
 | 2026-12-01 | UCP compact-wire batch 40884f34f | Provider-only COLLECT/UCE/doc projections keep canonical history unchanged; compact first-turn and Unified packs; C-handle bounded recall passes actual Legacy + Unified provider round trips; C/D IDs monotonic; full_sync chunk digest/sequence + post-egress ACK; UCC/UCE on-demand help fingerprints. Targeted agentchat/patchtool and server tests PASS. Byte benchmarks: UCC owner corpus 39.5%, full request 49.5%, synthetic UCE 13 guards/3 targets 92.6%. | UCP-A04 remainder / A05 / A08 / A10 |
 
 Decisions: D01 remove fields before abbreviating; D02 readable compact DSL not opaque numbers by default; D03 native schema remains authoritative, explicit lossless advanced extension; D04 internal immutable binding, manual identity preserved; D05 reuse OMP registry and UCE compiler; D06 no model-generated Python default, native Python runtime preserved; D07 docs on demand + true full-sync delivery, not unconditional full prompt; D08 benchmark latest UCE/COLLECT not legacy-only, exact provider metrics separately; D09 owner acceptance excluded from technical progress; D10 code-first 2–3% construction testing. Provisional names/grammar/KPIs subject to measured reconciliation, document changes, do not weaken invariants. Test budget log: none yet. Dependencies: OMP shared runtime active; urgent sync fix not verified; independent Lane A starts now. Root cause of reported missing doc and actual token reduction not yet verified.
