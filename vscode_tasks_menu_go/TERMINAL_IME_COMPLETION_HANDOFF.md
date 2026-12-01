@@ -52,7 +52,7 @@ Tested source commit: 924955c600541fce6fbba614b18a8e6f5d0d2d6c
 ## Checkpoint 5 — reviewed xterm backport
 Base: c88b60ab447254fe1cbaa84158f9fb630a246d39
 - [x] Confirmed upstream #6144 closed, PR #6200 merged (f211a26a1cbd34260520ee53b66eba0aee515ca5). Backport only the modifier-key gate change into pinned xterm 6.0.0; preserve exact remaining bundle bytes. Provenance and executable method-level test added.
-- [ ] Execute targeted vendor regression and record outcome.
+- [x] Execute targeted vendor regression and record outcome (2/2 at checkpoint 5).
 - #5887/#6045/#6078 remain distinct open issues; relaxing the general input gate alone can duplicate text. No claim that #6200 alone fixes Vietnamese Telex space loss.
 
 ## Checkpoint 6 — direct macOS 229 commits
@@ -60,18 +60,26 @@ Base: a27721b8cb9b5aba36976d9991d47340f3d366d9
 - [x] Checkpoint 5 vendor method tests 2/2 PASS; full vendor JS parse PASS in connector harness.
 - [x] Implement scoped local vendor repair for #5887/#6045: macOS non-composition 229 keydown leaves input gate open; accepted insertText invalidates deferred textarea diff via generation. Real composition and non-Mac behavior retain legacy paths. No inferred space or arbitrary DEL synthesis added.
 - [x] Add test sequences for input-first rollover, keyup-first, timer-first, slow, keydown-first, no input event, actual composition and non-Mac.
-- [ ] Run focused vendor tests and compare baseline reproduction; physical Telex/VNI validation pending.
+- [x] Run focused vendor tests and compare baseline reproduction (checkpoint 7); physical Telex/VNI validation pending.
 
 ## Checkpoint 7 — ordinary Space and event diagnostics
 Base: ed8bdcb3138b01b27bafe2acc7a9305ee9bf9775
 - [x] Checkpoint 6: 6/6 targeted vendor method tests PASS; vendor parse PASS. Stock baseline fails modifier case and direct rollover (duplicated `git pull`), patched bundle passes. Results are synthetic, not physical IME.
 - [x] Handle macOS unmodified Space keydown with input-only delivery, retaining keypress deduplication and modified-space behavior. No guessed spaces.
 - [x] Add opt-in, target-scoped `ime-dom` event metadata to existing Autocomplete Trace, including event order, input length, space count, 229, composition and xterm gate flags, never literal typed data or textarea value. Existing trace may still expose its documented filename/path samples; review before sharing.
-- [ ] Execute targeted new regressions and record result.
+- [x] Execute targeted new regressions and record result (checkpoint 8/9).
 - [ ] Real Telex/VNI macOS validation; mixed replacement/deletion or composition event shapes beyond synthetic cases remain unverified.
 
 ## Checkpoint 8 — preserve reserved directives
 Base: 4b4fc9fbf8177f3fab1310cd6652082508da7550
 - Expanded focused run: 76/79 PASS; the three failures were OSC-less reserved `\\do` command/history and `\\ai`. Cause: prior echo tracking marked the current character pending before the reserved directive classifier could inspect the empty prompt; prior `getInputLine` also returned null for a verified plain Bash fallback.
 - [x] Classify reserved input against the pre-input state, track echo only for native-forwarded input, and read the verified fallback prompt when safe. Preserve the existing help/agent permission and target verification paths; no changes to agent command implementation.
-- [ ] Re-run expanded focused suite.
+- [x] Re-run expanded focused suite (79/79 PASS, see checkpoint 9).
+
+## Checkpoint 9 — focused verification and remaining hardware gate
+Tested code: 81c38d57800d6e3213bc6bef1b58ba8338fdf5ed
+- PASS 79/79 targeted tests: xterm vendor method tests (9), keyboard/path UI (52), Broadcast (7), reserved prompt (11). Executed fetched source using connector JavaScript harness with mocked Node/DOM/PTY interfaces, not the native Node runner. All three prior reserved-directive regressions are fixed. Vendor and changed smartterminal script parse PASS; unrelated Broadcast ES module was exercised through its existing extracted-function tests, not parsed as a classic script.
+- Source checkpoints: a27721b (#6200 backport), a2b8a1b (macOS 229 and diff coordination), 4b4fc9f (Space and metadata trace), 81c38d5 (reserved directive ordering).
+- Physical macOS Telex/VNI not run; known tested event shapes do not cover all IMEs or mixed replacement/deletion events. Native IME input remains available. Do not claim full physical-platform resolution or TECHNICALLY_COMPLETE until validation. No full Go/CI run.
+- Next task: on macOS, enable Autocomplete Trace in terminal settings if needed; Start trace for a disposable local shell, type `git pull` without Enter, then `git status`, `supc` + Tab, Vietnamese accented text. Clear the line with Ctrl+C between cases; do not type secrets. Stop, download JSON; compare `ime-dom` input length/space count, `ondata` and PTY echo. Repeat on Firefox/Chrome/Safari and SSH. If a new event ordering fails, implement a targeted regression before changing vendor logic again. Existing autocomplete trace includes filename/path samples; review before sharing.
+- Run real Node only when available: `node --test test_xterm_ime_backport.cjs test_smartterminal_keyboard.cjs test_smartterminal_path_ui.cjs test_smartterminal_broadcast.cjs test_smartterminal_reserved_prompt.cjs` from vscode_tasks_menu_go. No need to repeat the mock suite without code changes.
