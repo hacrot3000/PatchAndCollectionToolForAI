@@ -208,11 +208,18 @@ func NormalizeCoverage(c Coverage, lineCount int)(Coverage,error){
 func entryHasArtifact(e RegisteredRef)bool{return e.Kind==""||e.Kind=="snapshot"||e.Kind=="proposal"}
 
 func(r *Registry) readArtifactLocked(digest string)([]byte,error){
+	return r.readArtifactBoundedLocked(digest,maxRegistryArtifact)
+}
+
+// A caller with exact metadata must not read more than the declared bytes
+// (plus the existing one-byte overflow sentinel), even for corrupt CAS.
+func(r *Registry) readArtifactBoundedLocked(digest string,limit int64)([]byte,error){
+	if limit<0||limit>maxRegistryArtifact{return nil,errors.New("invalid UCE artifact read bound")}
 	if !validDigest(digest){return nil,errors.New("invalid UCE artifact digest")}
 	dir:=filepath.Dir(r.artifactPath(digest))
 	info,err:=os.Lstat(dir);if err!=nil{return nil,err}
 	if !info.IsDir()||info.Mode()&os.ModeSymlink!=0{return nil,errors.New("unsafe UCE artifact directory")}
-	b,err:=readRegistryFile(r.artifactPath(digest),maxRegistryArtifact)
+	b,err:=readRegistryFile(r.artifactPath(digest),limit)
 	if err!=nil{return nil,err}
 	if digestBytes(b)!=digest{return nil,errors.New("UCE artifact digest mismatch")}
 	return b,nil

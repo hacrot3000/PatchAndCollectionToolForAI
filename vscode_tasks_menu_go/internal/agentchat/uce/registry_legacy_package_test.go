@@ -92,11 +92,31 @@ func TestOMPLegacyPackageIndexRecovery(t *testing.T) {
 	if got, err := reg.ProposalForPackage(scope, pkg); err != nil || got != ref {
 		t.Fatalf("expired duplicate blocked exact lookup: %v %v", got, err)
 	}
+	// Incorrect declared size must not permit release of a damaged legacy P.
+	metadata(scope, ref, func(e *RegisteredRef) { e.Bytes = 1 })
+	if err = reg.ReleaseSuccessfulProposal(scope, pkg, "native-run", DigestString("receipt")); err == nil {
+		t.Fatal("corrupt unindexed candidate accepted by release")
+	}
+	if _, err = reg.ProposalForPackage(scope, pkg); err == nil {
+		t.Fatal("undersized metadata accepted")
+	}
 	metadata(scope, ref, func(e *RegisteredRef) { e.Bytes++ })
 	if _, err = reg.ProposalForPackage(scope, pkg); err == nil {
 		t.Fatal("corrupt legacy artifact size accepted")
 	}
 	if pending, err := reg.PendingProposalPackages(scope); err != nil || pending[pkg] {
 		t.Fatalf("corrupt legacy pending binding accepted: %v %v", pending, err)
+	}
+	// Exact healthy legacy ownership still releases; foreign damaged
+	// metadata and expired unprotected records cannot change that scope.
+	if err = reg.ReleaseSuccessfulProposal(other, pkg, "native-run", DigestString("receipt")); err != nil {
+		t.Fatal(err)
+	}
+	done, err := reg.begin()
+	if err != nil { t.Fatal(err) }
+	entry := reg.refs[keyFor(other, otherRef)]
+	done()
+	if entry.Pinned || entry.TerminalRunID != "native-run" || entry.PackageDigest != pkg {
+		t.Fatal("valid legacy publication did not commit")
 	}
 }

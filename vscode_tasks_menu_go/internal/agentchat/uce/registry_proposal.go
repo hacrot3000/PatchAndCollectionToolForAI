@@ -226,27 +226,29 @@ func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest,
 	defer done()
 	var key registryKey
 	found := false
+	now := time.Now()
+	protected := r.protectedLocked(nil)
 	for k, e := range r.refs {
 		if e.Kind != "proposal" || !sameScope(e.Scope, scope) {
 			continue
 		}
-		if e.PackageDigest != "" && e.PackageDigest != packageDigest {
+		if (!now.Before(e.ExpiresAt) && !protected[k]) || (e.PackageDigest != "" && e.PackageDigest != packageDigest) {
 			continue
 		}
-		// Older proposal records do not have a package index; inspect only the
-		// verified immutable proposal artifact. Never infer from P ID alone.
-		raw, err := r.readArtifactLocked(e.FullSHA256)
+		// Use the same exact CAS/identity/size gate as ProposalForPackage.
+		// A corrupt candidate, especially an unindexed legacy P, cannot be
+		// excluded from the candidate set by guessing its package ownership.
+		stored, err := r.verifiedPackageProposalLocked(e)
 		if err != nil {
-			continue
+			return err
 		}
-		var stored StoredProposal
-		if json.Unmarshal(raw, &stored) != nil || stored.ID != e.Ref.String() || stored.PackageDigest != packageDigest {
+		if stored.PackageDigest != packageDigest {
 			continue
 		}
 		if len(stored.Registers)>0&&(len(binding)!=1||!validDigest(binding[0].NativeProofSHA256)){return errors.New("saved register publication requires exact invocation and native proof binding")}
 		if stored.Terminal&&(stored.Status!="PASS"||stored.NativeRunID!=runID){return errors.New("UCE terminal lifecycle conflicts with successful publication")}
 		if e.TerminalReceipt==""{
-			if err=r.validateRegisterStageLocked(scope,&stored);err!=nil{return err}
+			if err=r.validateRegisterStageLocked(scope,stored);err!=nil{return err}
 		}
 		if len(binding)==1&&(stored.InvocationID!=binding[0].InvocationID||!validDigest(binding[0].ArgumentsSHA256)||(stored.ArgumentsSHA256!=binding[0].ArgumentsSHA256&&stored.NormalizedArgumentsSHA!=binding[0].ArgumentsSHA256)){return errors.New("UCE terminal invocation/argument mismatch")}
 		if stored.ValidateIdentity()!=nil||!validateSavedRegisters(stored.Registers){return errors.New("invalid UCE terminal proposal artifact")}
@@ -286,10 +288,10 @@ func (r *Registry) ReleaseSuccessfulProposal(scope RegistryScope, packageDigest,
 // exact content-addressed artifact can supply it. A contradictory index must
 // never be silently repaired from another record.
 func (r *Registry) verifiedPackageProposalLocked(entry RegisteredRef) (*StoredProposal, error) {
-	if entry.Kind != "proposal" || entry.Ref.Kind != RefProposal {
+	if entry.Kind != "proposal" || entry.Ref.Kind != RefProposal || entry.Bytes <= 0 || entry.Bytes > maxRegistryArtifact {
 		return nil, errors.New("invalid UCE package record")
 	}
-	raw, err := r.readArtifactLocked(entry.FullSHA256)
+	raw, err := r.readArtifactBoundedLocked(entry.FullSHA256,int64(entry.Bytes))
 	if err != nil {
 		return nil, err
 	}
