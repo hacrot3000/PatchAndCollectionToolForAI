@@ -84,7 +84,7 @@ func pendingRunCollection(history []agentchat.HistoryItem) (agentchat.HistoryIte
 		return agentchat.HistoryItem{}, false
 	}
 	for _, call := range pending {
-		if call.Name == "taskdeck_collect_workspace" {
+		if call.Name == "taskdeck_collect_workspace" || call.Name==agentchat.AIManifestToolName {
 			return call, true
 		}
 	}
@@ -141,6 +141,19 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		return nil, "", errors.New("conversation is busy; native Collection was not started")
 	}
 	defer release()
+	if call.Name==agentchat.AIManifestToolName {
+		if call.ProviderID!=run.Spec.ProviderID||call.ModelID!=run.Spec.ModelID||call.ParentTurnID!=run.Spec.ParentTurnID{return nil,"",errors.New("manifest call provenance mismatch")}
+		if !s.agentRunCollectionAllowed(e.owner,run.Spec,inputs){return e.resolveRunDeniedTools(ctx,run)}
+		if ctx.Err()!=nil{return nil,"",ctx.Err()}
+		observed,_,_,repair,err:=agentManifestObservation(inputs.ExecutionWorkspacePath,call.Arguments)
+		if err!=nil{return nil,"",err}
+		result:=agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:observed,OriginRunID:run.Spec.RunID,ProviderID:run.Spec.ProviderID,ModelID:run.Spec.ModelID,ParentTurnID:run.Spec.ParentTurnID}
+		history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
+		store,err:=s.agentContextSnapshotStore(e.owner);if err!=nil{return nil,"",err}
+		snapshot,err:=store.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,inputs.Snapshot.SourceRefs,inputs.Snapshot.Policy);if err!=nil{return nil,"",err}
+		if repair&&agentConsecutiveDenialOutputs(run.History)>=agentMaxConsecutiveDenials{return []agentchat.HistoryItem{result},snapshot.ID,errors.New("manifest repair budget exhausted")}
+		return []agentchat.HistoryItem{result},snapshot.ID,nil
+	}
 	repairCount := agentRunCollectionRepairCount(run.History, run.Spec.ParentTurnID)
 	observed := ""
 	nativeRead := false

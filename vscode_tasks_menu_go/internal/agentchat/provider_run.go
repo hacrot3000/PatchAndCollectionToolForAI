@@ -18,7 +18,7 @@ import (
 type ProviderRun struct {
  RequestDisplay
  ID string `json:"id"`
- Kind string `json:"kind"` // message, collection, feedback
+ Kind string `json:"kind"` // message, collection, feedback, ai_manifest
  Phase string `json:"phase"` // prepared, sending, acknowledged, unknown, completed, blocked, rejected
  RejectionHTTPStatus int `json:"rejection_http_status,omitempty"`
  CallID string `json:"call_id,omitempty"`
@@ -54,7 +54,7 @@ func validProviderRun(run *ProviderRun) bool {
   run.CreatedAt.IsZero() || run.UpdatedAt.IsZero(){return false}
  if run.CollectionReplan&&run.Kind!="collection"{return false}
  if run.FeedbackAutoResume&&run.Kind!="message"{return false}
- switch run.Kind{case "message","collection","feedback":default:return false}
+ switch run.Kind{case "message","collection","feedback","ai_manifest":default:return false}
  switch run.Phase{case "prepared","sending","acknowledged","unknown","completed","blocked","rejected":default:return false}
  if run.Phase=="rejected" {
   if run.Kind!="message"||run.UsageRecorded||!DefiniteProviderHTTPRejection(run.RejectionHTTPStatus){return false}

@@ -474,10 +474,6 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	x.AppendEvent("feedback_acknowledged", x.Status, call.CallID, "")
 	// A verified native Patch result can legitimately lead the model to
 	// inspect more code. Continue read-only Collection calls automatically.
-	result, manifestErr := s.agentChatRunAIManifest(continuationCtx, store, &x, result, p, model, string(secret), toolAvailable)
-	if manifestErr != nil {
-		return agentDeliverResult{}, agentContinueError{502, "AI manifest continuation failed: " + scrubAIContext(manifestErr.Error(), 240)}
-	}
 	result, statelessCollection, err := s.agentChatRunCollection(continuationCtx, store, &x, result, p, model, string(secret), identity, toolAvailable)
 	if err != nil {
 		x.Status = "failed"

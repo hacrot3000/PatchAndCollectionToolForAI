@@ -141,6 +141,7 @@ func (s *Server) agentChatRunCollection(
 	clearProviderRefs := provider.APIType == "chat_completions"
 	recentReads := newCollectionRequestAdvisories()
 	consecutiveRepairs := 0
+	manifestRounds := 0
 	for round := 0; ; round++ {
 		if err := ctx.Err(); err != nil {
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "cancelled_before_collection", Round: round + 1, Cause: err}
@@ -148,8 +149,16 @@ func (s *Server) agentChatRunCollection(
 		var nativeRequest []byte
 		var compactRecall *agentUCRRecallRequest
 		typed, fallback := false, false
+		manifest := len(result.Calls)==1 && result.Calls[0].Name==agentchat.AIManifestToolName && toolAvailable
+		if manifest {typed=true}
+		var manifestDoc patchtool.AIPackDocResponse
+		var manifestName string
+		var manifestRepair bool
 		var validationErr error
-		if len(result.Calls) == 1 && result.Calls[0].Name == "taskdeck_collect_workspace" && toolAvailable {
+		if manifest {
+			// Same durable continuation as COLLECT; no separate provider loop.
+			manifestRounds++
+		} else if len(result.Calls) == 1 && result.Calls[0].Name == "taskdeck_collect_workspace" && toolAvailable {
 			typed = true
 			if request, isRecall, recallErr := agentParseCompactRecall(result.Calls[0].Arguments); isRecall {
 				compactRecall = &request
@@ -176,7 +185,7 @@ func (s *Server) agentChatRunCollection(
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "refresh_automation", Round: round + 1, Cause: settingsErr}
 		}
 		x.RefreshAutomation(latest)
-		if x.AutoCollection != nil && !*x.AutoCollection {
+		if !manifest && x.AutoCollection != nil && !*x.AutoCollection {
 			// Explicit opt-out: do not access workspace contents, even for a
 			// read-only model request. Finish with an actionable message.
 			return agentchat.ResponsesResult{ResponseID: result.ResponseID,
@@ -196,7 +205,7 @@ func (s *Server) agentChatRunCollection(
 			callID = call.CallID
 			x.History = append(x.History, result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type: "function_call", CallID: call.CallID, Name: call.Name, Arguments: call.Arguments}))
 		}
-		legacyCollectionRequested(x, callID, toolAvailable)
+		if !manifest {legacyCollectionRequested(x, callID, toolAvailable)}
 		if x.ProviderRun != nil && x.ProviderRun.Phase == "acknowledged" {
 			x.AppendEvent("collect_response_checkpoint", x.Status, callID, x.ProviderRun.ID)
 			saved, err := store.Save(*x, x.Revision)
@@ -207,7 +216,12 @@ func (s *Server) agentChatRunCollection(
 		}
 		observed := ""
 		nativeRead := false
-		if validationErr != nil {
+		if manifest {
+			var err error
+			observed,manifestDoc,manifestName,manifestRepair,err=agentManifestObservation(s.Workspace,result.Calls[0].Arguments)
+			if err!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"manifest_observation",Round:round+1,Cause:err}}
+			if manifestRepair {x.AppendEvent("ai_manifest_rejected",x.Status,callID,"repairable manifest request")} else {x.AppendEvent("ai_manifest_prepared",x.Status,callID,manifestName)}
+		} else if validationErr != nil {
 			kind := agentCollectionIdentityKind(validationErr)
 			reason := scrubAIContext(validationErr.Error(), 256)
 			if kind != "" {
@@ -312,19 +326,24 @@ func (s *Server) agentChatRunCollection(
 				}
 			}
 		}
-		guardDecision := legacyCollectionObserved(x, callID, identity, nativeRequest, observed, nativeRead, toolAvailable)
+		guardDecision := cp.Decision{Kind:cp.Continue}
+		if !manifest {guardDecision=legacyCollectionObserved(x, callID, identity, nativeRequest, observed, nativeRead, toolAvailable)}
 		requestAdvice := ""
-		if validationErr == nil && nativeRead {
+		if !manifest && validationErr == nil && nativeRead {
 			requestAdvice = recentReads.Observe(nativeRequest)
 		}
 		repairExhausted := false
-		if code, message, repair := agentCollectionRepairError(observed); repair {
+		if manifest {
+			if manifestRepair {consecutiveRepairs++}
+			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget || manifestRounds>32
+		} else if code, message, repair := agentCollectionRepairError(observed); repair {
 			consecutiveRepairs++
 			observed = agentCollectionRepairFeedback(code, message, consecutiveRepairs)
 			repairExhausted = consecutiveRepairs > agentCollectionRepairBudget
 			x.AppendEvent("collect_schema_repair", "requesting_ai", callID, fmt.Sprintf("attempt=%d code=%s", consecutiveRepairs, code))
 		} else {
 			consecutiveRepairs = 0
+			manifestRounds=0
 		}
 		var next agentchat.HistoryItem
 		if typed {
@@ -354,7 +373,7 @@ func (s *Server) agentChatRunCollection(
 		// single observation+PREPARED CAS, with no extra journal transaction.
 		nextCommitted := false
 		recoveryAdvice := ""
-		if legacyCollectionStallCandidate(*x, callID) {
+		if !manifest && legacyCollectionStallCandidate(*x, callID) {
 			x.History = append(x.History, next)
 			x.AppendEvent("collect_observed", x.Status, next.CallID, "")
 			saved, saveErr := store.Save(*x, x.Revision)
@@ -485,8 +504,10 @@ func (s *Server) agentChatRunCollection(
 			x.History = append(x.History, next)
 			x.AppendEvent("collect_observed", "requesting_ai", next.CallID, "")
 		}
-		if err = prepareAgentProviderRun(store, x, "collection", next.CallID, provider, model, payload); err != nil {
-			s.agentPreparedFailure(*x, "collection", payload, err)
+		kind := "collection"
+		if manifest {kind="ai_manifest"}
+		if err = prepareAgentProviderRun(store, x, kind, next.CallID, provider, model, payload); err != nil {
+			s.agentPreparedFailure(*x, kind, payload, err)
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_prepared", Round: round + 1, Cause: err}
 		}
 		x.ProviderRun.CollectionReplan = recoveryAdvice != ""
@@ -510,12 +531,20 @@ func (s *Server) agentChatRunCollection(
 		var callErr error
 		var traceID string
 		var switched bool
+		manifestProvider,manifestModel:=provider.ID,model.ID
+		if manifest&&!manifestRepair {agentNoteManifest(s.Workspace,x.ID,manifestProvider,manifestModel,identity,manifestName,"prepared",manifestDoc)}
 		result, callErr, traceID, switched = s.agentChatBoundCall(ctx, x, &provider, &model, &key, &toolAvailable, payload)
 		if switched {
 			forceStateless = true
 			clearProviderRefs = true
 		}
 		lastTraceID = traceID
+		if manifest&&!manifestRepair {
+			status:="unknown"
+			if callErr==nil&&!switched {status="acknowledged"}
+			agentNoteManifest(s.Workspace,x.ID,manifestProvider,manifestModel,identity,manifestName,status,manifestDoc)
+			if callErr==nil{x.AppendEvent("ai_manifest_acknowledged",x.Status, next.CallID,manifestName)}
+		}
 		if callErr != nil {
 			markAgentProviderOutcome(x, "unknown")
 			s.recordAgentDebugEvent(x.Owner, x.ID, next.CallID, "collection", "collection.continuation_failed",

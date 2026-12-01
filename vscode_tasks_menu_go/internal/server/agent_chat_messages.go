@@ -741,11 +741,6 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	// Collection tool calls (and project-bound legacy Collection JSON) are
 	// read-only. Execute and feed them back to the provider automatically until
 	// it answers or proposes a Patch requiring the existing human approval.
-	result, manifestErr := s.agentChatRunAIManifest(ctx, store, &session, result, p, model, string(secret), patchToolAvailable)
-	if manifestErr != nil {
-		http.Error(w, "AI manifest delivery failed: "+scrubAIContext(manifestErr.Error(), 240), http.StatusBadGateway)
-		return
-	}
 	result, statelessCollection, callErr := s.agentChatRunCollection(ctx, store, &session, result, p, model, string(secret), identity, patchToolAvailable)
 	if callErr != nil {
 		session.Status = "failed"
