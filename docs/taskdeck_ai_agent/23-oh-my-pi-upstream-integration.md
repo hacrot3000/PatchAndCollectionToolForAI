@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-04.2.3 revision/docs; 09.1.3 measurement, 08.2.2, 07.1.1, 05.2.2 remain; milestone-only CI.
+**Cập nhật:** 2026-12-01 ICT · **Trạng thái:** LANE_B_CONSTRUCTION · **Next:** OMP-05.2.2 adapter coverage; 07.1.1, 08.2.2, 09.1.3 measurement, 10.2 integration remain; milestone-only CI.
 
-**Tiến độ tổng thể: 58/72 subtask = 80,56%** (Lane A 21 + Lane B 37; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
+**Tiến độ tổng thể: 59/72 subtask = 81,94%** (Lane A 21 + Lane B 38; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
 **Latest Lane B source checkpoint verified on main:** `469874d84dd4133a20aa8e4b2cb98b34b42cdc9b` (B51 detached register retention and immutable publication lifecycle). Full milestone verification pending; B51 tests not yet executed.
 
@@ -14,10 +14,10 @@
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
-| Phase hoàn tất | 5 | 12 | 41,67% |
-| Task hoàn tất | 16 | 24 | 66,67% |
-| Subtask đã hoàn tất theo scope | 58 | 72 | 80,56% |
-| Preparation + construction (OMP-00..10) | 58 | 66 | 87,88% |
+| Phase hoàn tất | 6 | 12 | 50,00% |
+| Task hoàn tất | 17 | 24 | 70,83% |
+| Subtask đã hoàn tất theo scope | 59 | 72 | 81,94% |
+| Preparation + construction (OMP-00..10) | 59 | 66 | 89,39% |
 | Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
 
 ### Tiến độ các nhóm công việc chính
@@ -28,7 +28,7 @@
 | OMP-01 | Upstream checkout/mirror, fetch/status/diff/report | A — làm ngay | 2/2 | 6/6 | 100% | CODED |
 | OMP-02 | PORT_MAP, provenance, fixture và Rust reference feasibility | A — làm ngay | 2/2 | 6/6 | 100% | CODED (fixture fallback; Rust unverified) |
 | OMP-03 | Reconcile UCE, adapter/contract, snapshot coverage | B — UCE handed off | 2/2 | 6/6 | 100% | CODED |
-| OMP-04 | Named register, copy/cut/paste/reuse | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
+| OMP-04 | Named register, copy/cut/paste/reuse | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
@@ -39,7 +39,7 @@
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
-**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 37/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
+**Lane A:** 18/18 subtask (100%), cùng OMP-10.1 (3/3) — tổng độc lập 21/21 (100%). **Lane B:** 38/45; UCE handoff accepted, construction underway. **Lane C:** chưa đến thời điểm chạy. Không yêu cầu owner test từng phase.
 
 ## 1. Identity, phạm vi và baseline
 
@@ -335,10 +335,10 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 04.1.1 Reuse UCE cp/mv/compose; specify minimal named cut/paste syntax only for missing useful capability.
   - [x] 04.1.2 Implement immutable register content, explicit scope, range validation, order/overlap/empty checks and repeated paste.
   - [x] 04.1.3 Compile reuse to native OPS targets/preflight; reject implicit overwrite and ambiguous cut; no extra AI old-code output.
-- [ ] OMP-04.2 — Register lifecycle.
+- [x] OMP-04.2 — Register lifecycle.
   - [x] 04.2.1 Stage batch-local changes; publish persistent register state only on authoritative landed evidence.
   - [x] 04.2.2 Persist scoped state/pins and retention through restart/provider change; handle partial/UNKNOWN safely.
-  - [ ] 04.2.3 Add minimal prompt/diagnostic examples and revision compatibility; avoid duplicate registry.
+  - [x] 04.2.3 Add minimal prompt/diagnostic examples and revision compatibility; avoid duplicate registry.
 
 ### OMP-05 — Block anchor and AST [WAIT_UCE]
 - [x] OMP-05.1 — Block resolution.
@@ -830,3 +830,7 @@ Construction test budget log: none yet (research only). Record approximate code 
 - Parent `2aaf9acd9af9542b85967aa886bbd5e400e924d9`. Keep published P itself when a successor pins it; stop transitive traversal into that P's obsolete source graph. Explicit saved paste rechecked in durable child registration transaction, with exact scope/TTL, artifact size/digest, successful receipt and register name. Expired unprotected P cannot be revived by a new child or re-pin. Published success lifecycle rejects conflicting status/run/mutation; previously published legacy P with consistent metadata remains readable. PARTIAL/UNKNOWN pending pins remain for investigation; no automatic retirement, replay, TTL extension or new authority. Extended existing fixture for detached dependency, reopen/provider change, conflict, foreign scope and expired P rejection. 04.2.2 source credited; 58/72 (80.56%), source 58/66 (87.88%). Tests authored not run. Existing automatic core CI was in progress at parent; no manual rerun. Full recovery integration remains for OMP-11 and predecessor disposition for 08.2.2.
 
 - B51 source `469874d84dd4133a20aa8e4b2cb98b34b42cdc9b` verified on main; scoped diff 6 paths. No manual CI; tests authored but not executed.
+
+### Batch B52 — register revision isolation and minimal guidance (2026-12-01)
+
+- Parent `cfebf154dd537f001be7ea91461352edb1f92175`. Revision rebuild validates local cut/paste/keep sequence before resolving, distinguishes qualified historical paste, detaches child IR, preserves parent guards/check and rejects changed existing check (fresh proposal required). Fix verified block cut staging to lower the same full block span before byte comparison. P-specific bounded diagnostic, shorten existing provider reuse guidance in place, document minimal examples, no new store. Extend revision fixtures for orphan/qualified paste, duplicate register and pointer isolation, preserve checks. 04.2.3 source credited; OMP-04 CODED; 59/72 (81.94%), source 59/66 (89.39%). Tests authored, not run; no manual CI. Full native integration and token measurement pending. Shared responses.go edit limited to existing UCE register instruction string.

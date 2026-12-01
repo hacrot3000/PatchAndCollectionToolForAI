@@ -31,7 +31,10 @@ func RepairDiagnostic(e *UCError) string {
  out:="code="+string(code)
  if repairOperationID.MatchString(e.Op){out+=" op="+e.Op
  }else if code==CodeRefExpired||code==CodeUnseen||code==CodeDrift{
-  if ref,ok:=ParseRef(e.Op);ok&&(ref.Kind==RefFile||ref.Kind==RefHandle||ref.Kind==RefSearch){out+=" ref="+ref.String()}
+  if ref,ok:=ParseRef(e.Op);ok&&(ref.Kind==RefFile||ref.Kind==RefHandle||ref.Kind==RefSearch||ref.Kind==RefProposal){
+   out+=" ref="+ref.String()
+   if ref.Kind==RefProposal{hint="use a published P-qualified register or targeted COLLECT"}
+  }
  }
  if e.Line>0&&e.Line<=MaxPayloadBytes{out+=fmt.Sprintf(" line=%d",e.Line)}
  return out+" next="+hint+"; no package queued by this rejection"

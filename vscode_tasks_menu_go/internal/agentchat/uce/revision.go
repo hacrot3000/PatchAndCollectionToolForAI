@@ -268,7 +268,20 @@ func reviseProgram(stored *StoredProposal, revision *Proposal, parentID string) 
 		default:return nil,newError(CodeSyntax,edit.Line,edit.ID,"invalid revision operation")
 		}
 	}
-	next:=Proposal{Version:ContractVersion,Original:revision.Original,Revision:revision.Revision}
+	next:=Proposal{Version:ContractVersion,Original:revision.Original,Revision:revision.Revision,Check:base.Check}
+	// A revision may add guards, never silently remove a parent's guard
+	// or post-edit check. A changed check needs a fresh explicit proposal.
+	if revision.Check!=nil{
+		if base.Check!=nil&&(base.Check.Profile!=revision.Check.Profile||!sameStrings(base.Check.Argv,revision.Check.Argv)||digestMustJSON(base.Check.Refs)!=digestMustJSON(revision.Check.Refs)){
+			return nil,newError(CodeConflict,revision.Check.Line,revision.Check.ID,"changing predecessor check requires a fresh proposal")
+		}
+		next.Check=revision.Check
+	}
+	guards:=map[string]bool{}
+	for _,set:=range [][]string{base.Guards,revision.Guards}{
+		for _,g:=range set{if !guards[g]{guards[g]=true;next.Guards=append(next.Guards,g)}}
+	}
+	if len(next.Guards)>MaxOperations{return nil,newError(CodeLimit,0,"rev","revision guard budget exceeded")}
 	for _,op:=range base.Ops{
 		if !drop[op.ID]{
 			if replacement,ok:=replacements[op.ID];ok{next.Ops=append(next.Ops,replacement...)}else{next.Ops=append(next.Ops,op)}
@@ -281,7 +294,14 @@ func reviseProgram(stored *StoredProposal, revision *Proposal, parentID string) 
 	if err := Validate(&next); err != nil {
 		return nil, err
 	}
-	return &next, nil
+	if err:=validateRevisedRegisterSequence(next.Ops);err!=nil{return nil,err}
+	// Detach slices and target pointers from both predecessor and revision.
+	// Neither a later resolver nor a caller can modify the parent IR.
+	raw,err:=json.Marshal(&next);if err!=nil{return nil,err}
+	if len(raw)>8<<20{return nil,newError(CodeLimit,0,"rev","expanded revision exceeds artifact budget")}
+	var detached Proposal
+	if err=json.Unmarshal(raw,&detached);err!=nil{return nil,err}
+	return &detached,nil
 }
 
 // RevisionFeedback is compact and does not include unchanged operations.

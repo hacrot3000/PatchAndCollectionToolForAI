@@ -194,7 +194,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		if !strings.HasPrefix(c.Instructions, UCEModeInstructions()) {
 			c.Instructions = UCEModeInstructions()
 		}
-		c.Instructions += " " + "Reuse cut bytes within one proposal: cut F1:100:299 @h then paste @h F2:after:50, repeat at distinct gaps. Every cut needs a paste. Add keep @h to retain a used cut; after verified native success and acknowledged feedback, paste P<id> @h F2:end uses its immutable saved bytes. Use exact uce_proposal P from prior feedback; expired/unconfirmed registers require targeted COLLECT."
+		c.Instructions += " " + "cut F1:100:299 @h then paste @h F2:end (each cut needs a local paste). keep @h saves only after native PASS+ACK. Reuse: paste Pabc @h F3:end (exact P from p/uce_proposal). rev rebuilds local registers, not staged exports; expired/unpublished P: targeted COLLECT."
 	}
 	var collectionParameters map[string]any
 	if c.EnableCollectionTool || c.NativeCollectionContract != "" {
