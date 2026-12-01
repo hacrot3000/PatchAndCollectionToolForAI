@@ -8,7 +8,7 @@
 
 **Tiến độ tổng thể: 58/72 subtask = 80,56%** (Lane A 21 + Lane B 37; further source work in progress). **UCE runtime implementation: IN_PROGRESS · Consolidated technical verification: 0% · User acceptance: pending.**
 
-**Latest Lane B source checkpoint verified on main:** `09aa6a8e14daf7aa4e24825882959144de3e7ef3` (B50 staged register provenance and native publication proof). B44 automatic CI UCE package race PASS; core CLP20 and release integrity FAIL; full milestone verification pending.
+**Latest Lane B source checkpoint verified on main:** `469874d84dd4133a20aa8e4b2cb98b34b42cdc9b` (B51 detached register retention and immutable publication lifecycle). Full milestone verification pending; B51 tests not yet executed.
 
 **Lane A source commit verified on remote main:** `cec01ead180bec3cce1e91e757694dfdb51c6cec` · [CI checkout/fixture receipt](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46357246507) (tested tooling at `e05cce9060c58abaac9a3dc7a66783a8075a3684`; optional later Rust adapter uncompiled).
 
@@ -828,3 +828,5 @@ Construction test budget log: none yet (research only). Record approximate code 
 ### Batch B51 — detached register retention and immutable publication lifecycle (2026-12-01)
 
 - Parent `2aaf9acd9af9542b85967aa886bbd5e400e924d9`. Keep published P itself when a successor pins it; stop transitive traversal into that P's obsolete source graph. Explicit saved paste rechecked in durable child registration transaction, with exact scope/TTL, artifact size/digest, successful receipt and register name. Expired unprotected P cannot be revived by a new child or re-pin. Published success lifecycle rejects conflicting status/run/mutation; previously published legacy P with consistent metadata remains readable. PARTIAL/UNKNOWN pending pins remain for investigation; no automatic retirement, replay, TTL extension or new authority. Extended existing fixture for detached dependency, reopen/provider change, conflict, foreign scope and expired P rejection. 04.2.2 source credited; 58/72 (80.56%), source 58/66 (87.88%). Tests authored not run. Existing automatic core CI was in progress at parent; no manual rerun. Full recovery integration remains for OMP-11 and predecessor disposition for 08.2.2.
+
+- B51 source `469874d84dd4133a20aa8e4b2cb98b34b42cdc9b` verified on main; scoped diff 6 paths. No manual CI; tests authored but not executed.
