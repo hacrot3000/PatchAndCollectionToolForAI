@@ -2,12 +2,27 @@ package server
 
 import (
  "context"
+ "strings"
  "testing"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
 )
+
+func TestDefaultMutationPromptUsesUCEAndLegacyRequiresOptIn(t *testing.T) {
+	x := agentchat.Session{Owner: "local", ProjectID: "project"}
+	t.Setenv("TASKDECK_EDIT_MODE", "")
+	defaultPrompt, _ := agentChatInstructionsWithAutomationParts(x, true, "project-key")
+	if !strings.Contains(defaultPrompt, "taskdeck_edit") || strings.Contains(defaultPrompt, "taskdeck_submit_patch") || strings.Contains(defaultPrompt, "patch_python") {
+		t.Fatalf("default mutation prompt is not UCE-only: %q", defaultPrompt)
+	}
+	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	legacyPrompt, _ := agentChatInstructionsWithAutomationParts(x, true, "project-key")
+	if !strings.Contains(legacyPrompt, "taskdeck_submit_patch") || !strings.Contains(legacyPrompt, "patch_python") {
+		t.Fatalf("explicit legacy mode did not preserve the old package path: %q", legacyPrompt)
+	}
+}
 
 func TestRunUCEMutationWaitsForApprovalRatherThanDenial(t *testing.T){
  s,_,_,spec:=providerToolRunFixture(t,"run-uce-wait")
