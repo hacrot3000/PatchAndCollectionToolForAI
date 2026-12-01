@@ -24,7 +24,7 @@
   '.agentchat-progress-refs{display:flex;flex-wrap:wrap;gap:4px}',
   '.agentchat-progress-ref{font:10px/1.5 ui-monospace,monospace;border:1px solid var(--progress-border);border-radius:4px;padding:2px 5px;max-width:100%;overflow-wrap:anywhere}',
   '.agentchat-progress-note{font-size:10px;opacity:.72;border-top:1px solid var(--progress-border);padding-top:7px;margin-top:9px}',
-  '.agentchat-window button.agentchat-progress-copy{width:auto;min-width:0;padding:3px 7px!important;font:11px/1.3 inherit;height:auto;white-space:nowrap}',
+  '.agentchat-window button.agentchat-code-copy.agentchat-progress-copy{width:auto;min-width:0;padding:3px 7px!important;font-family:inherit;font-size:11px;line-height:1.3;height:auto;white-space:nowrap}',
   'html[data-taskmenu-theme="light"] .agentchat-progress-card{--progress-accent:#526b86;--progress-bg:#f2f6fb;--progress-border:#c5d3e2}',
   'html[data-taskmenu-theme="light"] .agentchat-progress-card[data-status="BLOCKED"]{--progress-accent:#955400}',
   'html[data-taskmenu-theme="light"] .agentchat-progress-card[data-status="IN_PROGRESS"],html[data-taskmenu-theme="light"] .agentchat-progress-card[data-status="NEEDS_CONTINUATION"]{--progress-accent:#195ca4}',
