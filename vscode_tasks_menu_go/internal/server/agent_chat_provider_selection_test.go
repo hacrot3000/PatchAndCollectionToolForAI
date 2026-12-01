@@ -92,10 +92,10 @@ func TestAgentLiveProviderSelectionChangesNextCollectionRequest(t *testing.T){
   if calls==1{
    if p.ID!=agentProviderFixture().ID||key!="TEST-KEY"{t.Fatal("wrong first provider")}
    selectHotProvider(t,s,id,second,"low")
-   return agentchat.ResponsesResult{ResponseID:"old-response",Calls:[]agentchat.FunctionCall{{CallID:"selection-read",Name:"taskdeck_collect_workspace",Arguments:`{"actions":[{"type":"file","path":"a"}]}`}}},nil
+   return agentchat.ResponsesResult{ResponseID:"old-response",Calls:[]agentchat.FunctionCall{{CallID:"selection-read",Name:"taskdeck_collect_workspace",Arguments:`{"c":"file a"}`}}},nil
   }
   if calls!=2||p.ID!=second.ID||key!="SECOND-KEY"||agentRequestDiagnosticMetadata(payload).Reasoning!="low"||
-     !strings.Contains(string(payload),"selection-native")||!strings.Contains(string(payload),"selection-read"){
+     !strings.Contains(string(payload),"exact selection receipt")||!strings.Contains(string(payload),"selection-read"){
    t.Fatal("wrong next Collection feedback provider or receipt")
   }
   return agentchat.ResponsesResult{ResponseID:"new-response",Text:"Done"},nil
