@@ -257,6 +257,13 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	} else {
 		instructions += " CURRENT RUN CAPABILITY (overrides older snapshot tool guidance): this Run Manager worker has no authorized Patch tool. Legacy text-only Patch proposals are not an execution route for this worker. Do not fabricate execution or request manual execution merely because direct shell is unavailable; report the actual missing run capability if it prevents progress."
 	}
+	if support.CollectionTool {
+		if o.server.agentRunCollectScriptAllowed(o.owner, spec, inputs) {
+			instructions += " CURRENT COLLECT COMMAND CONSENT: enabled for this run; native validation still applies. Independent of Auto apply Patch."
+		} else {
+			instructions += " CURRENT COLLECT COMMAND CONSENT: unavailable. Ask the owner to enable Auto execute COLLECT commands and start a fresh authorized run if pinned consent or scope is missing. Do not enable Auto apply Patch for COLLECT or retry an unchanged denial."
+		}
+	}
 	if support.DatabaseTools {
 		instructions += " " + agentdb.Instructions
 	}

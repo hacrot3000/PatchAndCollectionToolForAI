@@ -272,7 +272,7 @@ func (r *WorkspaceRegistry) ResolveRun(ctx context.Context, spec agentchat.RunSp
 			OwnerWorkspaceID: ownerID, ExecutionWorkspaceID: ownerID, WorktreePath: r.root,
 			ConversationID: spec.ConversationID, RunID: spec.RunID,
 			ProviderConfigurationReference: spec.ProviderID + "@" + spec.ProviderConfigVersion,
-			PermissionScope:                []string{"files.read", "patch.propose", "patch.execute.approval_required"},
+			PermissionScope:                []string{"files.read", "patch.propose", "patch.execute.approval_required", "collection.execute.approval_required"},
 			LifecycleStatus:                "active", ProjectID: identity.ID, GitCommonDir: commonDir,
 		}, nil
 	}

@@ -24,6 +24,7 @@ type AutomationSnapshot struct {
 	// queued. The immutable snapshot revalidates current owner consent at egress.
 	ContinuationMode string `json:"continuation_mode,omitempty"`
 	AutoPatch              bool       `json:"auto_patch,omitempty"`
+	AutoExecuteCollection bool       `json:"auto_execute_collection,omitempty"`
 	AutoCollection         *bool      `json:"auto_collection,omitempty"`
 	AutoFeedback           bool       `json:"auto_feedback,omitempty"`
 	AutoFeedbackPersistent bool       `json:"auto_feedback_persistent,omitempty"`

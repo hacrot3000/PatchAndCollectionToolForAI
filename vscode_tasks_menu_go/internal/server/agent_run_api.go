@@ -390,7 +390,7 @@ func (s *Server) agentRunWorktreeAPI(w http.ResponseWriter, r *http.Request, own
 		http.Error(w, "worktree binding is incomplete", 400)
 		return
 	}
-	allowedScope := map[string]bool{"files.read": true, "patch.propose": true, "patch.execute.approval_required": true}
+	allowedScope := map[string]bool{"files.read": true, "patch.propose": true, "patch.execute.approval_required": true, "collection.execute.approval_required": true}
 	seenScope := map[string]bool{}
 	for _, permission := range request.PermissionScope {
 		if !allowedScope[permission] || seenScope[permission] {

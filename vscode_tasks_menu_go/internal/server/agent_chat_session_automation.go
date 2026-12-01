@@ -30,7 +30,7 @@ func (s *Server) agentChatAutomationAPI(w http.ResponseWriter, r *http.Request, 
 	if err := dec.Decode(&req); err != nil { http.Error(w, "invalid automation settings",400);return }
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err,io.EOF) { http.Error(w,"exactly one automation setting required",400);return }
-	if req.Option!="patch" && req.Option!="collection" && req.Option!="feedback" && req.Option!="continue" {
+	if req.Option!="patch" && req.Option!="collect_execute" && req.Option!="collection" && req.Option!="feedback" && req.Option!="continue" {
 		http.Error(w,"unknown automation setting",400);return
 	}
 	if req.Option=="patch" && req.Enabled {
@@ -43,6 +43,11 @@ func (s *Server) agentChatAutomationAPI(w http.ResponseWriter, r *http.Request, 
 			http.Error(w,"explicit session-level automatic Patch authorization required",403);return
 		}
 		if !s.requireSharedActionPermission(w,r,identity.PermissionPatchRun,"agent.auto_patch_setting",id) {return}
+	}
+	if req.Option=="collect_execute" && req.Enabled {
+		if s.Config.SharedServerEnabled || aiPlanOwner(r)!="local" || !req.ConfirmExecution {
+			http.Error(w,"explicit local-owner COLLECT command authorization required",403);return
+		}
 	}
 	if req.Option=="continue" && req.Enabled &&
   (s.Config.SharedServerEnabled||aiPlanOwner(r)!="local"||!req.ConfirmExternal){

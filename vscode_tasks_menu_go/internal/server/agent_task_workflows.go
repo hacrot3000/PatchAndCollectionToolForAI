@@ -20,7 +20,7 @@ import (
 	"bletonfc/vscode_tasks_menu/internal/taskmanifest"
 )
 
-const workflowPermissionScope = "files.read,patch.propose,patch.execute.approval_required"
+const workflowPermissionScope = "files.read,patch.propose,patch.execute.approval_required,collection.execute.approval_required"
 
 var workflowCoordinators sync.Map
 
@@ -516,7 +516,7 @@ func (c *taskWorkflowCoordinator) startTask(state agentrun.TaskState, task taskm
 	}
 	providerRef := c.record.ProviderID + "@" + c.record.ProviderConfigVersion
 	binding, err := registry.CreateDetached(context.Background(), target, c.record.ProjectID, conversation.ID, runID, providerRef,
-		[]string{"files.read", "patch.propose", "patch.execute.approval_required"})
+		[]string{"files.read", "patch.propose", "patch.execute.approval_required", "collection.execute.approval_required"})
 	if err != nil {
 		return err
 	}
@@ -531,7 +531,7 @@ func (c *taskWorkflowCoordinator) startTask(state agentrun.TaskState, task taskm
 	}
 	parentTurnID := c.record.ID + "-" + task.ID + "-" + fmt.Sprint(state.Attempt)
 	policy := &agentrun.ContextSnapshotPolicy{CollectionGuardPolicy: agentrun.NewCollectionGuardPolicySnapshot(),SystemInstructions: agentChatInstructions(c.record.ProjectID, false, project.Key), RetryMode: conversation.RetryMode,
-		ReasoningEffort: conversation.ReasoningEffort, Automation: agentrun.AutomationSnapshot{AutoPatch: conversation.AutoPatch,
+		ReasoningEffort: conversation.ReasoningEffort, Automation: agentrun.AutomationSnapshot{AutoPatch: conversation.AutoPatch, AutoExecuteCollection: conversation.AutoExecuteCollection,
 			AutoCollection: conversation.AutoCollection, AutoFeedback: conversation.AutoFeedback,
 			AutoFeedbackPersistent: conversation.AutoFeedbackPersistent, AutoFeedbackUntil: conversation.AutoFeedbackUntil}}
 	snapshot, err := snapshotStore.CreateWithPolicy(c.record.OwnerWorkspaceID, conversation.ID, c.record.ProjectID,

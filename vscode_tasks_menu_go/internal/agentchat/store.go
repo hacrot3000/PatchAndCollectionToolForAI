@@ -235,6 +235,8 @@ type Session struct {
 	// Legacy 30-minute grants still use AutoFeedbackUntil.
 	AutoFeedbackPersistent bool `json:"auto_feedback_persistent,omitempty"`
 	AutoPatch              bool `json:"auto_patch,omitempty"`
+	// Explicit independent local command consent. Old sessions default false.
+	AutoExecuteCollection bool `json:"auto_execute_collection,omitempty"`
 	// Nil preserves automatic read-only Collection for existing sessions.
 	AutoCollection *bool `json:"auto_collection,omitempty"`
 	// Local-owner opt-in for unfinished conversations without a Task plan.
@@ -1182,6 +1184,7 @@ func (x *Session) RefreshAutomation(latest Session) {
 		}
 	}
 	x.AutoPatch = latest.AutoPatch
+	x.AutoExecuteCollection = latest.AutoExecuteCollection
 	x.AutoCollection = latest.AutoCollection
 	x.AutoFeedback = latest.AutoFeedback
 	x.AutoFeedbackPersistent = latest.AutoFeedbackPersistent
@@ -1236,6 +1239,8 @@ func (s *Store) updateAutomation(id, owner, workspace string, observedRevision u
 			x.AutoPatch = enabled
 		case "collection":
 			x.AutoCollection = &enabled
+		case "collect_execute":
+			x.AutoExecuteCollection = enabled
 		case "feedback":
 			x.AutoFeedback = enabled
 			x.AutoFeedbackPersistent = enabled

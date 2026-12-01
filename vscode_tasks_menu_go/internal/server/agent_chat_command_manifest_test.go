@@ -160,7 +160,7 @@ func TestAgentExistingScriptInstructionsUseAcceptedManifest(t *testing.T) {
 	identity := patchtool.ProjectIdentity{Key: "example-project", ID: "actual-project-id"}
 	for _, functions := range []bool{true, false} {
 		guidance := agentExistingScriptInstructions(identity.ID, identity.Key, functions)
-		for _, phrase := range []string{"Do not ask the user to run an eligible script manually", "COLLECT execution=run", "Auto apply Patch consent is required", "manual COLLECT approval", "Never replay", "legacy-compatible only for independently eligible unsupported operations"} {
+		for _, phrase := range []string{"Do not ask the user to run an eligible script manually", "COLLECT execution=run", "Auto execute COLLECT commands consent is required", "manual COLLECT approval", "Never replay", "legacy-compatible only for independently eligible unsupported operations"} {
 			if !strings.Contains(guidance, phrase) {
 				t.Fatalf("missing script instruction %q", phrase)
 			}

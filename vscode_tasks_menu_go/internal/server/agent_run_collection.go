@@ -50,9 +50,12 @@ func (s *Server) agentRunCollectionAllowed(owner string, spec agentchat.RunSpec,
 }
 
 func (s *Server) agentRunCollectScriptAllowed(owner string, spec agentchat.RunSpec, inputs AgentRunInputs) bool {
-	if inputs.Snapshot.Policy == nil || !inputs.Snapshot.Policy.Automation.AutoPatch ||
-		!scopeIncludes(inputs.Binding.PermissionScope, "patch.propose") ||
-		!scopeIncludes(inputs.Binding.PermissionScope, "patch.execute.approval_required") {
+	if s.Config.SharedServerEnabled || owner != "local" || inputs.Snapshot.Policy == nil || !inputs.Snapshot.Policy.Automation.AutoExecuteCollection ||
+		!scopeIncludes(inputs.Binding.PermissionScope, "files.read") ||
+		!scopeIncludes(inputs.Binding.PermissionScope, "collection.execute.approval_required") {
+		return false
+	}
+	if pinned := inputs.Snapshot.Policy.Automation.AutoCollection; pinned == nil || !*pinned {
 		return false
 	}
 	store, err := s.agentChatStore()
@@ -60,7 +63,7 @@ func (s *Server) agentRunCollectScriptAllowed(owner string, spec agentchat.RunSp
 		return false
 	}
 	x, err := store.Get(spec.ConversationID, owner)
-	return err == nil && !x.Archived && x.ProjectID == inputs.ProjectID && x.AutoPatch
+	return err == nil && !x.Archived && x.ProjectID == inputs.ProjectID && x.AutoExecuteCollection && (x.AutoCollection == nil || *x.AutoCollection)
 }
 
 func pendingRunCollection(history []agentchat.HistoryItem) (agentchat.HistoryItem, bool) {
@@ -200,7 +203,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		}
 		observed = runCollectionDiagnostic(code, reason, true)
 	} else if agentCollectHasScript(request) && !s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs) {
-		observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "Script execution requires pinned and current Auto apply Patch consent and native patch execution scope. No command ran; use manual COLLECT approval if disabled.", false)
+		observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires independent pinned and current Auto execute COLLECT commands consent and collection.execute.approval_required scope. No command ran. Ask the owner to enable that setting and start a fresh authorized run if the snapshot or scope is missing. Manual COLLECT approval remains available. Do not enable Auto apply Patch or bypass policy.", false)
 	} else if isRecall {
 		var text string
 		var partial bool

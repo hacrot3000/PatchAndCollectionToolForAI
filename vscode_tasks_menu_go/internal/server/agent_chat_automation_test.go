@@ -434,3 +434,30 @@ func TestAgentStandalonePreferenceSurvivesReload(t *testing.T) {
   }
  }
 }
+
+ // No implicit migration, no cross-conversation grant, and no Patch authority.
+func TestAgentCollectCommandAutomationIndependent(t *testing.T) {
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ path:="/api/agent/sessions/"+id+"/automation"
+ set:=func(option string,enabled,confirm bool,want int){
+  t.Helper()
+  res:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,path,map[string]any{"option":option,"enabled":enabled,"confirm_execution":confirm,"expected_revision":x.Revision})
+  if res.Code!=want{t.Fatalf("%s %d: %s",option,res.Code,res.Body)}
+  x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ }
+ set("patch",true,true,200)
+ if x.AutoExecuteCollection{t.Fatal("Patch granted COLLECT commands")}
+ set("collect_execute",true,false,403)
+ set("patch",false,false,200)
+ stale:=x
+ set("collect_execute",true,true,200)
+ if !x.AutoExecuteCollection||x.AutoPatch{t.Fatal("COLLECT grant affected Patch")}
+ stale.RefreshAutomation(x)
+ if !stale.AutoExecuteCollection||stale.AutoPatch{t.Fatal("stale active turn lost independent command consent")}
+ other,err:=store.Get(createAgentSessionWithSameFixture(t,s),"local")
+ if err!=nil||other.AutoExecuteCollection{t.Fatal("command grant leaked")}
+ set("collect_execute",false,false,200)
+ if x.AutoExecuteCollection||x.AutoPatch{t.Fatal("revoke failed")}
+}

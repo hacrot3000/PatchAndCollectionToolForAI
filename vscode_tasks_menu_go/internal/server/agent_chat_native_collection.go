@@ -499,7 +499,7 @@ func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, req
 		return "", errors.New("native Agent COLLECT requires an authorized local workspace; shared-server execution is not enabled")
 	}
 	if agentCollectHasScript(request) && ctx.Value(collectScriptGrantKey{}) != true {
-		return "", errors.New("COLLECT script execution requires current Auto apply Patch authorization; use manual COLLECT queue approval if disabled")
+		return "", errors.New("COLLECT script execution requires current Auto execute COLLECT commands authorization; use manual COLLECT queue approval if disabled")
 	}
 	if s.Sessions == nil {
 		return "", errors.New("native Patch Tool session service unavailable")
