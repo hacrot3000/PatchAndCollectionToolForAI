@@ -82,7 +82,7 @@
   }
   async function databaseDecision(run,call,draft,action,deny=false){
    if(draft.busy||currentSession?.id!==run.spec.conversation_id||sessionRevision===null)return;
-   if(action==='decide'&&!deny&&(!draft.challenge||!draft.selected.size))return;
+   if(action==='decide'&&!deny&&(!draft.challenge||!(draft.selected.size+(draft.effectSelected?.size||0))))return;
    draft.busy=true;render();
    let failure=null;
    try{
@@ -95,16 +95,20 @@
     const selected=deny?[]:[...draft.selected].map(v=>{const [table,operation]=JSON.parse(v);return {table,operation};});
     const body={action,attempt_id:run.spec.attempt_id,input_snapshot_id:run.spec.context_snapshot_id,expected_revision:draft.revision,arguments_sha256:digest};
     if(action==='recover')body.confirm_external=true;
-    if(action==='decide'){body.confirm_external=true;body.challenge=deny?'':draft.challenge;body.selected=selected;body.owner_reason=draft.ownerReason||'';}
+    if(action==='decide'){body.confirm_external=true;body.challenge=deny?'':draft.challenge;body.selected=selected;body.owner_reason=draft.ownerReason||'';if(!deny&&draft.effectReview){body.selected_effects=[...draft.effectSelected].map(i=>draft.effectReview.effects[i]);body.effect_graph_digest=draft.effectReview.graph_digest;}}
     const data=await options.jsonFetch('/api/agent/runs/'+encodeURIComponent(run.spec.run_id)+'/tools/'+encodeURIComponent(call.call_id)+'/database-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(currentSession?.id!==run.spec.conversation_id)return;
     if(action==='prepare'){
      if(!data.challenge||data.review_revision!==draft.revision||data.attempt_id!==run.spec.attempt_id||data.input_snapshot_id!==run.spec.context_snapshot_id||data.arguments_sha256!==digest||sessionRevision!==draft.revision||databaseDigest(run,call)!==digest||databaseDrafts.get(databaseKey(run,call))!==draft)throw new Error('Review binding changed.');
-     if(draft.challenge!==data.challenge)draft.selected.clear();
+     let original;try{original=JSON.parse(call.arguments||'{}');}catch{original={};}
+     if(original.review_delete_effects&&(!data.effect_review||!Array.isArray(data.effect_review.effects)||!data.effect_review.effects.length||!/^[a-f0-9]{64}$/.test(data.effect_review.graph_digest||'')||data.effect_review.effects.some(e=>e.source!==original.review_delete_effects||e.event!=='delete')))throw new Error('Indirect effect review unavailable.');
+     if(draft.challenge!==data.challenge){draft.selected.clear();draft.effectSelected?.clear();}
+     if(draft.effectReview?.graph_digest!==data.effect_review?.graph_digest)draft.effectSelected?.clear();
+     draft.effectReview=data.effect_review||null;
      draft.challenge=data.challenge;draft.request=data.request;draft.profileName=data.profile_name||'';
     }else{databaseDrafts.delete(databaseKey(run,call));}
     await refresh();
-   }catch(error){draft.challenge='';draft.request=null;draft.selected.clear();failure=error;}
+   }catch(error){draft.challenge='';draft.request=null;draft.selected.clear();draft.effectSelected?.clear();draft.effectReview=null;failure=error;}
    finally{draft.busy=false;if(currentSession?.id===run.spec.conversation_id){render();if(failure)showError(failure);}}
   }
   function appendDatabasePermission(card,run,call){
@@ -114,22 +118,32 @@
    let draft=databaseDrafts.get(key);
    const digest=databaseDigest(run,call);
    if(!draft||draft.revision!==sessionRevision||draft.digest!==digest){
-    draft={revision:sessionRevision,digest,challenge:'',selected:new Set(),request:null,profileName:'',busy:false,ownerReason:draft?.digest===digest?draft.ownerReason||'':''};databaseDrafts.set(key,draft);
+    draft={revision:sessionRevision,digest,challenge:'',selected:new Set(),effectSelected:new Set(),effectReview:null,request:null,profileName:'',busy:false,ownerReason:draft?.digest===digest?draft.ownerReason||'':''};databaseDrafts.set(key,draft);
    }
    let request=draft.request;if(!request){try{request=JSON.parse(call.arguments||'{}');}catch{request={};}}
    const desc=doc.createElement('div');desc.textContent='Profile: '+String(draft.profileName?draft.profileName+' ('+request?.profile_id+')':request?.profile_id||'unknown')+' · Database: '+String(request?.database||'unknown');section.append(desc);
    const reason=doc.createElement('div');reason.textContent=String(request?.reason||'').slice(0,2000);section.append(reason);
    const controls=doc.createElement('div');controls.className='agentchat-run-actions';
    const review=doc.createElement('button');review.type='button';review.textContent='Review exact request';review.disabled=draft.busy||sessionRevision===null||!digest;review.onclick=()=>databaseDecision(run,call,draft,'prepare');
-   const grant=doc.createElement('button');grant.type='button';grant.textContent='Grant selected';grant.disabled=draft.busy||!draft.challenge||draft.selected.size===0||sessionRevision===null||!digest;grant.onclick=()=>databaseDecision(run,call,draft,'decide');
+   const grant=doc.createElement('button');grant.type='button';grant.textContent='Grant selected';grant.disabled=draft.busy||!draft.challenge||draft.selected.size+(draft.effectSelected?.size||0)===0||sessionRevision===null||!digest;grant.onclick=()=>databaseDecision(run,call,draft,'decide');
    const deny=doc.createElement('button');deny.type='button';deny.textContent='Deny all';deny.disabled=draft.busy||sessionRevision===null||!digest;deny.onclick=()=>databaseDecision(run,call,draft,'decide',true);
    for(const table of (Array.isArray(request?.tables)?request.tables:[]).slice(0,64)){
     for(const operation of (Array.isArray(table?.operations)?table.operations:[]).slice(0,4)){
      const label=doc.createElement('label'),check=doc.createElement('input');
      const value=JSON.stringify([table.table,operation]);
      check.type='checkbox';check.checked=draft.selected.has(value);check.disabled=!draft.challenge||draft.busy||sessionRevision===null||!digest;
-     check.onchange=()=>{if(check.disabled)return;if(check.checked)draft.selected.add(value);else draft.selected.delete(value);grant.disabled=draft.busy||draft.selected.size===0;};
+     check.onchange=()=>{if(check.disabled)return;if(check.checked)draft.selected.add(value);else draft.selected.delete(value);grant.disabled=draft.busy||draft.selected.size+(draft.effectSelected?.size||0)===0;};
      label.append(check);const text=doc.createElement('span');text.textContent=' '+String(table.table)+' · '+String(operation).toUpperCase();label.append(text);section.append(label);
+    }
+   }
+   if(request?.review_delete_effects){
+    const title=doc.createElement('strong');title.textContent='Indirect effects · separate approval';section.append(title);
+    if(!draft.challenge||!draft.effectReview){const note=doc.createElement('div');note.textContent='Review verified metadata before selecting indirect effects.';section.append(note);}
+    else for(const [i,e] of draft.effectReview.effects.entries()){
+     const label=doc.createElement('label'),check=doc.createElement('input'),text=doc.createElement('span');
+     check.type='checkbox';check.checked=draft.effectSelected.has(i);check.disabled=draft.busy||sessionRevision===null||!digest;
+     check.onchange=()=>{if(check.disabled)return;if(check.checked)draft.effectSelected.add(i);else draft.effectSelected.delete(i);grant.disabled=draft.busy||draft.selected.size+draft.effectSelected.size===0;};
+     text.textContent=' '+String(e.event).toUpperCase()+' '+e.source+' → '+String(e.operation).toUpperCase()+' '+e.target+' · '+e.rule+' ('+e.constraint+')';label.append(check,text);section.append(label);
     }
    }
    const ownerLabel=doc.createElement('label');ownerLabel.textContent='Reason for AI (optional)';

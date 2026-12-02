@@ -152,16 +152,24 @@ func(s *Server) agentDatabasePermissionsAPI(w http.ResponseWriter,r *http.Reques
   var req struct{
    All bool `json:"all"`
    Grant *agentdb.Grant `json:"grant,omitempty"`
+   EffectGrant *agentdb.EffectGrant `json:"effect_grant,omitempty"`
   }
   d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,4096));d.DisallowUnknownFields()
-  if d.Decode(&req)!=nil||req.All==(req.Grant!=nil){http.Error(w,"specify all or one exact grant",400);return}
+  if d.Decode(&req)!=nil{http.Error(w,"invalid revocation body",400);return}
+  count:=0
+  if req.All{count++};if req.Grant!=nil{count++};if req.EffectGrant!=nil{count++}
+  if count!=1{http.Error(w,"specify all or one exact grant",400);return}
   var extra interface{};if d.Decode(&extra)!=io.EOF{http.Error(w,"invalid revocation body",400);return}
-  if req.All{agentDatabaseGrants.Clear(scope)}else{
+  if req.All{agentDatabaseGrants.Clear(scope)}else if req.EffectGrant!=nil{
+   g:=*req.EffectGrant
+   if g.ProfileID==""||!agentdb.ValidDatabase(g.Database)||!agentdb.ValidTable(g.Effect.Source)||!agentdb.ValidTable(g.Effect.Target)||!agentdb.ValidIdentifier(g.Effect.Constraint)||len(g.GraphDigest)!=64||g.Effect.Event!=agentdb.Delete||!((g.Effect.Rule=="CASCADE"&&g.Effect.Operation==agentdb.Delete)||(g.Effect.Rule=="SET NULL"&&g.Effect.Operation==agentdb.Update)){http.Error(w,"invalid effect grant",400);return}
+   agentDatabaseGrants.RevokeEffect(scope,g)
+  }else{
    g:=*req.Grant
    if g.ProfileID==""||!agentdb.ValidDatabase(g.Database)||!agentdb.ValidTable(g.Table)||!g.Operation.Valid(){http.Error(w,"invalid grant",400);return}
    agentDatabaseGrants.Revoke(scope,g)
   }
  }
  w.Header().Set("Cache-Control","no-store")
- writeJSON(w,200,map[string]interface{}{"enabled":s.agentDatabaseToolsAvailable(x)||(agentRunDatabaseToolsEnabled&&s.DBAdapters!=nil&&agentdb.ToolsEnabled),"grants":agentDatabaseGrants.List(scope)})
+ writeJSON(w,200,map[string]interface{}{"enabled":s.agentDatabaseToolsAvailable(x)||(agentRunDatabaseToolsEnabled&&s.DBAdapters!=nil&&agentdb.ToolsEnabled),"grants":agentDatabaseGrants.List(scope),"effect_grants":agentDatabaseGrants.ListEffectGrants(scope),"indirect_review_enabled":agentDBIndirectReviewEnabled})
 }

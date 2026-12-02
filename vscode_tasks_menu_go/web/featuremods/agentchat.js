@@ -1442,11 +1442,12 @@ function renderAgentDatabasePermission(session,item,record,box){
  const revision=session.revision,digest=record.arguments_sha256;
  if(!draft||draft.digest!==digest||draft.revision!==revision){
   const ownerReason=draft?.digest===digest?draft.ownerReason:'';
-  draft={digest,revision,selected:new Set(),challenge:'',reviewRevision:null,busy:'',ownerReason:ownerReason||'',error:'',autoStarted:false};
+  draft={digest,revision,selected:new Set(),effectSelected:new Set(),effectReview:null,challenge:'',reviewRevision:null,busy:'',ownerReason:ownerReason||'',error:'',autoStarted:false};
   agentDBPermissionDrafts.set(key,draft);
  }
  const profile=agentEl('p','','');
  const fields=agentEl('div','agentchat-questions');
+ const effectFields=agentEl('div','agentchat-questions');
  const error=agentEl('p','agentchat-info','');error.setAttribute('role','alert');
  const reviewStatus=agentEl('p','agentchat-tool-summary','');
  const inputs=[];
@@ -1474,11 +1475,14 @@ function renderAgentDatabasePermission(session,item,record,box){
    if(!isCurrent())return;
    const challenge=String(data.challenge||'');
    if(!challenge||data.review_revision!==draft.revision)throw new Error('Review revision changed; refresh and review again.');
-   if(draft.challenge&&draft.challenge!==challenge)draft.selected.clear();
+   if(req.review_delete_effects&&(!data.effect_review||!Array.isArray(data.effect_review.effects)||!data.effect_review.effects.length||!/^[a-f0-9]{64}$/.test(data.effect_review.graph_digest||'')||data.effect_review.effects.some(e=>e.source!==req.review_delete_effects||e.event!=='delete')))throw new Error('Indirect effect review unavailable.');
+   if(draft.challenge&&draft.challenge!==challenge){draft.selected.clear();draft.effectSelected.clear();}
+   if(draft.effectReview?.graph_digest!==data.effect_review?.graph_digest)draft.effectSelected.clear();
+   draft.effectReview=data.effect_review||null;
    draft.challenge=challenge;draft.reviewRevision=data.review_revision;
    draft.profileName=String(data.profile_name||req.profile_id);
   }catch(e){
-   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();
+   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();draft.effectSelected.clear();draft.effectReview=null;
    draft.error=String(e?.message||e);
   }finally{draft.busy='';sync();}
  }
@@ -1493,11 +1497,24 @@ function renderAgentDatabasePermission(session,item,record,box){
   const current=isCurrent(),reviewed=current&&Boolean(draft.challenge)&&draft.reviewRevision===draft.revision;
   profile.textContent=reviewed?'Verified profile '+draft.profileName+' ('+String(req.profile_id)+') · '+String(req.database):'Requested profile '+String(req.profile_id)+' · '+String(req.database)+' (not verified)';
   prepare.disabled=Boolean(draft.busy)||!current;
-  approve.disabled=Boolean(draft.busy)||!reviewed||draft.selected.size===0;
+  approve.disabled=Boolean(draft.busy)||!reviewed||(draft.selected.size+draft.effectSelected.size===0)||Boolean(req.review_delete_effects&&!draft.effectReview);
   deny.disabled=Boolean(draft.busy)||!current;
   for(const {input,id} of inputs){input.disabled=!current||draft.busy==='decide';input.checked=draft.selected.has(id);}
   ownerReason.disabled=!current||draft.busy==='decide';
-  approve.textContent='Grant selected ('+draft.selected.size+')';
+  approve.textContent='Grant selected ('+(draft.selected.size+draft.effectSelected.size)+')';
+  effectFields.replaceChildren();
+  if(req.review_delete_effects){
+   const field=agentEl('fieldset','agentchat-question');
+   field.append(agentEl('legend','','Indirect effects · separate approval'));
+   if(!reviewed||!draft.effectReview)field.append(agentEl('p','','Review verified database metadata before choosing indirect rights.'));
+   else for(const [i,e] of draft.effectReview.effects.entries()){
+    const label=agentEl('label','agentchat-question-choice'),check=agentEl('input');
+    check.type='checkbox';check.checked=draft.effectSelected.has(i);check.disabled=Boolean(draft.busy)||!current;
+    check.addEventListener('change',()=>{if(check.disabled||!isCurrent()||draft.busy)return;if(check.checked)draft.effectSelected.add(i);else draft.effectSelected.delete(i);sync();});
+    label.append(check,agentEl('span','',String(e.event).toUpperCase()+' '+e.source+' → '+String(e.operation).toUpperCase()+' '+e.target+' · '+e.rule+' ('+e.constraint+')'));field.append(label);
+   }
+   effectFields.append(field);
+  }
   prepare.textContent=draft.challenge?'Refresh review':'Review request';
   reviewStatus.textContent=draft.busy==='prepare'?'Checking request… You can select draft rights.':draft.busy==='decide'?'Submitting decision…':reviewed?'Request verified. Select rights and submit your decision.':draft.error?'Review failed. Retry review or deny with a reason. No rights granted.':'Preparing review. You can select rights now; granting requires successful review.';
   error.textContent=draft.error;
@@ -1505,22 +1522,23 @@ function renderAgentDatabasePermission(session,item,record,box){
  draft.updateView=update;
  async function decide(denied){
   if(draft.busy||!isCurrent()||agentSessionBusy(session.id))return;
-  if(!denied&&(!draft.challenge||draft.reviewRevision!==draft.revision||draft.selected.size===0))return;
+  if(!denied&&(!draft.challenge||draft.reviewRevision!==draft.revision||draft.selected.size+draft.effectSelected.size===0||(req.review_delete_effects&&!draft.effectReview)))return;
   draft.busy='decide';draft.error='';sync();
   const selected=denied?[]:[...draft.selected].map(v=>{const [table,operation]=JSON.parse(v);return {table,operation};});
+  const effects=(!denied&&draft.effectReview)?{selected_effects:[...draft.effectSelected].map(i=>draft.effectReview.effects[i]),effect_graph_digest:draft.effectReview.graph_digest}:{};
   markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
   try{
-   await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),action:'decide',challenge:denied?'':draft.challenge,selected,owner_reason:draft.ownerReason,confirm_external:true})});
+   await agentApp.jsonFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...base(),action:'decide',challenge:denied?'':draft.challenge,selected,...effects,owner_reason:draft.ownerReason,confirm_external:true})});
    if(agentDBPermissionDrafts.get(key)===draft)agentDBPermissionDrafts.delete(key);
    if(agentActive===session.id)await selectAgentSession(session.id);
   }catch(e){
-   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();
+   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();draft.effectSelected.clear();draft.effectReview=null;
    draft.error=String(e?.message||e);
    if(agentActive===session.id){try{await selectAgentSession(session.id);}catch{}setAgentStatusNotice('Database permissions: '+draft.error);}
   }finally{draft.busy='';agentStopProgressPoll(session.id);markAgentSessionBusy(session.id,false);sync();}
  }
  const buttons=agentEl('div','agentchat-question-actions');buttons.append(prepare,approve,deny);
- box.append(profile,agentEl('p','',String(req.reason||'')),agentEl('p','agentchat-tool-summary','Only checked direct operations for this conversation. Rights expire when TaskDeck restarts. CREATE TABLE does not include INSERT/UPDATE/DELETE. Unverified trigger effects and foreign-key cascades are not covered by these grants.'),fields,reasonLabel,reviewStatus,error,buttons);
+ box.append(profile,agentEl('p','',String(req.reason||'')),agentEl('p','agentchat-tool-summary','Only checked direct operations for this conversation. Rights expire when TaskDeck restarts. CREATE TABLE does not include INSERT/UPDATE/DELETE. Unverified trigger effects and foreign-key cascades are not covered by direct grants. Indirect rights require separate checked effects.'),fields,effectFields,reasonLabel,reviewStatus,error,buttons);
  update();
  // Preparing is read-only: never grants or sends provider feedback.
  if(!draft.autoStarted&&!draft.busy){draft.autoStarted=true;Promise.resolve().then(()=>{if(isCurrent())return reviewRequest();draft.autoStarted=false;});}
@@ -1540,7 +1558,8 @@ async function showAgentDatabasePermissions(){
   content.replaceChildren();
   if(data.enabled===false)content.append(agentEl('p','','Database tools are not enabled for this conversation.'));
   const grants=Array.isArray(data.grants)?data.grants:[];
-  if(!grants.length)content.append(agentEl('p','','No active database permissions.'));
+  const effects=Array.isArray(data.effect_grants)?data.effect_grants:[];
+  if(!grants.length&&!effects.length)content.append(agentEl('p','','No active database permissions.'));
   async function revoke(body){
    await agentApp.jsonFetch(endpoint,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
    await render();
@@ -1549,7 +1568,12 @@ async function showAgentDatabasePermissions(){
    const row=agentEl('div','agentchat-question-choice');
    row.append(agentEl('span','',grant.profile_id+' / '+grant.database+'.'+grant.table+' · '+String(grant.operation).toUpperCase()),agentButton('Revoke',()=>revoke({grant}).catch(showAgentError)));content.append(row);
   }
-  if(grants.length)content.append(agentButton('Revoke all',()=>revoke({all:true}).catch(showAgentError)));
+  if(effects.length)content.append(agentEl('strong','','Indirect effects'));
+  for(const grant of effects){
+   const e=grant.effect||{},row=agentEl('div','agentchat-question-choice');
+   row.append(agentEl('span','',grant.profile_id+' / '+grant.database+' · '+e.source+' → '+e.target+' · '+e.rule+' · '+String(e.operation).toUpperCase()),agentButton('Revoke',()=>revoke({effect_grant:grant}).catch(showAgentError)));content.append(row);
+  }
+  if(grants.length||effects.length)content.append(agentButton('Revoke all',()=>revoke({all:true}).catch(showAgentError)));
  }
  panel.showModal();
  try{await render();}catch(e){content.append(agentEl('p','',String(e?.message||e)));}
