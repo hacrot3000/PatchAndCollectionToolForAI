@@ -397,7 +397,9 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	var decision *databasePermissionDecision
 	if len(databaseDecision)==1{decision=databaseDecision[0]}else if len(databaseDecision)>1{m.mu.Unlock();return Record{},errors.New("multiple database decisions")}
 	if err:=guardRunDatabasePermissionContinuation(record,results,decision,m.epoch,waitingActive||permissionRecovery);err!=nil{m.mu.Unlock();return Record{},err}
+	var recordPermissionArguments string
 	if decision!=nil{
+        if call,ok:=PendingDatabasePermission(record);ok{recordPermissionArguments=call.Arguments}
 		disk,err:=readRunRecord(m.file(runID))
 		if err!=nil||disk.Status!=record.Status||disk.WorkerEpoch!=record.WorkerEpoch||disk.Spec.AttemptID!=record.Spec.AttemptID||disk.Spec.ContextSnapshotID!=record.Spec.ContextSnapshotID||
 			guardRunDatabasePermissionContinuation(disk,results,decision,m.epoch,true)!=nil{
@@ -468,7 +470,7 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	// A DB approval uses the grant registry's journal-before-authority
 	// transaction. Holding the manager mutex prevents provider continuation
 	// until that transaction has installed the selected rights in RAM.
-	if decision != nil && len(decision.selected) == 0 {
+	if decision != nil && !decision.positive() {
 		// Denial conveys no authority, even if a profile or challenge vanished.
 		if err := m.saveLocked(record); err != nil {
 			m.mu.Unlock()
@@ -477,7 +479,13 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 		if p, ok := decision.grants.Pending(decision.scope); ok && p.CallID == decision.challengeKey {
 			decision.grants.Cancel(decision.scope, p.ID, p.CallID)
 		}
-	} else if decision!=nil{
+	} else if decision!=nil&&decision.EffectReview!=nil{
+        // The live/durable waiting records were checked above under the
+        // run fence. Persist the successor before installing either grant.
+        permission,e:=agentdb.ParsePermission(recordPermissionArguments)
+        if e!=nil{m.mu.Unlock();return Record{},e}
+        if _,e=decision.grants.DecideCombinedReview(decision.scope,decision.target,decision.challenge,decision.challengeKey,decision.ArgumentsSHA256,decision.revision,permission,*decision.EffectReview,decision.selected,decision.SelectedEffects,func(_ agentdb.CombinedDecision)error{return m.saveLocked(record)});e!=nil{m.mu.Unlock();return Record{},e}
+    } else if decision!=nil{
 		if _,err:=decision.grants.DecideAtRevision(decision.scope,decision.target,decision.challenge,decision.challengeKey,decision.selected,decision.revision,func(_ []agentdb.Grant)error{return m.saveLocked(record)});err!=nil{
 			m.mu.Unlock();return Record{},err
 		}

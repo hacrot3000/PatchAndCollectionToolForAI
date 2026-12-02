@@ -53,6 +53,8 @@ type agentRunDBDecisionRequest struct {
  ArgumentsSHA256 string `json:"arguments_sha256"`
  Challenge string `json:"challenge,omitempty"`
  Selected []agentdb.Choice `json:"selected,omitempty"`
+ SelectedEffects []agentdb.EffectChoice `json:"selected_effects,omitempty"`
+ EffectGraphDigest string `json:"effect_graph_digest,omitempty"`
  ConfirmExternal bool `json:"confirm_external,omitempty"`
  OwnerReason string `json:"owner_reason,omitempty"`
 }
@@ -79,8 +81,8 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  var extra any
  if d.Decode(&extra)!=io.EOF||req.AttemptID==""||req.InputSnapshotID==""||
   (req.Action!="prepare"&&req.Action!="decide"&&req.Action!="recover")||
-  (req.Action=="recover"&&(req.Challenge!=""||len(req.Selected)!=0||req.OwnerReason!=""))||
-  (req.Action=="prepare"&&(req.Challenge!=""||len(req.Selected)!=0||req.OwnerReason!="")){
+  (req.Action=="recover"&&(req.Challenge!=""||len(req.Selected)!=0||len(req.SelectedEffects)!=0||req.EffectGraphDigest!=""||req.OwnerReason!=""))||
+  (req.Action=="prepare"&&(req.Challenge!=""||len(req.Selected)!=0||len(req.SelectedEffects)!=0||req.EffectGraphDigest!=""||req.OwnerReason!="")){
   http.Error(w,"invalid database permission decision binding",400);return
  }
  if (req.Action=="decide"||req.Action=="recover")&&!req.ConfirmExternal{http.Error(w,"explicit owner and provider consent required",403);return}
@@ -121,14 +123,15 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
   if e!=nil{http.Error(w,"receipt recovery not committed",409);return}
   s.resumeWorkflowForContinuedRun(owner,runID);writeJSON(w,202,map[string]any{"run":updated});return
  }
- if (req.Action=="prepare"||len(req.Selected)>0)&&manager.DatabaseWriteReviewRequired(run,agentRunDBOwnerTurn(run,inputs)){
+ positive:=len(req.Selected)>0||len(req.SelectedEffects)>0
+ if (req.Action=="prepare"||positive)&&manager.DatabaseWriteReviewRequired(run,agentRunDBOwnerTurn(run,inputs)){
   http.Error(w,"uncertain native database write; inspect database state before granting again",409);return
  }
  permission,err:=agentdb.ParsePermission(call.Arguments)
  if err!=nil{http.Error(w,"invalid saved permission request",409);return}
- // Run Manager combined approval is a separate fenced integration. Until
- // that path is implemented, never reinterpret a flagged request as direct.
- if permission.ReviewDeleteEffects!=""&&(req.Action=="prepare"||len(req.Selected)!=0){http.Error(w,"indirect effect review is not enabled for Run Manager",403);return}
+ combined:=permission.ReviewDeleteEffects!=""
+ if !combined&&(len(req.SelectedEffects)!=0||req.EffectGraphDigest!=""){http.Error(w,"unexpected indirect effect selection",400);return}
+ if combined&&(req.Action=="prepare"||positive)&&!agentDBIndirectReviewEnabled{http.Error(w,"indirect effect review is not enabled for Run Manager",403);return}
  scope:=agentDBScope(x)
  key:=agentrun.DatabasePermissionChallengeKey(run,callID)
  w.Header().Set("Cache-Control","no-store")
@@ -136,14 +139,24 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  agentDatabaseProfileMu.RLock();defer agentDatabaseProfileMu.RUnlock()
  target:=agentdb.Target{ProfileID:permission.ProfileID,Database:permission.Database}
  profileName:=""
- if req.Action=="prepare"||len(req.Selected)!=0{
+ var binding agentDBEffectBinding
+ if combined&&(req.Action=="prepare"||positive){
+  binding,err=s.agentDBDiscoverDeleteEffectsLocked(r.Context(),x,permission)
+  if err!=nil{http.Error(w,err.Error(),409);return}
+  target,profileName=binding.target,binding.profileName
+  if positive&&binding.review.GraphDigest!=req.EffectGraphDigest{agentDatabaseGrants.RetireSourceEffects(scope,target,permission.ReviewDeleteEffects);http.Error(w,"effect review changed; refresh",409);return}
+ }else if req.Action=="prepare"||positive{
   resolved,err:=s.agentDBResolve(x,permission.ProfileID,permission.Database)
   if err!=nil{http.Error(w,err.Error(),403);return}
   defer resolved.clear()
   target,profileName=resolved.Target,resolved.Profile.Name
  }
  if req.Action=="prepare"{
-  pending,err:=agentDatabaseGrants.BeginResolvedAtRevision(scope,target,key,permission,x.Revision,profileName)
+  begin:=func()(agentdb.Pending,error){
+   if combined{p,e:=agentDatabaseGrants.BeginCombinedReview(scope,target,key,req.ArgumentsSHA256,x.Revision,profileName,permission,binding.review);return p.Pending,e}
+   return agentDatabaseGrants.BeginResolvedAtRevision(scope,target,key,permission,x.Revision,profileName)
+  }
+  pending,err:=begin()
   if err==agentdb.ErrStale{
    // Preserve concurrent live sibling review. A stopped/superseded
    // run's challenge cannot prevent a fresh review forever.
@@ -158,15 +171,18 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
     }
     if obsolete{
      agentDatabaseGrants.Cancel(scope,old.ID,old.CallID)
-     pending,err=agentDatabaseGrants.BeginResolvedAtRevision(scope,target,key,permission,x.Revision,profileName)
+     pending,err=begin()
     }
    }
   }
   if err!=nil{http.Error(w,"another permission review is pending or request changed",409);return}
-  writeJSON(w,200,map[string]any{"challenge":pending.ID,"profile_name":profileName,"review_revision":x.Revision,"request":pending.Request,"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID,"arguments_sha256":req.ArgumentsSHA256})
+  response:=map[string]any{"challenge":pending.ID,"profile_name":profileName,"review_revision":x.Revision,"request":pending.Request,"attempt_id":run.Spec.AttemptID,"input_snapshot_id":run.Spec.ContextSnapshotID,"arguments_sha256":req.ArgumentsSHA256}
+  if combined{response["effect_review"]=binding.review;response["effect_metadata"]=binding.projection}
+  writeJSON(w,200,response)
   return
  }
- result,err:=agentrun.DatabasePermissionResult(run,req.Selected,req.OwnerReason)
+ var result agentchat.HistoryItem
+ if combined&&positive{result,err=agentrun.DatabaseCombinedPermissionResult(run,req.Selected,binding.review,req.SelectedEffects,req.OwnerReason)}else{result,err=agentrun.DatabasePermissionResult(run,req.Selected,req.OwnerReason)}
  if err!=nil{http.Error(w,"invalid grant selection or owner reason (max 1500 UTF-8 bytes; bounded receipt)",400);return}
  history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
  snapshots,err:=s.agentContextSnapshotStore(owner)
@@ -176,6 +192,7 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  if err!=nil{http.Error(w,"database permission continuation snapshot could not be saved",409);return}
  if r.Context().Err()!=nil{return}
  decision:=agentrun.DatabasePermissionDecision{AttemptID:req.AttemptID,InputSnapshotID:req.InputSnapshotID,CallID:callID,ArgumentsSHA256:req.ArgumentsSHA256,Challenge:req.Challenge,Revision:x.Revision,Selected:req.Selected,OwnerReason:req.OwnerReason}
+ if combined&&positive{decision.EffectReview=&binding.review;decision.SelectedEffects=req.SelectedEffects}
  updated,err:=manager.ContinueWithDatabasePermissionDecision(runID,snapshot.ID,decision,agentDatabaseGrants,scope,target)
  if err!=nil{http.Error(w,"database permission decision not committed; refresh and review",409);return}
  s.resumeWorkflowForContinuedRun(owner,runID)

@@ -115,3 +115,12 @@ func(m *Manager)RetireSourceEffects(s Scope,t Target,source string){
  if p:=st.effectPending;p!=nil&&p.target==t&&p.Review.Effects[0].Source==source{st.effectPending=nil}
  if p:=st.pending;p!=nil&&p.target==t&&p.combined!=nil&&p.combined.review.Effects[0].Source==source{st.pending=nil}
 }
+
+ // Exact positive review binding for fenced Run Manager continuation.
+func(m *Manager)MatchesCombinedPending(s Scope,t Target,id,callID,callDigest string,revision uint64,r PermissionRequest,review EffectReview)bool{
+ if !t.valid()||!combinedReviewMatchesRequest(r,review){return false}
+ st,err:=m.get(s,false);if err!=nil{return false}
+ st.mu.Lock();defer st.mu.Unlock()
+ p:=st.pending
+ return !st.retired&&p!=nil&&p.combined!=nil&&p.target==t&&p.ID==id&&p.CallID==callID&&p.revision==revision&&p.combined.callDigest==callDigest&&reflect.DeepEqual(p.Request,r)&&reflect.DeepEqual(p.combined.review,review)
+}

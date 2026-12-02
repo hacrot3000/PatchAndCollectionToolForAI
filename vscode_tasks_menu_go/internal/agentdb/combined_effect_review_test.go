@@ -19,7 +19,7 @@ func TestCombinedPermissionDecisionAtomic(t *testing.T){
  p,e:=m.BeginCombinedReview(s,target,"call",callDigest,2,"saved name",req,review);if e!=nil{t.Fatal(e)}
  p.Review.Effects[0].Target="tampered"
  q,ok:=m.PendingCombinedReview(s);if !ok||q.ID!=p.ID||q.Review.Effects[0]!=effect{t.Fatal("mutable review")}
- if _,e=m.BeginResolvedAtRevision(s,target,"call",req,2,"saved name");!errors.Is(e,ErrStale){t.Fatal("ordinary begin accepted combined challenge",e)}
+ if _,e=m.BeginResolvedAtRevision(s,target,"call",req,2,"saved name");!errors.Is(e,ErrDenied){t.Fatal("ordinary begin accepted combined challenge",e)}
  if m.MatchesPending(s,target,p.ID,"call",req,2){t.Fatal("ordinary match accepted combined challenge")}
  if _,e=m.DecideAtRevision(s,target,p.ID,"call",choices,2,nil);!errors.Is(e,ErrStale){t.Fatal("ordinary decision bypass",e)}
  if _,e=m.BeginEffectReview(s,target,"call",callDigest,2,review);!errors.Is(e,ErrStale){t.Fatal("separate pending allowed",e)}

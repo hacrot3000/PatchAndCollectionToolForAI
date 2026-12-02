@@ -18,6 +18,9 @@ type DatabasePermissionDecision struct {
  AttemptID, InputSnapshotID, CallID, ArgumentsSHA256, Challenge string
  Revision uint64
  Selected []agentdb.Choice
+ // Backend-discovered review, never populated from browser/provider graph.
+ EffectReview *agentdb.EffectReview
+ SelectedEffects []agentdb.EffectChoice
  OwnerReason string
 }
 type databasePermissionDecision struct{
@@ -55,8 +58,16 @@ func PendingDatabasePermission(record Record)(agentchat.HistoryItem,bool){
 }
 
 func databasePermissionResult(record Record,call agentchat.HistoryItem,selected []agentdb.Choice,ownerReason ...string)(agentchat.HistoryItem,error){
+ return databasePermissionDecisionResult(record,call,selected,nil,nil,ownerReason...)
+}
+func databasePermissionDecisionResult(record Record,call agentchat.HistoryItem,selected []agentdb.Choice,review *agentdb.EffectReview,effects []agentdb.EffectChoice,ownerReason ...string)(agentchat.HistoryItem,error){
  req,err:=agentdb.ParsePermission(call.Arguments);if err!=nil{return agentchat.HistoryItem{},err}
- output,err:=agentchat.EncodeDatabasePermissionResult(req,selected,ownerReason...);if err!=nil{return agentchat.HistoryItem{},err}
+ var output string
+ if review!=nil{output,err=agentchat.EncodeCombinedDatabasePermissionResult(req,selected,*review,effects,ownerReason...)}else{
+  if len(effects)!=0{return agentchat.HistoryItem{},errDatabaseDecision}
+  output,err=agentchat.EncodeDatabasePermissionResult(req,selected,ownerReason...)
+ }
+ if err!=nil{return agentchat.HistoryItem{},err}
  return agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:output,OriginRunID:record.Spec.RunID,ProviderID:record.Spec.ProviderID,ModelID:record.Spec.ModelID,ParentTurnID:record.Spec.ParentTurnID},nil
 }
 
@@ -75,17 +86,29 @@ func DatabasePermissionResult(record Record,selected []agentdb.Choice,ownerReaso
  return databasePermissionResult(record,c,selected,ownerReason...)
 }
 
+// DatabaseCombinedPermissionResult prepares the exact successor receipt.
+func DatabaseCombinedPermissionResult(record Record,selected []agentdb.Choice,review agentdb.EffectReview,effects []agentdb.EffectChoice,ownerReason ...string)(agentchat.HistoryItem,error){
+ c,ok:=PendingDatabasePermission(record);if !ok{return agentchat.HistoryItem{},errDatabaseDecision}
+ return databasePermissionDecisionResult(record,c,selected,&review,effects,ownerReason...)
+}
+func(d *databasePermissionDecision)positive()bool{return len(d.selected)>0||len(d.SelectedEffects)>0}
+
 // ContinueWithDatabasePermissionDecision is the only native approval path.
 // The server constructs a verified successor snapshot containing precisely the
 // result returned by DatabasePermissionResult. The Manager rechecks the live
 // attempt under its mutex before committing the owner decision and RAM grant.
 func(m *Manager) ContinueWithDatabasePermissionDecision(runID,newSnapshotID string,req DatabasePermissionDecision,grants *agentdb.Manager,scope agentdb.Scope,target agentdb.Target)(Record,error){
- if grants==nil||(len(req.Selected)>0&&req.Challenge=="")||req.AttemptID==""||req.InputSnapshotID==""||req.CallID==""{return Record{},errDatabaseDecision}
+ if grants==nil||((len(req.Selected)>0||len(req.SelectedEffects)>0)&&req.Challenge=="")||req.AttemptID==""||req.InputSnapshotID==""||req.CallID==""{return Record{},errDatabaseDecision}
  release,err:=AcquireRunFence(m.dir,runID);if err!=nil{return Record{},err};defer release()
  record,ok:=m.Get(runID);if !ok{return Record{},errDatabaseDecision}
  c,ok:=PendingDatabasePermission(record);if !ok{return Record{},errDatabaseDecision}
  selected:=append([]agentdb.Choice(nil),req.Selected...)
- result,err:=databasePermissionResult(record,c,selected,req.OwnerReason);if err!=nil{return Record{},err}
+ req.SelectedEffects=append([]agentdb.EffectChoice(nil),req.SelectedEffects...)
+ if req.EffectReview!=nil{
+  review:=*req.EffectReview;review.Effects=append([]agentdb.EffectChoice(nil),review.Effects...);req.EffectReview=&review
+  if len(selected)==0&&len(req.SelectedEffects)==0{return Record{},errDatabaseDecision}
+ }
+ result,err:=databasePermissionDecisionResult(record,c,selected,req.EffectReview,req.SelectedEffects,req.OwnerReason);if err!=nil{return Record{},err}
  req.Selected=selected
  decision:=&databasePermissionDecision{DatabasePermissionDecision:req,grants:grants,scope:scope,target:target,challengeKey:DatabasePermissionChallengeKey(record,c.CallID),challenge:req.Challenge,revision:req.Revision,selected:selected}
  return m.continueWithToolResults(runID,[]agentchat.HistoryItem{result},newSnapshotID,req.AttemptID,nil,decision)
@@ -112,10 +135,12 @@ func guardRunDatabasePermissionContinuation(record Record,results []agentchat.Hi
   decision.scope.ConversationID!=record.Spec.ConversationID||decision.challengeKey!=DatabasePermissionChallengeKey(record,c.CallID)||decision.grants==nil||len(results)!=1{return errDatabaseDecision}
  req,err:=agentdb.ParsePermission(c.Arguments)
  if err!=nil||req.Database!=decision.target.Database{return errDatabaseDecision}
- if len(decision.selected)>0{
-  if !decision.grants.MatchesPending(decision.scope,decision.target,decision.challenge,decision.challengeKey,req,decision.revision){return errDatabaseDecision}
- }else if req.ProfileID!=decision.target.ProfileID{return errDatabaseDecision}
- expected,err:=databasePermissionResult(record,c,decision.selected,decision.OwnerReason)
+ if decision.positive(){
+  if decision.EffectReview!=nil{
+   if !decision.grants.MatchesCombinedPending(decision.scope,decision.target,decision.challenge,decision.challengeKey,decision.ArgumentsSHA256,decision.revision,req,*decision.EffectReview){return errDatabaseDecision}
+  }else if len(decision.SelectedEffects)!=0||!decision.grants.MatchesPending(decision.scope,decision.target,decision.challenge,decision.challengeKey,req,decision.revision){return errDatabaseDecision}
+ }else if decision.EffectReview!=nil||req.ProfileID!=decision.target.ProfileID{return errDatabaseDecision}
+ expected,err:=databasePermissionDecisionResult(record,c,decision.selected,decision.EffectReview,decision.SelectedEffects,decision.OwnerReason)
  if err!=nil||results[0]!=expected{return errDatabaseDecision}
  return nil
 }
