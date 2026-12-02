@@ -527,7 +527,36 @@ const status=agentEl('span','', 'No session selected. Patch execution requires p
 const sessionStatus=agentEl('span');
 sessionStatus.hidden=true;
 let agentFooterSessionKey='',agentFooterShowingNotice=true;
-const send=agentButton('Send',()=>sendAgentMessage().catch(showAgentError));
+const send=agentButton('Send',()=>{
+ if(send.disabled)return;
+ // Return focus immediately, not after the provider finishes. Never steal
+ // focus from another conversation or control on asynchronous completion.
+ prompt.focus();
+ return sendAgentMessage().catch(showAgentError);
+});
+send.title='Send message (Ctrl+Enter / Cmd+Enter)';
+send.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
+prompt.addEventListener('keydown',event=>{
+ // Enter is a normal newline; IME confirmation must never submit a draft.
+ if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
+ if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey){
+  event.preventDefault();
+  event.stopPropagation();
+  if(!event.repeat&&!send.disabled)send.click();
+ }else if(event.key==='Tab'&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!send.disabled){
+  event.preventDefault();
+  event.stopPropagation();
+  send.focus();
+ }
+});
+send.addEventListener('keydown',event=>{
+ if(event.defaultPrevented||event.isComposing)return;
+ if(event.key==='Tab'&&event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+  event.preventDefault();
+  event.stopPropagation();
+  prompt.focus();
+ }
+});
 const cancel=agentButton('Cancel request',()=>cancelAgentTurn().catch(showAgentError));
 cancel.disabled=true;
 const preview=agentButton('Preview context',()=>previewAgentContext().catch(showAgentError));

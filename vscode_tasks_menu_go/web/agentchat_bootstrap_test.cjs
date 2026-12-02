@@ -161,6 +161,59 @@ assert.doesNotThrow(
   () => vm.runInNewContext(source, context, { filename: 'agentchat.js', timeout: 2000 }),
   'Agent Chat must load without referencing lexical variables before initialization'
 );
+// Composer keyboard shortcuts use the same Send action and return focus
+// before network completion, without consuming ordinary newline/IME input.
+{
+  const promptNode=vm.runInNewContext('prompt',context);
+  const sendNode=vm.runInNewContext('send',context);
+  const priorSend=vm.runInNewContext('sendAgentMessage',context);
+  const priorDisabled=sendNode.disabled;
+  const priorPromptFocus=promptNode.focus,priorSendFocus=sendNode.focus;
+  let focused='',submitted=0;
+  promptNode.focus=()=>{focused='prompt';};
+  sendNode.focus=()=>{focused='send';};
+  context.testComposerSend=()=>{submitted++;return new Promise(()=>{});};
+  vm.runInNewContext('sendAgentMessage=testComposerSend',context);
+  sendNode.disabled=false;
+  const key=(node,fields)=>{
+    const e={key:'Enter',defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},stopPropagation(){},...fields};
+    for(const handler of node.listeners.keydown||[])handler(e);
+    return e;
+  };
+  try{
+    assert.equal(key(promptNode,{}).defaultPrevented,false,'Enter remains a newline');
+    assert.equal(key(promptNode,{shiftKey:true}).defaultPrevented,false);
+    assert.equal(key(promptNode,{ctrlKey:true,isComposing:true}).defaultPrevented,false,'IME is not submitted');
+    assert.equal(key(promptNode,{ctrlKey:true,keyCode:229}).defaultPrevented,false);
+    assert.equal(submitted,0);
+    assert.equal(key(promptNode,{key:'Tab'}).defaultPrevented,true);
+    assert.equal(focused,'send','Tab skips intervening composer controls');
+    assert.equal(key(sendNode,{key:'Tab',shiftKey:true}).defaultPrevented,true);
+    assert.equal(focused,'prompt');
+    assert.equal(key(promptNode,{key:'Tab',shiftKey:true}).defaultPrevented,false,'normal reverse navigation remains available');
+    sendNode.click();
+    assert.equal(submitted,1);
+    assert.equal(focused,'prompt','Send restores focus before async response');
+    assert.equal(key(promptNode,{ctrlKey:true}).defaultPrevented,true);
+    assert.equal(submitted,2);
+    assert.equal(key(promptNode,{metaKey:true}).defaultPrevented,true);
+    assert.equal(submitted,3);
+    key(promptNode,{ctrlKey:true,repeat:true});
+    assert.equal(submitted,3,'held shortcut does not repeat submission');
+    sendNode.disabled=true;
+    assert.equal(key(promptNode,{key:'Tab'}).defaultPrevented,false,'disabled Send is skipped');
+    assert.equal(key(promptNode,{ctrlKey:true}).defaultPrevented,true);
+    assert.equal(submitted,3,'disabled Send cannot submit');
+  }finally{
+    context.testComposerOriginalSend=priorSend;
+    vm.runInNewContext('sendAgentMessage=testComposerOriginalSend',context);
+    delete context.testComposerOriginalSend;
+    delete context.testComposerSend;
+    sendNode.disabled=priorDisabled;
+    promptNode.focus=priorPromptFocus;
+    sendNode.focus=priorSendFocus;
+  }
+}
 assert.equal(typeof context.TaskMenuAgentChat?.open, 'function', 'Agent Chat open action registered');
 assert.equal(typeof context.TaskMenuAgentChat?.settings, 'function', 'provider settings action registered');
 const root = section.children.find(child => child.className === 'agentchat-overlay');
