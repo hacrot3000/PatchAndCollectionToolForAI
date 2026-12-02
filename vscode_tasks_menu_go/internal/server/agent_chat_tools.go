@@ -575,6 +575,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var receipt patchUploadResult
+	var ownUCEArtifact *agentOwnUCEArtifact
 	if isUCECall {
 		proposal := expanded
 		var uceErr error
@@ -629,9 +630,10 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			http.Error(w, "UCE queue receipt/package mismatch; call marked UNKNOWN", 502)
 			return
 		}
-		if _, persistErr := s.agentPersistBoundUCEProposal(owner, sessionID, proposal, receipt.SHA256, callID, rawArgumentsSHA, agentPatchPayloadSHA256(uceExec.Call.Arguments),uceResult.Resolution); persistErr != nil {
+		_, ownArtifact, persistErr := s.agentPersistBoundUCEProposal(owner, sessionID, proposal, receipt.SHA256, callID, rawArgumentsSHA, agentPatchPayloadSHA256(uceExec.Call.Arguments),uceResult.Resolution)
+		if persistErr != nil {
 			x.AppendEvent("uce_proposal_persist_failed", "waiting_tool", callID, persistErr.Error())
-		}
+		}else{ownUCEArtifact=ownArtifact}
 	} else {
 		receipt, err = s.agentQueueViaNativePaste(r, arguments)
 	}
@@ -696,7 +698,8 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			patchID, startErr := s.agentStartNativePatch(r)
 			if startErr != nil {
 				note = "Native Patch session could not start; package remains in queue for manual review."
-			} else if err := s.agentVerifyApprovalAfterOwnQueue(r.Context(), &x.ToolCalls[idx], receipt.QueuePath); err != nil {
+			} else if err := s.agentVerifyApprovalAfterOwnQueue(r.Context(), &x.ToolCalls[idx], receipt.QueuePath, ownUCEArtifact); err != nil {
+				s.recordAgentDebugEvent(owner, sessionID, callID, "tool", "tool.preselection_refused", "PATCH_APPROVAL_DRIFT", "Approval expired, Git state changed or verified generated artifact no longer matched; queue selection not sent.")
 				x.ToolCalls[idx].Status = "unknown"
 				x.ToolCalls[idx].Result = "Workspace changed after the native session started; selection refused. Inspect the existing Patch session."
 				x.ToolCalls[idx].PatchSessionID = patchID
@@ -744,6 +747,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 						}
 					}
 					if !proven {
+						s.recordAgentDebugEvent(owner, sessionID, callID, "tool", "tool.selection_unconfirmed", "PATCH_SELECTION_UNCONFIRMED", scrubAIContext(err.Error(), 180))
 						x.ToolCalls[idx].Status = "unknown"
 						x.ToolCalls[idx].Result = "Native Patch selection is ambiguous; inspect linked Patch session; no automatic retry."
 						x.Status = "tool_unknown"

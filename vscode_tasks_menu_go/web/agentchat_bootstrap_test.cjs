@@ -1881,6 +1881,15 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
    const manifestUnsupported=renderManifest({...manifestSession,history:[manifestCalls[0]],events:[],tool_calls:[{call_id:'manifest-1',status:'rejected',result:'{"reason_code":"UNSUPPORTED_TOOL"}'}],provider_run:null},manifestCalls[0]);
    assert.ok(nodeText(manifestUnsupported).includes('Unsupported tool request'));
    assert.ok(find(manifestUnsupported,node=>node.tagName==='button'&&node.textContent==='Send rejection to AI'),'actual denial retains feedback action');
+   const uceItem={type:'function_call',call_id:'uce-pending',name:'taskdeck_edit',arguments:'{"e":"r F1:2\\n+new"}'};
+   const uceSession={id:'uce-session',auto_patch:true,history:[uceItem],tool_calls:[{call_id:uceItem.call_id,name:'taskdeck_submit_patch',status:'unknown',result:'preselection refused'}]};
+   const uceCard=renderManifest(uceSession,uceItem);
+   assert.ok(nodeText(uceCard).includes('UCE compact edit · UNKNOWN'));
+   assert.ok(!nodeText(uceCard).includes('Unsupported tool request'));
+   assert.ok(find(uceCard,n=>n.tagName==='button'&&n.textContent==='Check native Patch status'));
+   assert.ok(find(uceCard,n=>n.tagName==='button'&&n.textContent==='Get the last result and send to AI'));
+   const ucePending=renderManifest({...uceSession,tool_calls:[{call_id:uceItem.call_id,name:'taskdeck_submit_patch',status:'pending'}]},uceItem);
+   assert.ok(find(ucePending,n=>n.tagName==='button'&&n.textContent==='Approve & run in Patch Tool'));
    // Token readout is scoped to the selected conversation and reports the
    // serialized provider request estimate during SENDING without claiming an
    // exact tokenizer or historical usage for pre-upgrade sessions.

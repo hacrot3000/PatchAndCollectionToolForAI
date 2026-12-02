@@ -1706,7 +1706,13 @@ function renderAgentTool(session,item){
   if(output)box.append(detail('AI Manifest result',String(output.content||''),'manifest-result'));
   return box;
  }
- if(item.name!=='taskdeck_submit_patch'){
+ const normalizedUCE=item.name==='taskdeck_edit'&&record?.name==='taskdeck_submit_patch';
+ if(item.name==='taskdeck_edit'&&!record&&outputRecorded){
+  box.append(agentEl('strong','','UCE compact edit · result recorded'));
+  box.append(detail('Inspect original UCE request',String(item.arguments||''),'uce-request'));
+  return box;
+ }
+ if(item.name!=='taskdeck_submit_patch'&&!normalizedUCE){
   box.append(agentEl('span','','Unsupported tool request · not executed'));
   box.append(agentEl('p','agentchat-tool-summary','Rejected tool: '+String(item.name||'unknown')+'. No command was executed.'));
   if(record?.result)box.append(detail('Rejection feedback',record.result,'patch-result'));
@@ -1723,19 +1729,13 @@ function renderAgentTool(session,item){
   return box;
  }
  const state=record?.status||'rejected';
- box.append(agentEl('strong','',(record?.text_fallback?'Text-only Patch proposal':'Patch proposal')+' · '+state.toUpperCase()));
+ box.append(agentEl('strong','',(normalizedUCE?'UCE compact edit':record?.text_fallback?'Text-only Patch proposal':'Patch proposal')+' · '+state.toUpperCase()));
  let args=null;
  try{args=JSON.parse(item.arguments||'');}catch{}
  const pythonBody=typeof args?.patch_python==='string'?args.patch_python:'';
  const manifestBody=typeof args?.patch_manifest==='string'?args.patch_manifest:'';
  const uceBody=typeof args?.e==='string'?args.e:'';
- if(uceBody){
-  box.append(agentEl('strong','',(record?.text_fallback?'Text-only UCE edit':'UCE compact edit')+' · '+state.toUpperCase()));
-  const pre=agentEl('pre','agentchat-tool-patch',uceBody);box.append(pre);
-  if(record?.result)box.append(agentEl('pre','agentchat-tool-summary',String(record.result)));
-  return box;
- }
- if(!record||!args||Boolean(pythonBody.trim())===Boolean(manifestBody.trim())){
+ if(!record||!args||(!uceBody&&Boolean(pythonBody.trim())===Boolean(manifestBody.trim()))){
   const rejected=[...(session.events||[])].reverse().find(event=>
    event.kind==='tool_proposal_rejected'&&event.call_id===item.call_id);
   const reason=rejected?.detail||(!record?'No executable Patch proposal was registered.':'The saved Patch arguments are incomplete.');
@@ -1758,7 +1758,8 @@ function renderAgentTool(session,item){
   appendRecordedRejectionNotice();
   return box;
  }
- box.append(detail((manifestBody.trim()?'Review command-only manifest · ':'Review Python patch · ')+String(args.name||'unnamed'),manifestBody.trim()?manifestBody:pythonBody,'patch-code'));
+ if(uceBody)box.append(detail('Review UCE compact edit',uceBody,'uce-request'));
+ else box.append(detail((manifestBody.trim()?'Review command-only manifest · ':'Review Python patch · ')+String(args.name||'unnamed'),manifestBody.trim()?manifestBody:pythonBody,'patch-code'));
  if(record.queue_path)box.append(agentEl('p','agentchat-tool-summary','Native queue: '+record.queue_path));
  if(record.patch_session_id)box.append(agentEl('p','agentchat-tool-summary','Patch Session: '+record.patch_session_id));
  if(record.result)box.append(detail('Verified native result / diagnosis',record.result,'patch-result'));

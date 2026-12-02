@@ -116,28 +116,32 @@ func (s *Server) agentExpandUCEProposal(owner, sessionID string, proposal *uce.P
 
 // agentPersistBoundUCEProposal stores a new immutable P handle only when the
 // exact provider call, raw argument bytes and compiled package are bound.
-func (s *Server) agentPersistBoundUCEProposal(owner, sessionID string, proposal *uce.Proposal, packageDigest, invocationID, rawArgsSHA, normalizedArgsSHA string, resolution ...*uce.Resolution) (string, error) {
+func (s *Server) agentPersistBoundUCEProposal(owner, sessionID string, proposal *uce.Proposal, packageDigest, invocationID, rawArgsSHA, normalizedArgsSHA string, resolution ...*uce.Resolution) (string, *agentOwnUCEArtifact, error) {
 	if proposal == nil {
-		return "", fmt.Errorf("missing proposal")
+		return "", nil, fmt.Errorf("missing proposal")
 	}
 	stored, err := uce.StoreBoundProposal(proposal, packageDigest, "", invocationID, rawArgsSHA, normalizedArgsSHA)
-	if err != nil{return "",err}
+	if err != nil{return "", nil,err}
 	if len(resolution) > 1 {
-		return "", fmt.Errorf("ambiguous UCE register staging")
+		return "", nil, fmt.Errorf("ambiguous UCE register staging")
 	}
 	if len(resolution) == 1 && resolution[0] != nil {
 		stored.Registers = resolution[0].RegisterExports
 	}
 	reg, scope, err := s.agentUCERegistry(owner, sessionID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	data,err:=json.Marshal(stored)
+	if err!=nil{return "",nil,err}
+	own:=agentNewOwnUCEArtifact(s.Workspace,s.agentOwnerWorkspace(),data)
 	if _, err = reg.RegisterProposal(scope, stored, true); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	// Registry protects the full dependency closure through the P pin.
 	// Independent F/Q/H pins would leak after terminal receipt.
-	return stored.ID, nil
+	if own!=nil&&!own.verified(s.Workspace){own=nil}
+	return stored.ID, own, nil
 }
 
 // Best-effort registry maintenance after a durable acknowledgement. Failure

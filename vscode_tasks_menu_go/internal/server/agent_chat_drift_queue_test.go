@@ -58,3 +58,31 @@ func TestAgentOwnQueuedZipDoesNotInvalidateApprovalButOtherDriftDoes(t *testing.
  }
  if !strings.HasPrefix(x.Status,"waiting_tool"){t.Fatalf("fixture unexpected status: %s",x.Status)}
 }
+
+func TestAgentOwnUCEProposalArtifactDoesNotInvalidateApproval(t *testing.T){
+ s,_,_:=agentPendingCallFixture(t,true)
+ gitQuickRun(t,s.Workspace,"init","-q")
+ gitQuickRun(t,s.Workspace,"-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-qm","baseline")
+ snap,err:=agentWorkspaceSnapshotOf(context.Background(),s.Workspace)
+ if err!=nil||!snap.IsRepo{t.Fatalf("snapshot: %+v %v",snap,err)}
+ expiry:=time.Now().Add(time.Minute)
+ call:=agentchat.ToolCallRecord{ExpectedHead:snap.Head,ExpectedBranch:snap.Branch,WorkspaceStatusSHA256:snap.StatusSHA256,GitIsRepo:true,ApprovalExpiresAt:&expiry}
+ data:=[]byte("exact newly generated bound UCE proposal")
+ own:=agentNewOwnUCEArtifact(s.Workspace,s.Workspace,data)
+ if own==nil{t.Fatal("fresh artifact not identified")}
+ path:=filepath.Join(s.Workspace,filepath.FromSlash(own.path))
+ queue:="patchs/PATCH_CLEAR_TEXT_test.zip"
+ for _,file:=range []string{path,filepath.Join(s.Workspace,queue)}{
+  if err=os.MkdirAll(filepath.Dir(file),0700);err!=nil{t.Fatal(err)}
+  if err=os.WriteFile(file,data,0600);err!=nil{t.Fatal(err)}
+ }
+ if err=s.agentVerifyApprovalAfterOwnQueue(context.Background(),&call,queue);err==nil{t.Fatal("fixture did not reproduce UCE self-drift")}
+ if err=s.agentVerifyApprovalAfterOwnQueue(context.Background(),&call,queue,own);err!=nil{t.Fatalf("exact owned artifact blocked: %v",err)}
+ if agentNewOwnUCEArtifact(s.Workspace,s.Workspace,data)!=nil{t.Fatal("existing artifact must not become a new exception")}
+ unrelated:=filepath.Join(filepath.Dir(path),"unrelated")
+ if err=os.WriteFile(unrelated,[]byte("source"),0600);err!=nil{t.Fatal(err)}
+ if err=s.agentVerifyApprovalAfterOwnQueue(context.Background(),&call,queue,own);err==nil{t.Fatal("unrelated UCE directory file hidden")}
+ if err=os.Remove(unrelated);err!=nil{t.Fatal(err)}
+ if err=os.WriteFile(path,[]byte("changed"),0600);err!=nil{t.Fatal(err)}
+ if err=s.agentVerifyApprovalAfterOwnQueue(context.Background(),&call,queue,own);err==nil{t.Fatal("changed artifact was excluded")}
+}
