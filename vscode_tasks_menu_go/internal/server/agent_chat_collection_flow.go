@@ -496,6 +496,23 @@ func (s *Server) agentChatRunCollection(
 			x.AppendEvent("clp_checkpoint", x.Status, next.CallID, "recovery_not_authorized")
 			return result, true, &agentCollectionLocalError{Stage: "collection_progress_checkpoint", Round: round + 1, Cause: errors.New("Automatic Collection replan no longer authorized; resume with a new owner message")}
 		}
+		// At the item boundary, commit the exact read receipt before building
+		// its provider payload. Save may archive older completed evidence.
+		// Otherwise the pre-save builder compacts a soon-obsolete projection,
+		// then the next turn rebuilds from the archived journal: two cache
+		// resets for one necessary archive. Ordinary rounds still use one CAS.
+		// Database mutations already have their separate receipt checkpoint.
+		if mode == agentchat.Stateless && !nextCommitted && !dbWrite &&
+			len(x.History)+1 > agentchat.CollectionHistoryArchiveBoundary(*x) {
+			x.History = append(x.History, next)
+			x.AppendEvent("collect_observed", x.Status, next.CallID, "")
+			saved, saveErr := store.Save(*x, x.Revision)
+			if saveErr != nil {
+				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_archive_boundary_receipt", Round: round + 1, Cause: saveErr}
+			}
+			*x = saved
+			nextCommitted = true
+		}
 		limit := agentInitialOutputBudget(model, reasoning, toolAvailable)
 		contextModel := model
 		if mode == agentchat.Stateless {
@@ -512,7 +529,7 @@ func (s *Server) agentChatRunCollection(
 			// Next must retain the exact just-saved output once, paired with
 			// its actual pending call in the provider-visible projection.
 			if len(x.History) == 0 || x.History[len(x.History)-1] != next {
-				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "stall_receipt_projection", Round: round + 1, Cause: errors.New("committed Collection output missing from latest history")}
+				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "committed_receipt_projection", Round: round + 1, Cause: errors.New("committed Collection output missing from latest history")}
 			}
 			projection.History = x.History[:len(x.History)-1]
 		}

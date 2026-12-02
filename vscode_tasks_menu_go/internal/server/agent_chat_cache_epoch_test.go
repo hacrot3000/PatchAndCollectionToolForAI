@@ -297,3 +297,41 @@ func TestAgentCacheOwnerFeedbackPolicyStaysStableAcrossReceiptKinds(t *testing.T
   })
  }
 }
+
+
+// Reproduce the two-reset incident at the 256-item boundary. The ordinary
+// build before Save would use its temporary compact_local_limit projection.
+// Commit the real receipt first, then use the archived journal to construct
+// one full-history epoch. Never mutate or duplicate the pending tool pair.
+func TestAgentCacheArchiveBoundaryAvoidsTransientCompaction(t *testing.T) {
+ store,err:=agentchat.NewStore(filepath.Join(t.TempDir(),"private"))
+ if err!=nil{t.Fatal(err)}
+ x,err:=agentchat.NewSession("local","/project","id","provider","model",agentchat.Stateless)
+ if err!=nil{t.Fatal(err)}
+ x.History=[]agentchat.HistoryItem{{Type:"user",Content:"Original goal"}}
+ x.Status="requesting_ai"
+ for i:=0;i<127;i++{
+  id:=fmt.Sprintf("read-%d",i)
+  x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:"taskdeck_collect_workspace",Arguments:`{"c":"ls ."}`},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:"verified observation "+id})
+ }
+ x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",CallID:"boundary",Name:"taskdeck_collect_workspace",Arguments:`{"c":"ls ."}`})
+ x,err=store.Save(x,0);if err!=nil{t.Fatal(err)}
+ next:=agentchat.HistoryItem{Type:"function_call_output",CallID:"boundary",Content:"exact boundary receipt"}
+ p:=agentchat.ProviderConfig{APIType:"responses"}
+ m:=agentchat.ModelConfig{MaxInputTokens:65536}
+ c:=agentchat.RequestConfig{Model:"model",Instructions:"policy",Mode:agentchat.Stateless,EnableCollectionTool:true,EnableCompactCollectionTool:true,Next:[]agentchat.HistoryItem{next}}
+ if len(x.History)+1<=agentchat.CollectionHistoryArchiveBoundary(x){t.Fatal("boundary not detected")}
+ _,_,why,err:=agentBuildContextEpoch(x,m,p,c,nil,true)
+ if err!=nil||why!="compact_local_limit"{t.Fatal("old transient compaction not reproduced",why,err)}
+ x.History=append(x.History,next)
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if x.HistoryArchiveParts!=1||x.History[0].Content!="Original goal"||x.History[len(x.History)-1]!=next{t.Fatal("archive lost current receipt or original goal")}
+ if agentchat.CollectionHistoryArchiveBoundary(x)!=255{t.Fatal("archive note did not reserve one wire item")}
+ projection:=x;projection.History=x.History[:len(x.History)-1]
+ body,epoch,why,err:=agentBuildContextEpoch(projection,m,p,c,nil,true)
+ if err!=nil||epoch==nil||why!="full_history"||strings.Count(string(body),"exact boundary receipt")!=1{t.Fatal("unexpected post-archive projection",why,err)}
+ x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"after",Arguments:`{"c":"ls ."}`})
+ c.Next=[]agentchat.HistoryItem{{Type:"function_call_output",CallID:"after",Content:"next exact receipt"}}
+ _,nextEpoch,why,err:=agentBuildContextEpoch(x,m,p,c,epoch,true)
+ if err!=nil||nextEpoch==nil||nextEpoch.ID!=epoch.ID||why!="append_only"{t.Fatal("second reset after archive",why,err)}
+}

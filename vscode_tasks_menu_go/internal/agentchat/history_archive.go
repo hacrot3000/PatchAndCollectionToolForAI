@@ -22,6 +22,17 @@ const (
  archiveHistoryThreshold = maxItems
 )
 
+// CollectionHistoryArchiveBoundary accounts for the two deterministic
+// archive-note items emitted by contextcompact.FullHistory. Keep the
+// journal's hard 256-item limit unchanged. For an already archived
+// conversation, leave exactly the space its provider projection needs.
+func CollectionHistoryArchiveBoundary(x Session) int {
+ limit := archiveHistoryThreshold
+ if x.ArchivedPatchCalls > 0 { limit-- }
+ if x.ArchivedHistoryItems > 0 { limit-- }
+ return limit
+}
+
 type historyArchiveSegment struct {
  Format string `json:"format"`
  SessionID string `json:"session_id"`
@@ -72,7 +83,7 @@ func (s *Store) archiveCollectionHistory(x *Session) error {
  raw,err:=json.Marshal(manifest)
  if err!=nil{return err}
  sizeExceeded:=len(raw)>maxSessionBytes
- if count<=archiveHistoryThreshold&&!sizeExceeded{return nil}
+ if count<=CollectionHistoryArchiveBoundary(*x)&&!sizeExceeded{return nil}
  until:=count-archiveHistoryWindow
  if sizeExceeded&&until<=1{until=count/2}
  if until<=1{return nil}
