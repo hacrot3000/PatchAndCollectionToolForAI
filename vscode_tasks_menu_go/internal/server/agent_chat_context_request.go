@@ -117,7 +117,7 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	if err == nil {
 		var checkpoint *agentchat.CacheEpoch
 		if enabled && c.Mode == agentchat.Stateless {
-			checkpoint, reason = contextcompact.FullHistoryCacheEpoch(x.History, c.History, policy, scope, old)
+			checkpoint, reason = contextcompact.FullHistorySerializedEpoch(x.History, policy, scope, p.APIType, body, old)
 		}
 		return body, checkpoint, reason, nil
 	}

@@ -126,3 +126,32 @@ func TestFullHistoryEpochUsesActualItemLimit(t *testing.T){
  h=append(h,p.Next...)
  if e,_:=FullHistoryCacheEpoch(h,h,p,scope,e);e!=nil{t.Fatal("checkpoint accepted more than the wire item limit")}
 }
+
+
+func TestSerializedEpochUsesFinalWireNotPreProjection(t *testing.T){
+ for _,api:=range []string{"responses","chat_completions"}{
+  t.Run(api,func(t *testing.T){
+   h:=[]agentchat.HistoryItem{{Type:"user",Content:"goal"},{Type:"function_call",CallID:"r",Name:"taskdeck_collect_workspace",Arguments:`{}`}}
+   p:=Policy{Next:[]agentchat.HistoryItem{{Type:"function_call_output",CallID:"r",Content:`{"error":{"code":"COLLECT_SCHEMA_INVALID","message":"bad","retry_allowed":true}}`}}}
+   c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"stable",EnableCollectionTool:true,EnableCompactCollectionTool:true,History:h,Next:p.Next}
+   scope:=agentchat.BodyDigest([]byte("scope"))
+   build:=func()[]byte{b,e:=agentchat.BuildResponsesRequest(c);if e!=nil{t.Fatal(e)};return b}
+   a,why:=FullHistorySerializedEpoch(h,p,scope,api,build(),nil)
+   if a==nil||why!="full_history"||a.VisibleCount!=3||len(a.Visible)!=0{t.Fatal("bad initial epoch")}
+   h=append(h,p.Next...)
+   p.Next=[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}
+   c.History=h;c.Next=p.Next
+   b,why:=FullHistorySerializedEpoch(h,p,scope,api,build(),a)
+   if b==nil||b.ID!=a.ID||why!="append_only"{t.Fatal("compact boundary not stable",why)}
+   // Keep source and scope constant but mutate only the projected wire.
+   c.History=append([]agentchat.HistoryItem(nil),h...)
+   c.History[2].Content=`{"error":{"code":"COLLECT_SCHEMA_INVALID","message":"different","retry_allowed":true}}`
+   changed,why:=FullHistorySerializedEpoch(h,p,scope,api,build(),a)
+   if changed==nil||changed.ID==a.ID||why=="append_only"{t.Fatal("wire-only drift not detected")}
+   c.History=h;c.CurrentInstructions=" fresh trusted guidance"
+   changed,why=FullHistorySerializedEpoch(h,p,scope,api,build(),a)
+   if changed==nil||changed.ID==a.ID||why=="append_only"{t.Fatal("instruction change not detected")}
+   if _,_,ok:=ReuseCacheEpoch(h,p,scope,b);ok{t.Fatal("metadata used for replay")}
+  })
+ }
+}

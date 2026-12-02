@@ -99,3 +99,48 @@ func FullHistoryCacheEpoch(history,visible []agentchat.HistoryItem,p Policy,scop
  }
  return &agentchat.CacheEpoch{ID:id,Scope:scope,SourceCount:len(source),SourceDigest:digest,VisibleCount:len(full),VisibleDigest:wireDigest},reason
 }
+
+
+// FullHistorySerializedEpoch is the production diagnostic checkpoint. Unlike
+// the legacy pre-serializer helper, its visible digest is computed from the
+// final local target-format input (after UCP projection and API conversion).
+// No raw input is persisted; this cannot supply replay or prove upstream cache.
+func FullHistorySerializedEpoch(history []agentchat.HistoryItem,p Policy,scope,api string,body []byte,old *agentchat.CacheEpoch)(*agentchat.CacheEpoch,string){
+ source:=append(append([]agentchat.HistoryItem(nil),history...),p.Next...)
+ if len(source)<1||len(source)>256||len(body)==0||len(body)>4<<20{return nil,"full_history"}
+ var wire struct{
+  Instructions json.RawMessage `json:"instructions"`
+  Tools json.RawMessage `json:"tools"`
+  Input []json.RawMessage `json:"input"`
+  Messages []json.RawMessage `json:"messages"`
+  Previous string `json:"previous_response_id"`
+  Conversation string `json:"conversation"`
+  Store bool `json:"store"`
+ }
+ if api=="chat_completions"{
+  converted,e:=agentchat.BuildChatCompletionsRequest(body)
+  if e!=nil||json.Unmarshal(converted,&wire)!=nil||len(wire.Messages)<2{return nil,"full_history"}
+  wire.Instructions=wire.Messages[0]
+  wire.Input=wire.Messages[1:]
+ }else if api!="responses"||json.Unmarshal(body,&wire)!=nil||wire.Previous!=""||wire.Conversation!=""||wire.Store{return nil,"full_history"}
+ if len(wire.Instructions)==0||len(wire.Input)<1||len(wire.Input)>256{return nil,"full_history"}
+ // Versioned namespace forces a one-time diagnostic reset of old epochs.
+ // Include the actual static/dynamic instructions and tools, not estimates.
+ scope=agentchat.BodyDigest([]byte("serialized-epoch-v1\x00"+scope+"\x00"+api+"\x00"+agentchat.BodyDigest(wire.Instructions)+"\x00"+agentchat.BodyDigest(wire.Tools)))
+ wireDigest:=func(items []json.RawMessage)string{
+  // Hash each complete serialized item, not delimiter-joined content.
+  hashes:=make([]string,0,len(items))
+  for _,item:=range items{hashes=append(hashes,agentchat.BodyDigest(item))}
+  raw,_:=json.Marshal(hashes)
+  return agentchat.BodyDigest(raw)
+ }
+ digest:=epochSourceDigest(source)
+ visible:=wireDigest(wire.Input)
+ id:=agentchat.BodyDigest([]byte(scope+"\x00"+digest+"\x00"+visible))
+ reason:="full_history"
+ if old!=nil&&old.Scope==scope&&old.SourceCount>0&&old.SourceCount<=len(source)&&epochSourceDigest(source[:old.SourceCount])==old.SourceDigest&&old.VisibleCount>0&&old.VisibleCount<=len(wire.Input)&&len(old.Visible)==0&&wireDigest(wire.Input[:old.VisibleCount])==old.VisibleDigest{
+  id=old.ID
+  if old.VisibleCount<len(wire.Input){reason="append_only"}else{reason="identical"}
+ }
+ return &agentchat.CacheEpoch{ID:id,Scope:scope,SourceCount:len(source),SourceDigest:digest,VisibleCount:len(wire.Input),VisibleDigest:visible},reason
+}
