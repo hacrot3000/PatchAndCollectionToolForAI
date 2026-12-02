@@ -173,17 +173,25 @@ func TestAgentExistingScriptInstructionsUseAcceptedManifest(t *testing.T) {
 		if start < 0 || end <= start {
 			t.Fatal("missing complete example")
 		}
-		request, err := agentNativeCollectionRequest(guidance[start:end+1], identity, true)
+		var example map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(guidance[start:end+1]), &example); err != nil {
+			t.Fatal(err)
+		}
+		if _, hasProject := example["project"]; hasProject == functions {
+			t.Fatal("typed example must omit project; text example must include it")
+		}
+		request, err := agentNativeCollectionRequest(guidance[start:end+1], identity, !functions)
 		if err != nil {
 			t.Fatalf("advertised native COLLECT example rejected, functions=%v: %v", functions, err)
 		}
 		var native struct {
+			Project patchtool.ProjectIdentity `json:"project"`
 			Actions []struct {
 				Execution string   `json:"execution"`
 				Argv      []string `json:"argv"`
 			} `json:"actions"`
 		}
-		if err := json.Unmarshal(request, &native); err != nil || len(native.Actions) != 1 || native.Actions[0].Execution != "run" || strings.Join(native.Actions[0].Argv, " ") != "bash scripts/check.sh" {
+		if err := json.Unmarshal(request, &native); err != nil || native.Project != identity || len(native.Actions) != 1 || native.Actions[0].Execution != "run" || strings.Join(native.Actions[0].Argv, " ") != "bash scripts/check.sh" {
 			t.Fatalf("example does not match the current native COLLECT contract: %+v %v", native, err)
 		}
 	}

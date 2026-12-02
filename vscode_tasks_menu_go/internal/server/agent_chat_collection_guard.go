@@ -118,7 +118,7 @@ type collectionRequestAdvisories struct {
 func newCollectionRequestAdvisories()*collectionRequestAdvisories{
  return &collectionRequestAdvisories{counts:map[string]int{}}
 }
-const repeatedCollectionRequestAdvice=" Collection request pattern repeated: this is a request-shape hint, not proof that source content is unchanged. If the receipt answers the question, narrow the next missing scope or change strategy; re-read if needed."
+const repeatedCollectionRequestAdvice=" Collection request pattern repeated (shape only, not unchanged-source proof). If the receipt suffices, narrow missing scope or change strategy; re-read if needed."
 func(a *collectionRequestAdvisories)Observe(request []byte)string{
  digest,err:=cp.CanonicalRequestFingerprint(request)
  if err!=nil{return ""}
