@@ -11,7 +11,7 @@
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/registry.go",
       "local_symbol": "Register; protectedLocked; CarryHistoricalCoverage; ConfirmHistoricalDelivery; CoverageForWire",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "adapt",
       "fixture_ids": [
         "V01",
@@ -19,10 +19,21 @@
         "parity_snapshots.json"
       ],
       "semantic_difference": "Scoped CAS, exact native receipt and delivery proof; bounded carry, retention, no live reader.",
-      "state": "source_partial",
+      "state": "adapted_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "f9ab6269db1946e44c588d50570693c950ee900e"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "f9ab6269db1946e44c588d50570693c950ee900e",
+      "local_companions": [
+        "vscode_tasks_menu_go/internal/agentchat/uce/registry_carry.go",
+        "vscode_tasks_menu_go/internal/agentchat/uce/registry_delivery.go"
+      ],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-02",
@@ -34,17 +45,30 @@
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/register_batch.go",
       "local_symbol": "batchRegisters; validateRegisterStageLocked; LoadPublishedRegisters; ReviseWithOutcome",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "adapt",
       "fixture_ids": [
         "V02",
         "parity_clipboard.json"
       ],
       "semantic_difference": "Batch-local single assignment and detached P/name after native PASS+ACK; Legacy/Unified source integrated.",
-      "state": "source_partial",
+      "state": "adapted_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "01ca71d31fe711037a18abf7862664eb12acee58"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "01ca71d31fe711037a18abf7862664eb12acee58",
+      "local_companions": [
+        "vscode_tasks_menu_go/internal/agentchat/uce/registry_register_stage.go",
+        "vscode_tasks_menu_go/internal/agentchat/uce/registry_proposal.go",
+        "vscode_tasks_menu_go/internal/agentchat/uce/revision.go",
+        "vscode_tasks_menu_go/internal/agentchat/uce/revision_register_sequence.go"
+      ],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-03",
@@ -56,17 +80,25 @@
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/block_verified.go",
       "local_symbol": "VerifiedSyntaxBlocks; lowerVerifiedBlock; verifiedBlockLanguage",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "adapt",
       "fixture_ids": [
         "V03",
         "parity_block_replace.json"
       ],
       "semantic_difference": "Go AST and strict Markdown only; numeric fallback.",
-      "state": "source_partial",
+      "state": "adapted_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "5f2e4b2c8880a10ecfe11aec6ca8d322754288c6"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "5f2e4b2c8880a10ecfe11aec6ca8d322754288c6",
+      "local_companions": [],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-04",
@@ -78,17 +110,28 @@
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/stale_candidate.go",
       "local_symbol": "SuggestStaleCandidate; ScopedStaleRevisionCandidate; agentVerifiedUCEPredecessor",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "adapt",
       "fixture_ids": [
         "V04",
         "parity_recovery_session_chain.json"
       ],
       "semantic_difference": "Advisory exact mapping; native-bound unchanged retired predecessor; no automatic relocation or replay.",
-      "state": "source_partial",
+      "state": "adapted_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "4a8c2124cfbe24d61b445c7a477657e95c4dbb2c"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "4a8c2124cfbe24d61b445c7a477657e95c4dbb2c",
+      "local_companions": [
+        "vscode_tasks_menu_go/internal/agentchat/uce/registry_stale_candidate.go",
+        "vscode_tasks_menu_go/internal/server/agent_uce_predecessor.go"
+      ],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-05",
@@ -100,16 +143,27 @@
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/boundary_guard.go",
       "local_symbol": "guardGoSyntax; guardBoundaryEcho; goLandingHint; validateResolvedChanges",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "adapt",
       "fixture_ids": [
         "V05"
       ],
       "semantic_difference": "Narrow boundary denial and exact package consistency, no implicit trimming.",
-      "state": "source_partial",
+      "state": "adapted_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "3a4ca6f3f38e66450cb82919322602ab7f1ad7ad"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "3a4ca6f3f38e66450cb82919322602ab7f1ad7ad",
+      "local_companions": [
+        "vscode_tasks_menu_go/internal/agentchat/uce/boundary_text.go",
+        "vscode_tasks_menu_go/internal/agentchat/uce/compile_integrity.go"
+      ],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-06",
@@ -121,17 +175,28 @@
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/parser.go",
       "local_symbol": "Parse; parserSlipHint; RepairDiagnostic",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "adapt",
       "fixture_ids": [
         "V06",
         "parity_hashline_loop_guard.json"
       ],
       "semantic_difference": "Strict framing and typed denial; production slip sample pending.",
-      "state": "source_partial",
+      "state": "adapted_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "d134a0f0c8a50646d060c9a89c94e29c62fd8a79"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "d134a0f0c8a50646d060c9a89c94e29c62fd8a79",
+      "local_companions": [
+        "vscode_tasks_menu_go/internal/agentchat/uce/parser_normalization.go",
+        "vscode_tasks_menu_go/internal/agentchat/uce/repair_diagnostic.go"
+      ],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-07",
@@ -143,17 +208,29 @@
       "local_path": "vscode_tasks_menu_go/internal/server/agent_uce_collect.go",
       "local_symbol": "agentProjectUCECollectRefs; DeliveredSnapshot; Compile",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "compare",
       "fixture_ids": [
         "V07",
         "parity_seen_line_guard.json"
       ],
       "semantic_difference": "Existing native COLLECT/OPS boundary; no upstream writer or independent reader.",
-      "state": "source_partial",
+      "state": "compared_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "de43e59dd76f4525f1b6f85a431394e059e1bed4"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "de43e59dd76f4525f1b6f85a431394e059e1bed4",
+      "local_companions": [
+        "vscode_tasks_menu_go/internal/agentchat/uce/delivered_snapshot.go",
+        "vscode_tasks_menu_go/internal/agentchat/uce/compile.go",
+        "vscode_tasks_menu_go/internal/server/agent_uce.go"
+      ],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-08",
@@ -165,17 +242,28 @@
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/stream_preview.go",
       "local_symbol": "ProvisionalStreamPreview; agent_uce_stream_preview.go; verifyFinalUCEStreamCalls",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "adapt",
       "fixture_ids": [
         "V08",
         "parity_diff_preview.json"
       ],
       "semantic_difference": "Bounded provisional UI and final admission fence; no mutation.",
-      "state": "source_partial",
+      "state": "adapted_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "fd5083330768b03c39b1c7ff827592afb44917a1"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "fd5083330768b03c39b1c7ff827592afb44917a1",
+      "local_companions": [
+        "vscode_tasks_menu_go/internal/server/agent_uce_stream_preview.go",
+        "vscode_tasks_menu_go/internal/agentchat/uce_stream_fence.go"
+      ],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-09",
@@ -187,16 +275,26 @@
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/boundary_text.go",
       "local_symbol": "replacementRows; rawLines; preferredEOL",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "adapt",
       "fixture_ids": [
         "V09"
       ],
       "semantic_difference": "Raw byte boundary preservation; no automatic normalization.",
-      "state": "source_partial",
+      "state": "adapted_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "5529fa6c8071c8cc5d012bbb89900cd2e6b3dc39"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "5529fa6c8071c8cc5d012bbb89900cd2e6b3dc39",
+      "local_companions": [
+        "vscode_tasks_menu_go/internal/agentchat/uce/resolve_original.go"
+      ],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-10",
@@ -408,16 +506,27 @@
       "local_path": "vscode_tasks_menu_go/internal/agentchat/uce/compact_delta.go",
       "local_symbol": "ExactCompactDelta; DeliveredDeltaBase; agentUCEVerifiedDelta",
       "local_commit": "b94a4f4ac386fdda593b72f7dd26bc6f23aa7250",
-      "license": "MIT root verified byte-identical at research pin; local Go implementation; file/dependency audit pending",
+      "license": "MIT root at pinned blob 09a0c6c926a81c9d56dc3326cff1e5358c63c6d6; mapped Rust file inspected, no overriding file-level notice found; no Rust or grammar dependency redistributed. Root OH_MY_PI_NOTICE.txt accompanies new install/self-update/Docker releases; see PORT_MAP.md.",
       "strategy": "reference",
       "fixture_ids": [
         "parity_diff_preview.json"
       ],
       "semantic_difference": "Count only verified exact bases; unknown explicit; paired benchmark pending.",
-      "state": "source_partial",
+      "state": "reference_local_alternative_verified",
       "pending_changes": [],
-      "next_action": "Primary target blob rechecked; consolidated current-snapshot gate and companion symbol/notice disposition pending.",
-      "local_blob": "0db94d39a52e65a8878de8ac0767a30927f59f2a"
+      "next_action": "Maintain pinned mapping only; final packaging gate tracked in HANDOFF 24 §18. No additional port requested.",
+      "local_blob": "0db94d39a52e65a8878de8ac0767a30927f59f2a",
+      "local_companions": [
+        "vscode_tasks_menu_go/internal/agentchat/uce/registry_compact_delta.go",
+        "vscode_tasks_menu_go/internal/server/agent_uce_compact_delta.go"
+      ],
+      "verification_evidence": {
+        "taskdeck_snapshot": "85d9c0bcafab560b2b00ee7c815b7459e4fecce2",
+        "core_run": "46808931838",
+        "job": 143213922801,
+        "gate": "AgentChat race packages, focused native lifecycle and broad Agent server tests PASS; local behavioral fixtures, not Rust parity",
+        "paired_run": 46591559588
+      }
     },
     {
       "mapping_id": "MAP-08",

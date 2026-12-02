@@ -1,5 +1,16 @@
 {
   "schema_version": 1,
-  "history": [],
+  "history": [
+    {
+      "base": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "candidate": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "review_evidence": "PORT_MAP.md FINAL-03 initial full tracked-scope disposition; exact source blob and local mapping review; 46357246507 fetch receipt at research pin, zero tracked changes",
+      "baseline_scope_review_evidence": "PORT_MAP.md FINAL-03 286 tracked blobs classified by mapping or explicit group exclusion; dependency/notice audit and exact root license",
+      "integration_verification_evidence": null,
+      "baseline_integration_evidence": null,
+      "integrated": false,
+      "items": []
+    }
+  ],
   "pending": []
 }
