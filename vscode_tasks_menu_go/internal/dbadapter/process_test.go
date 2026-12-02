@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -75,6 +76,8 @@ func TestAdapterProcessNormalizesProtocolError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "QUERY_FAILED: fixture failure") {
 		t.Fatalf("error=%v", err)
 	}
+	var protocolErr *ResponseError
+	if !errors.As(err,&protocolErr)||protocolErr.Code()!="QUERY_FAILED"{t.Fatalf("lost structured adapter error: %T %v",err,err)}
 }
 
 func TestAdapterProcessRejectsInvalidProtocolOutput(t *testing.T) {
@@ -186,8 +189,10 @@ func TestDBAdapterHelperProcess(t *testing.T) {
 			os.Exit(6)
 		}
 		os.Exit(0)
-	case "error":
+	case "error","wrong-error-operation","wrong-error-session":
 		response, err := NewErrorResponse(request, "QUERY_FAILED", "fixture failure")
+		if mode=="wrong-error-operation"{response.Operation=OpPing}
+		if mode=="wrong-error-session"{response.SessionID="another-session"}
 		if err != nil {
 			os.Exit(7)
 		}
@@ -205,4 +210,16 @@ func TestDBAdapterHelperProcess(t *testing.T) {
 	default:
 		os.Exit(9)
 	}
+}
+
+func TestAdapterProcessRejectsMismatchedErrorIdentity(t *testing.T){
+ for _,mode:=range []string{"wrong-error-operation","wrong-error-session"}{
+  t.Run(mode,func(t *testing.T){
+   ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+   p,err:=StartProcess(ctx,testAdapterManifest(),ProcessOptions{Env:helperProcessEnv(mode)});if err!=nil{t.Fatal(err)};defer p.Close()
+   _,err=p.Request(ctx,OpExecute,map[string]string{"query":"SELECT 1"},"session-1")
+   var pe *ResponseError
+   if err==nil||errors.As(err,&pe){t.Fatalf("mismatched response trusted: %v",err)}
+  })
+ }
 }

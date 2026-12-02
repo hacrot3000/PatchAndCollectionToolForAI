@@ -153,7 +153,7 @@ func TestAgentDatabaseAdapterPreflightClassification(t *testing.T){
   agentDBApplyAdapterFailure(&r,manifest,dbadapter.OpMutateRows,&dbadapter.ProtocolError{Code:code,Message:"secret SQL and row values"})
   unknown:=code=="AGENT_DATABASE_MUTATION_FAILED"||code=="AGENT_DATABASE_ROW_NOT_CHANGED"||code=="AGENT_DATABASE_COMMIT_UNKNOWN"||code=="UNRECOGNIZED"
   if (r.Status=="UNKNOWN")!=unknown||strings.Contains(r.text(),"secret SQL"){t.Fatalf("%s: %+v",code,r)}
-  if code!="UNRECOGNIZED"&&r.Code!=code{t.Fatal("lost adapter code",r)}
+  if code=="UNRECOGNIZED"{if r.Code!="DB_ADAPTER_ERROR_UNCLASSIFIED"{t.Fatal("missing unknown adapter classification",r)}}else if r.Code!=code{t.Fatal("lost adapter code",r)}
  }
  for _,tc:=range []struct{m dbadapter.Manifest;op dbadapter.Operation}{
   {manifest,dbadapter.OpExecute},{dbadapter.Manifest{ID:"other",Kind:"mysql"},dbadapter.OpMutateRows},

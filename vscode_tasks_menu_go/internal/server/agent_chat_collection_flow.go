@@ -379,7 +379,10 @@ func (s *Server) agentChatRunCollection(
 		nextCommitted := false
 		if dbWrite {
 			x.History=append(x.History,next)
+			var dbReceipt agentDBReceipt
+			_ = json.Unmarshal([]byte(observed),&dbReceipt)
 			x.AppendEvent("database_write_observed",x.Status,next.CallID,agentDBReceiptStatus(observed))
+			if dbReceipt.Code!=""{x.AppendEvent("database_write_diagnostic",x.Status,next.CallID,dbReceipt.Code)}
 			saved,saveErr:=store.Save(*x,x.Revision)
 			if saveErr!=nil{
 				// The DB may have committed even though the receipt could not
@@ -389,8 +392,7 @@ func (s *Server) agentChatRunCollection(
 			}
 			*x=saved
 			nextCommitted=true
-			var dbReceipt agentDBReceipt
-			if json.Unmarshal([]byte(observed),&dbReceipt)==nil{
+			if dbReceipt.Status!=""{
 				// The receipt codes/messages are server-defined; never export
 				// the adapter's raw SQL, data or error text into AI Debug.
 				s.recordAgentDebugEvent(x.Owner,x.ID,next.CallID,"database","database.write_observed",dbReceipt.Code,"status="+agentDBReceiptStatus(observed))

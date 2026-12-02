@@ -18,6 +18,16 @@ import (
 
 const maxDiagnosticBytes = 64 << 10
 
+// ResponseError preserves a validated, correlated adapter error without
+// changing the existing non-nil error contract used by Workbench callers.
+// Only Request constructs this type after checking the response identity.
+type ResponseError struct {
+ code string
+ message string
+}
+func(e *ResponseError) Error() string { return e.code+": "+e.message }
+func(e *ResponseError) Code() string { return e.code }
+
 type responseResult struct {
 	envelope Envelope
 	err      error
@@ -157,6 +167,14 @@ func (p *Process) Request(ctx context.Context, operation Operation, payload inte
 
 	select {
 	case result := <-responseCh:
+		if result.envelope.Error != nil {
+			// RequestID was matched by readStdout. Do not trust a phase
+			// diagnostic for another operation or adapter session.
+			if result.envelope.Operation != request.Operation || result.envelope.SessionID != request.SessionID {
+				return Envelope{}, errors.New("database adapter error response identity mismatch")
+			}
+			return Envelope{}, &ResponseError{code:result.envelope.Error.Code,message:result.envelope.Error.Message}
+		}
 		return result.envelope, result.err
 	case <-ctx.Done():
 		if operation == OpCancel || !p.manifest.Capabilities.Cancel {
@@ -232,6 +250,9 @@ func (p *Process) cancelRequest(targetRequestID, sessionID string) error {
 	defer timer.Stop()
 	select {
 	case result := <-responseCh:
+		if result.envelope.Error != nil {
+			return fmt.Errorf("%s: %s",result.envelope.Error.Code,result.envelope.Error.Message)
+		}
 		return result.err
 	case <-timer.C:
 		p.removePending(cancelID)
@@ -346,11 +367,7 @@ func (p *Process) readStdout(stdout io.ReadCloser) {
 			p.fail(fmt.Errorf("database adapter emitted response for unknown request %q", env.RequestID))
 			return
 		}
-		if env.Error != nil {
-			ch <- responseResult{err: fmt.Errorf("%s: %s", env.Error.Code, env.Error.Message)}
-		} else {
-			ch <- responseResult{envelope: env}
-		}
+		ch <- responseResult{envelope: env}
 	}
 	if err := scanner.Err(); err != nil {
 		p.fail(fmt.Errorf("read database adapter stdout: %w", err))

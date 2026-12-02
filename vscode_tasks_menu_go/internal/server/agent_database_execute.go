@@ -89,7 +89,13 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
   receipt.Code="DB_WRITE_UNCONFIRMED"
   receipt.Message="Inspect actual database state before another mutation; do not repeat the uncertain operation."
   response,e:=manager.Request(opCtx,meta.ID,op,payload)
-  if e!=nil{return nil}
+  if e!=nil{
+   var adapterErr *dbadapter.ResponseError
+   if errors.As(e,&adapterErr){
+    agentDBApplyAdapterFailure(&receipt,resolved.Manifest,op,&dbadapter.ProtocolError{Code:adapterErr.Code()})
+   }else if errors.Is(e,context.DeadlineExceeded){receipt.Code="DB_WRITE_TIMEOUT"}else if errors.Is(e,context.Canceled){receipt.Code="DB_WRITE_CANCELLED"}else{receipt.Code="DB_WRITE_TRANSPORT_UNCONFIRMED"}
+   return nil
+  }
   if response.Error!=nil{
    agentDBApplyAdapterFailure(&receipt,resolved.Manifest,op,response.Error)
    return nil
@@ -125,6 +131,9 @@ func agentDBApplyAdapterFailure(r *agentDBReceipt,manifest dbadapter.Manifest,op
  if pe==nil||manifest.ID!=dbmysql.AdapterID||manifest.Kind!=dbmysql.AdapterKind||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||op!=dbadapter.OpMutateRows{return}
  var message string
  switch pe.Code{
+ case "INVALID_PAYLOAD","INVALID_MUTATION":message="Adapter rejected the structured mutation payload before execution."
+ case "READ_ONLY":message="Adapter connection is read-only."
+ case "TRANSACTION_ACTIVE":message="Adapter rejected the mutation because a transaction is already active."
  case "AGENT_DATABASE_SCOPE":message="Target catalog or table does not match the connected database."
  case "AGENT_DATABASE_TRANSACTION":message="Could not start the dedicated transaction."
  case "AGENT_DATABASE_METADATA_VISIBILITY":message="Cannot prove complete trigger and foreign-key metadata visibility with this connection."
@@ -137,7 +146,8 @@ func agentDBApplyAdapterFailure(r *agentDBReceipt,manifest dbadapter.Manifest,op
  case "AGENT_DATABASE_INTERRUPTED","AGENT_DATABASE_MUTATION_FAILED","AGENT_DATABASE_ROW_NOT_CHANGED","AGENT_DATABASE_RESULT_INVALID","AGENT_DATABASE_COMMIT_UNKNOWN":
   r.Code=pe.Code
   return
- default:return
+ case "INTERNAL_ERROR","RESULT_FAILED","CANCELED":r.Code=pe.Code;return
+ default:r.Code="DB_ADAPTER_ERROR_UNCLASSIFIED";return
  }
  r.Status="REJECTED"
  r.Code=pe.Code
