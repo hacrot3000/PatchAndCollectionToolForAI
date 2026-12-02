@@ -344,6 +344,8 @@ const toolNotice=agentEl('div','agentchat-info');toolNotice.hidden=true;
 // session. Each tab keeps its own composer draft.
 const tabbar=agentEl('div','agentchat-modelbar');
 let agentTabs=[];const agentDrafts=new Map();const agentAttachmentDrafts=new Map();
+const agentComposerDraftScopes=new Map();
+const agentPendingDraftSends=new Map();
 const agentRequestIDs=new Map();
 const agentRunRequestIDs=new Map();
 let agentSelectGeneration=0;
@@ -518,7 +520,7 @@ function resizeAgentPrompt(){
  if(desired>max)prompt.scrollTop=previousScroll;
 }
 function setAgentPromptValue(value){prompt.value=value;resizeAgentPrompt();}
-prompt.addEventListener('input',()=>{resizeAgentPrompt();if(agentActive){agentDrafts.set(agentActive,prompt.value);agentRequestIDs.delete(agentActive);}});
+prompt.addEventListener('input',()=>{resizeAgentPrompt();if(agentActive){agentDrafts.set(agentActive,prompt.value);agentRequestIDs.delete(agentActive);agentSaveComposerDraft(agentActive);}});
 prompt.addEventListener('paste',handleAgentLongPaste);
 const actionLine=agentEl('div','agentchat-composer-actions');
 const status=agentEl('span','', 'No session selected. Patch execution requires per-call approval.');
@@ -2136,6 +2138,8 @@ function agentAcknowledgeSentTurn(id,turn){
    if(id===agentActive)setAgentPromptValue('');
   }
  }
+ if(agentPendingDraftSends.get(id)?.requestID===turn.requestID)agentPendingDraftSends.delete(id);
+ agentSaveComposerDraft(id);
 }
 function agentReconcileSentTurn(session,turn){
  if(!turn?.requestID||!agentTurnIsPersisted(session,turn))return false;
@@ -2852,12 +2856,94 @@ function restoreAgentSelection(){
  renderAgentTabs();
  return active||agentTabs.at(-1)||null;
 }
+// Tab-only storage survives reload without moving private source into
+// persistent localStorage. Never load a draft before the server returns
+// the exact authorized owner/workspace/project/conversation identity.
+// Browser storage is not an approval, a receipt, or permission to send.
+const AGENT_DRAFT_STORAGE_LIMIT=512*1024;
+function agentComposerDraftKey(session){
+ if(!session||![session.id,session.owner,session.workspace,session.project_id].every(v=>typeof v==='string'&&v.length>0&&v.length<=4096))return '';
+ return 'taskdeck:agent-draft:v1:'+JSON.stringify([session.owner,session.workspace,session.project_id,session.id]);
+}
+function agentSaveComposerDraft(id){
+ const key=agentComposerDraftScopes.get(id);if(!key)return;
+ const message=agentDrafts.get(id)||'',attachments=agentAttachmentDrafts.get(id)||[];
+ const pending=agentPendingDraftSends.get(id)||null;
+ try{
+  if(!message&&!attachments.length&&!pending){sessionStorage.removeItem(key);return;}
+  const value=JSON.stringify({message,attachments,pending});
+  if(attachmentByteLength(value)>AGENT_DRAFT_STORAGE_LIMIT)throw new Error('draft storage limit');
+  sessionStorage.setItem(key,value);
+ }catch{
+  if(id===agentActive)setAgentStatusNotice('Draft kept in memory · browser storage unavailable or full; copy it before reload.');
+ }
+}
+function agentRestoreComposerDraft(session){
+ const id=session.id,key=agentComposerDraftKey(session);
+ if(!key)return; // old/mock snapshots without identity remain memory-only
+ const previous=agentComposerDraftScopes.get(id);
+ if(previous===key)return;
+ if(previous&&previous!==key){
+  agentDrafts.delete(id);agentAttachmentDrafts.delete(id);agentRequestIDs.delete(id);agentPendingDraftSends.delete(id);
+ }
+ agentComposerDraftScopes.set(id,key);
+ // An attachment added before the first authenticated GET takes priority
+ // over an older stored draft. Do not silently replace a live editor.
+ if(agentDrafts.has(id)||agentAttachmentDrafts.has(id)){agentSaveComposerDraft(id);return;}
+ try{
+  const raw=sessionStorage.getItem(key);
+  if(!raw)return;
+  if(attachmentByteLength(raw)>AGENT_DRAFT_STORAGE_LIMIT)throw new Error('oversize draft');
+  const d=JSON.parse(raw);
+  if(typeof d?.message!=='string'||d.message.includes('\0')||!Array.isArray(d.attachments))throw new Error('invalid draft');
+  const restoreItems=items=>{
+   if(!Array.isArray(items))throw new Error('invalid attachments');
+   const normalized=normalizeStagedAttachments(items);
+   if(normalized.some((a,i)=>a.text!==items[i].text))throw new Error('attachment framing changed');
+   return normalized;
+  };
+  const attachments=restoreItems(d.attachments);
+  let pending=null;
+  if(d.pending){
+   const p=d.pending;
+   if(typeof p.requestID!=='string'||!p.requestID.startsWith('ui-'+id+'-')||p.requestID.length>256||
+      typeof p.message!=='string'||attachmentByteLength(p.message)>agentMessageTextLimit||
+      typeof p.fingerprint!=='string'||attachmentByteLength(p.fingerprint)>256*1024)throw new Error('invalid pending draft');
+   pending={requestID:p.requestID,message:p.message,fingerprint:p.fingerprint,attachments:restoreItems(p.attachments),restored:true};
+  }
+  agentDrafts.set(id,d.message);
+  agentAttachmentDrafts.set(id,attachments);
+  if(pending){
+   // No text matching or history-length inference after reload.
+   // Keep the original request key for an explicit identical retry.
+   agentPendingDraftSends.set(id,pending);
+   if(!d.message){agentDrafts.set(id,pending.message);pending.restoredDraft=pending.message;
+    agentRequestIDs.set(id,{id:pending.requestID,fingerprint:pending.fingerprint});}
+  }
+ }catch{
+  // Leave a corrupt/quota-limited record untouched for manual recovery;
+  // do not display or submit arbitrary stored data.
+  if(id===agentActive)setAgentStatusNotice('Saved draft could not be restored safely.');
+ }
+}
+function agentReconcileRestoredDraft(session){
+ const pending=agentPendingDraftSends.get(session.id);
+ if(!pending?.restored)return;
+ const acknowledged=session.last_request_key===pending.requestID||(session.history||[]).some(item=>item.type==='user'&&item.user_request_id===pending.requestID);
+ if(acknowledged)agentAcknowledgeSentTurn(session.id,pending);
+}
+function agentForgetComposerDraft(id){
+ const key=agentComposerDraftScopes.get(id);
+ if(key){try{sessionStorage.removeItem(key);}catch{}}
+ agentComposerDraftScopes.delete(id);agentPendingDraftSends.delete(id);
+}
 function closeAgentTab(id){
  agentTabs=agentTabs.filter(x=>x!==id);
  if(agentActive===id){
   // Closing the tab is not deleting its unsent draft.
   agentDrafts.set(id,prompt.value);
   agentAttachmentDrafts.set(id,agentAttachments.map(a=>({...a})));
+  agentSaveComposerDraft(id);
   agentActive=null;
   ++agentSelectGeneration;
   agentAttachments=[];setAgentPromptValue('');renderAgentAttachments();
@@ -2877,6 +2963,7 @@ async function selectAgentSession(id){
   agentTaskPlanPanel.classList.remove('visible');agentTaskPlanData=null;agentTaskPlanOffset=0;
   agentDrafts.set(previousID,prompt.value);
   agentAttachmentDrafts.set(previousID,agentAttachments.map(a=>({...a})));
+  agentSaveComposerDraft(previousID);
  }
  const generation=++agentSelectGeneration;
  const data=await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(id),{cache:'no-store'});
@@ -2912,14 +2999,18 @@ async function selectAgentSession(id){
   if(agentActive&&agentActive!==id){
    agentDrafts.set(agentActive,prompt.value);
    agentAttachmentDrafts.set(agentActive,agentAttachments.map(a=>({...a})));
+   agentSaveComposerDraft(agentActive);
   }
+  agentRestoreComposerDraft(sess);
   agentActive=id;
   setAgentPromptValue(agentDrafts.get(id)||'');
   agentAttachments=(agentAttachmentDrafts.get(id)||[]).map(a=>({...a}));
+  agentReconcileRestoredDraft(sess);
   renderAgentAttachments();
   await agentRunUI?.selectConversation(sess);
  }
  if(generation!==agentSelectGeneration)return null;
+ agentReconcileRestoredDraft(sess);
  if(switched){
   if(!agentRunUI){
    const p=agentProviders.find(p=>p.id===sess.provider_id);
@@ -2934,7 +3025,7 @@ async function selectAgentSession(id){
  if(pendingToTransfer.length){
   try{
    const staged=normalizeStagedAttachments(mergeStagedContexts(agentAttachments,pendingToTransfer));
-   agentAttachments=staged;agentAttachmentDrafts.set(id,staged.map(a=>({...a})));
+   agentAttachments=staged;agentAttachmentDrafts.set(id,staged.map(a=>({...a})));agentSaveComposerDraft(id);
    agentPendingAttachments.splice(0,pendingToTransfer.length);renderAgentAttachments();
   }catch(error){setAgentStatusNotice('Pending attachments need room: '+String(error?.message||error));}
  }
@@ -3216,7 +3307,7 @@ async function createSession(){
  await loadAgentSessions();
  await selectAgentSession(result.session.id);
  prompt.focus();
- if(agentPendingAttachments.length){const pending=agentPendingAttachments.slice();try{const merged=normalizeStagedAttachments(mergeStagedContexts(agentAttachments,pending));agentAttachments=merged;agentAttachmentDrafts.set(result.session.id,merged.map(a=>({...a})));agentPendingAttachments.splice(0,pending.length);renderAgentAttachments();}catch(error){setAgentStatusNotice('Pending attachments need room in this session: '+String(error?.message||error));}}
+ if(agentPendingAttachments.length){const pending=agentPendingAttachments.slice();try{const merged=normalizeStagedAttachments(mergeStagedContexts(agentAttachments,pending));agentAttachments=merged;agentAttachmentDrafts.set(result.session.id,merged.map(a=>({...a})));agentSaveComposerDraft(result.session.id);agentPendingAttachments.splice(0,pending.length);renderAgentAttachments();}catch(error){setAgentStatusNotice('Pending attachments need room in this session: '+String(error?.message||error));}}
 }
 async function sendAgentMessage(resumeCollectionRunID=""){
  if(typeof resumeCollectionRunID!=="string")resumeCollectionRunID="";
@@ -3297,6 +3388,9 @@ const useRunManager=false;
  agentScrollToLatest(sessionID);
  setAgentPromptValue('');
  agentDrafts.set(sessionID,'');
+ agentAttachmentDrafts.set(sessionID,attachments.map(a=>({...a})));
+ agentPendingDraftSends.set(sessionID,{requestID,message:msg,fingerprint:requestFingerprint,attachments});
+ agentSaveComposerDraft(sessionID);
  // Sending is explicit authorization to contact the configured provider.
  // Never block the optimistic append on a redundant confirmation dialog.
  agentBusy=true;markAgentSessionBusy(sessionID,true);
@@ -3354,6 +3448,7 @@ const useRunManager=false;
     agentDrafts.set(sessionID,msg);
     if(agentActive===sessionID)setAgentPromptValue(msg);
    }
+   agentSaveComposerDraft(sessionID);
   }
   if(agentActive===sessionID&&agentCurrentSession)agentUpdateLiveRow(agentCurrentSession);
   throw error;
@@ -3456,6 +3551,7 @@ function handleAgentLongPaste(event){
   agentAttachmentDrafts.set(agentActive,staged.map(a=>({...a})));
   agentDrafts.set(agentActive,remainder);
   agentRequestIDs.delete(agentActive);
+  agentSaveComposerDraft(agentActive);
  }
  setAgentPromptValue(remainder);
  prompt.setSelectionRange?.(start,start);
@@ -3558,7 +3654,7 @@ function renderAgentAttachments(){
   const remove=agentButton('×',()=>{
    items.splice(index,1);
    if(agentActive)agentAttachmentDrafts.set(agentActive,agentAttachments.map(a=>({...a})));
-   if(agentActive)agentRequestIDs.delete(agentActive);
+   if(agentActive){agentRequestIDs.delete(agentActive);agentSaveComposerDraft(agentActive);}
    else agentPendingAttachments.splice(0,agentPendingAttachments.length,...items.map(a=>({...a})));
    renderAgentAttachments();
   });
@@ -3644,7 +3740,7 @@ async function stageContext(context,options={}){
   const current=targetSessionID?(targetSessionID===agentActive?agentAttachments:(agentAttachmentDrafts.get(targetSessionID)||[])):agentPendingAttachments;
   const staged=normalizeStagedAttachments(stageFileSelectionQuotes(current,item));
   current.splice(0,current.length,...staged);
-  if(targetSessionID){agentAttachmentDrafts.set(targetSessionID,staged.map(a=>({...a})));agentRequestIDs.delete(targetSessionID);}
+  if(targetSessionID){agentAttachmentDrafts.set(targetSessionID,staged.map(a=>({...a})));agentRequestIDs.delete(targetSessionID);agentSaveComposerDraft(targetSessionID);}
   if(!targetSessionID||targetSessionID===agentActive)renderAgentAttachments();
   if(options.open!==false){
    if(targetSessionID&&targetSessionID!==agentActive)await selectAgentSession(targetSessionID);
@@ -3798,7 +3894,7 @@ async function stagePatchArtifact(pathValue,options={}){
  const staged=duplicate?current:normalizeStagedAttachments([...current,...added]);
  if(!duplicate){
   current.splice(0,current.length,...staged);
-  if(targetSessionID){agentAttachmentDrafts.set(targetSessionID,staged.map(a=>({...a})));agentRequestIDs.delete(targetSessionID);}
+  if(targetSessionID){agentAttachmentDrafts.set(targetSessionID,staged.map(a=>({...a})));agentRequestIDs.delete(targetSessionID);agentSaveComposerDraft(targetSessionID);}
  }
  if(!targetSessionID||targetSessionID===agentActive)renderAgentAttachments();
  // A later tab switch must not redirect the file or steal the new tab.
@@ -4489,7 +4585,7 @@ async function deleteAgentSession(id){
   body:JSON.stringify({expected_revision:sess.revision}),
  });
  agentTabs=agentTabs.filter(x=>x!==id);
- agentDrafts.delete(id);agentAttachmentDrafts.delete(id);agentRequestIDs.delete(id);
+ agentDrafts.delete(id);agentAttachmentDrafts.delete(id);agentRequestIDs.delete(id);agentForgetComposerDraft(id);
  for(const key of [...agentOpenReviewDetails])if(key.startsWith(id+':'))agentOpenReviewDetails.delete(key);
  if(agentActive===id){
   agentActive=null;agentCurrentSession=null;

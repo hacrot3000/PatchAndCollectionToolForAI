@@ -128,7 +128,9 @@ const document = {
 };
 let resizeObserver;
 const localStorageValues=new Map();
+const sessionStorageValues=new Map();
 const context = {
+  sessionStorage:{getItem:key=>sessionStorageValues.get(key)||null,setItem:(key,value)=>sessionStorageValues.set(key,String(value)),removeItem:key=>sessionStorageValues.delete(key)},
   localStorage:{getItem:key=>localStorageValues.get(key)||null,setItem:(key,value)=>localStorageValues.set(key,String(value))},
   TaskMenuApp: {
     jsonFetch() { throw new Error('Bootstrap must not call the provider or other APIs'); },
@@ -2261,7 +2263,7 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
   agentActive:'a',agentSessions:[{id:'a'},{id:'b'}],agentAttachments:[],agentPendingAttachments:[],
   agentAttachmentDrafts:new Map(),agentRequestIDs:new Map(),agentDock:{expanded:true},agentDebugView:'chat',
   agentApp:{taskData:{workspace:'/project'}},
-  agentSelectedChatSession:()=>ctx.agentActive,agentSessionBusy:()=>busy,
+  agentSelectedChatSession:()=>ctx.agentActive,agentSessionBusy:()=>busy,agentSaveComposerDraft:()=>{},
   renderAgentAttachments:()=>renderCount++,prompt:{focus:()=>focusCount++},
   setAgentStatusNotice:()=>{},setAgentDebugView:()=>{},openAgentPanel:async()=>{throw Error('already open')},
   fetch:async(url,options)=>{
@@ -2574,3 +2576,40 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  card=make();await button(card,'Deny all').onclick();assert.equal(posted.length,2);assert.deepEqual(posted[1].body.selected,[]);assert.equal(posted[1].body.confirm_execution,false);
  console.log('PASS: independent automation permission card, partial grant, denial, stale generation');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+
+// The full production helpers persist only authenticated per-tab draft
+// state; simulated reload clears all JS maps, not sessionStorage.
+{
+ const run=code=>vm.runInNewContext(code,context);
+ const draftSession={id:'reload-draft',owner:'owner-a',workspace:'/workspace/a',project_id:'project-a',history:[]};
+ context.draftSession=draftSession;
+ run("agentActive=null;agentRestoreComposerDraft(draftSession);agentDrafts.set(draftSession.id,'unsent instruction');agentAttachmentDrafts.set(draftSession.id,normalizeStagedAttachments([{name:'sample.txt',mime:'text/plain',text:'exact Việt 🔍',kind:'file'}]));agentSaveComposerDraft(draftSession.id)");
+ const key=run("agentComposerDraftKey(draftSession)");
+ assert.ok(sessionStorageValues.has(key));
+ assert.ok(![...localStorageValues.values()].some(v=>v.includes('exact Việt')));
+ const reload=()=>run("agentActive=null;agentDrafts.clear();agentAttachmentDrafts.clear();agentRequestIDs.clear();agentComposerDraftScopes.clear();agentPendingDraftSends.clear()");
+ reload();
+ run("agentRestoreComposerDraft({...draftSession,owner:'owner-b'})");
+ assert.equal(run("agentAttachmentDrafts.has(draftSession.id)"),false,'foreign owner must not restore');
+ reload();
+ run("agentRestoreComposerDraft({...draftSession,project_id:'project-b'})");
+ assert.equal(run("agentDrafts.has(draftSession.id)"),false,'foreign project must not restore');
+ reload();
+ run("agentRestoreComposerDraft(draftSession)");
+ assert.equal(run("agentDrafts.get(draftSession.id)"),'unsent instruction');
+ assert.equal(run("agentAttachmentDrafts.get(draftSession.id)[0].rawText"),'exact Việt 🔍');
+ run("agentPendingDraftSends.set(draftSession.id,{requestID:'ui-reload-draft-exact',message:'submitted',fingerprint:'fingerprint',attachments:agentAttachmentDrafts.get(draftSession.id).slice()});agentDrafts.set(draftSession.id,'');agentSaveComposerDraft(draftSession.id)");
+ reload();
+ run("agentRestoreComposerDraft(draftSession);agentReconcileRestoredDraft({...draftSession,history:[{type:'user',content:'submitted',user_request_id:'different'}]})");
+ assert.equal(run("agentDrafts.get(draftSession.id)"),'submitted','unconfirmed exact request retains text');
+ assert.equal(run("agentRequestIDs.get(draftSession.id).id"),'ui-reload-draft-exact');
+ assert.equal(run("agentAttachmentDrafts.get(draftSession.id).length"),1);
+ run("agentReconcileRestoredDraft({...draftSession,history:[{type:'user',content:'submitted',user_request_id:'ui-reload-draft-exact'}]})");
+ assert.equal(run("agentAttachmentDrafts.has(draftSession.id)"),false,'exact ACK consumes only admitted attachments');
+ assert.equal(run("agentDrafts.has(draftSession.id)"),false);
+ assert.equal(sessionStorageValues.has(key),false,'ACK removes private draft storage');
+ run("agentForgetComposerDraft(draftSession.id)");
+ reload();
+ console.log('PASS: tab-scoped draft reload, owner/project isolation and exact request ACK without egress');
+}
