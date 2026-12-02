@@ -47,6 +47,14 @@ func (s *Server) agentResolveTurnModel(owner string, x *agentchat.Session, provi
 	// The server-side preference, not stale browser fields, is authoritative
     // for an ordinary fresh turn. Unknown recovery retains its original
     // binding until the existing recovery admission authorizes a new run.
+    // Failed/UNKNOWN and other nonterminal old runs still retain their
+    // original admission rules below. Validate the saved preference before
+    // a new message is staged, however: the live retry worker will inspect
+    // that same preference after SENDING. Discovering config drift there
+    // would unnecessarily append a message and manufacture an UNKNOWN run.
+    if x!=nil&&x.NextSelection!=nil&&x.Owner=="local"&&!s.Config.SharedServerEnabled&&x.ProviderRun!=nil&&x.ProviderRun.Phase!="completed"&&x.ProviderRun.Phase!="acknowledged"{
+        if _,_,_,e:=s.agentResolveSavedSelection(*x);e!=nil{return agentchat.ProviderConfig{},agentchat.ModelConfig{},"",e}
+    }
     if x!=nil&&x.NextSelection!=nil&&(x.ProviderRun==nil||x.ProviderRun.Phase=="completed"||x.ProviderRun.Phase=="acknowledged"){
         p,m,_,e:=s.agentResolveSavedSelection(*x)
         if e!=nil{return agentchat.ProviderConfig{},agentchat.ModelConfig{},"",e}

@@ -76,6 +76,9 @@ func agentRetryFailureDetail(err error)string{
  return agentRetryCode(err)
 }
 func agentRetryCode(err error)string{
+ if errors.Is(err,errAgentProviderSelectionChanged){return "PROVIDER_SELECTION_STALE"}
+ var local *agentProviderPreEgressError
+ if errors.As(err,&local){return local.code}
  var pe *agentchat.ProviderError
  if errors.As(err,&pe) && pe.Code!=""{return pe.Code}
  if errors.Is(err,context.DeadlineExceeded){return "PROVIDER_TIMEOUT"}
@@ -192,6 +195,12 @@ func waitLegacyProviderRetry(ctx context.Context,delay time.Duration)error{
  select{case <-ctx.Done():return ctx.Err();case <-timer.C:return nil}
 }
 
+// This error identifies a local failure before THIS attempted HTTP call.
+// It does not certify that prior attempts of the same run were not delivered.
+type agentProviderPreEgressError struct{code string;cause error}
+func(e *agentProviderPreEgressError)Error()string{return e.code}
+func(e *agentProviderPreEgressError)Unwrap()error{return e.cause}
+
 func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,sessionID string,p agentchat.ProviderConfig,key string,payload []byte,wait func(context.Context,time.Duration)error,bound ...*agentBoundProviderRequest)(agentchat.ResponsesResult,error,string){
  mode:=agentRetryModeForSession(s,owner,sessionID)
  replayPayload:=payload
@@ -231,7 +240,12 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   }
   if len(bound)==1 && bound[0]!=nil && attemptStore!=nil {
    next,changed,e:=s.agentRefreshBoundProvider(ctx,attemptStore,bound[0],replayPayload)
-   if e!=nil{return agentchat.ResponsesResult{},e,""}
+   if e!=nil{
+    code:="PROVIDER_SELECTION_ADMISSION_FAILED"
+    if errors.Is(e,errAgentProviderSelectionChanged){code="PROVIDER_SELECTION_STALE"}
+    s.recordAgentDebugEvent(owner,sessionID,"","provider_prepare","provider.selection_failed",code,"Local provider selection validation failed before this HTTP attempt; earlier delivery remains subject to reconciliation")
+    return agentchat.ResponsesResult{},&agentProviderPreEgressError{code:code,cause:e},""
+   }
    if changed{
     p=*bound[0].provider;key=*bound[0].key
     payload=next;replayPayload=next
@@ -271,7 +285,9 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
     sessionID,owner,runID,runAttempt,replayPayload,headerSupported,agentchat.ProviderAttemptPolicy{Mode:mode,RecoveryGeneration:generation})
    if e!=nil{
     cancel()
-    return agentchat.ResponsesResult{},e,""
+    code:="PROVIDER_ATTEMPT_AUDIT_"+agentPreparedFailureCode(e)
+    s.recordAgentDebugEvent(owner,sessionID,"","provider_prepare","provider.attempt_audit_failed",code,"Local attempt audit could not be committed; this HTTP attempt was not sent; earlier delivery remains subject to reconciliation")
+    return agentchat.ResponsesResult{},&agentProviderPreEgressError{code:code,cause:e},""
    }
    if headerSupported{
     callCtx=agentchat.WithProviderClientRequestID(callCtx,clientID)

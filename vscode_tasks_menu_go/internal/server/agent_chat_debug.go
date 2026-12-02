@@ -571,6 +571,12 @@ func (r *agentDebugRecorder) finish(code, message string) {
 	r.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level: map[bool]string{true: "error", false: "info"}[code != ""], Stage: "agent", Event: "request.finished", Code: code, SafeMessage: message})
 }
 func debugErrorJSON(err error, traceID, fallbackCode, fallbackStage, fallbackMessage string) map[string]any {
+    var pre *agentProviderPreEgressError
+    if errors.As(err,&pre){
+        message:="Local provider admission failed before this HTTP attempt. Inspect AI Debug; earlier provider delivery may still require reconciliation."
+        if errors.Is(err,errAgentProviderSelectionChanged){message="Provider settings changed. Select the provider/model again to confirm current settings. This HTTP attempt was not sent; any earlier UNKNOWN delivery remains unresolved."}
+        return map[string]any{"error":map[string]any{"code":pre.code,"stage":"provider_prepare","message":message,"trace_id":traceID,"retryable":false,"ambiguous":true}}
+    }
 	var collectionProvider *agentCollectionProviderError
 	if errors.As(err, &collectionProvider) && collectionProvider.TraceID != "" {
 		// Report the failing continuation call, not the initial provider turn.

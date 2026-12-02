@@ -111,6 +111,8 @@ func (s *Server) agentLoadSelectedProvider(owner, providerID, modelID, effort st
 	return p, m, key, nil
 }
 
+var errAgentProviderSelectionChanged = errors.New("selected provider configuration changed; select provider/model again to confirm current settings")
+
 // Resolve a durable preference against its explicitly consented config and
 // credential version. No automatic fallback to another provider.
 func (s *Server) agentResolveSavedSelection(x agentchat.Session) (agentchat.ProviderConfig, agentchat.ModelConfig, []byte, error) {
@@ -123,7 +125,7 @@ func (s *Server) agentResolveSavedSelection(x agentchat.Session) (agentchat.Prov
 		return p, m, nil, e
 	}
 	if v.ConfigVersion != agentchat.RunProviderConfigVersion(p, m) || v.CredentialFingerprint != agentchat.RunCredentialFingerprint(key) {
-		return p, m, nil, errors.New("selected provider configuration changed; select it again")
+		return p, m, nil, errAgentProviderSelectionChanged
 	}
 	return p, m, key, nil
 }

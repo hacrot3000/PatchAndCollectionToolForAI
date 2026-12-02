@@ -128,3 +128,40 @@ func TestAgentLiveSelectionKeepsTrustedSuffixThroughUCENormalization(t *testing.
    !strings.Contains(req.Instructions,"Auto apply Patch is OFF"){t.Fatal("lost trusted guidance or exact input",api)}
  }
 }
+
+
+func TestAgentProviderSelectionCacheConfigDriftBeforeNewMessage(t *testing.T){
+ s,id,p:=agentHotSelectionFixture(t)
+ selectHotProvider(t,s,id,p,"high")
+ store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
+ x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+ // Reproduce a failed prior message with a durable saved selection.
+ x.History=[]agentchat.HistoryItem{{Type:"user",Content:"original goal"}}
+ x.Status="requesting_ai"
+ payload:=[]byte(`{"model":"fixture","input":"original goal"}`)
+ now:=time.Now().UTC()
+ x.ProviderRun=&agentchat.ProviderRun{ID:"previous-unknown",Kind:"message",Phase:"sending",PayloadSHA256:agentchat.ProviderPayloadDigest(payload),ProviderFingerprint:"fixture",CreatedAt:now,UpdatedAt:now}
+ x,e=store.Save(x,x.Revision);if e!=nil{t.Fatal(e)}
+ x.Status="failed";x.ProviderRun.Phase="unknown"
+ x,e=store.Save(x,x.Revision);if e!=nil{t.Fatal(e)}
+ registry,e:=s.agentChatProviders();if e!=nil{t.Fatal(e)}
+ original:=p
+ on:=true;p.CacheAffinity="headers";p.CacheConnectionReuse=&on
+ if e=registry.Put("local",p);e!=nil{t.Fatal(e)}
+ s.AgentChatCall=func(context.Context,agentchat.ProviderConfig,string,[]byte)(agentchat.ResponsesResult,error){
+  t.Fatal("stale selection reached provider");return agentchat.ResponsesResult{},nil
+ }
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":"continue","confirm_external":true,"expected_revision":x.Revision})
+ if w.Code!=409||!strings.Contains(w.Body.String(),"select provider/model again"){t.Fatalf("expected pre-admission selection conflict: %d %s",w.Code,w.Body)}
+ after,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+ if after.Revision!=x.Revision||len(after.History)!=len(x.History)||after.ProviderRun.ID!=x.ProviderRun.ID||after.ProviderRun.Phase!="unknown"{t.Fatal("stale selection changed prior unknown journal")}
+ // Restoring the exact config resolves the preference without changing
+ // its authority. Explicit reselection also binds the new configuration.
+ if e=registry.Put("local",original);e!=nil{t.Fatal(e)}
+ if _,_,_,e=s.agentResolveSavedSelection(after);e!=nil{t.Fatal("restored configuration still stale",e)}
+ if e=registry.Put("local",p);e!=nil{t.Fatal(e)}
+ selectHotProvider(t,s,id,p,"high")
+ after,e=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+ if _,_,_,e=s.agentResolveSavedSelection(after);e!=nil{t.Fatal("explicit reselection did not bind cache settings",e)}
+ if after.ProviderRun.ID!=x.ProviderRun.ID||after.ProviderRun.Phase!="unknown"{t.Fatal("selection reconciled UNKNOWN without evidence")}
+}
