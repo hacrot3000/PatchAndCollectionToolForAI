@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -167,4 +168,42 @@ func decodedBenchmarkWire(t *testing.T, body []byte) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+
+// Real serialized envelopes with matched multi-action synthetic report.
+// Include requested source lines and repeated paths; no synthetic registry
+// label is presented as a verified native receipt.
+func TestUCPBenchmarkMultiActionReportWire(t *testing.T){
+ schema,e:=os.ReadFile("../../../_patch_lib/docs/COLLECT_ACTION_SCHEMA.json");if e!=nil{t.Fatal(e)}
+ const typed=`{"actions":[{"type":"file","path":"src/alpha.txt"},{"type":"file","path":"src/beta.txt"},{"type":"file","path":"src/gamma.txt"}]}`
+ const program="dir S src\nread S/alpha.txt\nread S/beta.txt\nread S/gamma.txt"
+ raw,e:=ucc.CompileRequest(program);if e!=nil{t.Fatal(e)}
+ var a,b map[string]any
+ if json.Unmarshal([]byte(typed),&a)!=nil||json.Unmarshal(raw,&b)!=nil||!reflect.DeepEqual(a["actions"],b["actions"]){t.Fatal("multi-action lowering changed intent",string(raw))}
+ compact:=benchmarkJSON(t,map[string]string{"c":program})
+ report:=strings.Join([]string{"src/alpha.txt\n1: alpha=blue\n2: dependency=common","src/beta.txt\n1: beta=red\n2: dependency=common","src/gamma.txt\n1: gamma=green\n2: dependency=common"},"\n\n")
+ canonical:=benchmarkJSON(t,map[string]any{"source":"native_patch_tool_collect","status":"PASS","native_status":"PASS","evidence_verified":true,"text_excerpt":report,"text_excerpt_truncated":false,"project":map[string]string{"key":"benchmark","id":"4fb18d97-cbc2-433b-8234-538b32ed0189"},"run_id":"synthetic-fixture","result_zip":"artifacts/patch_tool_code_collections/CODE_COLLECTION_RESULT_fixture.zip"})
+ build:=func(on bool,n int)[]byte{
+  cfg:=RequestConfig{Model:"fixture",Instructions:CollectFirstInstructions,Mode:Stateless,EnableCollectionTool:true,EnableCompactCollectionTool:on,NativeCollectionContract:string(schema),MaxOutputTokens:2048}
+  cfg.History=[]HistoryItem{{Type:"user",Content:"Inspect alpha, beta and gamma; preserve every source line."}}
+  args:=typed;if on{args=compact}
+  for i:=0;i<n;i++{
+   id:=fmt.Sprintf("multi-%d",i)
+   cfg.History=append(cfg.History,HistoryItem{Type:"function_call",CallID:id,Name:ucc.ToolName,Arguments:args},HistoryItem{Type:"function_call_output",CallID:id,Content:canonical})
+  }
+  cfg.Next=[]HistoryItem{{Type:"user",Content:"Report the exact three values."}}
+  payload,e:=BuildResponsesRequest(cfg);if e!=nil{t.Fatal(e)}
+  return payload
+ }
+ for _,n:=range []int{1,24}{
+  for _,api:=range []string{"responses","chat_completions"}{
+   old,new:=build(false,n),build(true,n)
+   if api=="chat_completions"{old,e=BuildChatCompletionsRequest(old);if e!=nil{t.Fatal(e)};new,e=BuildChatCompletionsRequest(new);if e!=nil{t.Fatal(e)}}
+   before,after:=decodedBenchmarkWire(t,old),decodedBenchmarkWire(t,new)
+   for _,line:=range strings.Split(report,"\n"){if line!=""&&(strings.Count(before,line)<n||strings.Count(after,line)<n){t.Fatal("requested evidence lost",api,n,line)}}
+   if os.Getenv("TASKDECK_UCP_TOKEN_CORPUS")=="1"{t.Logf("UCP_PAIR %s",benchmarkJSON(t,[]string{fmt.Sprintf("input.multi_action.%s.%d",api,n),before,after}))}
+  }
+ }
+ if os.Getenv("TASKDECK_UCP_TOKEN_CORPUS")=="1"{t.Logf("UCP_PAIR %s",benchmarkJSON(t,[]string{"collect.args.multi_action",typed,compact}))}
 }

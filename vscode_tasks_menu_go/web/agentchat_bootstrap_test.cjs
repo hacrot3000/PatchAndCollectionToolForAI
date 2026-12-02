@@ -1254,7 +1254,13 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
     'newly sent message is visible without duplicating a user bubble');
   const liveLine=transcript.children.at(-1);
   assert.equal(liveLine.className,'agentchat-live-status','live status should follow the sent bubble');
-  assert.equal(liveLine.children[1].textContent,'Sending request…');
+  // FakeElement has no DOM aggregate textContent getter. Inspect the actual
+  // descendant badge spans; do not change production rendering to fit it.
+  for(const oldStatus of ['ready','failed','cancelled','completed']){
+    const phase=vm.runInNewContext("agentLivePhase({...flowSession,status:oldStatus})",Object.assign(context,{oldStatus}));
+    assert.equal(phase.message,'Sending request…','new unacknowledged Send from '+oldStatus+' must show its pending banner');
+  }
+  assert.equal(nodeText(liveLine.children[1]),'Sending request…');
   assert.equal(transcript.scrollTop,1500,'Send must scroll into view even from older history');
   assert.equal(vm.runInNewContext('prompt.value',context),'','composer clears on sending');
   const initialBubble=transcript.children[0];
@@ -1269,7 +1275,7 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
   assert.ok(nodeText(transcript.children[0]).includes('Create helloworld.php'),
     'the persisted user message is reconciled without duplicate text');
   assert.equal(transcript.children.at(-1),liveLine,'status is one stable node across all phases');
-  assert.equal(liveLine.children[1].textContent,'Thinking…');
+  assert.equal(nodeText(liveLine.children[1]),'Thinking…');
   assert.equal(transcript.scrollTop,0,'Background updates must respect intentional history scrolling');
   transcript.scrollTop=1500;
   context.flowSession={...context.flowSession,revision:3,event_seq:2,
@@ -1280,7 +1286,7 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
     events:[...context.flowSession.events,{seq:2,kind:'collect_observed',status:'requesting_ai',history_index:3}]
   };
   vm.runInNewContext('displayAgentSession(flowSession)',context);
-  assert.equal(liveLine.children[1].textContent,'Sending Collection result to AI…');
+  assert.equal(nodeText(liveLine.children[1]),'Sending Collection result to AI…');
   assert.equal(transcript.scrollTop,1500,'Live status should remain visible when user is at the bottom');
   assert.equal(transcript.children.filter(x=>x===liveLine).length,1,'changing phase must not accumulate spinner nodes');
   assert.ok(transcript.children.some(node=>node.className==='agentchat-io-details'&&node.children[0].textContent.includes('Collection result sent')),
@@ -1349,7 +1355,7 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
   assert.equal(vm.runInNewContext('prompt.value',context),'Manual instruction','refused message remains a draft');
   assert.equal(vm.runInNewContext("agentLiveTurns.has('natural-flow')",context),false,'refused action must not own the live row');
   assert.equal(liveLine.className,'agentchat-live-status thinking');
-  assert.equal(liveLine.children[1].textContent,'Thinking…');
+  assert.equal(nodeText(liveLine.children[1]),'Thinking…');
   assert.equal(vm.runInNewContext('send.disabled',context),true,'finally must not enable Send while server still works');
   assert.equal(vm.runInNewContext('cancel.disabled',context),false,'Cancel remains available for server-owned request');
   assert.ok(!nodeText(transcript).includes('Not confirmed sent'),'confirmed refusal is not a chat message');
@@ -1383,7 +1389,7 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
   assert.equal(typeof autoPoll,'function','completed Auto Continue gap must arm monitor');
   await autoPoll();
   assert.deepEqual(autoPollRequests,['/api/agent/sessions/natural-flow']);
-  assert.equal(liveLine.children[1].textContent,'Thinking…','next background turn appears without page reload');
+  assert.equal(nodeText(liveLine.children[1]),'Thinking…','next background turn appears without page reload');
   assert.equal(vm.runInNewContext("agentThinkingParts('<think>Inspecting</think>Answer').thinking",context),'Inspecting');
   assert.equal(vm.runInNewContext("agentThinkingParts('<think>Inspecting</think>Answer').answer",context),'Answer');
   assert.equal(vm.runInNewContext("agentThinkingParts('Example: <think>literal</think>').thinking",context),null);
@@ -1450,7 +1456,7 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
   };
   const continuing=vm.runInNewContext("continueAgentTool(flowSession,'patch-1')",context);
   assert.equal(transcript.children.at(-1).className,'agentchat-live-status');
-  assert.equal(transcript.children.at(-1).children[1].textContent,'Sending native Patch result to AI…');
+  assert.equal(nodeText(transcript.children.at(-1).children[1]),'Sending native Patch result to AI…');
   context.flowSession={...pendingFeedback,status:'requesting_ai',revision:13,event_seq:10,
     history:[...pendingFeedback.history,{type:'function_call_output',call_id:'patch-1',
       content:'{"status":"PASS","rc":0}'}],
@@ -1459,14 +1465,14 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
     tool_calls:[{...pendingFeedback.tool_calls[0],feedback_sent:true,feedback_status:'sending'}]
   };
   vm.runInNewContext('displayAgentSession(flowSession)',context);
-  assert.equal(transcript.children.at(-1).children[1].textContent,'Sending native Patch result to AI…');
+  assert.equal(nodeText(transcript.children.at(-1).children[1]),'Sending native Patch result to AI…');
   context.flowSession={...context.flowSession,revision:14,event_seq:11,
     events:[...context.flowSession.events,{seq:11,kind:'feedback_acknowledged',
       status:'requesting_ai',history_index:3,call_id:'patch-1'}],
     tool_calls:[{...context.flowSession.tool_calls[0],feedback_status:'acknowledged'}]
   };
   vm.runInNewContext('displayAgentSession(flowSession)',context);
-  assert.equal(transcript.children.at(-1).children[1].textContent,'Thinking…');
+  assert.equal(nodeText(transcript.children.at(-1).children[1]),'Thinking…');
   context.flowSession={...context.flowSession,status:'ready',revision:15,event_seq:12,
     history:[...context.flowSession.history,{type:'assistant',content:'Patch verified and applied.'}]};
   resolveFeedback({status:'ready'});
@@ -1705,21 +1711,21 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
   vm.runInNewContext("displayAgentSession(retryWaiting)",context);
   const retryLive=transcript.children.at(-1);
   assert.equal(retryLive.className,'agentchat-live-status');
-  assert.ok(retryLive.children[1].textContent.includes('AI retry 2/5'));
-  assert.ok(retryLive.children[1].textContent.includes('Stop request to cancel'));
+  assert.ok(nodeText(retryLive.children[1]).includes('AI retry 2/5'));
+  assert.ok(nodeText(retryLive.children[1]).includes('Stop request to cancel'));
   const retrySending={...retryBase,retry_runtime:{mode:'limited',attempt:3,phase:'sending'}};
   context.retrySending=retrySending;
   vm.runInNewContext("displayAgentSession(retrySending)",context);
   assert.equal(transcript.children.at(-1),retryLive,'retry phase must reuse one status DOM node');
-  assert.ok(retryLive.children[1].textContent.includes('attempt 3'));
+  assert.ok(nodeText(retryLive.children[1]).includes('attempt 3'));
   assert.equal(transcript.children.filter(node=>node.className==='agentchat-live-status').length,1);
   for(const phase of ['waiting','sending']){
     context.stagnantRetry={...retryBase,retry_runtime:{mode:'unlimited',attempt:8,phase,same_digest_failures:7,last_code:'RESPONSE_HEADER_TIMEOUT',next_at:new Date(Date.now()+10000).toISOString()}};
     vm.runInNewContext('displayAgentSession(stagnantRetry)',context);
     assert.equal(transcript.children.at(-1),retryLive,'stagnation must use existing live status row');
-    assert.ok(retryLive.children[1].textContent.includes('same payload failed 7 times'));
-    assert.ok(retryLive.children[1].textContent.includes('Select a different model or effort to use it at the next retry'));
-    assert.ok(retryLive.children[1].textContent.includes('Stop request to cancel'));
+    assert.ok(nodeText(retryLive.children[1]).includes('same payload failed 7 times'));
+    assert.ok(nodeText(retryLive.children[1]).includes('Select a different model or effort to use it at the next retry'));
+    assert.ok(nodeText(retryLive.children[1]).includes('Stop request to cancel'));
     assert.equal(vm.runInNewContext('cancel.disabled',context),false,'unlimited retry remains stoppable');
     assert.equal(vm.runInNewContext("agentLivePhase({...stagnantRetry,status:'cancelled'})",context),null,'terminal state wins over stale retry runtime');
   }

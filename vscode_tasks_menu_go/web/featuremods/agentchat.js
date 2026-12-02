@@ -2181,10 +2181,14 @@ function agentLivePhase(session){
    ['turn_failed','turn_interrupted','collect_failed','turn_cancelled','feedback_unknown'].includes(e.kind));
   if(!persistedError)return {message:'Request failed · '+turn.error,error:true};
  }
+ // A new local Send can start from a previously failed or cancelled
+ // conversation. Only a new durable terminal event may suppress its
+ // pending banner, never the previous turn's status.
+ const terminalAfterSend=newer.some(e=>['turn_failed','turn_interrupted','collect_failed','turn_cancelled','feedback_unknown','turn_finished','feedback_turn_finished'].includes(e.kind));
+ if(turn?.phase==='sending'&&!turn.acknowledged&&!turn.error&&!terminalAfterSend)return {message:'Sending request…'};
  if(session.status==='failed')return null; // durable failure row in history
  if(session.status==='cancelled')return null;
  if(turn?.phase==='feedback'&&!turn.acknowledged&&!turn.error)return {message:'Sending native Patch result to AI…'};
- if(turn?.phase==='sending'&&!turn.acknowledged&&!turn.error)return {message:'Sending request…'};
  if(session.status==='waiting_tool'&&lastCall?.status==='pending'&&(session.auto_patch||lastCall.auto_run_once)){
   if(lastCall.manual_retry_only)return {message:'Patch requires manual approval · no automatic dispatch'};
   const blocked=[...(session.events||[])].reverse().find(e=>e.kind==='tool_auto_patch_blocked'&&e.call_id===lastCall.call_id);
