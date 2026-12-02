@@ -14,7 +14,7 @@ func(s *Server) agentChatAnswerUserAPI(w http.ResponseWriter,r *http.Request,id,
  if r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
  owner:=aiPlanOwner(r)
  if owner!="local"||s.Config.SharedServerEnabled{http.Error(w,"interactive questions require a local conversation",403);return}
- r.Body=http.MaxBytesReader(w,r.Body,24<<10)
+ r.Body=http.MaxBytesReader(w,r.Body,agentchat.MaxAskUserAnswerRequestBytes)
  var req struct{
   ConfirmExternal bool `json:"confirm_external"`
   ArgumentsSHA256 string `json:"arguments_sha256"`

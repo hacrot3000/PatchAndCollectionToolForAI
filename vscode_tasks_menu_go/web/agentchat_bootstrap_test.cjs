@@ -2468,6 +2468,13 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  await send.onclick();
  assert.equal(posted.url,'/api/agent/sessions/qsession/tools/q1/answer');
  assert.deepEqual(posted.body.answers,[{question_id:'one',selected:['a'],text:'Extra details'},{question_id:'many',selected:['x','y'],text:''},{question_id:'text',selected:[],text:'Tiếng Việt'}]);
+ card=make();
+ const longText=nodes(card,n=>n.tagName==='textarea').at(-1);
+ send=nodes(card,n=>n.tagName==='button'&&n.textContent==='Send answers')[0];
+ // Long answers are not capped by maxlength. UTF-8 overflow blocks egress without truncation.
+ assert.equal(longText.maxLength,undefined);
+ const oversized='ế'.repeat(12000);longText.value=oversized;longText.listeners.input[0]();
+ assert.equal(longText.value,oversized);assert.equal(send.disabled,true);const previousPost=posted;await send.onclick();assert.equal(posted,previousPost);
  console.log('PASS: interactive questionnaire controls, retained drafts, exact explicit answer payload');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 

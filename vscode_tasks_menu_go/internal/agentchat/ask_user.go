@@ -10,6 +10,10 @@ import (
  "unicode/utf8"
 )
 const AskUserToolName="taskdeck_ask_user"
+// Bound owner answers separately from native tool receipts. All sizes are UTF-8 bytes.
+const MaxAskUserAnswerBytes=32<<10
+const MaxAskUserResultBytes=128<<10
+const MaxAskUserAnswerRequestBytes=256<<10
 const AskUserInstructions="When information or a decision only the user can supply is necessary, call taskdeck_ask_user with 1-8 questions in the user's language. Each question has a unique id, prompt, type (single_choice, multiple_choice or text), required, options (empty for text), and allow_comment (false for text). Choice options have unique id and label. Ask independent questions together. Do not ask the user to manually execute an eligible project-local script when the native command-only PATCH lane is available; use its normal approval workflow instead. Wait for actual user answers; never infer them. Never request passwords, tokens, private keys or other secrets. Cancellation is not approval. This tool is not native COLLECT or Patch approval."
 var askUserID=regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
 type AskUserOption struct{ID string `json:"id"`;Label string `json:"label"`}
@@ -79,7 +83,7 @@ func EncodeAskUserResult(req AskUserRequest,answers []AskUserAnswer,cancelled bo
   }
   for i,q:=range req.Questions{
    a:=byID[q.ID];delete(byID,q.ID);a.QuestionID=q.ID
-   if len(a.Text)>1200||!utf8.ValidString(a.Text)||strings.ContainsRune(a.Text,0){return "",fmt.Errorf("question %d text exceeds 1200 UTF-8 bytes or is invalid",i+1)}
+   if len(a.Text)>MaxAskUserAnswerBytes||!utf8.ValidString(a.Text)||strings.ContainsRune(a.Text,0){return "",fmt.Errorf("question %d text exceeds %d UTF-8 bytes or is invalid",i+1,MaxAskUserAnswerBytes)}
    selected:=map[string]bool{}
    for _,id:=range a.Selected{
     if selected[id]{return "",fmt.Errorf("duplicate choice in question %d",i+1)}
@@ -98,7 +102,7 @@ func EncodeAskUserResult(req AskUserRequest,answers []AskUserAnswer,cancelled bo
   if len(byID)!=0{return "",errors.New("unknown question id")}
  }
  b,err:=json.Marshal(result)
- if err!=nil||len(b)>4096{return "",errors.New("answers exceed the 4096-byte result limit; shorten descriptions")}
+ if err!=nil||len(b)>MaxAskUserResultBytes{return "",fmt.Errorf("answers exceed the %d-byte result limit; shorten descriptions",MaxAskUserResultBytes)}
  return string(b),nil
 }
 func ValidAskUserRecord(call ToolCallRecord,history []HistoryItem)bool{

@@ -381,7 +381,7 @@ func TestAgentAskUserWaitsForOwnerAndContinuesExactCall(t *testing.T){
   found:=0
   for _,item:=range wire.Input{if item.Type=="function_call_output"&&item.CallID=="q1"{
    found++;var result agentchat.AskUserResult
-   if json.Unmarshal([]byte(item.Output),&result)!=nil||result.Status!="ANSWERED"||len(result.Answers)!=3||result.Answers[0].Selected[0]!="ios"||len(result.Answers[1].Selected)!=2||result.Answers[2].Text!="Chi tiết"{t.Fatalf("invalid answer receipt: %s",item.Output)}
+   if json.Unmarshal([]byte(item.Output),&result)!=nil||result.Status!="ANSWERED"||len(result.Answers)!=3||result.Answers[0].Selected[0]!="ios"||len(result.Answers[1].Selected)!=2||result.Answers[2].Text!=strings.Repeat("Chi tiết ",2000){t.Fatalf("invalid answer receipt: %s",item.Output)}
   }}
   if found!=1{t.Fatalf("wrong call output count: %d",found)}
   return agentchat.ResponsesResult{ResponseID:"continued",Text:"Proceeding from actual answers."},nil
@@ -395,7 +395,7 @@ func TestAgentAskUserWaitsForOwnerAndContinuesExactCall(t *testing.T){
  if _,ok:=agentAutoPatchCandidate(x);ok{t.Fatal("question incorrectly auto-approved")}
  if _,ok:=agentAutoFeedbackCandidate(x);ok||agentchat.StandaloneAutoContinueCandidate(x){t.Fatal("question incorrectly auto-answered")}
  answerPath:=path+"/tools/q1/answer"
- payload:=map[string]any{"confirm_external":true,"arguments_sha256":x.ToolCalls[0].ArgumentsSHA256,"answers":[]agentchat.AskUserAnswer{{QuestionID:"platform",Selected:[]string{"ios"},Text:"Extra"},{QuestionID:"features",Selected:[]string{"a","b"}},{QuestionID:"details",Text:"Chi tiết"}}}
+ payload:=map[string]any{"confirm_external":true,"arguments_sha256":x.ToolCalls[0].ArgumentsSHA256,"answers":[]agentchat.AskUserAnswer{{QuestionID:"platform",Selected:[]string{"ios"},Text:"Extra"},{QuestionID:"features",Selected:[]string{"a","b"}},{QuestionID:"details",Text:strings.Repeat("Chi tiết ",2000)}}}
  invalid:=invokeAI(t,s.agentChatSessionItemAPI,"POST",answerPath,map[string]any{"confirm_external":true,"arguments_sha256":x.ToolCalls[0].ArgumentsSHA256})
  if invalid.Code!=400||calls!=1{t.Fatalf("missing required answers accepted: %d",invalid.Code)}
  native:=invokeAI(t,s.agentChatSessionItemAPI,"POST",path+"/tools/q1/decision",map[string]any{"action":"approve","confirm_execution":true,"expected_revision":x.Revision})

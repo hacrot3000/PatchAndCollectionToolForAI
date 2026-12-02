@@ -482,7 +482,10 @@ func validateSession(x Session) error {
 	}
 	seenCalls := make(map[string]bool, len(x.ToolCalls))
 	for _, call := range x.ToolCalls {
-		if call.CallID == "" || len(call.CallID) > 256 || call.Name == "" || len(call.Name) > 128 || seenCalls[call.CallID] || len(call.QueuePath) > 512 || len(call.PackageSHA256) > 64 || call.PackageSize < 0 || call.PackageSize > 2<<20 || len(call.PatchSessionID) > 256 || len(call.Result) > 4096 {
+		resultLimit := 4096
+		// Only canonical completed owner questionnaires may carry long results.
+		if call.Name == AskUserToolName && call.Status == "done" { resultLimit = MaxAskUserResultBytes }
+		if call.CallID == "" || len(call.CallID) > 256 || call.Name == "" || len(call.Name) > 128 || seenCalls[call.CallID] || len(call.QueuePath) > 512 || len(call.PackageSHA256) > 64 || call.PackageSize < 0 || call.PackageSize > 2<<20 || len(call.PatchSessionID) > 256 || len(call.Result) > resultLimit {
 			return ErrInvalidSession
 		}
 		// Non-Patch functions are NEVER executable: only a permanently

@@ -1327,6 +1327,17 @@ function agentHasRecordedToolOutput(session,callID){
 // Render question text as textContent, never as executable markup.
 // Preserve unsent draft answers across transcript redraws and tab switches.
 const agentQuestionDrafts=new Map();
+// Match the owner-answer encoder and journal limits; never silently truncate pasted text.
+const agentQuestionAnswerLimit=32*1024,agentQuestionResultLimit=128*1024;
+function agentQuestionUTF8Bytes(value){
+ let bytes=0;for(const c of value){const n=c.codePointAt(0);bytes+=n<=0x7f?1:n<=0x7ff?2:n<=0xffff?3:4;}return bytes;
+}
+function agentQuestionResultBytes(answers){
+ // Go encoding/json escapes HTML-sensitive characters and Unicode line separators.
+ const encoded=JSON.stringify({status:'ANSWERED',answers}).replace(/[<>&\u2028\u2029]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+ return agentQuestionUTF8Bytes(encoded);
+}
+
 function agentPendingQuestions(session){
  return session?.status==='waiting_tool'&&(session.tool_calls||[]).some(c=>(c.name==='taskdeck_ask_user'||c.name==='taskdeck_database_permission'||c.name==='taskdeck_automation_permission')&&!c.feedback_sent&&['pending','done'].includes(c.status));
 }
@@ -1367,17 +1378,29 @@ function renderAgentQuestionnaire(session,item,record,box){
  const error=agentEl('p','agentchat-info','');
  error.setAttribute('role','alert');
  const buttons=agentEl('div','agentchat-question-actions');
+ const limitNotice=agentEl('p','agentchat-tool-summary','');limitNotice.setAttribute('aria-live','polite');
+ const counters=[];
  let sending=false;
  const submit=agentButton('Send answers',()=>send(false));
  const cancelQuestions=agentButton('Skip questions',()=>{if(window.confirm('Skip this questionnaire and tell AI that you declined to answer?'))send(true);});
+ const currentAnswers=()=>questions.map(q=>{const a=draft.get(q.id)||{};return {question_id:q.id,selected:a.selected||[],text:a.text||''};});
+ const validateSize=()=>{
+  const answers=currentAnswers(),size=agentQuestionResultBytes(answers);
+  let invalid=false;
+  for(const {a,count} of counters){const bytes=agentQuestionUTF8Bytes(a.text);count.textContent=bytes.toLocaleString()+' / '+agentQuestionAnswerLimit.toLocaleString()+' UTF-8 bytes';if(bytes>agentQuestionAnswerLimit||a.text.includes('\0'))invalid=true;}
+  const over=invalid||size>agentQuestionResultLimit;
+  limitNotice.textContent=(over?'Answer exceeds the permitted limit; shorten it before sending. ':'')+'Total encoded answers: '+size.toLocaleString()+' / '+agentQuestionResultLimit.toLocaleString()+' bytes.';
+  return !over;
+ };
  const update=()=>{
-  submit.disabled=sending||questions.some(q=>{const a=draft.get(q.id);return q.required&&(q.type==='text'?!a?.text?.trim():!a?.selected?.length);});
+  const sizeOK=validateSize();
+  submit.disabled=sending||!sizeOK||questions.some(q=>{const a=draft.get(q.id);return q.required&&(q.type==='text'?!a?.text?.trim():!a?.selected?.length);});
   cancelQuestions.disabled=sending;
  };
  const send=async cancelled=>{
-  if(sending||agentActive!==session.id||agentSessionBusy(session.id))return;
+  if(sending||agentActive!==session.id||agentSessionBusy(session.id)||(!cancelled&&!validateSize()))return;
   sending=true;update();error.textContent='';
-  const answers=cancelled?[]:questions.map(q=>{const a=draft.get(q.id)||{};return {question_id:q.id,selected:a.selected||[],text:a.text||''};});
+  const answers=cancelled?[]:currentAnswers();
   markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
   try{
    await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/answer',{
@@ -1408,9 +1431,10 @@ function renderAgentQuestionnaire(session,item,record,box){
   }
   if(q.type==='text'||q.allow_comment){
    const label=agentEl('label','agentchat-question-text',q.type==='text'?'Your answer':'Additional details (optional)');
-   const input=agentEl('textarea');input.value=a.text;input.rows=3;input.maxLength=1200;
+   const input=agentEl('textarea');input.value=a.text;input.rows=5;
+   const count=agentEl('span','agentchat-tool-summary','');counters.push({a,count});
    input.addEventListener('input',()=>{a.text=input.value;update();});
-   label.append(input);field.append(label);
+   label.append(input,count);field.append(label);
   }
   if(q.type==='single_choice'&&!q.required)field.append(agentButton('Clear choice',()=>{
    a.selected=[];for(const input of field.querySelectorAll('input'))input.checked=false;update();
@@ -1418,7 +1442,7 @@ function renderAgentQuestionnaire(session,item,record,box){
   fields.append(field);
  }
  buttons.append(submit,cancelQuestions);
- box.append(agentEl('p','agentchat-tool-summary','Answer the questions, then send your responses to the configured AI provider. Do not enter credentials or secrets.'),fields,error,buttons);
+ box.append(agentEl('p','agentchat-tool-summary','Answer the questions, then send your responses to the configured AI provider. Do not enter credentials or secrets. Up to 32 KiB per text answer, 128 KiB total encoded answers.'),fields,limitNotice,error,buttons);
  update();return box;
 }
 
