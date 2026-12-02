@@ -12,6 +12,11 @@ type ProviderCacheUsage struct {
  ReadTokens *int
  WriteTokens *int
  ComparableTotal bool
+ // Exact reported totals, including explicit zero. Kept separate from
+ // legacy numeric fields and never synthesized from an estimate.
+ InputTotal *int
+ OutputTotal *int
+ ReasoningTotal *int
  // Safe, bounded per-response field provenance. Not persisted or used as authority.
  fieldEvidence string
 }
@@ -21,7 +26,23 @@ type CacheUsageFields struct {
  PromptCacheHit *int `json:"prompt_cache_hit_tokens"`
  CacheRead *int `json:"cache_read_input_tokens"`
  CacheWrite *int `json:"cache_creation_input_tokens"`
+ OutputDetails struct{ReasoningTokens *int `json:"reasoning_tokens"`} `json:"output_tokens_details"`
+ CompletionDetails struct{ReasoningTokens *int `json:"reasoning_tokens"`} `json:"completion_tokens_details"`
 }
+func reportedTokenValue(v *int)int{if v==nil{return 0};return *v}
+func(f CacheUsageFields)normalizedReported(input,output *int)ProviderCacheUsage{
+ u:=f.normalized(reportedTokenValue(input))
+ if validReportedTokenCount(input){u.InputTotal=input}
+ if validReportedTokenCount(output){u.OutputTotal=output}
+ a,b:=f.OutputDetails.ReasoningTokens,f.CompletionDetails.ReasoningTokens
+ // Contradictory/invalid aliases or a reasoning count larger than the
+ // reported output are unavailable, not zero. Reasoning is a subset.
+ if a!=nil&&!validReportedTokenCount(a)||b!=nil&&!validReportedTokenCount(b)||a!=nil&&b!=nil&&*a!=*b{return u}
+ if a==nil{a=b}
+ if validReportedTokenCount(a)&&(u.OutputTotal==nil||*a<=*u.OutputTotal){u.ReasoningTotal=a}
+ return u
+}
+func(u ProviderCacheUsage) usageTotalsReported()bool{return u.InputTotal!=nil||u.OutputTotal!=nil||u.ReasoningTotal!=nil}
 func validReportedTokenCount(n *int)bool{return n!=nil&&*n>=0&&*n<=1000000000}
 // A compatibility gateway may emit more than one alias. Equal aliases are
 // harmless; contradictory aliases are not evidence of a hit OR a miss.

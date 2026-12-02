@@ -527,8 +527,8 @@ func ParseResponsesResult(body []byte) (ResponsesResult, error) {
 		} `json:"output"`
 		Usage struct {
 			CacheUsageFields
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
+			InputTokens  *int `json:"input_tokens"`
+			OutputTokens *int `json:"output_tokens"`
 		} `json:"usage"`
 		Error json.RawMessage `json:"error"`
 	}
@@ -541,7 +541,7 @@ func ParseResponsesResult(body []byte) (ResponsesResult, error) {
 	if raw.Status != "" && raw.Status != "completed" {
 		return ResponsesResult{}, fmt.Errorf("provider returned status %q", raw.Status)
 	}
-	res := ResponsesResult{ResponseID: raw.ID, Status: raw.Status, InputTokens: raw.Usage.InputTokens, OutputTokens: raw.Usage.OutputTokens, CacheUsage: raw.Usage.CacheUsageFields.normalized(raw.Usage.InputTokens)}
+	res := ResponsesResult{ResponseID: raw.ID, Status: raw.Status, InputTokens: reportedTokenValue(raw.Usage.InputTokens), OutputTokens: reportedTokenValue(raw.Usage.OutputTokens), CacheUsage: raw.Usage.CacheUsageFields.normalizedReported(raw.Usage.InputTokens,raw.Usage.OutputTokens)}
 	if len(raw.Conversation) != 0 && string(raw.Conversation) != "null" {
 		if raw.Conversation[0] == '"' {
 			if err := json.Unmarshal(raw.Conversation, &res.ConversationID); err != nil {

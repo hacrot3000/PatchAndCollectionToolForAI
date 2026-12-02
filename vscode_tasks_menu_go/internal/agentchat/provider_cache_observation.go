@@ -125,6 +125,38 @@ type cacheObservation struct{
  LastAttempt uint64 `json:"last_attempt,omitempty"`
  ComparableRead uint64 `json:"comparable_read"`
  ComparableInput uint64 `json:"comparable_input"`
+ // Additive fields: zero samples in an older record means unavailable.
+ UsageTotals contextUsageTotals `json:"usage_totals,omitempty"`
+ RecoverySameInput uint64 `json:"recovery_same_input,omitempty"`
+ RecoveryChangedInput uint64 `json:"recovery_changed_input,omitempty"`
+}
+type contextUsageCounter struct{
+ Samples uint64 `json:"samples"`
+ Total uint64 `json:"total"`
+}
+func(c *contextUsageCounter)add(v *int){
+ if validReportedTokenCount(v){c.Samples++;c.Total+=uint64(*v)}
+}
+func(c contextUsageCounter)valid(success uint64)bool{
+ return c.Samples<=success&&c.Total<=c.Samples*1000000000
+}
+func(c contextUsageCounter)display()string{
+ if c.Samples==0{return "unreported"}
+ return fmt.Sprint(c.Total)
+}
+type contextUsageTotals struct{
+ Input contextUsageCounter `json:"input"`
+ Output contextUsageCounter `json:"output"`
+ Reasoning contextUsageCounter `json:"reasoning"`
+}
+func(u contextUsageTotals)valid(success uint64)bool{
+ return u.Input.valid(success)&&u.Output.valid(success)&&u.Reasoning.valid(success)
+}
+func(u *contextUsageTotals)add(v ProviderCacheUsage){
+ u.Input.add(v.InputTotal);u.Output.add(v.OutputTotal);u.Reasoning.add(v.ReasoningTotal)
+}
+func(u contextUsageTotals)summary()string{
+ return fmt.Sprintf("input=%s; input_samples=%d; output=%s; output_samples=%d; reasoning_subset=%s; reasoning_samples=%d",u.Input.display(),u.Input.Samples,u.Output.display(),u.Output.Samples,u.Reasoning.display(),u.Reasoning.Samples)
 }
 func(s *Store)cacheObservationPath(id string)string{return filepath.Join(s.dir,id+".cache-observation.json")}
 // Two bounded snapshots (each <=1024 input digests and <=64 instruction blocks).
@@ -158,9 +190,19 @@ func(s *Store)RecordCacheObservation(id,owner,runID string,attempt uint64,p Prov
    if !fi.Mode().IsRegular()||fi.Mode().Perm()&0077!=0||fi.Size()>maxCacheObservationBytes{return ErrInvalidSession}
    raw,e:=os.ReadFile(path);if e!=nil{return e}
    var old cacheObservation
-   if len(raw)<=maxCacheObservationBytes&&json.Unmarshal(raw,&old)==nil&&old.Version==2&&old.Binding==binding&&old.Scope==scope&&validCacheObservationSnapshots(old,at)&&old.Attempts<1000000000&&old.Successes<=old.Attempts&&old.Reported<=old.Successes&&old.WriteReported<=old.Successes&&len(old.TokenSamples)<=maxCacheTokenSamples&&old.Misses<=old.Reported&&old.NearZeroHits<=old.NearZeroSamples&&old.NearZeroSamples<=old.Reported&&old.StablePrefixSamples<=old.Reported&&old.ChangedPrefixSamples<=old.Reported-old.StablePrefixSamples&&old.StablePrefixZero<=old.StablePrefixSamples&&old.ChangedPrefixZero<=old.ChangedPrefixSamples&&old.ComparableRead<=old.ComparableInput&&old.ComparableInput<=1000000000000000000&&old.ReadTokens<=1000000000000000000&&old.WriteTokens<=1000000000000000000&&!old.At.After(at){cur=old}
+   if len(raw)<=maxCacheObservationBytes&&json.Unmarshal(raw,&old)==nil&&old.Version==2&&old.Binding==binding&&old.Scope==scope&&validCacheObservationSnapshots(old,at)&&old.Attempts<1000000000&&old.Successes<=old.Attempts&&old.Reported<=old.Successes&&old.WriteReported<=old.Successes&&len(old.TokenSamples)<=maxCacheTokenSamples&&old.Misses<=old.Reported&&old.NearZeroHits<=old.NearZeroSamples&&old.NearZeroSamples<=old.Reported&&old.StablePrefixSamples<=old.Reported&&old.ChangedPrefixSamples<=old.Reported-old.StablePrefixSamples&&old.StablePrefixZero<=old.StablePrefixSamples&&old.ChangedPrefixZero<=old.ChangedPrefixSamples&&old.ComparableRead<=old.ComparableInput&&old.ComparableInput<=1000000000000000000&&old.ReadTokens<=1000000000000000000&&old.WriteTokens<=1000000000000000000&&old.UsageTotals.valid(old.Successes)&&old.RecoverySameInput<=old.Attempts&&old.RecoveryChangedInput<=old.Attempts-old.RecoverySameInput&&!old.At.After(at){cur=old}
   }else if !os.IsNotExist(e){return e}
   if cur.LastRunID==audit.RunID&&cur.LastAttempt>=last.Attempt{return ErrStaleRevision}
+  // Count only the immediate changed request after an audited definite
+  // length rejection, with the previous observed attempt in this scope.
+  // Generic transport retries, including repeats of a reduced request, do
+  // not increment these counters. Same-input is not a claim about cost.
+  if len(audit.Attempts)>=2&&cur.LastRunID==audit.RunID&&cur.LastAttempt+1==last.Attempt{
+   prior:=audit.Attempts[len(audit.Attempts)-2]
+   if prior.Attempt==cur.LastAttempt&&prior.Outcome==AttemptContextRejected&&prior.HTTPStatus==400&&prior.DefiniteRejection&&last.RecoveryGeneration>prior.RecoveryGeneration&&last.PayloadSHA256!=prior.PayloadSHA256{
+    if _,_,why:=compareCacheSnapshots(cur.Prefix,snapshot);why=="identical"{cur.RecoverySameInput++}else{cur.RecoveryChangedInput++}
+   }
+  }
   cur.LastRunID=audit.RunID;cur.LastAttempt=last.Attempt
   reason:="cold_or_scope_changed";bytes,n:=0,0;gap:="unreported"
   if cur.Attempts>0{
@@ -186,6 +228,7 @@ func(s *Store)RecordCacheObservation(id,owner,runID string,attempt uint64,p Prov
   cur.At=at;cur.Prefix=snapshot;cur.Attempts++
   if success{
    cur.Successes++
+   cur.UsageTotals.add(usage)
    successAt:=at;successPrefix:=snapshot
    cur.LastSuccessAt=&successAt;cur.LastSuccessPrefix=&successPrefix
    if validReportedTokenCount(usage.ReadTokens){
@@ -208,6 +251,9 @@ func(s *Store)RecordCacheObservation(id,owner,runID string,attempt uint64,p Prov
   stats+=fmt.Sprintf("; near_zero_samples=%d; near_zero_hits=%d; near_zero_rate=%s",cur.NearZeroSamples,cur.NearZeroHits,nearZeroRate)
   rate:=func(n,d uint64)string{if d==0{return "unreported"};return fmt.Sprintf("%.1f%%",100*float64(n)/float64(d))}
   stats+=fmt.Sprintf("; stable_prefix_samples=%d; stable_prefix_zero=%d; stable_prefix_zero_rate=%s; changed_or_short_prefix_samples=%d; changed_or_short_prefix_zero=%d; changed_or_short_prefix_zero_rate=%s",cur.StablePrefixSamples,cur.StablePrefixZero,rate(cur.StablePrefixZero,cur.StablePrefixSamples),cur.ChangedPrefixSamples,cur.ChangedPrefixZero,rate(cur.ChangedPrefixZero,cur.ChangedPrefixSamples))
+  uncached:="unreported"
+  if cur.ComparableInput>0{uncached=fmt.Sprint(cur.ComparableInput-cur.ComparableRead)}
+  stats+="; usage_totals="+cur.UsageTotals.summary()+fmt.Sprintf("; comparable_input=%d; comparable_cached=%d; comparable_uncached=%s; recovery_same_input=%d; recovery_changed_input=%d",cur.ComparableInput,cur.ComparableRead,uncached,cur.RecoverySameInput,cur.RecoveryChangedInput)
   detail+=fmt.Sprintf("; last_success_reason=%s; last_success_gap=%s; last_success_common_segment_bytes=%d; last_success_common_items=%d; last_success_common_instruction_block_bytes=%d; token_samples=%d",successComparison,successGap,successBytes,successItems,successInstructionBytes,len(cur.TokenSamples))
   if estimate,ok:=learnedCacheEstimate(cur.TokenSamples,measurement.WireBytes,at);ok{detail+=fmt.Sprintf("; learned_input_estimate=%d",estimate)}
   detail+="; prefix_quality="+quality

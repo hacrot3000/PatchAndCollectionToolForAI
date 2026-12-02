@@ -82,7 +82,7 @@ func (a *streamAccumulator) apply(ev StreamEvent, callbacks ...func(StreamEvent)
 	if ev.Conversation != "" {
 		a.conversation = ev.Conversation
 	}
-	if ev.CacheUsage.Reported()||ev.CacheUsage.FieldEvidence()!=""{a.cacheUsage=ev.CacheUsage}
+	if ev.Done||ev.CacheUsage.Reported()||ev.CacheUsage.FieldEvidence()!=""||ev.CacheUsage.usageTotalsReported(){a.cacheUsage=ev.CacheUsage}
 	if ev.InputTokens > 0 {
 		a.inputTokens = ev.InputTokens
 	}
@@ -185,8 +185,8 @@ func parseSSEEvent(payload []byte) (StreamEvent, error) {
 			Status string `json:"status"`
 			Usage  struct {
 				CacheUsageFields
-				InputTokens  int `json:"input_tokens"`
-				OutputTokens int `json:"output_tokens"`
+				InputTokens  *int `json:"input_tokens"`
+				OutputTokens *int `json:"output_tokens"`
 			} `json:"usage"`
 			Output []struct {
 				Type      string `json:"type"`
@@ -271,9 +271,9 @@ func parseSSEEvent(payload []byte) (StreamEvent, error) {
 		}
 		ev.Done = true
 		ev.ResponseID = raw.Response.ID
-		ev.InputTokens = raw.Response.Usage.InputTokens
-		ev.OutputTokens = raw.Response.Usage.OutputTokens
-		ev.CacheUsage=raw.Response.Usage.CacheUsageFields.normalized(ev.InputTokens)
+		ev.InputTokens = reportedTokenValue(raw.Response.Usage.InputTokens)
+		ev.OutputTokens = reportedTokenValue(raw.Response.Usage.OutputTokens)
+		ev.CacheUsage=raw.Response.Usage.CacheUsageFields.normalizedReported(raw.Response.Usage.InputTokens,raw.Response.Usage.OutputTokens)
 		if strings.TrimSpace(ev.ResponseID) == "" {
 			return StreamEvent{}, errors.New("completion event missing response ID")
 		}

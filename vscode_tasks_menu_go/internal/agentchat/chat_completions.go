@@ -180,8 +180,8 @@ func ParseChatCompletionsResult(body []byte) (ResponsesResult, error) {
 		} `json:"choices"`
 		Usage struct {
 			CacheUsageFields
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
+			PromptTokens     *int `json:"prompt_tokens"`
+			CompletionTokens *int `json:"completion_tokens"`
 		} `json:"usage"`
 		Error json.RawMessage `json:"error"`
 	}
@@ -207,7 +207,7 @@ func ParseChatCompletionsResult(body []byte) (ResponsesResult, error) {
 	default:
 		return ResponsesResult{}, errors.New("provider returned non-text assistant content")
 	}
-	result := ResponsesResult{ResponseID: raw.ID, Text: text, InputTokens: raw.Usage.PromptTokens, OutputTokens: raw.Usage.CompletionTokens, CacheUsage:raw.Usage.CacheUsageFields.normalized(raw.Usage.PromptTokens), Status: "completed", FinishReason: choice.FinishReason, Model: raw.Model}
+	result := ResponsesResult{ResponseID: raw.ID, Text: text, InputTokens: reportedTokenValue(raw.Usage.PromptTokens), OutputTokens: reportedTokenValue(raw.Usage.CompletionTokens), CacheUsage:raw.Usage.CacheUsageFields.normalizedReported(raw.Usage.PromptTokens,raw.Usage.CompletionTokens), Status: "completed", FinishReason: choice.FinishReason, Model: raw.Model}
 	seen := make(map[string]bool)
 	for _, tc := range choice.Message.ToolCalls {
 		if tc.Type != "function" || tc.ID == "" || len(tc.ID) > 256 || tc.Function.Name == "" || len(tc.Function.Name) > 128 || !json.Valid([]byte(tc.Function.Arguments)) || seen[tc.ID] {

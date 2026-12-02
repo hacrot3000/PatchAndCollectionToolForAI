@@ -77,8 +77,8 @@ func (a *chatStreamAccumulator) apply(payload []byte, callbacks ...func(StreamEv
 		} `json:"choices"`
 		Usage *struct {
 			CacheUsageFields
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
+			PromptTokens     *int `json:"prompt_tokens"`
+			CompletionTokens *int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(payload, &chunk); err != nil {
@@ -140,8 +140,9 @@ func (a *chatStreamAccumulator) apply(payload []byte, callbacks ...func(StreamEv
 		}
 	}
 	if chunk.Usage != nil {
-		a.input, a.output = chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens
-		if usage:=chunk.Usage.CacheUsageFields.normalized(a.input);usage.Reported()||usage.FieldEvidence()!=""{a.cacheUsage=usage}
+		a.input, a.output = reportedTokenValue(chunk.Usage.PromptTokens), reportedTokenValue(chunk.Usage.CompletionTokens)
+		// Usage-bearing terminal chunks replace earlier provisional totals.
+		a.cacheUsage=chunk.Usage.CacheUsageFields.normalizedReported(chunk.Usage.PromptTokens,chunk.Usage.CompletionTokens)
 	}
 	return nil
 }
