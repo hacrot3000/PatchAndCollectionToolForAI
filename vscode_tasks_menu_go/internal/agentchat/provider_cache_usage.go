@@ -40,11 +40,22 @@ func(u ProviderCacheUsage)Summary(total int)string{
 // Compare opaque backend hints without exporting arbitrary headers, hostnames,
 // account identifiers or secrets. Absence is not proof of failover.
 func recordProviderBackend(ctx context.Context,h http.Header){
+ var hints []string
  for _,name:=range []string{"X-Backend-Id","X-Upstream-Id","X-Provider-Id"}{
   v:=strings.TrimSpace(h.Get(name))
   if v!=""&&len(v)<=256{
-   RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.backend",SafeMessage:"backend fingerprint="+BodyDigest([]byte(name+"\x00"+v))[:16]})
-   return
+   fingerprint:=BodyDigest([]byte(name+"\x00"+v))[:16]
+   // Preserve the legacy first-hint event and fingerprint format. Additional
+   // independent hints may reveal upstream changes behind a stable gateway.
+   if len(hints)==0{
+    RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.backend",SafeMessage:"backend fingerprint="+fingerprint})
+   }
+   hints=append(hints,name+"="+fingerprint)
   }
  }
+ if len(hints)==0{
+  RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.backend_hints",SafeMessage:"unreported; no usable allowlisted response header"})
+  return
+ }
+ RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.backend_hints",SafeMessage:strings.Join(hints,"; ")})
 }
