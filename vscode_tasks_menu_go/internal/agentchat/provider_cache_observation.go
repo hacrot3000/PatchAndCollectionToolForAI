@@ -52,7 +52,7 @@ func cacheSnapshot(api string,payload []byte)(cachePrefixSnapshot,error){
   Conversation json.RawMessage `json:"conversation"`
   Store bool `json:"store"`
  }
- if json.Unmarshal(payload,&m)!=nil||len(m.Input)>maxItems||len(m.Instructions)==0{return out,ErrInvalidSession}
+ if json.Unmarshal(payload,&m)!=nil||len(m.Input)>MaxProviderProjectionItems||len(m.Instructions)==0{return out,ErrInvalidSession}
  var instructionText string
  if json.Unmarshal(m.Instructions,&instructionText)!=nil{return out,ErrInvalidSession}
  out.InstructionBlocks=instructionBlockDigests(instructionText)
@@ -127,7 +127,7 @@ type cacheObservation struct{
  ComparableInput uint64 `json:"comparable_input"`
 }
 func(s *Store)cacheObservationPath(id string)string{return filepath.Join(s.dir,id+".cache-observation.json")}
-// Two bounded snapshots (each <=256 input digests and <=64 instruction blocks).
+// Two bounded snapshots (each <=260 input digests and <=64 instruction blocks).
 const maxCacheObservationBytes=96<<10
 
 // Non-authoritative, owner/project/credential/endpoint scoped metadata.
@@ -227,7 +227,7 @@ func(s *Store)RecordCacheObservation(id,owner,runID string,attempt uint64,p Prov
 
 func validCacheObservationSnapshots(v cacheObservation,at time.Time)bool{
  valid:=func(p cachePrefixSnapshot)bool{
-  return len(p.Input)<=maxItems&&len(p.InstructionBlocks)<=maxCacheInstructionBlocks
+  return len(p.Input)<=MaxProviderProjectionItems&&len(p.InstructionBlocks)<=maxCacheInstructionBlocks
  }
  if !valid(v.Prefix)||(v.LastSuccessAt==nil)!=(v.LastSuccessPrefix==nil){return false}
  if v.LastSuccessAt!=nil{

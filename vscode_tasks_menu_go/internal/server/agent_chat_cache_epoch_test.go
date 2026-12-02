@@ -161,6 +161,9 @@ func TestAgentFullHistoryUntilActualContextLimit(t *testing.T){
    }
    for len(x.History)<256{x.History=append(x.History,agentchat.HistoryItem{Type:"assistant",Content:"old narration"})}
    body,_,reason,err:=agentBuildContextEpoch(x,model,p,cfg,nil,true)
+   if err!=nil||reason!="full_history"{t.Fatalf("small projection overflow compacted: %s %v",reason,err)}
+   cfg.Next=[]agentchat.HistoryItem{{Type:"user",Content:"continue"},{Type:"assistant",Content:"a"},{Type:"assistant",Content:"b"},{Type:"assistant",Content:"c"},{Type:"assistant",Content:"d"}}
+   body,_,reason,err=agentBuildContextEpoch(x,model,p,cfg,nil,true)
    if err!=nil||reason!="compact_local_limit"||!strings.Contains(string(body),goal.Content)||!strings.Contains(string(body),"continue"){t.Fatalf("actual local item limit recovery: %s %v",reason,err)}
   })
  }
@@ -299,10 +302,9 @@ func TestAgentCacheOwnerFeedbackPolicyStaysStableAcrossReceiptKinds(t *testing.T
 }
 
 
-// Reproduce the two-reset incident at the 256-item boundary. The ordinary
-// build before Save would use its temporary compact_local_limit projection.
-// Commit the real receipt first, then use the archived journal to construct
-// one full-history epoch. Never mutate or duplicate the pending tool pair.
+// The bounded wire allowance avoids a temporary compact even on paths
+// that must stage before Save. Collection still checkpoints at its archive
+// boundary and continues from the actual saved journal.
 func TestAgentCacheArchiveBoundaryAvoidsTransientCompaction(t *testing.T) {
  store,err:=agentchat.NewStore(filepath.Join(t.TempDir(),"private"))
  if err!=nil{t.Fatal(err)}
@@ -322,7 +324,7 @@ func TestAgentCacheArchiveBoundaryAvoidsTransientCompaction(t *testing.T) {
  c:=agentchat.RequestConfig{Model:"model",Instructions:"policy",Mode:agentchat.Stateless,EnableCollectionTool:true,EnableCompactCollectionTool:true,Next:[]agentchat.HistoryItem{next}}
  if len(x.History)+1<=agentchat.CollectionHistoryArchiveBoundary(x){t.Fatal("boundary not detected")}
  _,_,why,err:=agentBuildContextEpoch(x,m,p,c,nil,true)
- if err!=nil||why!="compact_local_limit"{t.Fatal("old transient compaction not reproduced",why,err)}
+ if err!=nil||why!="full_history"{t.Fatal("bounded projection headroom lost",why,err)}
  x.History=append(x.History,next)
  x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
  if x.HistoryArchiveParts!=1||x.History[0].Content!="Original goal"||x.History[len(x.History)-1]!=next{t.Fatal("archive lost current receipt or original goal")}
@@ -334,4 +336,28 @@ func TestAgentCacheArchiveBoundaryAvoidsTransientCompaction(t *testing.T) {
  c.Next=[]agentchat.HistoryItem{{Type:"function_call_output",CallID:"after",Content:"next exact receipt"}}
  _,nextEpoch,why,err:=agentBuildContextEpoch(x,m,p,c,epoch,true)
  if err!=nil||nextEpoch==nil||nextEpoch.ID!=epoch.ID||why!="append_only"{t.Fatal("second reset after archive",why,err)}
+}
+
+
+func TestAgentCacheProjectionHeadroomPreservesArchiveNotesAndCurrentFeedback(t *testing.T){
+ for _,api:=range []string{"responses","chat_completions"}{
+  t.Run(api,func(t *testing.T){
+   x:=agentchat.Session{}
+   x.ArchivedHistoryItems=100;x.HistoryArchiveParts=1;x.ArchivedPatchCalls=1
+   x.History=[]agentchat.HistoryItem{{Type:"user",Content:"Original goal"}}
+   for len(x.History)<254{x.History=append(x.History,agentchat.HistoryItem{Type:"assistant",Content:"exact retained evidence"})}
+   x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_edit",CallID:"a",Arguments:"{}"},agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_edit",CallID:"b",Arguments:"{}"})
+   c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"trusted policy",Next:[]agentchat.HistoryItem{{Type:"function_call_output",CallID:"a",Content:"exact feedback A"},{Type:"function_call_output",CallID:"b",Content:"exact feedback B"}}}
+   before,_:=json.Marshal(x.History)
+   body,epoch,why,e:=agentBuildContextEpoch(x,agentchat.ModelConfig{MaxInputTokens:65536},agentchat.ProviderConfig{APIType:api},c,nil,true)
+   if e!=nil||why!="full_history"||epoch==nil||epoch.VisibleCount!=agentchat.MaxProviderProjectionItems{t.Fatal("full feedback projection lost",why,e,epoch)}
+   var req struct{Input []json.RawMessage}
+   if json.Unmarshal(body,&req)!=nil||len(req.Input)!=260{t.Fatal("unexpected wire item count")}
+   for _,v:=range []string{"Original goal","100 older history items","1 completed Native Patch receipts","exact feedback A","exact feedback B"}{if strings.Count(string(body),v)!=1{t.Fatal("missing/duplicate exact projection",v)}}
+   after,_:=json.Marshal(x.History);if string(before)!=string(after){t.Fatal("canonical history rewritten")}
+   // Ordinary builder still rejects the same unprojected 258 items.
+   c.History=x.History
+   if _,e=agentchat.BuildResponsesRequest(c);e==nil{t.Fatal("ordinary limit widened")}
+  })
+ }
 }

@@ -42,7 +42,7 @@ func BuildChatCompletionsRequest(responsesBody []byte) ([]byte, error) {
 	if in.PreviousID != "" || in.Conversation != "" {
 		return nil, errors.New("Chat Completions supports stateless canonical history only")
 	}
-	if len(in.Input) == 0 || len(in.Input) > maxItems {
+	if len(in.Input) == 0 || len(in.Input) > MaxProviderProjectionItems {
 		return nil, errors.New("invalid canonical input length")
 	}
 	history,suffix,err:=splitTrustedWireSuffix(in.Input)

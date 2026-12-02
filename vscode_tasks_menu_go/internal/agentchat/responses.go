@@ -58,6 +58,9 @@ type RequestConfig struct {
 	Instructions                string
 	CurrentInstructions         string // trusted, mutable server guidance
 	TrustedCurrentSuffix        bool // experimental wire-only developer suffix; never a HistoryItem
+	// Internal server stateless projection only: bounded room for generated
+	// archive/lifecycle notes and the current receipt before journal CAS.
+	AllowProjectionHeadroom bool
 	Mode                        ContextMode
 	PreviousResponseID          string
 	ConversationID              string
@@ -81,7 +84,10 @@ type RequestConfig struct {
 const (
 	maxInstructionsBytes = 1 << 20
 	maxItemBytes         = 512 << 10
-	maxItems             = 256
+	maxItems             = 256 // canonical journal and ordinary builder
+	// Two archive notes, one lifecycle catalog and one current item. This
+	// does not raise the journal, per-item or 4 MiB request limits.
+	MaxProviderProjectionItems = maxItems + 4
 	maxRequestBytes      = 4 << 20
 )
 
@@ -117,8 +123,8 @@ func validHistoryItem(item HistoryItem) error {
 	return nil
 }
 
-func encodeHistory(items []HistoryItem) ([]map[string]string, error) {
-	if len(items) > maxItems {
+func encodeHistory(items []HistoryItem, limit int) ([]map[string]string, error) {
+	if len(items) > limit {
 		return nil, errors.New("too many history items")
 	}
 	out := make([]map[string]string, 0, len(items))
@@ -192,6 +198,8 @@ func UCEModeInstructions() string {
 // In the absence of a verified reference, stateful modes fail closed by
 // replaying local history rather than assuming the provider remembers it.
 func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
+	itemLimit:=maxItems
+	if c.AllowProjectionHeadroom && c.Mode==Stateless && c.PreviousResponseID=="" && c.ConversationID=="" {itemLimit=MaxProviderProjectionItems}
 	// Project a full replay together: a pending call can be in History
 	// while its output is in Next. The output must not change when replayed.
 	// Verified stateful chains retain their existing delta-only behavior.
@@ -210,7 +218,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		if len(c.Next) > maxItems {
 			return nil, errors.New("too many next input items")
 		}
-		if len(c.History) > maxItems-len(c.Next) {
+		if len(c.History) > itemLimit-len(c.Next) {
 			return nil, errors.New("too many history items")
 		}
 		n := len(c.History)
@@ -293,14 +301,14 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 			return nil, fmt.Errorf("invalid stateless provider context: %w", err)
 		}
 	}
-	input, err := encodeHistory(items)
+	input, err := encodeHistory(items,itemLimit)
 	if err != nil {
 		return nil, err
 	}
 	// Use inline layout at the item/byte boundary; optimization must not
 	// introduce a new context admission limit.
 	if suffix != "" {
-		if len(input) >= maxItems || len(suffix) > maxItemBytes {
+		if len(input) >= itemLimit || len(suffix) > maxItemBytes {
 			c.Instructions += suffix
 		} else {
 			input = append(input,map[string]string{"role":"developer","content":suffix})

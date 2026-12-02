@@ -121,6 +121,11 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	// changed instructions and low cache headroom are not compaction triggers.
 	// Explicit provider context rejection is handled by bounded context retry.
 	c.History = contextcompact.FullHistory(x.History, policy)
+	// FullHistory may add archive/lifecycle notes, and the current receipt
+	// is not yet included in the persisted journal. Allow a tiny wire-only
+	// margin rather than compacting the whole prefix immediately before Save.
+	// Generic builders, canonical journal validation and stateful delta stay unchanged.
+	c.AllowProjectionHeadroom = c.Mode == agentchat.Stateless && len(c.Next)<=4 && len(x.History)<=agentchat.MaxProviderProjectionItems
 	body, err := agentchat.BuildResponsesRequest(c)
 	if err == nil {
 		_, err = agentchat.MeasureProviderPayload(p.APIType, body)
