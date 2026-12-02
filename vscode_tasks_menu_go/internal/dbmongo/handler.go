@@ -118,6 +118,7 @@ func (h *Handler) Handle(ctx context.Context, request dbadapter.Envelope) (inter
 		if err := decodeMongoPayload(request.Payload, &payload); err != nil {
 			return nil, mongoProtocolError("INVALID_PAYLOAD", err)
 		}
+		if payload.AgentBatch!=nil{return nil,&dbadapter.ProtocolError{Code:"AGENT_BATCH_UNSUPPORTED",Message:"atomic Agent batch requires built-in MySQL"}}
 		normalized, err := dbadapter.NormalizeMutateRowsPayload(payload)
 		if err != nil {
 			return nil, mongoProtocolError("INVALID_MUTATION", err)

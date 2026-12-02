@@ -27,3 +27,17 @@ func TestStrictDatabaseContract(t *testing.T){
  r.Database="main"
  if sql,err=r.CreateSQL("sqlite");err!=nil||!strings.HasPrefix(sql,"CREATE TABLE \"main\".\"new_table\""){t.Fatalf("%s: %v",sql,err)}
 }
+
+func TestAgentAtomicBatchRequiresAllTableRights(t *testing.T){
+ raw:=`{"profile_id":"HaiTacLocal","database":"config_tool","batch":[{"table":"parent","mutations":[{"action":"insert","values":{"id":1}}]},{"table":"child","mutations":[{"action":"insert","values":{"id":1}},{"action":"update","identity":{"id":1},"values":{"v":"x"}}]},{"table":"parent","mutations":[{"action":"insert","values":{"id":2}}]}]}`
+ req,err:=ParseExecute(raw);if err!=nil{t.Fatal(err)}
+ rights:=req.Required()
+ if len(rights)!=3||rights[0]!=(Choice{"parent",Insert})||rights[1]!=(Choice{"child",Insert})||rights[2]!=(Choice{"child",Update}){t.Fatalf("wrong batch rights: %+v",rights)}
+ if !req.MutatePayload().AgentGuarded||len(req.MutatePayload().AgentBatch)!=3{t.Fatal("batch projection lost")}
+ for _,bad:=range []string{
+ `{"profile_id":"p","database":"main","table":"x","batch":[{"table":"x","mutations":[{"action":"insert","values":{"id":1}}]}]}`,
+ `{"profile_id":"p","database":"main","batch":[]}`,
+ `{"profile_id":"p","database":"main","batch":[{"table":"x","mutations":[{"action":"delete","identity":{}}]}]}`,
+ `{"profile_id":"p","database":"main","batch":[{"table":"x","mutations":[{"action":"insert","values":{"id":{"sql":"NOW()"}}}]}]}`,
+ }{if _,err:=ParseExecute(bad);err==nil{t.Fatalf("accepted invalid batch: %s",bad)}}
+}

@@ -163,3 +163,7 @@ func TestAgentDatabaseAdapterPreflightClassification(t *testing.T){
   if r.Status!="UNKNOWN"{t.Fatal("untrusted phase classification",r)}
  }
 }
+
+func TestAgentDatabaseManualWorkbenchCannotSetBatch(t *testing.T){
+ for _,raw:=range []string{`{"catalog":"main","kind":"table","agent_batch":[{"table":"items","mutations":[{"action":"insert","values":{"id":1}}]}]}`,`{"catalog":"main","kind":"table","agent_guarded":true,"agent_batch":[]}`}{if _,err:=normalizeBrowserDBOperation(dbadapter.OpMutateRows,json.RawMessage(raw));err==nil{t.Fatal("browser accepted internal batch")}}
+}

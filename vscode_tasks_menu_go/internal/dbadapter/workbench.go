@@ -66,6 +66,15 @@ type RowMutation struct {
 	Values   map[string]interface{} `json:"values,omitempty"`
 }
 
+// AgentMutationGroup is an ordered, same-catalog group. Only the internal
+// Agent guarded lane can submit a batch; ordinary Workbench remains single-table.
+const MaxAgentBatchRows = 256
+const MaxAgentBatchGroups = 32
+type AgentMutationGroup struct {
+ Table string `json:"table"`
+ Mutations []RowMutation `json:"mutations"`
+}
+
 type MutateRowsPayload struct {
 	Catalog   string        `json:"catalog,omitempty"`
 	Schema    string        `json:"schema,omitempty"`
@@ -74,9 +83,11 @@ type MutateRowsPayload struct {
 	Mutations []RowMutation `json:"mutations"`
 	// Internal Agent Chat safety mode; never accepted from the browser workbench.
 	AgentGuarded bool `json:"agent_guarded,omitempty"`
+ AgentBatch []AgentMutationGroup `json:"agent_batch,omitempty"`
 }
 
 type RowMutationResult struct {
+ Table string `json:"table,omitempty"`
 	Index        int            `json:"index"`
 	Action       string         `json:"action"`
 	AffectedRows int64          `json:"affected_rows,omitempty"`
@@ -84,6 +95,7 @@ type RowMutationResult struct {
 }
 
 type MutateRowsResult struct {
+ AgentBatch bool `json:"agent_batch,omitempty"`
 	Results []RowMutationResult `json:"results"`
 }
 
@@ -222,6 +234,19 @@ func ValidateBrowseRowsResult(result BrowseRowsResult) error {
 }
 
 func NormalizeMutateRowsPayload(payload MutateRowsPayload) (MutateRowsPayload, error) {
+ if payload.AgentBatch!=nil{
+  if !payload.AgentGuarded||payload.Name!=""||len(payload.Mutations)!=0||payload.Catalog==""||payload.Schema!=""||payload.Kind!="table"||len(payload.AgentBatch)==0||len(payload.AgentBatch)>MaxAgentBatchGroups{return MutateRowsPayload{},fmt.Errorf("invalid internal Agent mutation batch")}
+  total:=0
+  for i,group:=range payload.AgentBatch{
+   if group.Table==""||strings.TrimSpace(group.Table)!=group.Table{return MutateRowsPayload{},fmt.Errorf("invalid batch table")}
+   single,err:=NormalizeMutateRowsPayload(MutateRowsPayload{Catalog:payload.Catalog,Kind:"table",Name:group.Table,Mutations:group.Mutations,AgentGuarded:true})
+   if err!=nil{return MutateRowsPayload{},err}
+   total+=len(single.Mutations)
+   if total>MaxAgentBatchRows{return MutateRowsPayload{},fmt.Errorf("Agent batch exceeds %d mutations",MaxAgentBatchRows)}
+   payload.AgentBatch[i].Mutations=single.Mutations
+  }
+  return payload,nil
+ }
 	payload.Catalog = strings.TrimSpace(payload.Catalog)
 	payload.Schema = strings.TrimSpace(payload.Schema)
 	payload.Kind = strings.TrimSpace(payload.Kind)
@@ -274,10 +299,11 @@ func NormalizeMutateRowsPayload(payload MutateRowsPayload) (MutateRowsPayload, e
 }
 
 func ValidateMutateRowsResult(result MutateRowsResult) error {
-	if len(result.Results) > MaxMutations {
-		return fmt.Errorf("database mutation result exceeds %d entries", MaxMutations)
-	}
+ limit:=MaxMutations
+ if result.AgentBatch{limit=MaxAgentBatchRows}
+ if len(result.Results)>limit{return fmt.Errorf("database mutation result exceeds %d entries",limit)}
 	for i, item := range result.Results {
+  if result.AgentBatch{if err:=validateText("batch result table",item.Table,512,true);err!=nil{return err}}else if item.Table!=""{return fmt.Errorf("unexpected batch result table")}
 		if item.Index != i {
 			return fmt.Errorf("mutation result %d has index %d; expected %d", i+1, item.Index, i)
 		}

@@ -631,7 +631,7 @@ func normalizeBrowserDBOperation(operation dbadapter.Operation, raw json.RawMess
 		if err := decodeDBOperationPayload(raw, &payload); err != nil {
 			return nil, err
 		}
-		if payload.AgentGuarded{return nil,errors.New("agent_guarded is internal to Agent Chat")}
+		if payload.AgentGuarded||payload.AgentBatch!=nil{return nil,errors.New("agent_guarded and agent_batch are internal to Agent Chat")}
 		return dbadapter.NormalizeMutateRowsPayload(payload)
 	case dbadapter.OpObjectAction:
 		var payload dbadapter.ObjectActionPayload

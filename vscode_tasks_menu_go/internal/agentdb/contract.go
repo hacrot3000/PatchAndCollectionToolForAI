@@ -106,7 +106,8 @@ type CreateTable struct{
 type ExecuteRequest struct{
  ProfileID string `json:"profile_id"`
  Database string `json:"database"`
- Table string `json:"table"`
+ Table string `json:"table,omitempty"`
+ Batch []dbadapter.AgentMutationGroup `json:"batch,omitempty"`
  Create *CreateTable `json:"create,omitempty"`
  Mutations []dbadapter.RowMutation `json:"mutations,omitempty"`
 }
@@ -116,7 +117,19 @@ func ParseExecute(raw string)(ExecuteRequest,error){
  return r,r.Validate()
 }
 func (r ExecuteRequest) Validate()error{
- if !validProfileSelector(r.ProfileID)||!ValidDatabase(r.Database)||!ValidTable(r.Table){return errors.New("exact saved profile name or ID, database and table required")}
+ if !validProfileSelector(r.ProfileID)||!ValidDatabase(r.Database){return errors.New("exact saved profile name or ID and database required")}
+ if r.Batch!=nil{
+  if r.Table!=""||r.Create!=nil||r.Mutations!=nil||len(r.Batch)==0||len(r.Batch)>dbadapter.MaxAgentBatchGroups{return errors.New("batch is exclusive with table/create/mutations")}
+  total:=0
+  for _,g:=range r.Batch{
+   single:=ExecuteRequest{ProfileID:r.ProfileID,Database:r.Database,Table:g.Table,Mutations:g.Mutations}
+   if err:=single.Validate();err!=nil{return err}
+   total+=len(g.Mutations)
+   if total>dbadapter.MaxAgentBatchRows{return errors.New("batch exceeds 256 mutations")}
+  }
+  return nil
+ }
+ if !ValidTable(r.Table){return errors.New("exact table required")}
  if (r.Create!=nil)==(len(r.Mutations)>0){return errors.New("choose exactly one create or mutations")}
  if r.Create!=nil{
   _,err:=r.CreateSQL("mysql")
@@ -137,9 +150,15 @@ func (r ExecuteRequest) Validate()error{
  return err
 }
 func (r ExecuteRequest) MutatePayload() dbadapter.MutateRowsPayload {
- return dbadapter.MutateRowsPayload{Catalog:r.Database,Kind:"table",Name:r.Table,Mutations:r.Mutations,AgentGuarded:true}
+ return dbadapter.MutateRowsPayload{Catalog:r.Database,Kind:"table",Name:r.Table,Mutations:r.Mutations,AgentGuarded:true,AgentBatch:r.Batch}
 }
 func (r ExecuteRequest) Required() []Choice{
+ if r.Batch!=nil{
+  var out []Choice
+  seen:=map[Choice]bool{}
+  for _,g:=range r.Batch{for _,c:=range (ExecuteRequest{Table:g.Table,Mutations:g.Mutations}).Required(){if !seen[c]{seen[c]=true;out=append(out,c)}}}
+  return out
+ }
  if r.Create!=nil{return []Choice{{r.Table,Create}}}
  var out []Choice
  seen:=map[Operation]bool{}

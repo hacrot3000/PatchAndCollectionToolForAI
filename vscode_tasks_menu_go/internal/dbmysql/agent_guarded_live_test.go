@@ -60,4 +60,18 @@ func TestAgentGuardedLiveMariaDB(t *testing.T){
  query("CREATE TABLE child(id BIGINT PRIMARY KEY REFERENCES items(id) ON DELETE RESTRICT)")
  if pe:=mutate("items",dbadapter.RowMutation{Action:"delete",Identity:identity});pe!=nil{t.Fatalf("delete: %s",pe.Code)}
  if r:=query("SELECT COUNT(*) FROM items");resultCellString(r.Rows[0][0])!="0"{t.Fatal("delete failed")}
+ // Parent/child writes in a single transaction, in supplied group order.
+ batch:=func(groups ...dbadapter.AgentMutationGroup)(interface{},*dbadapter.ProtocolError){
+  return h.Handle(ctx,adapterRequest(t,"batch",dbadapter.OpMutateRows,dbadapter.MutateRowsPayload{Catalog:"taskdeck_agentdb_fixture",Kind:"table",AgentGuarded:true,AgentBatch:groups}))
+ }
+ parent:=dbadapter.AgentMutationGroup{Table:"items",Mutations:[]dbadapter.RowMutation{{Action:"insert",Values:map[string]interface{}{"id":7,"label":"parent"}}}}
+ child:=dbadapter.AgentMutationGroup{Table:"child",Mutations:[]dbadapter.RowMutation{{Action:"insert",Values:map[string]interface{}{"id":7}}}}
+ result,pe:=batch(parent,child)
+ if pe!=nil{t.Fatalf("atomic batch: %s",pe.Code)}
+ out:=result.(dbadapter.MutateRowsResult)
+ if !out.AgentBatch||len(out.Results)!=2||out.Results[0].Table!="items"||out.Results[1].Table!="child"{t.Fatalf("batch receipt: %+v",out)}
+ parent.Mutations[0].Values["id"]=8
+ child.Mutations[0].Values["id"]=999
+ if _,pe:=batch(parent,child);pe==nil{t.Fatal("invalid FK batch committed")}
+ if r:=query("SELECT COUNT(*) FROM items WHERE id=8");resultCellString(r.Rows[0][0])!="0"{t.Fatal("partial multi-table batch committed")}
 }

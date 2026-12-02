@@ -26,6 +26,7 @@ type agentDBReceipt struct{
  Database string `json:"database,omitempty"`
  Table string `json:"table,omitempty"`
  AffectedRows int64 `json:"affected_rows,omitempty"`
+ Tables []string `json:"tables,omitempty"`
  Created bool `json:"created,omitempty"`
  Message string `json:"message,omitempty"`
 }
@@ -52,6 +53,11 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
  resolved,err:=s.agentDBResolve(x,req.ProfileID,req.Database)
  if err!=nil{receipt.Code="DB_PROFILE_UNAVAILABLE";receipt.Message=err.Error();return receipt.text()}
  defer resolved.clear()
+ if req.Batch!=nil{
+  if resolved.Manifest.ID!=dbmysql.AdapterID||resolved.Manifest.Kind!=dbmysql.AdapterKind||len(resolved.Manifest.Args)!=2||resolved.Manifest.Args[0]!="--db-adapter"||resolved.Manifest.Args[1]!="mysql"{receipt.Code="DB_BATCH_UNSUPPORTED";receipt.Message="Atomic multi-table batch currently requires the built-in MySQL adapter; no write dispatched.";return receipt.text()}
+  seen:=map[string]bool{}
+  for _,g:=range req.Batch{if !seen[g.Table]{seen[g.Table]=true;receipt.Tables=append(receipt.Tables,g.Table)}}
+ }
  err=agentDatabaseGrants.WithAuthorization(agentDBScope(x),resolved.Target,req.Required(),func()error{
   if ctx.Err()!=nil{receipt.Code="DB_CANCELLED_BEFORE_EXECUTION";return nil}
   // Private one-use adapter manager: no session ID enters browser Workbench
@@ -106,10 +112,17 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
    receipt.Created=true
   }else{
    var out dbadapter.MutateRowsResult
-   if json.Unmarshal(response.Payload,&out)!=nil||dbadapter.ValidateMutateRowsResult(out)!=nil||len(out.Results)!=len(req.Mutations){return nil}
-   for i,item:=range out.Results{
-    if item.Error!=nil||item.Index!=i||item.Action!=req.Mutations[i].Action||item.AffectedRows!=1{return nil}
-   }
+   if json.Unmarshal(response.Payload,&out)!=nil||dbadapter.ValidateMutateRowsResult(out)!=nil||out.AgentBatch!=(req.Batch!=nil){return nil}
+   groups:=req.Batch
+   if groups==nil{groups=[]dbadapter.AgentMutationGroup{{Table:req.Table,Mutations:req.Mutations}}}
+   i:=0
+   for _,g:=range groups{for _,m:=range g.Mutations{
+    if i>=len(out.Results){return nil}
+    item:=out.Results[i]
+    if item.Error!=nil||item.Index!=i||item.Action!=m.Action||item.AffectedRows!=1||(out.AgentBatch&&item.Table!=g.Table){return nil}
+    i++
+   }}
+   if i!=len(out.Results){return nil}
    receipt.AffectedRows=int64(len(out.Results))
   }
   receipt.Status="PASS";receipt.Code="";receipt.Message=""
