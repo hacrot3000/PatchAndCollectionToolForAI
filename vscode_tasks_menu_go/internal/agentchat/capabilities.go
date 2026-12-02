@@ -27,6 +27,7 @@ const (
 	ProbeToolCalling      = "tool_calling"
 	ProbePreviousResponse = "previous_response"
 	ProbeConversation     = "conversation"
+	ProbeTrustedSuffix    = "trusted_suffix"
 )
 
 // CapabilityProbeVersion must be bumped whenever probe semantics change so
@@ -43,6 +44,10 @@ type CapabilityRecord struct {
 	Capabilities map[string]string `json:"capabilities"`
 	Detail       map[string]string `json:"detail,omitempty"`
 	ProbedAt     time.Time         `json:"probed_at"`
+	// Private, specific evidence for the experimental wire layout. A normal
+	// capability record or an old verified status alone is insufficient.
+	TrustedSuffixCredential string `json:"trusted_suffix_credential,omitempty"`
+	TrustedSuffixAt *time.Time `json:"trusted_suffix_at,omitempty"`
 }
 
 // capabilityFingerprint binds probe evidence to the exact endpoint, API type
@@ -177,7 +182,7 @@ func (s *CapabilityStore) Put(owner string, rec CapabilityRecord) error {
 	}
 	for name, value := range rec.Capabilities {
 		switch name {
-		case ProbeText, ProbeStreaming, ProbeToolCalling, ProbePreviousResponse, ProbeConversation:
+		case ProbeText, ProbeStreaming, ProbeToolCalling, ProbePreviousResponse, ProbeConversation, ProbeTrustedSuffix:
 		default:
 			return errors.New("unknown capability name")
 		}

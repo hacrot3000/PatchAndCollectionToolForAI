@@ -571,3 +571,47 @@ func TestAgentCapabilityProbeOutputBudgetRespectsModelLimit(t *testing.T){
  if got:=agentCapabilityProbeOutputBudget(agentchat.ModelConfig{MaxOutputTokens:160000});got<512||got>2048{t.Fatalf("probe budget=%d",got)}
  if got:=agentCapabilityProbeOutputBudget(agentchat.ModelConfig{MaxOutputTokens:256});got!=256{t.Fatalf("model ceiling ignored: %d",got)}
 }
+
+
+func TestAgentTrustedSuffixProbeGatesNewRequests(t *testing.T){
+ s,id:=agentUnverifiedToolFixture(t)
+ p:=agentProviderFixture();p.CacheTrustedSuffix=true;p.Stream=false
+ providers,e:=s.agentChatProviders();if e!=nil{t.Fatal(e)}
+ if e=providers.Put("local",p);e!=nil{t.Fatal(e)}
+ m:=p.Models[0];key:="TEST-KEY"
+ store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
+ x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+ cfg:=agentchat.RequestConfig{Model:m.ID,Mode:agentchat.Stateless,Instructions:"stable",CurrentInstructions:" current plan",Next:[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}}
+ check:=func(credential string,want bool){
+  t.Helper()
+  raw,e:=s.agentBuildCachedContextRequest(nil,x,m,p,credential,cfg)
+  if e!=nil||strings.Contains(string(raw),`"role":"developer"`)!=want||!strings.Contains(string(raw),"current plan"){t.Fatal("wrong suffix admission",want,e)}
+ }
+ check(key,false)
+ calls:=0
+ s.AgentChatCall=func(ctx context.Context,q agentchat.ProviderConfig,k string,body []byte)(agentchat.ResponsesResult,error){
+  calls++
+  var req struct{Input []map[string]string;Tools []json.RawMessage;Store bool}
+  if json.Unmarshal(body,&req)!=nil||len(req.Input)<2||len(req.Tools)!=0||req.Store{t.Fatal("unsafe probe")}
+  last:=req.Input[len(req.Input)-1]
+  prefix:=" Current trusted update: output exactly "
+  suffix:=" and no other text."
+  if last["role"]!="developer"||!strings.HasPrefix(last["content"],prefix)||!strings.HasSuffix(last["content"],suffix){t.Fatal("missing developer challenge")}
+  token:=strings.TrimSuffix(strings.TrimPrefix(last["content"],prefix),suffix)
+  return agentchat.ResponsesResult{ResponseID:"resp_probe",Text:token},nil
+ }
+ invoke:=func(consent bool)*httptest.ResponseRecorder{
+  return agentProviderRequest(t,s.agentChatProviderProbeAPI,http.MethodPost,"/api/agent/providers/probe",map[string]any{"provider_id":p.ID,"model_id":m.ID,"confirm_external":consent,"capabilities":[]string{agentchat.ProbeTrustedSuffix}})
+ }
+ if w:=invoke(false);w.Code!=403||calls!=0{t.Fatal("probe ran without consent")}
+ if w:=invoke(true);w.Code!=200||!strings.Contains(w.Body.String(),`"trusted_suffix":"verified"`)||calls!=2{t.Fatal("probe failed",w.Code,w.Body.String(),calls)}
+ check(key,true);check("rotated",false)
+ caps,e:=s.agentChatCapabilities();if e!=nil{t.Fatal(e)}
+ rec,ok,e:=caps.Get("local",p.ID,m.ID,agentchat.CapabilityFingerprint(p,m));if e!=nil||!ok{t.Fatal("missing evidence",e)}
+ expired:=time.Now().Add(-25*time.Hour);rec.TrustedSuffixAt=&expired
+ if e=caps.Put("local",rec);e!=nil{t.Fatal(e)}
+ check(key,false)
+ s.AgentChatCall=func(context.Context,agentchat.ProviderConfig,string,[]byte)(agentchat.ResponsesResult,error){return agentchat.ResponsesResult{ResponseID:"resp_wrong",Text:"USER_OVERRIDE"},nil}
+ if w:=invoke(true);w.Code!=200||!strings.Contains(w.Body.String(),`"trusted_suffix":"inconclusive"`){t.Fatal("bad challenge verified",w.Code,w.Body.String())}
+ check(key,false)
+}
