@@ -78,6 +78,10 @@ func (s *Store) archiveCollectionHistory(x *Session) error {
  if until<=1{return nil}
  removed:=make([]bool,count)
  archived:=make([]HistoryItem,0,until)
+ // A live tool record must retain its exact canonical source call. Manifest
+ // reads normally have no tool record; never archive an exceptional one.
+ protected:=make(map[string]bool,len(x.ToolCalls))
+ for _,call:=range x.ToolCalls{protected[call.CallID]=true}
  // Remove only completed read-only tool pairs, generated Collection fallback
  // observations, old assistant narration and redundant coordinator messages.
  // Never remove other human messages,
@@ -87,7 +91,7 @@ func (s *Store) archiveCollectionHistory(x *Session) error {
   if redundantStandaloneContinuation(item) {
    removed[i]=true;archived=append(archived,item);continue
   }
-  if item.Type=="function_call" && item.Name=="taskdeck_collect_workspace" &&
+  if item.Type=="function_call" && (item.Name=="taskdeck_collect_workspace" || item.Name==AIManifestToolName) && !protected[item.CallID] &&
    i+1<until && x.History[i+1].Type=="function_call_output" &&
    x.History[i+1].CallID==item.CallID {
    removed[i],removed[i+1]=true,true

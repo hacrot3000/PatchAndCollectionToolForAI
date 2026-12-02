@@ -443,8 +443,11 @@ func validateSession(x Session) error {
 	if x.Mode != Stateless && x.Mode != PreviousResponse && x.Mode != Conversation {
 		return ErrInvalidSession
 	}
-	if x.Status == "" || len(x.Status) > 64 || len(x.History) > maxItems {
-		return ErrInvalidSession
+	if x.Status == "" || len(x.Status) > 64 {
+		return invalidSessionField("status")
+	}
+	if len(x.History) > maxItems {
+		return invalidSessionField("history_item_limit")
 	}
 	// Canonical replay integrity: no orphan tool output, no duplicate call ID.
 	seenCallIDs := make(map[string]bool, len(x.History))
@@ -795,7 +798,7 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			}
 		}
 		if !s.matchesProject(x) {
-			return ErrInvalidSession
+			return invalidSessionField("project_binding")
 		}
 		existing, e := s.readLocked(x.ID)
 		if errors.Is(e, ErrNotFound) {
@@ -835,7 +838,7 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			if existing.Owner != x.Owner || existing.Workspace != x.Workspace || existing.ProjectID != x.ProjectID || ((existing.ProviderID != x.ProviderID || existing.ModelID != x.ModelID) && messageOwner == "" && len(selectedAdmission) == 0) || existing.Mode != x.Mode || !existing.CreatedAt.Equal(x.CreatedAt) ||
 				x.HistoryArchiveParts != existing.HistoryArchiveParts || x.ArchivedHistoryItems != existing.ArchivedHistoryItems ||
 				x.PatchArchiveParts != existing.PatchArchiveParts || x.ArchivedPatchCalls != existing.ArchivedPatchCalls {
-				return ErrInvalidSession
+				return invalidSessionField("immutable_session_binding")
 			}
 		}
 		if len(selectedAdmission) > 0 {
@@ -861,7 +864,7 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 				return err
 			}
 		} else if e == nil && !preservesPendingUserTurn(existing.PendingUserTurn, x.PendingUserTurn) {
-			return ErrInvalidSession
+			return invalidSessionField("pending_user_turn_binding")
 		}
 		// Every PREPARED journal save must still reference the exact staged
 		// bytes, including updates that retain the same provider run ID.

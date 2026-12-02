@@ -164,3 +164,31 @@ func TestHistoryArchiveRetainsFullHistoryBelowActualLimits(t *testing.T){
  x,err=store.Save(x,0);if err!=nil{t.Fatal(err)}
  if len(x.History)!=expected||x.HistoryArchiveParts!=0{t.Fatalf("premature archive: %d/%d parts=%d",len(x.History),expected,x.HistoryArchiveParts)}
 }
+
+func TestArchiveCompletedManifestPairsAtHistoryLimit(t *testing.T){
+ store,err:=NewStore(filepath.Join(t.TempDir(),"private"));if err!=nil{t.Fatal(err)}
+ x,err:=NewSession("local","/project","id","provider","model",Stateless);if err!=nil{t.Fatal(err)}
+ x.History=[]HistoryItem{{Type:"user",Content:"Original owner goal"}}
+ for i:=0;i<127;i++{
+  id:=fmt.Sprintf("manifest-%d",i)
+  x.History=append(x.History,HistoryItem{Type:"function_call",CallID:id,Name:AIManifestToolName,Arguments:"{}"},HistoryItem{Type:"function_call_output",CallID:id,Content:"manifest observation"})
+ }
+ x.History=append(x.History,HistoryItem{Type:"function_call",CallID:"pending-read",Name:"taskdeck_collect_workspace",Arguments:"{}"})
+ x.Status="requesting_ai"
+ x,err=store.Save(x,0);if err!=nil{t.Fatal(err)}
+ if len(x.History)!=256{t.Fatalf("expected exact limit, got %d",len(x.History))}
+ x.History=append(x.History,HistoryItem{Type:"function_call_output",CallID:"pending-read",Content:"exact native receipt"})
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if len(x.History)>=256||x.HistoryArchiveParts==0||x.History[0].Content!="Original owner goal"||x.History[len(x.History)-1].Content!="exact native receipt"{t.Fatal("archive did not preserve active evidence")}
+ seen:=map[string]int{}
+ for _,it:=range x.History{if it.Type=="function_call"&&it.Name==AIManifestToolName{seen[it.CallID]++}}
+ for part:=uint64(1);part<=x.HistoryArchiveParts;part++{
+  rows,e:=store.ArchivedCollectionHistory(x.ID,x.Owner,part);if e!=nil{t.Fatal(e)}
+  for i:=0;i<len(rows);i+=2{
+   if i+1>=len(rows)||rows[i].Name!=AIManifestToolName||rows[i+1].Type!="function_call_output"||rows[i].CallID!=rows[i+1].CallID{t.Fatal("broken archived pair")}
+   seen[rows[i].CallID]++
+  }
+ }
+ if len(seen)!=127{t.Fatalf("lost manifest evidence: %d",len(seen))}
+ for _,n:=range seen{if n!=1{t.Fatal("duplicate archived evidence")}}
+}

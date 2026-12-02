@@ -137,7 +137,11 @@ func (s *Server) recoverAgentReceivedResponseLocked(store *agentchat.Store,x age
  }
  fresh.AppendEvent("turn_interrupted","failed","",code)
  saved,e=store.Save(fresh,fresh.Revision)
- if e!=nil{s.recordAgentResponseSaveDiagnostic(fresh,"response.recovery_failed",e);return fresh,true,e}
+ if e!=nil{
+  agentRememberResponseRecoveryFailure(x,e)
+  s.recordAgentResponseSaveDiagnostic(fresh,"response.recovery_failed",e)
+  return fresh,true,e
+ }
  s.recordAgentDebugEvent(x.Owner,x.ID,"","response_storage","response.recovery_required",code,"Abandoned turn closed without provider replay; inspect conversation before continuing")
  return saved,true,nil
 }
@@ -148,6 +152,7 @@ func (s *Server) recoverAgentReceivedResponseOne(ctx context.Context,store *agen
  if ctx.Err()!=nil{return false}
  x,err:=store.Get(id,"local")
  if err!=nil||x.Workspace!=s.Workspace||!agentResponseRecoveryCandidate(x){return false}
+ if failure:=agentResponseRecoveryFailureFor(x);failure!=nil&&time.Now().Before(failure.NextAt){return true}
  if agentRequestActive(s.Workspace,"local",id){return true}
  release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),"local",id)
  if !ok{return true}

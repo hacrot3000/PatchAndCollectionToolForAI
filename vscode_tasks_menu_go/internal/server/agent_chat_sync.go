@@ -1,6 +1,7 @@
 package server
 
 import (
+ "time"
 	"context"
 	"errors"
 	"net/http"
@@ -43,6 +44,10 @@ func (s *Server) agentChatSyncAPI(w http.ResponseWriter, r *http.Request, id str
 	}
 	if x.Workspace != s.agentOwnerWorkspace() {
 		http.Error(w, "workspace mismatch", 403)
+		return
+	}
+	if failure:=agentResponseRecoveryFailureFor(x);failure!=nil&&time.Now().Before(failure.NextAt){
+		http.Error(w, "Local response recovery blocked ("+failure.Code+"); retry deferred", http.StatusConflict)
 		return
 	}
 	if recovered, handled, recoveryErr := s.recoverAgentReceivedResponseLocked(store, x, true); handled {

@@ -2191,6 +2191,9 @@ function agentLivePhase(session){
    (retry.mode==='unlimited'?' (unlimited)':' / 6 total attempts')+'…'+stagnationHint+(stagnant?' · Stop request to cancel':'')};
  }
  if(session.status==='requesting_ai'){
+  if(session.response_recovery_failure?.code){
+   return {message:'Local session recovery blocked · '+session.response_recovery_failure.code+' · native execution not confirmed active · recovery will retry locally; do not resend.',error:true};
+  }
   if(turn?.error&&/provider responded; local response save failed/i.test(turn.error))return {message:'AI response received · local save failed · checking recovery checkpoint. Do not resend.',error:true};
   if(!turn?.error&&turn?.phase==='sending'&&!turn.acknowledged&&!newer.some(e=>e.kind==='turn_started'||e.kind==='feedback_prepared'||e.kind==='provider_egress'))return {message:'Sending request…'};
   if(lastEvent?.kind==='collect_started')return {message:'Running native Patch Tool COLLECT… large-file extraction in progress. Stop to cancel.'};
@@ -2976,6 +2979,7 @@ async function selectAgentSession(id){
  sess.retry_runtime=data.retry_runtime||null;
  sess.live_preview=data.live_preview||null;
  sess.native_work_wait=data.native_work_wait||'';
+ sess.response_recovery_failure=data.response_recovery_failure||null;
  sess.auto_feedback_diagnostic=data.auto_feedback_diagnostic||null;
  sess.collection_resume_eligible=data.collection_resume_eligible===true;
  sess.receipt_resend=data.receipt_resend||null;

@@ -376,6 +376,7 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 		"retry_runtime": agentRetrySnapshot(s.Workspace,aiPlanOwner(r),id),
 		"live_preview": agentLivePreviewForSession(s.Workspace, item),
 		"native_work_wait":agentNativeWaitSnapshot(s.Workspace,item.Owner,id),
+		"response_recovery_failure":agentResponseRecoveryFailureFor(item),
 		"provider_review": review,
 		"collection_resume_eligible": resumeEligible,
 		"receipt_resend":resendTarget,
