@@ -200,7 +200,7 @@ func (a ConfiguredProviderAdapter) Execute(ctx context.Context, spec RunSpec, hi
 	// their output reservation. The verified mandatory input never changes.
 	if hints,ok:=a.Resolver.(ProviderOutputBudgetHints);ok&&(spec.RetryMode==RetryLimited||spec.RetryMode==RetryUnlimited){
 		if candidate,ok:=capStatelessOutputReservation(payload,hints.OutputBudgetHint(ctx,spec,resolved));ok{
-			if m,e:=MeasureProviderPayload(resolved.Config.APIType,candidate);e==nil&&(model.MaxInputTokens<=0||m.WireBytes<=model.MaxInputTokens){payload=candidate}
+			if _,e:=MeasureProviderPayload(resolved.Config.APIType,candidate);e==nil{payload=candidate}
 		}
 	}
 	result, streamedText, publishedCalls, err := a.invokeWithRetry(ctx, spec, resolved, payload, sink, history)
@@ -409,9 +409,7 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 				if incompleteRecoverySent||!runProviderRetryAllowed(spec.RetryMode,attempt,err){return result,streamedText,publishedCalls,err}
 				constrained,_,ok:=RetryConstrainedOutputPayload(payload,resolved.Config)
 				if !ok{return result,streamedText,publishedCalls,err}
-				m,e:=MeasureProviderPayload(resolved.Config.APIType,constrained)
-				model,_:=resolved.Config.FindModel(spec.ModelID)
-				if e!=nil||(model.MaxInputTokens>0&&m.WireBytes>model.MaxInputTokens){return result,streamedText,publishedCalls,err}
+				if _,e:=MeasureProviderPayload(resolved.Config.APIType,constrained);e!=nil{return result,streamedText,publishedCalls,err}
 				nextPayload=constrained
 				incompleteRecoverySent=true
 				recovery="bounded_output"

@@ -125,9 +125,11 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	build:=func(c RequestConfig)([]byte,error){
 		body,e:=BuildResponsesRequest(c)
 		if e!=nil{return nil,e}
-		m,e:=MeasureProviderPayload(provider.APIType,body)
-		if e!=nil{return nil,e}
-		if model.MaxInputTokens>0&&m.WireBytes>model.MaxInputTokens{return nil,ErrProviderContextBudget}
+		// Wire bytes are not model tokens. The measured token estimate is
+		// diagnostic only; let the provider report an actual context rejection.
+		// MeasureProviderPayload still validates the target format and hard
+		// transport size. Never reduce or discard mandatory snapshot history.
+		if _,e:=MeasureProviderPayload(provider.APIType,body);e!=nil{return nil,e}
 		return body,nil
 	}
 	canonical, err := build(options)
@@ -142,8 +144,8 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	// Do not pass the converted Chat Completions body to the invoker: both
 	// streaming and non-streaming transports expect canonical input and
 	// perform the conversion themselves.
-	// build checked the original conservative byte budget for the actual
-	// target format; the token estimate remains diagnostic only.
+	// The build validated the actual target format and technical byte
+	// limit, not an estimated model input quota.
 	// Try bounded advisory data only after the original mandatory request
 	// passes validation. If additional observations cannot fit, retain the
 	// original valid payload rather than introducing a new admission blocker.
@@ -157,7 +159,7 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 			if valid {
 				options.History=append(append([]HistoryItem(nil),options.History...),notes...)
 				if enriched,e:=BuildResponsesRequest(options);e==nil {
-					if m,e:=MeasureProviderPayload(provider.APIType,enriched);e==nil&&(model.MaxInputTokens<=0||m.WireBytes<=model.MaxInputTokens){
+					if _,e:=MeasureProviderPayload(provider.APIType,enriched);e==nil{
 						return enriched,nil
 					}
 				}
