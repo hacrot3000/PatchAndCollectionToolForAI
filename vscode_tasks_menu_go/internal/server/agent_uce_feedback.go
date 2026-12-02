@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -66,6 +67,23 @@ func agentUCERejectionFeedback(err error) string {
 			message += " " + advice
 		}
 		return agentRejectedPatchFeedback("UCE_INVALID", message, true)
+	}
+	// Envelope syntax is independent of source coverage. Generic advice to
+	// COLLECT again wastes tokens and can create a denial/read/denial loop.
+	// Keep the reason code and no-execution receipt stable for older journals.
+	var repair string
+	switch {
+	case errors.Is(err,agentchat.ErrUCEEnvelopeSize):
+		repair="UCE_ENVELOPE_SIZE: use a smaller valid UTF-8 edit; split oversized edits."
+	case errors.Is(err,agentchat.ErrUCEEnvelopeObject),errors.Is(err,agentchat.ErrUCEEnvelopeTrailing):
+		repair="UCE_ENVELOPE_OBJECT: send exactly one JSON object, no prose or trailing JSON."
+	case errors.Is(err,agentchat.ErrUCEEnvelopeField):
+		repair="UCE_ENVELOPE_FIELD: use exactly one lowercase e field; remove all extra or duplicate keys."
+	case errors.Is(err,agentchat.ErrUCEEnvelopeString):
+		repair="UCE_ENVELOPE_STRING: e must be a non-null JSON string containing the compact edit program."
+	}
+	if repair!=""{
+		return agentRejectedPatchFeedback("UCE_INVALID",repair+" Correct only the envelope and reuse existing verified evidence. No new COLLECT needed for this error.",true)
 	}
 	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; no file was changed. Use a verified short reference or a fresh targeted COLLECT.", true)
 }
