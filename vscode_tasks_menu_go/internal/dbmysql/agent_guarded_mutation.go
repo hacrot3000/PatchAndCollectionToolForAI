@@ -3,6 +3,7 @@ package dbmysql
 import (
  "context"
  "errors"
+ "regexp"
  "strconv"
  "strings"
 
@@ -37,10 +38,86 @@ func agentGuardCount(r dbadapter.ExecuteResult)(int64,error){
  return strconv.ParseInt(strings.TrimSpace(resultCellString(r.Rows[0][0])),10,64)
 }
 
+// Only a complete single assignment to NEW.created_at/updated_at using a
+// native timestamp expression is admitted. No comments, BEGIN/END, additional
+// statements, dynamic SQL, user variables, stored routines or arbitrary
+// expressions. The name of the trigger is never an authorization.
+var agentTimestampAssignment = regexp.MustCompile("(?i)^SET[ \\t\\r\\n]+NEW[ \\t]*\\.[ \\t]*(updated_at|created_at|\x60updated_at\x60|\x60created_at\x60)[ \\t]*=[ \\t]*(CURRENT_TIMESTAMP(?:[ \\t]*\\([ \\t]*[0-6]?[ \\t]*\\))?|NOW[ \\t]*\\([ \\t]*[0-6]?[ \\t]*\\))[ \\t\\r\\n]*;?$")
+
+func agentTimestampTrigger(body,timing,event string,columns map[string]mysqlBrowseColumn)(string,bool){
+ if !strings.EqualFold(timing,"BEFORE")||(event!="INSERT"&&event!="UPDATE"){return "",false}
+ match:=agentTimestampAssignment.FindStringSubmatch(strings.TrimSpace(body))
+ if len(match)==0{return "",false}
+ name:=strings.ToLower(strings.Trim(match[1],"`"))
+ col,ok:=columns[name]
+ if !ok{return "",false}
+ typ:=strings.ToLower(col.Type)
+ if typ!="timestamp"&&typ!="datetime"&&!strings.HasPrefix(typ,"timestamp(")&&!strings.HasPrefix(typ,"datetime("){return "",false}
+ return name,true
+}
+
+// Only incoming FK actions can modify other rows as a consequence of
+// ordinary INSERT/UPDATE/DELETE. INSERT never cascades. For UPDATE, an
+// incoming cascade is harmless only if the referenced column is proven
+// unchanged, including generated/ON UPDATE columns and allowed triggers.
+func agentFKCanWrite(rule,event,column,extra string,changed map[string]bool)bool{
+ switch strings.ToUpper(strings.TrimSpace(rule)){
+ case "RESTRICT","NO ACTION":return false
+ case "CASCADE","SET NULL","SET DEFAULT":
+  if event=="DELETE"{return true}
+  if event=="UPDATE"{
+   extra=strings.ToLower(strings.TrimSpace(extra))
+   return column==""||changed[strings.ToLower(column)]||(extra!=""&&extra!="auto_increment")
+  }
+ }
+ return true
+}
+
+func(h *Handler)agentGuardEffects(ctx context.Context,p dbadapter.MutateRowsPayload,columns map[string]mysqlBrowseColumn,query func(context.Context,string,int)(dbadapter.ExecuteResult,error))string{
+ actions:=map[string]bool{}
+ changed:=map[string]bool{}
+ for _,m:=range p.Mutations{
+  actions[strings.ToUpper(m.Action)]=true
+  if m.Action=="update"{for k:=range m.Values{changed[strings.ToLower(strings.TrimSpace(k))]=true}}
+ }
+ // Use case-insensitive metadata predicates conservatively: on a
+ // case-sensitive server similarly named objects can cause refusal, not
+ // an unsafe omission. The actual write target was verified exactly.
+ cat,name:=mysqlTextExpression(p.Catalog,h.config.Charset),mysqlTextExpression(p.Name,h.config.Charset)
+ triggers,err:=query(ctx,"SELECT EVENT_MANIPULATION, ACTION_TIMING, ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = "+cat+" AND EVENT_OBJECT_TABLE = "+name,dbadapter.MaxRows)
+ if err!=nil||triggers.Truncated{return "AGENT_DATABASE_METADATA_UNVERIFIED"}
+ for _,row:=range triggers.Rows{
+  if len(row)!=3{return "AGENT_DATABASE_METADATA_UNVERIFIED"}
+  event:=strings.ToUpper(resultCellString(row[0]))
+  if event!="INSERT"&&event!="UPDATE"&&event!="DELETE"{return "AGENT_DATABASE_METADATA_UNVERIFIED"}
+  if !actions[event]{continue}
+  name,ok:=agentTimestampTrigger(resultCellString(row[2]),resultCellString(row[1]),event,columns)
+  if !ok{return "AGENT_DATABASE_TRIGGER_UNSAFE"}
+  if event=="UPDATE"{changed[name]=true}
+ }
+ if !actions["UPDATE"]&&!actions["DELETE"]{return ""}
+ // LEFT JOIN deliberately retains missing rule/column metadata as NULL;
+ // unknown or incomplete metadata must never imply a harmless cascade.
+ sql:="SELECT r.UPDATE_RULE, r.DELETE_RULE, k.REFERENCED_COLUMN_NAME, c.EXTRA "+
+  "FROM information_schema.KEY_COLUMN_USAGE k "+
+  "LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON BINARY r.CONSTRAINT_SCHEMA = BINARY k.CONSTRAINT_SCHEMA AND BINARY r.CONSTRAINT_NAME = BINARY k.CONSTRAINT_NAME AND BINARY r.TABLE_NAME = BINARY k.TABLE_NAME "+
+  "LEFT JOIN information_schema.COLUMNS c ON BINARY c.TABLE_SCHEMA = BINARY k.REFERENCED_TABLE_SCHEMA AND BINARY c.TABLE_NAME = BINARY k.REFERENCED_TABLE_NAME AND BINARY c.COLUMN_NAME = BINARY k.REFERENCED_COLUMN_NAME "+
+  "WHERE k.REFERENCED_TABLE_SCHEMA = "+cat+" AND k.REFERENCED_TABLE_NAME = "+name
+ fks,err:=query(ctx,sql,dbadapter.MaxRows)
+ if err!=nil||fks.Truncated{return "AGENT_DATABASE_METADATA_UNVERIFIED"}
+ for _,row:=range fks.Rows{
+  if len(row)!=4||row[0]==nil||row[1]==nil||row[2]==nil||row[3]==nil{return "AGENT_DATABASE_METADATA_UNVERIFIED"}
+  col,extra:=resultCellString(row[2]),resultCellString(row[3])
+  if actions["UPDATE"]&&agentFKCanWrite(resultCellString(row[0]),"UPDATE",col,extra,changed){return "AGENT_DATABASE_FK_CASCADE"}
+  if actions["DELETE"]&&agentFKCanWrite(resultCellString(row[1]),"DELETE",col,extra,changed){return "AGENT_DATABASE_FK_CASCADE"}
+ }
+ return ""
+}
+
 // Private Agent Chat DML uses one transactional worker from metadata lock to
 // commit. All rows are atomic and must affect exactly one row. Fail closed
-// for unknown metadata visibility, views, non-InnoDB tables, trigger and FK
-// participants. Normal Workbench grid operations retain their old semantics.
+// for unknown metadata visibility, non-InnoDB, and unapproved indirect
+// writes. Normal Workbench grid operations retain their old semantics.
 func(h *Handler)mutateRowsAgentGuarded(ctx context.Context,p dbadapter.MutateRowsPayload)(interface{},*dbadapter.ProtocolError){
  fail:=func(code string)(interface{},*dbadapter.ProtocolError){
   return nil,&dbadapter.ProtocolError{Code:code,Message:"Agent guarded mutation refused or not confirmed; inspect exact state before another write"}
@@ -60,18 +137,11 @@ func(h *Handler)mutateRowsAgentGuarded(ctx context.Context,p dbadapter.MutateRow
  object,err:=query(ctx,"SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE "+objectPredicate,2)
  if err!=nil||object.Truncated||len(object.Rows)!=1||len(object.Rows[0])!=2||
   !strings.EqualFold(resultCellString(object.Rows[0][0]),"BASE TABLE")||!strings.EqualFold(resultCellString(object.Rows[0][1]),"InnoDB"){return fail("AGENT_DATABASE_BASE_TABLE_REQUIRED")}
- for _,sql:=range []string{
-  "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE BINARY EVENT_OBJECT_SCHEMA = "+cat+" AND BINARY EVENT_OBJECT_TABLE = "+name,
-  "SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_NAME IS NOT NULL AND (("+objectPredicate+") OR (BINARY REFERENCED_TABLE_SCHEMA = "+cat+" AND BINARY REFERENCED_TABLE_NAME = "+name+"))",
- }{
-  result,err:=query(ctx,sql,1)
-  if err!=nil{return fail("AGENT_DATABASE_METADATA_UNVERIFIED")}
-  count,err:=agentGuardCount(result);if err!=nil||count!=0{return fail("AGENT_DATABASE_INDIRECT_WRITE")}
- }
  columns,identity,err:=h.browseMetadataWith(ctx,p.Catalog,p.Name,query,true)
  if err!=nil||len(columns)==0{return fail("AGENT_DATABASE_METADATA_UNVERIFIED")}
  byName:=map[string]mysqlBrowseColumn{}
  for _,c:=range columns{byName[strings.ToLower(c.Name)]=c}
+ if code:=h.agentGuardEffects(ctx,p,byName,query);code!=""{return fail(code)}
  // Validate the complete batch before the first write.
  statements:=make([]string,0,len(p.Mutations))
  for _,mutation:=range p.Mutations{

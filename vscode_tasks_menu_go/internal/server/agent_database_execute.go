@@ -141,6 +141,8 @@ func agentDBApplyAdapterFailure(r *agentDBReceipt,manifest dbadapter.Manifest,op
  case "AGENT_DATABASE_BASE_TABLE_REQUIRED":message="Target could not be verified as an InnoDB base table."
  case "AGENT_DATABASE_METADATA_UNVERIFIED":message="Could not verify required table, constraint or column metadata."
  case "AGENT_DATABASE_INDIRECT_WRITE":message="Target participates in a trigger or foreign key; indirect writes are not enabled."
+ case "AGENT_DATABASE_TRIGGER_UNSAFE":message="A trigger matching the requested operation is not a verified single-row timestamp assignment; indirect writes are not enabled."
+ case "AGENT_DATABASE_FK_CASCADE":message="The requested update/delete may change other rows through a foreign-key action; indirect writes are not enabled."
  case "AGENT_DATABASE_ROW_IDENTITY":message="Complete non-null row identity is required."
  case "AGENT_DATABASE_INVALID_MUTATION":message="Mutation does not match the verified table schema or row identity."
  case "AGENT_DATABASE_INTERRUPTED","AGENT_DATABASE_MUTATION_FAILED","AGENT_DATABASE_ROW_NOT_CHANGED","AGENT_DATABASE_RESULT_INVALID","AGENT_DATABASE_COMMIT_UNKNOWN":
