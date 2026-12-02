@@ -25,21 +25,41 @@ func(s *Server)autoResumeRecoveredCollectionOne(ctx context.Context,store *agent
  }
  if !agentRecoveredCollectionResumeCandidate(x){release();return false}
  runID:=x.ProviderRun.ID
- // Record the single recovery attempt BEFORE releasing the lease. The
- // normal message API rechecks the exact revision, owner and workspace.
- // Crash/admission failure here leaves the explicit Resume action available.
- x.AppendEvent("collection_resume_attempted",x.Status,x.ProviderRun.CallID,runID)
- saved,err:=store.Save(x,x.Revision)
  release()
+ // The attempt marker belongs in the NEW message's PREPARED CAS, not a
+ // pre-admission write. A crash or a temporary lease/format failure before
+ // admission must not consume the only authorized recovery.
+ msg:=recoveredCollectionResumeMessage(runID)
+ requestID:="collect-recovered-"+agentchat.ProviderPayloadDigest([]byte(id+"\x00"+runID))
+ body,err:=json.Marshal(map[string]any{"message":msg,"confirm_external":true,"expected_revision":x.Revision,"request_id":requestID})
  if err!=nil{return false}
- msg:="TaskDeck user-authorized recovery of the ORIGINAL unfinished conversation after a verified local Collection validation failure. This is a new continuation, not replay of provider run "+runID+". Preserve all native Patch receipts and plan acceptance. Correct the rejected request using the current native COLLECT contract, choose a narrower action, and never assume the rejected request produced evidence."
- body,err:=json.Marshal(map[string]any{"message":msg,"confirm_external":true,"expected_revision":saved.Revision,"request_id":"collect-resume-"+id+"-"+runID})
- if err!=nil{return true}
- req:=httptest.NewRequest(http.MethodPost,"/api/agent/sessions/"+id+"/messages",bytes.NewReader(body)).WithContext(collectionContinuationContext(ctx))
+ req:=httptest.NewRequest(http.MethodPost,"/api/agent/sessions/"+id+"/messages",bytes.NewReader(body)).
+  WithContext(context.WithValue(collectionContinuationContext(ctx),recoveredCollectionAutoResumeKey{},runID))
  req.Header.Set("Content-Type","application/json")
  w:=httptest.NewRecorder()
- s.agentChatMessageAPI(w,req,id)
+ s.agentChatMessageForOwner(w,req,id,x.Owner)
+ if w.Code!=http.StatusOK&&ctx.Err()==nil{
+  release,ok:=lockAgentTurn(s.Workspace,x.Owner,id)
+  if ok{
+   defer release()
+   current,e:=store.Get(id,x.Owner)
+   // Only failures before admission can be deferred. If PREPARED was
+   // committed, its new run ID owns recovery; never resubmit it here.
+   if e==nil&&current.Workspace==s.Workspace&&current.ProviderRun!=nil&&current.ProviderRun.ID==runID&&agentRecoveredCollectionResumeCandidate(current){
+    current.AppendEvent("collection_recovered_deferred",current.Status,current.ProviderRun.CallID,runID)
+    if _,e=store.Save(current,current.Revision);e==nil{
+     s.recordAgentDebugEvent(x.Owner,id,current.ProviderRun.CallID,"collection","collection.recovered_resume_deferred","HTTP_"+strconv.Itoa(w.Code),"New recovery admission deferred; no old provider request replayed")
+    }
+   }
+  }
+ }
  return true
+}
+
+type recoveredCollectionAutoResumeKey struct{}
+
+func recoveredCollectionResumeMessage(runID string)string{
+ return "TaskDeck user-authorized recovery of the ORIGINAL unfinished conversation after a verified local Collection validation failure. This is a new continuation, not replay of provider run "+runID+". Preserve all native Patch receipts and plan acceptance. Correct the rejected request using the current native COLLECT contract, choose a narrower action, and never assume the rejected request produced evidence."
 }
 
 // Private in-process provenance, never a wire field or header.

@@ -777,6 +777,14 @@ func validNewUserMessageAdmission(old, next Session, owner string) bool {
 		old.ProviderRun.Phase == "prepared" || old.ProviderRun.Phase == "sending") {
 		return false
 	}
+	if next.ProviderRun.CollectionAutoResume {
+		if old.Status!="failed" || old.ProviderRun==nil || old.ProviderRun.Kind!="collection" ||
+			(old.ProviderRun.Phase!="unknown"&&old.ProviderRun.Phase!="acknowledged") ||
+			!CollectionAutoResumeConsent(old) || old.ProviderID!=next.ProviderID || old.ModelID!=next.ModelID ||
+			old.ProviderRun.ProviderFingerprint!=next.ProviderRun.ProviderFingerprint || next.TurnBinding.ContextMode!=Stateless {
+			return false
+		}
+	}
 	if old.ProviderID != next.ProviderID || old.ModelID != next.ModelID {
 		if next.TurnBinding.ContextMode != Stateless || next.PreviousResponseID != "" || next.ConversationID != "" {
 			return false

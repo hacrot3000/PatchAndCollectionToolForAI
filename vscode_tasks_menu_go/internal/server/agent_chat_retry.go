@@ -222,6 +222,13 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
  var runAttempt uint64
  for attempt:=1; ;attempt++{
   if err:=ctx.Err();err!=nil{return agentchat.ResponsesResult{},err,""}
+  if attempt>1&&attemptStore!=nil{
+   current,e:=attemptStore.Get(sessionID,owner)
+   if e!=nil{return agentchat.ResponsesResult{},e,""}
+   if current.ProviderRun!=nil&&current.ProviderRun.ID==runID&&current.ProviderRun.CollectionAutoResume&&!agentchat.CollectionAutoResumeConsent(current){
+    return agentchat.ResponsesResult{},agentchat.ErrCollectionReplanRevoked,""
+   }
+  }
   if len(bound)==1 && bound[0]!=nil && attemptStore!=nil {
    next,changed,e:=s.agentRefreshBoundProvider(ctx,attemptStore,bound[0],replayPayload)
    if e!=nil{return agentchat.ResponsesResult{},e,""}

@@ -23,6 +23,7 @@ type ProviderRun struct {
  RejectionHTTPStatus int `json:"rejection_http_status,omitempty"`
  CallID string `json:"call_id,omitempty"`
  CollectionReplan bool `json:"collection_replan,omitempty"`
+ CollectionAutoResume bool `json:"collection_auto_resume,omitempty"` // new auto-resume message; live consent checked at egress
  FeedbackAutoResume bool `json:"feedback_auto_resume,omitempty"` // auto PATCH feedback resume; consent rechecked at SENDING
  PayloadSHA256 string `json:"payload_sha256"`
  ProviderFingerprint string `json:"provider_fingerprint"`
@@ -53,7 +54,8 @@ func validProviderRun(run *ProviderRun) bool {
   len(run.PayloadSHA256)!=64 || len(run.ProviderFingerprint)>128 ||
   run.CreatedAt.IsZero() || run.UpdatedAt.IsZero(){return false}
  if run.CollectionReplan&&run.Kind!="collection"{return false}
- if run.FeedbackAutoResume&&run.Kind!="message"{return false}
+ if (run.FeedbackAutoResume||run.CollectionAutoResume)&&run.Kind!="message"{return false}
+ if run.FeedbackAutoResume&&run.CollectionAutoResume{return false}
  switch run.Kind{case "message","collection","feedback","ai_manifest","database_write":default:return false}
  switch run.Phase{case "prepared","sending","acknowledged","unknown","completed","blocked","rejected":default:return false}
  if run.Phase=="rejected" {
@@ -192,6 +194,14 @@ func FeedbackAutoResumeAllowed(x Session)bool{
  if x.TaskPlan!=nil{return false}
  return StandaloneContinuationGranted(x)&&x.AutoFeedback&&x.AutoFeedbackPersistent&&x.RetryMode==RetryUnlimited
 }
+// CollectionAutoResumeConsent checks current owner settings, independently
+// of the previous run's proof/receipt. Used at admission, SENDING and retry.
+func CollectionAutoResumeConsent(x Session)bool{
+ if !CollectionReplanAllowed(x){return false}
+ if x.TaskPlan!=nil{return x.TaskPlan.State=="active"&&x.TaskPlan.NoProgressTurns<MaxContinuationNoWorkTurns}
+ return true
+}
+
 func(s *Store) CommitProviderSending(candidate Session,expectedRevision uint64)(Session,error){
  var saved Session
  revoked:=false
@@ -202,8 +212,8 @@ func(s *Store) CommitProviderSending(candidate Session,expectedRevision uint64)(
   if current.Owner!=candidate.Owner||current.Workspace!=candidate.Workspace||current.ProjectID!=candidate.ProjectID||
    old==nil||next==nil||old.Phase!="prepared"||next.Phase!="sending"||
    old.ID!=next.ID||old.Kind!=next.Kind||old.CallID!=next.CallID||old.PayloadSHA256!=next.PayloadSHA256||
-   old.ProviderFingerprint!=next.ProviderFingerprint||old.CollectionReplan!=next.CollectionReplan||old.FeedbackAutoResume!=next.FeedbackAutoResume{return ErrInvalidSession}
-  if (old.CollectionReplan&&!CollectionReplanAllowed(current))||(old.FeedbackAutoResume&&!FeedbackAutoResumeAllowed(current)){
+   old.ProviderFingerprint!=next.ProviderFingerprint||old.CollectionReplan!=next.CollectionReplan||old.FeedbackAutoResume!=next.FeedbackAutoResume||old.CollectionAutoResume!=next.CollectionAutoResume{return ErrInvalidSession}
+  if (old.CollectionReplan&&!CollectionReplanAllowed(current))||(old.FeedbackAutoResume&&!FeedbackAutoResumeAllowed(current))||(old.CollectionAutoResume&&!CollectionAutoResumeConsent(current)){
    current.Status="failed"
    current.ProviderRun.Phase="blocked"
    current.ProviderRun.UpdatedAt=time.Now().UTC()

@@ -381,6 +381,14 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "automatic PATCH feedback recovery no longer authorized or eligible", 409)
 		return
 	}
+	recoveredResumeID, _ := r.Context().Value(recoveredCollectionAutoResumeKey{}).(string)
+	autoRecoveredCollection := recoveredResumeID != ""
+	if autoRecoveredCollection && (s.Config.SharedServerEnabled || owner != "local" || len(runRecords) != 0 ||
+		!agentRecoveredCollectionResumeCandidate(session) || session.ProviderRun.ID != recoveredResumeID ||
+		msg != recoveredCollectionResumeMessage(recoveredResumeID) || req.ResumeCollectionRunID != "" || manualReceiptResend || admitPending) {
+		http.Error(w, "automatic recovered Collection continuation no longer authorized or eligible", 409)
+		return
+	}
 	resumeCollection := req.ResumeCollectionRunID != ""
 	autoResumeID := collectionAutoResumeRunID(r.Context())
 	autoResumeCollection := autoResumeID != ""
@@ -472,7 +480,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	}
 	// Automatic recovery may not silently route prior project context through
 	// a changed endpoint or credential. Explicit Send may choose a new agent.
-	if (autoResumeCollection || autoResumePatchFeedback) && (session.ProviderRun.ProviderFingerprint != agentchat.CapabilityFingerprint(p, model) ||
+	if (autoResumeCollection || autoRecoveredCollection || autoResumePatchFeedback) && (session.ProviderRun.ProviderFingerprint != agentchat.CapabilityFingerprint(p, model) ||
 		(session.TurnBinding != nil && (session.TurnBinding.ProviderID != p.ID ||
 			session.TurnBinding.ModelID != model.ID ||
 			session.TurnBinding.ProviderConfigVersion != agentchat.RunProviderConfigVersion(p, model) ||
@@ -558,7 +566,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	// The first consented turn performs a harmless, project-data-free tool
 	// schema probe when a configured model has not yet been verified.
 	patchToolAvailable := model.ToolCalling && s.agentToolCapabilityVerified(owner, p, model)
-	if !manualReceiptResend && !autoResumeCollection && !autoResumePatchFeedback && !patchToolAvailable && agentNeedsWorkspaceTools(msg) {
+	if !manualReceiptResend && !autoResumeCollection && !autoRecoveredCollection && !autoResumePatchFeedback && !patchToolAvailable && agentNeedsWorkspaceTools(msg) {
 		patchToolAvailable = s.agentChatEnsureTools(r.Context(), owner, p, model, string(secret))
 	}
 	instructions, currentInstructions := agentChatInstructionsWithAutomationParts(session, patchToolAvailable, identity.Key)
@@ -566,7 +574,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		currentInstructions += s.agentRetireKnownFailedPatches(r.Context(), &session, identity, "")
 		// Only fresh authorized requests may reconcile an exact archived
 		// predecessor; never change a prepared/replayed request's meaning.
-		if !resumeCollection && !autoResumeCollection && !autoResumePatchFeedback {
+		if !resumeCollection && !autoResumeCollection && !autoRecoveredCollection && !autoResumePatchFeedback {
 			currentInstructions += s.agentReconcileReferencedArchivedFailure(r.Context(), store, session, identity, req.Message)
 		}
 	}
@@ -580,7 +588,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	// session mode stays immutable for audit and a later verified retry.
 	currentContract := agentInstalledCollectionContract(s.Workspace)
 	mode := agentContextRequestMode(session, p.APIType, s.agentConversationCapabilityVerified(owner, p, model), currentContract)
-	if manualReceiptResend || len(runRecords) != 0 || resumeCollection || autoResumePatchFeedback || newAfterCollection ||
+	if manualReceiptResend || len(runRecords) != 0 || resumeCollection || autoRecoveredCollection || autoResumePatchFeedback || newAfterCollection ||
 		previousProvider != p.ID || previousModel != model.ID || len(failureProjection.History) > len(session.History) {
 		mode = agentchat.Stateless
 	}
@@ -623,6 +631,9 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	oldRevision := session.Revision
+	if autoRecoveredCollection {
+		session.AppendEvent("collection_resume_attempted", session.Status, session.ProviderRun.CallID, session.ProviderRun.ID)
+	}
 	if autoResumePatchFeedback {
 		session.AppendEvent("patch_feedback_resume_new", session.Status, session.ProviderRun.CallID, session.ProviderRun.ID)
 	}
@@ -676,6 +687,9 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	}
 	if autoResumePatchFeedback && session.ProviderRun != nil {
 		session.ProviderRun.FeedbackAutoResume = true
+	}
+	if (autoResumeCollection || autoRecoveredCollection) && session.ProviderRun != nil {
+		session.ProviderRun.CollectionAutoResume = true
 	}
 	if err = agentPinActiveTurnBinding(&session, mode, p, model, reasoning, secret, payload, requestKey); err != nil {
 		http.Error(w, "cannot persist turn binding", 409)

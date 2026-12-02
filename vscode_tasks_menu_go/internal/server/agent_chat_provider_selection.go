@@ -276,6 +276,7 @@ func (s *Server) agentRefreshBoundProvider(ctx context.Context, store *agentchat
 		}
 		candidate.ProviderRun.CollectionReplan = old.CollectionReplan
 		candidate.ProviderRun.FeedbackAutoResume = old.FeedbackAutoResume
+		candidate.ProviderRun.CollectionAutoResume = old.CollectionAutoResume
 		requestID := ""
 		if x.TurnBinding != nil {
 			requestID = x.TurnBinding.RequestID

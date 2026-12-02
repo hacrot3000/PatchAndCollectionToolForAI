@@ -85,17 +85,24 @@ func agentCloseInterruptedCollection(x *agentchat.Session)bool{
 func agentRecoveredCollectionResumeCandidate(x agentchat.Session)bool{
  if x.Owner!="local"||x.Archived||x.Status!="failed"||x.ProviderRun==nil||
   x.ProviderRun.Phase!="acknowledged"||x.ProviderRun.Kind!="collection"||
-  (x.AutoCollection!=nil&&!*x.AutoCollection)||agentchat.HasUnresolvedWork(x){return false}
- if x.TaskPlan!=nil{
-  if !x.TaskPlan.AutoContinue||agentchat.TaskPlanNext(x.TaskPlan)==nil||x.TaskPlan.NoProgressTurns>=agentchat.MaxContinuationNoWorkTurns{return false}
- }else if !agentchat.StandaloneContinuationGranted(x){return false}
+  x.PendingUserTurn!=nil||!agentchat.CollectionAutoResumeConsent(x)||agentchat.HasUnresolvedWork(x){return false}
  for _,call:=range x.ToolCalls{
   if !call.FeedbackSent||call.FeedbackStatus!="acknowledged"{return false}
  }
+ deferred:=0
+ var lastDeferred time.Time
  for i:=len(x.Events)-1;i>=0;i--{
   e:=x.Events[i]
   if e.Kind=="collection_resume_attempted"&&e.Detail==x.ProviderRun.ID{return false}
-  if e.Kind=="provider_ack_recovered"&&e.CallID==x.ProviderRun.CallID&&strings.HasPrefix(e.Detail,x.ProviderRun.ID+": "){return true}
+  if e.Kind=="collection_recovered_deferred"&&e.Detail==x.ProviderRun.ID&&e.CallID==x.ProviderRun.CallID{
+   deferred++
+   if lastDeferred.IsZero(){lastDeferred=e.At}
+  }
+  if e.Kind=="provider_ack_recovered"&&e.CallID==x.ProviderRun.CallID&&strings.HasPrefix(e.Detail,x.ProviderRun.ID+": "){
+   // Local admission retries are independent of transport retry mode:
+   // bounded three tries, without burning the one admitted recovery.
+   return deferred<3&&(lastDeferred.IsZero()||!time.Now().UTC().Before(lastDeferred.Add(30*time.Second)))
+  }
  }
  return false
 }
