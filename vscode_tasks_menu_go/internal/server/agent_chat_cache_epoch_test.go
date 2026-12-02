@@ -328,7 +328,7 @@ func TestAgentCacheArchiveBoundaryAvoidsTransientCompaction(t *testing.T) {
  x.History=append(x.History,next)
  x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
  if x.HistoryArchiveParts!=1||x.History[0].Content!="Original goal"||x.History[len(x.History)-1]!=next{t.Fatal("archive lost current receipt or original goal")}
- if agentchat.CollectionHistoryArchiveBoundary(x)!=255{t.Fatal("archive note did not reserve one wire item")}
+ if agentchat.CollectionHistoryArchiveBoundary(x)!=256{t.Fatal("provider archive note reduced journal capacity")}
  projection:=x;projection.History=x.History[:len(x.History)-1]
  body,epoch,why,err:=agentBuildContextEpoch(projection,m,p,c,nil,true)
  if err!=nil||epoch==nil||why!="full_history"||strings.Count(string(body),"exact boundary receipt")!=1{t.Fatal("unexpected post-archive projection",why,err)}

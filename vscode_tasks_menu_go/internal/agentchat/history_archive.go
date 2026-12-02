@@ -22,15 +22,11 @@ const (
  archiveHistoryThreshold = maxItems
 )
 
-// CollectionHistoryArchiveBoundary accounts for the two deterministic
-// archive-note items emitted by contextcompact.FullHistory. Keep the
-// journal's hard 256-item limit unchanged. For an already archived
-// conversation, leave exactly the space its provider projection needs.
-func CollectionHistoryArchiveBoundary(x Session) int {
- limit := archiveHistoryThreshold
- if x.ArchivedPatchCalls > 0 { limit-- }
- if x.ArchivedHistoryItems > 0 { limit-- }
- return limit
+// Storage admission is independent of provider-visible archive notes.
+// The serializer has separate wire-only headroom for those notes. Do not
+// archive actual evidence before reaching the journal's own hard limit.
+func CollectionHistoryArchiveBoundary(_ Session) int {
+ return archiveHistoryThreshold
 }
 
 type historyArchiveSegment struct {

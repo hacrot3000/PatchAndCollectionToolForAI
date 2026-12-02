@@ -344,16 +344,33 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
     s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","context_budget.exhausted",agentRetryFailureDetail(err),"Stopped after three progressively reduced stateless requests were rejected; inspect model limits and mandatory current input. Native tool receipt preserved.")
     return result,err,trace
    }
-   reduced,ok:=agentRetryContextPayload(replayPayload)
+   // Full Context First: after the first confirmed length rejection,
+   // try reducing only the output reservation before dropping any input.
+   // A second confirmed rejection may require the bounded compactor.
+   var reduced []byte
+   var ok bool
+   if contextRecoveries==0 {
+    reduced,ok=agentchat.RetryReducedOutputReservation(replayPayload)
+   }
+   if !ok {reduced,ok=agentRetryContextPayload(replayPayload)}
    if !ok{
     s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","context_budget.minimum",agentRetryFailureDetail(err),"No safely smaller stateless request remains; mandatory current input and receipt cannot be discarded. Check provider limits or use a narrower next task.")
     return result,err,trace
    }
    if _,e:=agentchat.MeasureProviderPayload(p.APIType,reduced);e!=nil{return result,err,trace}
+   // Distinguish output-only recovery from actual input projection changes.
+   // Compare the exact serialized input, not token estimates or cache hits.
+   var previousWire,nextWire struct{Input json.RawMessage}
+   kind:="context_budget.recovery"
+   detail:="; input projection changed; exact current tool receipt preserved"
+   if json.Unmarshal(replayPayload,&previousWire)==nil&&json.Unmarshal(reduced,&nextWire)==nil&&string(previousWire.Input)==string(nextWire.Input){
+    kind="context_budget.output_only"
+    detail="; full serialized input retained"
+   }
    contextRejectedPayload=replayPayload
    replayPayload=reduced
    contextRecoveries++
-   s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","context_budget.recovery",agentRetryFailureDetail(err),"Progressive context recovery "+strconv.Itoa(contextRecoveries)+"/"+strconv.Itoa(agentMaxContextRecoveries)+"; exact current tool receipt preserved")
+   s.recordAgentDebugEvent(owner,sessionID,"","provider_retry",kind,agentRetryFailureDetail(err),"Progressive context recovery "+strconv.Itoa(contextRecoveries)+"/"+strconv.Itoa(agentMaxContextRecoveries)+detail)
   }else if !agentchat.ProviderRetryAllowed(mode,err){
    return result,err,trace
   }

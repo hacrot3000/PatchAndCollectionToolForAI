@@ -238,6 +238,16 @@ func TestAgentContextRecoveryIsBoundedAndOptIn(t *testing.T){
     var wire struct{Input json.RawMessage `json:"input"`;Output int `json:"max_output_tokens"`}
     if err:=json.Unmarshal(payload,&wire);err!=nil{t.Fatal(err)}
     if calls>1&&(len(wire.Input)>previousInput||wire.Output>previousOutput||(len(wire.Input)==previousInput&&wire.Output==previousOutput)){t.Fatal("recovery did not strictly reduce input or output")}
+    if calls==2 {
+     var first struct{Input json.RawMessage;Output int `json:"max_output_tokens"`}
+     if json.Unmarshal(original,&first)!=nil||string(first.Input)!=string(wire.Input)||wire.Output!=first.Output/2{
+      t.Fatal("first length rejection must reduce reservation without compacting input")
+     }
+    }
+    if calls==3&&strings.Contains(string(wire.Input),"old-collect"){
+     // The summary may retain call_id, but must not carry the old source body.
+     if strings.Contains(string(wire.Input),strings.Repeat("historical source code",100)){t.Fatal("second recovery did not reduce old evidence")}
+    }
     previousInput,previousOutput=len(wire.Input),wire.Output
     if !strings.Contains(string(wire.Input),"fresh-patch")||!strings.Contains(string(wire.Input),"native-1"){t.Fatal("current receipt was lost")}
     if calls<=tc.rejects||tc.alwaysFail{return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"PROVIDER_HTTP_400",HTTPStatus:400,ProviderErrorCode:tc.code}}

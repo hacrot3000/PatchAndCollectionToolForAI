@@ -192,3 +192,24 @@ func TestArchiveCompletedManifestPairsAtHistoryLimit(t *testing.T){
  if len(seen)!=127{t.Fatalf("lost manifest evidence: %d",len(seen))}
  for _,n:=range seen{if n!=1{t.Fatal("duplicate archived evidence")}}
 }
+
+func TestHistoryArchiveNotesDoNotReduceJournalCapacity(t *testing.T){
+ store,err:=NewStore(filepath.Join(t.TempDir(),"private"));if err!=nil{t.Fatal(err)}
+ x,err:=NewSession("local","/project","id","provider","model",Stateless);if err!=nil{t.Fatal(err)}
+ x.History=[]HistoryItem{{Type:"user",Content:"Original goal"}}
+ for i:=0;i<129;i++{
+  id:=fmt.Sprintf("read-%d",i)
+  x.History=append(x.History,HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:id,Arguments:"{}"},HistoryItem{Type:"function_call_output",CallID:id,Content:"source evidence"})
+ }
+ x,err=store.Save(x,0);if err!=nil{t.Fatal(err)}
+ parts:=x.HistoryArchiveParts
+ if parts==0{t.Fatal("fixture did not archive")}
+ for len(x.History)<maxItems{x.History=append(x.History,HistoryItem{Type:"assistant",Content:fmt.Sprintf("Decision %d",len(x.History))})}
+ before,_:=json.Marshal(x.History)
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ after,_:=json.Marshal(x.History)
+ if parts!=x.HistoryArchiveParts||string(before)!=string(after){t.Fatal("premature archival due to provider-only metadata")}
+ x.History=append(x.History,HistoryItem{Type:"assistant",Content:"New decision"})
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if x.HistoryArchiveParts!=parts+1||x.History[len(x.History)-1].Content!="New decision"{t.Fatal("real storage boundary not handled")}
+}
