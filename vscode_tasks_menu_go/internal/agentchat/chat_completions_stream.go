@@ -178,8 +178,8 @@ func DoChatCompletionsStream(ctx context.Context, p ProviderConfig, key string, 
 // DoChatCompletionsStreamWithEvents emits validated text/tool argument deltas
 // without weakening the complete-result checks used by the regular API.
 func DoChatCompletionsStreamWithEvents(ctx context.Context, p ProviderConfig, key string, canonicalBody []byte, onEvent func(StreamEvent) error) (ResponsesResult, error) {
-	client := newProviderClient(p)
-	defer client.CloseIdleConnections()
+	client, release := providerAttemptClient(ctx, p, key)
+	defer release()
 	return doChatCompletionsStreamWithClient(ctx, p, key, canonicalBody, onEvent, client)
 }
 

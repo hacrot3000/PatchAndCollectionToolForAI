@@ -319,8 +319,8 @@ func DoResponsesStreamWithEvents(ctx context.Context, p ProviderConfig, key stri
 	if err != nil {
 		return ResponsesResult{}, classifyProviderPreflightError(err)
 	}
-	client := newProviderClient(p)
-	defer client.CloseIdleConnections()
+	client, release := providerAttemptClient(ctx, p, key)
+	defer release()
 	req, err := newProviderRequest(ctx, endpoint, key, body)
 	if err != nil {
 		return ResponsesResult{}, err

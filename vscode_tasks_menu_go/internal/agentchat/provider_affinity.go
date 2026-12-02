@@ -53,8 +53,11 @@ type providerAffinityContext struct{ key,endpoint,header string }
 // Called from the trusted server only after a conversation is resolved from
 // its owner-scoped SENDING journal. Bind the hint to the exact target URL.
 func WithProviderAffinity(ctx context.Context,p ProviderConfig,key string)context.Context{
- if !validAffinityKey(key)||!validCacheAffinity(p.CacheAffinity,p.CacheSessionHeader)||!providerUsesAffinityHeaders(p){return ctx}
+ if !validAffinityKey(key)||!validCacheAffinity(p.CacheAffinity,p.CacheSessionHeader){return ctx}
  endpoint,e:=p.APIURL(p.APIType);if e!=nil{return ctx}
+ // A local connection-pool scope does not imply sending an affinity header.
+ ctx=context.WithValue(ctx,providerPoolScopeKey{},providerPoolScope{key,endpoint})
+ if !providerUsesAffinityHeaders(p){return ctx}
  return context.WithValue(ctx,providerAffinityContextKey{},providerAffinityContext{key,endpoint,p.CacheSessionHeader})
 }
 func applyProviderAffinity(req *http.Request){

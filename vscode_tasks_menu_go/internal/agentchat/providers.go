@@ -45,6 +45,7 @@ type ProviderConfig struct {
 	CacheSessionHeader string `json:"cache_session_header,omitempty"`
 	PromptCacheRetention string `json:"prompt_cache_retention,omitempty"`
 	PromptCacheTTL string `json:"prompt_cache_ttl,omitempty"`
+	CacheConnectionReuse bool `json:"cache_connection_reuse,omitempty"`
 	Models []ModelConfig `json:"models"`
 }
 
@@ -626,8 +627,8 @@ func DoResponses(ctx context.Context, p ProviderConfig, key string, body []byte)
 	if err != nil {
 		return ResponsesResult{}, classifyProviderPreflightError(err)
 	}
-	client := newProviderClient(p)
-	defer client.CloseIdleConnections()
+	client, release := providerAttemptClient(ctx, p, key)
+	defer release()
 	req, err := newProviderRequest(ctx, endpoint, key, body)
 	if err != nil {
 		return ResponsesResult{}, err
