@@ -2581,12 +2581,25 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
 // The full production helpers persist only authenticated per-tab draft
 // state; simulated reload clears all JS maps, not sessionStorage.
 {
- const run=code=>vm.runInNewContext(code,context);
+ // Other asynchronous UI fixtures use the main VM concurrently. Do
+ // not clear their draft maps. Use production helper slices in a fresh VM.
+ const draftStorage=new Map();
  const draftSession={id:'reload-draft',owner:'owner-a',workspace:'/workspace/a',project_id:'project-a',history:[]};
- context.draftSession=draftSession;
+ const draftContext={draftSession,TextEncoder,TextDecoder,Map,JSON,Array,String,Object,Boolean,Number,
+  agentActive:null,agentDrafts:new Map(),agentAttachmentDrafts:new Map(),agentRequestIDs:new Map(),
+  agentComposerDraftScopes:new Map(),agentPendingDraftSends:new Map(),agentAttachments:[],
+  agentMaxAttachmentBytes:32*1024,agentMaxAttachmentTotal:64*1024,agentMaxAttachmentCount:4,agentMessageTextLimit:16*1024,
+  sessionStorage:{getItem:k=>draftStorage.get(k)||null,setItem:(k,v)=>draftStorage.set(k,v),removeItem:k=>draftStorage.delete(k)},
+  setAgentStatusNotice:()=>{},renderAgentAttachments:()=>{}
+ };
+ const part=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);assert.ok(start>=0&&end>start);return source.slice(start,end);};
+ vm.runInNewContext(part('const AGENT_DRAFT_STORAGE_LIMIT=','function closeAgentTab(')+
+  part('function safeAttachmentMetadata(','function currentStagedAttachments(')+
+  part('function agentAcknowledgeSentTurn(','function agentReconcileSentTurn('),draftContext);
+ const run=code=>vm.runInNewContext(code,draftContext);
  run("agentActive=null;agentRestoreComposerDraft(draftSession);agentDrafts.set(draftSession.id,'unsent instruction');agentAttachmentDrafts.set(draftSession.id,normalizeStagedAttachments([{name:'sample.txt',mime:'text/plain',text:'exact Việt 🔍',kind:'file'}]));agentSaveComposerDraft(draftSession.id)");
  const key=run("agentComposerDraftKey(draftSession)");
- assert.ok(sessionStorageValues.has(key));
+ assert.ok(draftStorage.has(key));
  assert.ok(![...localStorageValues.values()].some(v=>v.includes('exact Việt')));
  const reload=()=>run("agentActive=null;agentDrafts.clear();agentAttachmentDrafts.clear();agentRequestIDs.clear();agentComposerDraftScopes.clear();agentPendingDraftSends.clear()");
  reload();
@@ -2605,10 +2618,14 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  assert.equal(run("agentDrafts.get(draftSession.id)"),'submitted','unconfirmed exact request retains text');
  assert.equal(run("agentRequestIDs.get(draftSession.id).id"),'ui-reload-draft-exact');
  assert.equal(run("agentAttachmentDrafts.get(draftSession.id).length"),1);
+ // A further reload after a refused/failed Send retains the same identity.
+ run("agentSaveComposerDraft(draftSession.id)");
+ reload();run("agentRestoreComposerDraft(draftSession)");
+ assert.equal(run("agentRequestIDs.get(draftSession.id).id"),'ui-reload-draft-exact');
  run("agentReconcileRestoredDraft({...draftSession,history:[{type:'user',content:'submitted',user_request_id:'ui-reload-draft-exact'}]})");
  assert.equal(run("agentAttachmentDrafts.has(draftSession.id)"),false,'exact ACK consumes only admitted attachments');
  assert.equal(run("agentDrafts.has(draftSession.id)"),false);
- assert.equal(sessionStorageValues.has(key),false,'ACK removes private draft storage');
+ assert.equal(draftStorage.has(key),false,'ACK removes private draft storage');
  run("agentForgetComposerDraft(draftSession.id)");
  reload();
  console.log('PASS: tab-scoped draft reload, owner/project isolation and exact request ACK without egress');

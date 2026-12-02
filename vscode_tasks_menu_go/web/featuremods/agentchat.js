@@ -2919,8 +2919,10 @@ function agentRestoreComposerDraft(session){
    // No text matching or history-length inference after reload.
    // Keep the original request key for an explicit identical retry.
    agentPendingDraftSends.set(id,pending);
-   if(!d.message){agentDrafts.set(id,pending.message);pending.restoredDraft=pending.message;
-    agentRequestIDs.set(id,{id:pending.requestID,fingerprint:pending.fingerprint});}
+   if(!d.message||p.restoredDraft===d.message&&d.message===pending.message){
+    agentDrafts.set(id,pending.message);pending.restoredDraft=pending.message;
+    agentRequestIDs.set(id,{id:pending.requestID,fingerprint:pending.fingerprint});
+   }
   }
  }catch{
   // Leave a corrupt/quota-limited record untouched for manual recovery;
@@ -3447,6 +3449,8 @@ const useRunManager=false;
    const draft=agentActive===sessionID?prompt.value:(agentDrafts.get(sessionID)||'');
    if(!draft.trim()){
     turn.restoredDraft=msg;
+    const pending=agentPendingDraftSends.get(sessionID);
+    if(pending?.requestID===turn.requestID)pending.restoredDraft=msg;
     agentDrafts.set(sessionID,msg);
     if(agentActive===sessionID)setAgentPromptValue(msg);
    }
