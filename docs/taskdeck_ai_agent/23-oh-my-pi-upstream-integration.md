@@ -4,9 +4,9 @@
 
 ## 0. DASHBOARD — cập nhật ở đầu mỗi lượt bàn giao
 
-**Cập nhật:** 2026-12-02 ICT · **Trạng thái:** SOURCE_COMPLETE_LOCAL · **Next:** shared FINAL-05 release checkpoint after corrected draft/UI CI at 77c02db3; selected OMP pin integrated with named evidence. LIVE owner evidence excluded. No further port.
+**Cập nhật:** 2026-12-02 ICT · **Trạng thái:** SOURCE_READY / EXTERNAL_VERIFICATION_PENDING · **Next:** stop construction; shared source release 77c02db3, FINAL-01–05 local 5/5. LIVE excluded. No further port.
 
-**Technical progress: 68/69 local items (98.55%)**, 11.2.2 shared delivery checkpoint pending. Historical checklist 68/72; 07.1.1/09.1.3/11.2.3 are LIVE evidence (not technical workload), not checked. Selected adaptation source complete and integrated at unchanged pin.
+**Technical progress: 69/69 local items (100%)**, 11.2.2 shared source delivery checkpoint complete. Original checklist 69/72; 07.1.1/09.1.3/11.2.3 are LIVE evidence (not technical workload), not checked. Selected adaptation source complete and integrated at unchanged pin.
 
 **Priority stabilization checkpoint (2026-12-01):** B93 `b43cb8967e4bfded784c8c70d8e2a8256ad01b7d` passed AgentChat/server functional and race gates including real native UCE; final vet gate failed on UCR test copying zip.Reader lock. B94 corrects only that fixture. Owner directive: stop construction when current code scope is implemented; no feature expansion. Evidence/verification remains open; no SOURCE_COMPLETE or TECHNICALLY_COMPLETE claim.
 
@@ -16,11 +16,11 @@
 
 | Chỉ số | Hoàn tất | Tổng | % |
 |---|---:|---:|---:|
-| Phase hoàn tất | 8 | 12 | 66,67% |
-| Task hoàn tất | 19 | 24 | 79,17% |
-| Subtask đã hoàn tất theo scope | 63 | 72 | 87,50% |
-| Preparation + construction (OMP-00..10) | 63 | 66 | 95,45% |
-| Consolidated verification/delivery (OMP-11) | 0 | 6 | 0% |
+| Phase hoàn tất | 9 | 12 | 75,00% |
+| Task hoàn tất | 21 | 24 | 87,50% |
+| Subtask đã hoàn tất theo scope | 69 | 72 | 95,83% |
+| Preparation + construction (OMP-00..10) | 64 | 66 | 96,97% |
+| Consolidated verification/delivery (OMP-11) | 5 | 6 | 83,33% |
 
 ### Tiến độ các nhóm công việc chính
 
@@ -33,11 +33,11 @@
 | OMP-04 | Named register, copy/cut/paste/reuse | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-05 | Block anchor, AST/syntax, language capability | B | 2/2 | 6/6 | 100% | CODED |
 | OMP-06 | Boundary guard, exact application, text integrity | B | 2/2 | 6/6 | 100% | CODED |
-| OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
+| OMP-07 | Parser normalization, compact diagnostics, no-op guard | B | 1/2 | 5/6 | 83,33% | LOCAL COMPLETE; LIVE EVIDENCE PENDING |
 | OMP-08 | Stale snapshot recovery và revision | B | 2/2 | 6/6 | 100% | CODED |
-| OMP-09 | Compact result, streaming preview, provider/UI integration | B | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 1/2 | 5/6 | 83,33% | IN_PROGRESS |
-| OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 0/2 | 0/6 | 0% | TODO |
+| OMP-09 | Compact result, streaming preview, provider/UI integration | B | 1/2 | 5/6 | 83,33% | LOCAL COMPLETE; LIVE EVIDENCE PENDING |
+| OMP-10 | Upstream maintenance workflow, final source integration | A/B — phần độc lập làm ngay | 2/2 | 6/6 | 100% | VERIFIED |
+| OMP-11 | Consolidated verification, benchmark, delivery, owner acceptance | C — sau source complete | 1/2 | 5/6 | 83,33% | LIVE OWNER PENDING |
 
 **Quy tắc tính tiến độ:** mỗi subtask có trọng số 1 (đây là tỷ lệ hoàn tất checklist, không phải ước lượng thời gian). Chỉ tính checkbox [x] có deliverable/evidence đúng loại. Task = hoàn tất cả 3 subtask; phase = hoàn tất 2 task. % nhóm = completed/6 × 100; % tổng = completed/72 × 100, làm tròn 2 chữ số. Construction có thể đánh dấu CODED khi source đã thực sự có và self-review; không đồng nghĩa verified. Không tính nghiên cứu như code hoặc test. Các mục tùy điều kiện phải có quyết định có bằng chứng và phương án thay thế đáp ứng chức năng; không tick chỉ để đạt 100%. Cập nhật đồng bộ bảng này, next task, checklist, log cuối file trong cùng commit. Nếu thay đổi denominator cần ghi quyết định của owner và giữ baseline lịch sử.
 
@@ -397,19 +397,19 @@ Script contract: omp-fetch (fetch only, explicit cache), omp-status (lock/curren
   - [x] 10.1.1 Implement candidate triage/report lifecycle, per-module pin/disposition and lock frontier advance rules.
   - [x] 10.1.2 Add optional manual/weekly read-only CI report (no auto merge/execute; issue write only authorized); dedupe and document.
   - [x] 10.1.3 Document update, offline, rollback, dependency/license and maintainer workflow; CLI first, UI optional.
-- [ ] OMP-10.2 — Final source integration (lane B).
+- [x] OMP-10.2 — Final source integration (lane B).
   - [x] 10.2.1 Reconcile all port mappings, remove duplicate/stub paths, verify native boundary and UCE migration. B57–B62; B62 UCE race suite and both named server boundary tests PASS; full conversation migration and mandatory integration gate remain OMP-11.
   - [x] 10.2.2 Implement benchmark/verification harness hooks and fixture inventory; defer mass testing. B58 selected hook inventory and receipt runner coded; not executed.
   - [x] 10.2.3 Review 66 source/preparation subtasks and evidence, update dashboard, commit SOURCE_COMPLETE checkpoint.
 
 ### OMP-11 — Consolidated technical verification and delivery [TODO]
-- [ ] OMP-11.1 — One verification campaign after SOURCE_COMPLETE.
+- [x] OMP-11.1 — One verification campaign after SOURCE_COMPLETE.
   - [x] 11.1.1 Author remaining focused matrix tests; execute existing mandatory Go/Python/JS regression/build plus upstream tooling checks in coordinated batch; record exact SHA/commands/exit codes.
   - [x] 11.1.2 Execute oracle/fixture parity and paired UCE-before vs UCE-after token/correctness benchmark; record divergences, provider usage and limits.
   - [x] 11.1.3 Fix failures and rerun affected checks within campaign; required final gate PASS without weakening tests.
 - [ ] OMP-11.2 — Delivery and owner acceptance.
   - [x] 11.2.1 Confirm invariants, license, pinned update workflow, verified compatibility and performance criteria; update lock only to justified frontiers.
-  - [ ] 11.2.2 Commit/push final source/docs/evidence main, verify remote SHA, mark TECHNICALLY_COMPLETE, provide self-update and owner checklist.
+  - [x] 11.2.2 Shared source release 77c02db3 verified on main, CI/build evidence and self-update/owner checklist synchronized; SOURCE_READY / EXTERNAL_VERIFICATION_PENDING.
   - [ ] 11.2.3 Owner performs real-world acceptance and confirms, record actual feedback then mark DONE. Until then USER_ACCEPTANCE_PENDING.
 
 ## 11. Consolidated verification matrix (run OMP-11 only)
@@ -1105,3 +1105,15 @@ Baseline `832ab4092e6541f54536b85e75fe5ce1de5e5c27`; shared queue is HANDOFF 24 
 - At `f6ccd567cc8cab9901d802177862b86c3288f3ba`, core 46812058802 jobs 143224479368/143224479711 and DB focused 46812058821 job 143224479671 failed on the same new bootstrap fixture (second reload, request ID undefined at line 2624). Root cause is production JavaScript, not an obsolete assertion: block-local `p` used outside the `if(d.pending)` block, swallowed by restore catch after partial state restoration. First reload of empty composer short-circuited the bad operand; subsequent reload with recovered text exposed it. Fix at `77c02db36028afcddddce1514e3c7a8222777516`: compare `d.pending.restoredDraft` inside the validated pending branch, preserve exact request fingerprint/id; add explicit serialized-field assertion and verify an independently edited draft does not inherit the previous key or get deleted by its late ACK. Existing fixture continues to require exact ACK, no egress, owner/project isolation and storage removal. No new storage architecture/permissions.
 - Earlier run 46811843387: failed-queue job 143223751085 SUCCESS; core 143223751511 failed TestAgentAskUserWaitsForOwnerAndContinuesExactCall (409 feedback missing/too large). Concurrent Database Permissions lane changed Ask User feedback limit in main after that snapshot; retain it, do not claim its regression verified on the new snapshot until CI. MariaDB job 143224479299 SUCCESS. Concurrent notification/tab-status updates also retained. New automatic gates: core [46812895386](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46812895386) and DB [46812895456](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46812895456) were running when inspected. No manual rerun dispatched.
 - FINAL-02/03/04 stay local verified with existing cf682de9 core/self-update/benchmark and OMP evidence; do not repeat old suite just for documentation. FINAL-01/05 remain OPEN pending current draft/UI gate and release reconciliation. Technical checklist 3/5 gates closed (not a weighted source estimate); OMP 68/69 local items. LIVE-01/02 excluded; no provider calls. After affected CI passes, record exact tested source SHA, checksum/package evidence and concurrent-diff scope, sync H22–24/cache, close FINAL-01/05 and stop. KPI exceptions remain proposed, not owner-approved. No claim of final green CI or completed delivery yet.
+
+### FINAL-01–05 — source release closure (2026-12-02)
+
+**SOURCE_READY / EXTERNAL_VERIFICATION_PENDING. Shared local technical closure: 5/5 on the named release. Stop construction.** Canonical tested source release `77c02db36028afcddddce1514e3c7a8222777516`. Checkpoint 9df6836c differs only in the four handoff documents. Concurrent CLP incident fix `4f95b7bcfbd4e686f763292d14427a92402f4913` subsequently changed archive/recovery/UI source on main; preserve it, do not attribute the earlier CI to it. Its separate core run [46813781389](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46813781389) was in progress when inspected; DB run 46813781370 SUCCESS. This closure changes documentation only. Use existing TaskDeck self-update or checkout/install workflow, verify installed revision; the latest main may contain later independent changes. This is a source release checkpoint, not a new GitHub tag, published portable archive or installed-host acceptance.
+
+- FINAL-01: core [46812895386](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46812895386) completed SUCCESS; jobs 143227294339 and 143227294690 SUCCESS, including repeated-reload bootstrap, exact pending request ID/fingerprint, edit isolation, late ACK, no auto egress, lifecycle/plan/AgentChat/Agent server/race/vet, notification/tab fixtures and failed-queue/cache report. Database [46812895456](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46812895456) completed SUCCESS; focused 143227295094 and disposable MariaDB 143227294593 SUCCESS. Prior draft regression closed; concurrent DB/notification changes retained.
+- FINAL-02/03/04: reuse 85d9c0bc, cf682de9, paired OMP 46591559588 and local tokenizer/guard evidence; current core also passes lifecycle, tokenizer corpus and canonical native COLLECT preflight. Unchanged pinned OMP frontier; no new upstream port, numeric dialect or unsafe delta. Opt-in provider benchmark covers single/three-file collection and constrained three-edit/thirteen-guard fixtures, not production files.
+- FINAL-05: exact revision-stamped Linux build SHA256 `608343098547b1532772b2f47266f4739035ab713f2b903daf76ce5906159ef8` (job 143227294339 log); AI Pack priority UTF-8/docs including DATABASE_SELECT_ACTIVE_BUILDER.md, native source manifest/index, 129 source hashes, MIT notice and shell syntax PASS; macOS arm64/amd64 agent-state cross-compilation PASS. Reuse self-update [46810337667](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/46810337667) Go 1.20/1.23 jobs 143218663890/143218663373 SUCCESS at cf682de9: no paths in its workflow trigger scope changed between cf682de9 and 77c02db3. Existing manual native/legacy identity, installed schema/help and read-only DB SELECT vs scoped write approval remain separate. No manual CI dispatch or repeated suite.
+- Evidence boundary: H22 historical 600s full-server timeout is superseded for historical full-server coverage by H24 recorded PASS at 6d756756c (661.944s, 15m limit); current CI verifies Agent-focused selectors, not full-server/all-repository rerun. Four historical standalone native layout/version self-test failures have not been independently rerun or proven resolved; not represented as PASS. Source integrity explicitly excludes absent release-only tools/HUONG_DAN_PYTHON_PATCH_TOOL.html; no complete portable ZIP/HTML artifact verification claimed. These are retained release-format/full-suite evidence limits, not newly demonstrated regressions in the supported main/self-update source path.
+- LIVE-01/02 remain owner/external evidence only, excluded from local closure. Actual provider cache hit, billed tokens, latency, repair rate and real-workflow acceptance NOT_RUN. Proposed KPI exceptions unapproved: COLLECT args 27.2% vs 60%, known path 81.2% vs 90%, partial 58.6% vs 60%. Local edit 91.2%, schema 87.3%, multi-action result 79.4% cold / 56.1% long replay (Responses) are fixture tokenizer counts, not billed usage. No overall DONE or owner-approved thresholds. See H24 §17.5 and PROMPT_CACHE_AFFINITY.md for opt-in procedures. No live provider request or owner test made.
+
+**Next / transfer prompt:** Read H24 §18 source release closure at latest main. FINAL-01–05 local closed at 77c02db3; do not repeat tests or expand scope. Only reopen for a concrete regression or explicit owner request; LIVE-01/02 are separate owner evidence.
