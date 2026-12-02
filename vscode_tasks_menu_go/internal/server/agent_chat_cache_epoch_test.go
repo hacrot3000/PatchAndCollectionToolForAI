@@ -188,3 +188,21 @@ func TestAgentFullHistoryEpochMetadataOnlyAcrossPatchAndSoftBudget(t *testing.T)
  _,next,why,err=agentBuildContextEpoch(x,model,p,c,old,true)
  if err!=nil||next==nil||next.ID==old.ID||why!="full_history"{t.Fatal("changed receipt retained old diagnostic epoch")}
 }
+
+
+func TestAgentCacheEpochTracksActualToolsAndInstructions(t *testing.T){
+ for _,api:=range []string{"responses","chat_completions"}{
+  p:=agentchat.ProviderConfig{APIType:api}
+  model:=agentchat.ModelConfig{MaxInputTokens:65536}
+  x:=agentchat.Session{History:[]agentchat.HistoryItem{{Type:"user",Content:"goal"}}}
+  c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"trusted",Next:[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}}
+  _,a,_,e:=agentBuildContextEpoch(x,model,p,c,nil,true)
+  if e!=nil||a==nil{t.Fatal(e)}
+  c.EnableCollectionTool=true
+  _,b,why,e:=agentBuildContextEpoch(x,model,p,c,a,true)
+  if e!=nil||b==nil||b.ID==a.ID||why=="append_only"{t.Fatal("changed tool authority not reflected",e,why)}
+  c.CurrentInstructions="current plan changed"
+  _,d,why,e:=agentBuildContextEpoch(x,model,p,c,b,true)
+  if e!=nil||d==nil||d.ID==b.ID||why=="append_only"{t.Fatal("changed trusted guidance not reflected",e,why)}
+ }
+}
