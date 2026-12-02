@@ -1520,7 +1520,7 @@ function renderAgentDatabasePermission(session,item,record,box){
   }finally{draft.busy='';agentStopProgressPoll(session.id);markAgentSessionBusy(session.id,false);sync();}
  }
  const buttons=agentEl('div','agentchat-question-actions');buttons.append(prepare,approve,deny);
- box.append(profile,agentEl('p','',String(req.reason||'')),agentEl('p','agentchat-tool-summary','Only checked operations for this conversation. Rights expire when TaskDeck restarts. CREATE TABLE does not include INSERT/UPDATE/DELETE.'),fields,reasonLabel,reviewStatus,error,buttons);
+ box.append(profile,agentEl('p','',String(req.reason||'')),agentEl('p','agentchat-tool-summary','Only checked direct operations for this conversation. Rights expire when TaskDeck restarts. CREATE TABLE does not include INSERT/UPDATE/DELETE. Unverified trigger effects and foreign-key cascades are not covered by these grants.'),fields,reasonLabel,reviewStatus,error,buttons);
  update();
  // Preparing is read-only: never grants or sends provider feedback.
  if(!draft.autoStarted&&!draft.busy){draft.autoStarted=true;Promise.resolve().then(()=>{if(isCurrent())return reviewRequest();draft.autoStarted=false;});}
@@ -1599,17 +1599,17 @@ function renderAgentAutomationPermission(session,item,record,box){
  const reason=agentEl('textarea');reason.rows=3;reason.maxLength=500;reason.value=draft.reason;reason.placeholder='Explain your decision; do not enter secrets.';
  reason.addEventListener('input',()=>{if(current()&&!draft.busy)draft.reason=reason.value;});reasonLabel.append(reason);
  const error=agentEl('p','agentchat-info','');error.setAttribute('role','alert');
- const approve=agentButton('Grant selected',()=>decide(false)),deny=agentButton('Deny all',()=>decide(true));
- function update(){
+ const approve=agentButton('Grant selected',()=>decideAutomationPermission(false)),deny=agentButton('Deny all',()=>decideAutomationPermission(true));
+ function updateAutomationPermission(){
   const disabled=!current()||draft.busy;
   for(const {input,permission} of inputs){input.disabled=disabled;input.checked=draft.selected.has(permission);}
   reason.disabled=disabled;approve.disabled=disabled||draft.selected.size===0;deny.disabled=disabled;
   approve.textContent='Grant selected ('+draft.selected.size+')';
  }
- draft.update=update;
- async function decide(denied){
+ draft.update=updateAutomationPermission;
+ async function decideAutomationPermission(denied){
   if(!current()||draft.busy||agentSessionBusy(session.id)||(!denied&&draft.selected.size===0))return;
-  draft.busy=true;update();error.textContent='';
+  draft.busy=true;updateAutomationPermission();error.textContent='';
   markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
   try{
    const selected=denied?[]:[...draft.selected];
@@ -1623,7 +1623,7 @@ function renderAgentAutomationPermission(session,item,record,box){
  }
  const buttons=agentEl('div','agentchat-question-actions');buttons.append(approve,deny);
  box.append(agentEl('p','agentchat-tool-summary','Only checked rights are enabled for this conversation until revoked in Automation. No other rights are changed. Commands and patches may modify files or external systems; native validation still applies. Denying does not revoke existing rights.'),fields,reasonLabel,error,buttons);
- update();return box;
+ updateAutomationPermission();return box;
 }
 
 function renderAgentTool(session,item){
@@ -1633,9 +1633,22 @@ function renderAgentTool(session,item){
  if(item.name==='taskdeck_automation_permission')return renderAgentAutomationPermission(session,item,record,box);
  if(item.name==='taskdeck_database_permission')return renderAgentDatabasePermission(session,item,record,box);
  if(item.name==='taskdeck_database_execute'){
-  box.append(agentEl('strong','','Native database write'));
+  let request,receipt;
+  try{request=JSON.parse(item.arguments);}catch{}
   const output=(session.history||[]).find(x=>x.type==='function_call_output'&&x.call_id===item.call_id)?.content;
-  box.append(agentEl('p','agentchat-tool-summary',output||'Database write awaiting a verified receipt. Do not repeat an uncertain operation.'));
+  try{receipt=JSON.parse(output);}catch{}
+  const batch=Array.isArray(request?.batch);
+  box.append(agentEl('strong','',batch?'Native database write · atomic batch':'Native database write'));
+  if(request?.profile_id&&request?.database)box.append(agentEl('p','agentchat-info',String(request.profile_id)+' / '+String(request.database)));
+  if(batch){
+   const counts=new Map();
+   for(const g of request.batch){if(typeof g?.table==='string'&&Array.isArray(g.mutations))counts.set(g.table,(counts.get(g.table)||0)+g.mutations.length);}
+   for(const [table,count] of counts)box.append(agentEl('p','agentchat-tool-summary',table+' · '+count+' requested mutation(s)'));
+  }
+  if(receipt&&['PASS','REJECTED','UNKNOWN'].includes(receipt.status)){
+   box.append(agentEl('p','agentchat-tool-summary',receipt.status+(receipt.code?' · '+String(receipt.code):'')+(receipt.status==='PASS'&&Number.isInteger(receipt.affected_rows)?' · '+receipt.affected_rows+' verified affected rows':'')));
+   if(receipt.message)box.append(agentEl('p','agentchat-tool-summary',String(receipt.message)));
+  }else box.append(agentEl('p','agentchat-tool-summary',output||'Database write awaiting a verified receipt. Do not repeat an uncertain operation.'));
   return box;
  }
  const outputRecorded=agentHasRecordedToolOutput(session,item.call_id);

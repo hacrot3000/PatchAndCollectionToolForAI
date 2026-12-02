@@ -6,6 +6,7 @@ import (
  "regexp"
  "strconv"
  "strings"
+ "time"
 
  "bletonfc/vscode_tasks_menu/internal/dbadapter"
 )
@@ -134,6 +135,10 @@ func(h *Handler)mutateRowsAgentGuarded(ctx context.Context,p dbadapter.MutateRow
  query:=func(ctx context.Context,sql string,max int)(dbadapter.ExecuteResult,error){return worker.Execute(ctx,h.config,sql,max)}
  grants,err:=query(ctx,"SHOW GRANTS FOR CURRENT_USER",dbadapter.MaxRows)
  if err!=nil||!agentGuardMetadataVisible(grants){return fail("AGENT_DATABASE_METADATA_VISIBILITY")}
+ checks,err:=query(ctx,"SELECT @@SESSION.foreign_key_checks",1)
+ if err!=nil{return fail("AGENT_DATABASE_METADATA_UNVERIFIED")}
+ enabled,err:=agentGuardCount(checks)
+ if err!=nil||enabled!=1{return fail("AGENT_DATABASE_METADATA_UNVERIFIED")}
  // Lock every distinct target before inspecting or dispatching ANY write.
  // Preserve group order for DML (parent insert before child insert etc.).
  tables:=map[string]string{}
@@ -166,19 +171,31 @@ func(h *Handler)mutateRowsAgentGuarded(ctx context.Context,p dbadapter.MutateRow
    statements=append(statements,preparedMutation{g.Table,mutation.Action,sql})
   }
  }
+ // A confirmed rollback of this private, DML-only InnoDB transaction
+ // is not an unknown write. Never use this classification after COMMIT
+ // was attempted or when the rollback itself cannot be confirmed.
+ abort:=func(code string)(interface{},*dbadapter.ProtocolError){
+  rollbackCtx,cancel:=context.WithTimeout(context.Background(),3*time.Second)
+  defer cancel()
+  if _,err:=worker.Rollback(rollbackCtx);err==nil{
+   committed=true // transaction closed; defer must not try rollback again
+   return fail("AGENT_DATABASE_ROLLED_BACK")
+  }
+  return fail(code)
+ }
  out:=dbadapter.MutateRowsResult{AgentBatch:p.AgentBatch!=nil,Results:make([]dbadapter.RowMutationResult,0,len(statements))}
  for i,statement:=range statements{
-  if ctx.Err()!=nil{return fail("AGENT_DATABASE_INTERRUPTED")}
+  if ctx.Err()!=nil{return abort("AGENT_DATABASE_INTERRUPTED")}
   // ROW_COUNT must be collected before the worker's boundary SELECT.
   result,err:=query(ctx,statement.sql+"; SELECT ROW_COUNT() AS affected_rows",1)
-  if err!=nil{return fail("AGENT_DATABASE_MUTATION_FAILED")}
+  if err!=nil{return abort("AGENT_DATABASE_MUTATION_FAILED")}
   count,err:=agentGuardCount(result)
-  if err!=nil||count!=1{return fail("AGENT_DATABASE_ROW_NOT_CHANGED")}
+  if err!=nil||count!=1{return abort("AGENT_DATABASE_ROW_NOT_CHANGED")}
   item:=dbadapter.RowMutationResult{Index:i,Action:statement.action,AffectedRows:count}
   if out.AgentBatch{item.Table=statement.table}
   out.Results=append(out.Results,item)
  }
- if err:=dbadapter.ValidateMutateRowsResult(out);err!=nil{return fail("AGENT_DATABASE_RESULT_INVALID")}
+ if err:=dbadapter.ValidateMutateRowsResult(out);err!=nil{return abort("AGENT_DATABASE_RESULT_INVALID")}
  if _,err:=worker.Commit(ctx);err!=nil{return fail("AGENT_DATABASE_COMMIT_UNKNOWN")}
  committed=true
  return out,nil

@@ -167,3 +167,9 @@ func TestAgentDatabaseAdapterPreflightClassification(t *testing.T){
 func TestAgentDatabaseManualWorkbenchCannotSetBatch(t *testing.T){
  for _,raw:=range []string{`{"catalog":"main","kind":"table","agent_batch":[{"table":"items","mutations":[{"action":"insert","values":{"id":1}}]}]}`,`{"catalog":"main","kind":"table","agent_guarded":true,"agent_batch":[]}`}{if _,err:=normalizeBrowserDBOperation(dbadapter.OpMutateRows,json.RawMessage(raw));err==nil{t.Fatal("browser accepted internal batch")}}
 }
+
+func TestAgentDatabaseConfirmedRollbackReceipt(t *testing.T){
+ r:=agentDBReceipt{Status:"UNKNOWN",Code:"DB_WRITE_UNCONFIRMED"}
+ agentDBApplyAdapterFailure(&r,dbadapter.Manifest{ID:"mysql-cli",Kind:"mysql",Args:[]string{"--db-adapter","mysql"}},dbadapter.OpMutateRows,&dbadapter.ProtocolError{Code:"AGENT_DATABASE_ROLLED_BACK"})
+ if r.Status!="REJECTED"||!strings.Contains(r.Message,"No mutations from this request were committed")||strings.Contains(r.Message,"No mutation statement was dispatched"){t.Fatalf("wrong rollback receipt: %+v",r)}
+}

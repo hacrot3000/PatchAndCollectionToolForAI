@@ -142,6 +142,11 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
 // unknown code or raw error message as definite non-execution.
 func agentDBApplyAdapterFailure(r *agentDBReceipt,manifest dbadapter.Manifest,op dbadapter.Operation,pe *dbadapter.ProtocolError){
  if pe==nil||manifest.ID!=dbmysql.AdapterID||manifest.Kind!=dbmysql.AdapterKind||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||op!=dbadapter.OpMutateRows{return}
+ if pe.Code=="AGENT_DATABASE_ROLLED_BACK"{
+  r.Status="REJECTED";r.Code=pe.Code
+  r.Message="The private InnoDB DML transaction failed and rollback was confirmed. No mutations from this request were committed. Inspect the exact schema/rows and correct the request; do not repeat unchanged failures."
+  return
+ }
  var message string
  switch pe.Code{
  case "INVALID_PAYLOAD","INVALID_MUTATION":message="Adapter rejected the structured mutation payload before execution."

@@ -72,6 +72,6 @@ func TestAgentGuardedLiveMariaDB(t *testing.T){
  if !out.AgentBatch||len(out.Results)!=2||out.Results[0].Table!="items"||out.Results[1].Table!="child"{t.Fatalf("batch receipt: %+v",out)}
  parent.Mutations[0].Values["id"]=8
  child.Mutations[0].Values["id"]=999
- if _,pe:=batch(parent,child);pe==nil{t.Fatal("invalid FK batch committed")}
+ if _,pe:=batch(parent,child);pe==nil||pe.Code!="AGENT_DATABASE_ROLLED_BACK"{t.Fatalf("expected confirmed rollback: %+v",pe)}
  if r:=query("SELECT COUNT(*) FROM items WHERE id=8");resultCellString(r.Rows[0][0])!="0"{t.Fatal("partial multi-table batch committed")}
 }
