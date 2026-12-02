@@ -75,22 +75,25 @@ func unknownCollectionReceiptDigest(x Session) string {
 
 // CollectionResumeReceipt is an explicit owner-action eligibility check,
 // not a permission or ACK. Only a failed local Legacy COLLECT continuation
-// whose current receipt is already canonical may be resumed. Historical
-// unconfirmed or orphan mutation remains a blocker, even with LastRequestCode=200.
+// whose current receipt is already canonical may be resumed. An unconfirmed
+// mutation remains a blocker. Only a proven superseded, no-execution UCE
+// protocol denial may be ignored without fabricating its acknowledgement.
 func CollectionResumeReceipt(x Session)(string,bool){
  run:=x.ProviderRun
  if x.Owner!="local"||x.Archived||x.Status!="failed"||x.PendingUserTurn!=nil||
   run==nil||run.Kind!="collection"||run.Phase!="unknown"||
   (x.AutoCollection!=nil&&!*x.AutoCollection)||len(x.History)==0{return "",false}
- for _,c:=range x.ToolCalls{
-  if c.Status!="done"&&c.Status!="error"&&c.Status!="rejected"{return "",false}
-  if !c.FeedbackSent||c.FeedbackStatus!="acknowledged"{return "",false}
- }
  pending:=map[string]string{}
+ seen:=map[string]bool{}
  for _,it:=range x.History{
   switch it.Type{
-  case "function_call":pending[it.CallID]=it.Name
-  case "function_call_output":delete(pending,it.CallID)
+  case "function_call":
+   if it.CallID==""||seen[it.CallID]{return "",false}
+   seen[it.CallID]=true
+   pending[it.CallID]=it.Name
+  case "function_call_output":
+   if _,ok:=pending[it.CallID];!ok{return "",false}
+   delete(pending,it.CallID)
   }
  }
  if len(pending)!=0{return "",false}
@@ -107,6 +110,17 @@ func CollectionResumeReceipt(x Session)(string,bool){
  }
  // Exact output need not be a successful read (schema/partial is truthful).
  if strings.TrimSpace(last.Content)==""{return "",false}
+ for _,c:=range x.ToolCalls{
+  if c.Status!="done"&&c.Status!="error"&&c.Status!="rejected"{return "",false}
+  if c.FeedbackSent&&c.FeedbackStatus=="acknowledged"{continue}
+  // The current read's delivery is still UNKNOWN. Its canonical call
+  // nevertheless proves a subsequent provider response after the old
+  // denial and owner continuation. Never promote either delivery to ACK.
+  // Text fallback and manager-origin receipts are deliberately excluded.
+  if run.CallID==""||run.CallID==c.CallID||last.OriginRunID!=""||
+   !pristineUCEProtocolDenial(x.History,c)||
+   !historicalFeedbackTranscript(x.History,c,run.CallID){return "",false}
+ }
  return ProviderPayloadDigest([]byte(last.Content)),true
 }
 

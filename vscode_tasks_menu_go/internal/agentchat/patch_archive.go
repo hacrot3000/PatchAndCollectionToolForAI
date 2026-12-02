@@ -75,8 +75,14 @@ func patchArchiveEligible(call ToolCallRecord,history []HistoryItem)bool {
 // active ToolCall slot forever. Native attempts, owner decisions, and any
 // denial without explicit no-queue/no-execution evidence are excluded.
 func historicalUCEProtocolDenialArchivable(x Session,call ToolCallRecord)bool{
- if call.Status!="rejected"||call.FeedbackStatus!="unknown"||
-  !HistoricalUnconfirmedFeedback(x,call)||call.TextFallback{return false}
+ return HistoricalUnconfirmedFeedback(x,call)&&pristineUCEProtocolDenial(x.History,call)
+}
+
+// The no-execution receipt and argument binding are independent from the
+// proof that a later provider response superseded the old delivery.
+func pristineUCEProtocolDenial(history []HistoryItem,call ToolCallRecord)bool{
+ if call.Status!="rejected"||!call.FeedbackSent||call.FeedbackStatus!="unknown"||
+  call.AgentRunID!=""||call.TextFallback{return false}
  pristine:=ToolCallRecord{CallID:call.CallID,Name:call.Name,ModelTurnID:call.ModelTurnID,
   Status:call.Status,ArgumentsSHA256:call.ArgumentsSHA256,Result:call.Result,
   FeedbackSent:call.FeedbackSent,FeedbackStatus:call.FeedbackStatus}
@@ -90,7 +96,7 @@ func historicalUCEProtocolDenialArchivable(x Session,call ToolCallRecord)bool{
  if json.Unmarshal([]byte(call.Result),&denial)!=nil||denial.Status!="REJECTED"||
   (denial.Reason!="UCE_INVALID"&&denial.Reason!="INVALID_PATCH_ARGUMENTS")||
   denial.Queued==nil||*denial.Queued||denial.Executed==nil||*denial.Executed{return false}
- for _,it:=range x.History{
+ for _,it:=range history{
   if it.Type!="function_call"||it.CallID!=call.CallID{continue}
   if it.Name!=uce.ToolName||!toolRecordHistorySourceMatches(call,it){return false}
   if call.Name==uce.ToolName{return call.ArgumentsSHA256==ProviderPayloadDigest([]byte(it.Arguments))}

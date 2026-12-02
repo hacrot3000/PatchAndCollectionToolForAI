@@ -174,3 +174,38 @@ func TestCollectionResumeHistoryRejectsReplayAndConflictingProof(t *testing.T) {
 		t.Fatal("unbounded resume history admitted")
 	}
 }
+
+func TestCollectionResumeReceiptAllowsOnlyProvenHistoricalUCEDenial(t *testing.T){
+ fixture:=func()Session{
+  x:=resumeFenceSession(t)
+  c,h:=historicalDenialFixture("old-uce")
+  x.History=append(append([]HistoryItem{x.History[0]},h[:3]...),x.History[1:]...)
+  x.ToolCalls=[]ToolCallRecord{c}
+  x.AutoContinueText=true
+  return x
+ }
+ x:=fixture()
+ want:=ProviderPayloadDigest([]byte(x.History[len(x.History)-1].Content))
+ if digest,ok:=CollectionResumeReceipt(x);!ok||digest!=want||!CollectionAutoResumeAllowed(x){t.Fatal("historical no-execution denial stranded new read")}
+ if x.ToolCalls[0].FeedbackStatus!="unknown"||x.ProviderRun.Phase!="unknown"{t.Fatal("recovery fabricated ACK")}
+ x.AutoContinueText=false
+ if CollectionAutoResumeAllowed(x){t.Fatal("owner opt-out bypassed")}
+ for name,mutate:=range map[string]func(*Session){
+  "no owner continuation":func(x *Session){x.History=append(x.History[:3],x.History[4:]...)},
+  "wrong digest":func(x *Session){x.ToolCalls[0].ArgumentsSHA256=strings.Repeat("a",64)},
+  "execution unknown":func(x *Session){x.ToolCalls[0].Status="unknown"},
+  "native execution metadata":func(x *Session){x.ToolCalls[0].RunID="native"},
+  "prepared delivery":func(x *Session){x.ToolCalls[0].FeedbackStatus="prepared"},
+  "owner rejection":func(x *Session){x.ToolCalls[0].Result=`{"status":"REJECTED","reason_code":"USER_REJECTED","patch_queued":false,"patch_executed":false}`;x.History[2].Content=x.ToolCalls[0].Result},
+  "manager source":func(x *Session){x.History[len(x.History)-2].OriginRunID="manager"},
+  "manager receipt":func(x *Session){x.History[len(x.History)-1].OriginRunID="manager"},
+  "duplicate receipt":func(x *Session){x.History=append(append(append([]HistoryItem(nil),x.History[:3]...),x.History[2]),x.History[3:]...)},
+  "orphan receipt":func(x *Session){x.History=append(x.History[:1],x.History[2:]...)},
+  "cancelled":func(x *Session){x.Status="cancelled"},
+ }{
+  t.Run(name,func(t *testing.T){
+   x:=fixture();mutate(&x)
+   if _,ok:=CollectionResumeReceipt(x);ok||CollectionAutoResumeAllowed(x){t.Fatal("unsafe new continuation admitted")}
+  })
+ }
+}
