@@ -328,6 +328,13 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 			callCtx,finishCache=observer.BeginProviderAttemptCacheDiagnostics(callCtx,spec,attempt,measurement,meta,PromptCacheKeyFingerprint(payload))
 		}
 		started:=time.Now()
+		var prefix *unifiedPrefixAttempt
+		if finishCache!=nil{
+			scope:=BodyDigest([]byte(resolved.CacheAffinityKey+"\x00"+spec.ProviderConfigVersion))
+			if validAffinityKey(resolved.CacheAffinityKey){
+				prefix=sharedUnifiedPrefixBaselines.begin(scope,resolved.Config.APIType,payload,started)
+			}
+		}
 		var result ResponsesResult
 		var err error
 		if streaming, ok := a.Invoker.(StreamingProviderInvoker); ok && resolved.Config.Stream && resolved.StreamingVerified {
@@ -338,6 +345,10 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 		cancel()
 		outcome := ClassifyProviderAttemptOutcome(ctx.Err(), err)
 		if finishCache!=nil{
+			if prefix!=nil{
+				quality:=sharedUnifiedPrefixBaselines.finish(prefix,time.Now(),result.InputTokens,result.CacheUsage,outcome==AttemptResponse)
+				RecordProviderDiagnostic(callCtx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.prefix_quality",SafeMessage:quality})
+			}
 			finishCache(outcome,result.CacheUsage,result.InputTokens,time.Since(started))
 		}else if observer,ok:=a.Resolver.(ProviderAttemptMeasurementObserver);ok&&measurementErr==nil{
 			observer.ObserveProviderAttempt(spec,attempt,measurement,digest,outcome)

@@ -120,7 +120,21 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	options.Mode = Stateless
 	options.PreviousResponseID = ""
 	options.ConversationID = ""
-	canonical, err := BuildResponsesRequest(options)
+	// A wire-only suffix is optional and must not introduce a new local
+	// admission failure. Keep all its guidance if inline is necessary.
+	build:=func(c RequestConfig)([]byte,error){
+		body,e:=BuildResponsesRequest(c)
+		if e!=nil{return nil,e}
+		m,e:=MeasureProviderPayload(provider.APIType,body)
+		if e!=nil{return nil,e}
+		if model.MaxInputTokens>0&&m.WireBytes>model.MaxInputTokens{return nil,ErrProviderContextBudget}
+		return body,nil
+	}
+	canonical, err := build(options)
+	if err!=nil&&options.TrustedCurrentSuffix{
+		options.TrustedCurrentSuffix=false
+		canonical,err=build(options)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -128,15 +142,8 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	// Do not pass the converted Chat Completions body to the invoker: both
 	// streaming and non-streaming transports expect canonical input and
 	// perform the conversion themselves.
-	measurement, err := MeasureProviderPayload(provider.APIType, canonical)
-	if err != nil {
-		return nil, err
-	}
-	// Preserve the existing Unified conservative byte budget. The shared
-	// token estimate is diagnostic, not a new admission rule.
-	if model.MaxInputTokens > 0 && measurement.WireBytes > model.MaxInputTokens {
-		return nil, ErrProviderContextBudget
-	}
+	// build checked the original conservative byte budget for the actual
+	// target format; the token estimate remains diagnostic only.
 	// Try bounded advisory data only after the original mandatory request
 	// passes validation. If additional observations cannot fit, retain the
 	// original valid payload rather than introducing a new admission blocker.

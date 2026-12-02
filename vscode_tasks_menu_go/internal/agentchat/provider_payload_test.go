@@ -167,3 +167,21 @@ func TestCanonicalPayloadBuilderKeepsRunAdvisoryOutsideMandatorySuffix(t *testin
   })
  }
 }
+
+
+func TestUnifiedTrustedSuffixFallsBackAtWireBudget(t *testing.T){
+ for _,api:=range []string{"responses","chat_completions"}{
+  p:=ProviderConfig{ID:"gpt",APIType:api}
+  m:=ModelConfig{ID:"gpt-model"}
+  spec:=runSpecFor("gpt","gpt-model","suffix-budget");spec.ParentTurnID=""
+  history:=[]HistoryItem{{Type:"user",Content:"goal"}}
+  cfg:=RequestConfig{Model:m.ID,Instructions:"stable",CurrentInstructions:" current advisory",Mode:Stateless,Next:history}
+  inline,e:=BuildResponsesRequest(cfg);if e!=nil{t.Fatal(e)}
+  budget,e:=MeasureProviderPayload(api,inline);if e!=nil{t.Fatal(e)}
+  m.MaxInputTokens=budget.WireBytes
+  cfg.Next=nil;cfg.TrustedCurrentSuffix=true
+  b:=CanonicalProviderPayloadBuilder{Options:fixedPromptOptions{config:cfg}}
+  got,e:=b.Build(spec,p,m,history)
+  if e!=nil||string(got)!=string(inline){t.Fatal("optional suffix introduced budget blocker or lost advice",api,e)}
+ }
+}

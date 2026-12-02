@@ -637,12 +637,19 @@ func (s *Server) agentProbeCapability(r *http.Request, owner string, p agentchat
 // owner, exact provider/model config and credential. This is a behavioral
 // compatibility check, NOT proof of upstream authority or cache retention.
 func (s *Server) agentTrustedSuffixVerified(owner string,p agentchat.ProviderConfig,m agentchat.ModelConfig,key string)bool{
- if !p.CacheTrustedSuffix||owner==""||key==""{return false}
+ if key==""{return false}
+ return s.agentTrustedSuffixVerifiedFingerprint(owner,p,m,agentchat.RunCredentialFingerprint([]byte(key)))
+}
+
+// Unified callers must supply the credential fingerprint from the immutable,
+// resolver-verified RunSpec, never an untrusted UI assertion.
+func(s *Server) agentTrustedSuffixVerifiedFingerprint(owner string,p agentchat.ProviderConfig,m agentchat.ModelConfig,fingerprint string)bool{
+ if !p.CacheTrustedSuffix||owner==""||len(fingerprint)!=64{return false}
  store,e:=s.agentChatCapabilities();if e!=nil{return false}
  rec,ok,e:=store.Get(owner,p.ID,m.ID,agentchat.CapabilityFingerprint(p,m))
  if e!=nil||!ok||rec.Capabilities[agentchat.ProbeTrustedSuffix]!=agentchat.CapabilityVerified||rec.TrustedSuffixAt==nil{return false}
  age:=time.Since(*rec.TrustedSuffixAt)
- return age>=0&&age<=24*time.Hour&&rec.TrustedSuffixCredential==agentchat.RunCredentialFingerprint([]byte(key))
+ return age>=0&&age<=24*time.Hour&&rec.TrustedSuffixCredential==fingerprint
 }
 
 // Two independent randomized conflict challenges per transport variant.
