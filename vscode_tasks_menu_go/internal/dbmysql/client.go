@@ -104,6 +104,7 @@ func BuiltinManifest(taskdeckExecutable string) (dbadapter.Manifest, error) {
 			BrowseRows:     true,
 			MutateRows:     true,
 			AgentEffectDiscovery: true,
+            AgentEffectMutation: true,
 			ObjectActions:  true,
 			Execute:        true,
 			ExecuteBatch:   true,

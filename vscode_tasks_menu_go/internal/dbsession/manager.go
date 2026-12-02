@@ -264,7 +264,7 @@ func (m *Manager) Request(ctx context.Context, id string, operation dbadapter.Op
 		return dbadapter.Envelope{}, errors.New("database request context is required")
 	}
 	switch operation {
-	case dbadapter.OpHello, dbadapter.OpCapabilities, dbadapter.OpConnect, dbadapter.OpDisconnect, dbadapter.OpAgentDiscoverDeleteEffects:
+	case dbadapter.OpHello, dbadapter.OpCapabilities, dbadapter.OpConnect, dbadapter.OpDisconnect, dbadapter.OpAgentDiscoverDeleteEffects, dbadapter.OpAgentMutateDeleteEffects:
 		return dbadapter.Envelope{}, fmt.Errorf("database operation %q is managed internally", operation)
 	}
 	item, err := m.getSession(id)
@@ -432,4 +432,15 @@ func(m *Manager)DiscoverAgentDeleteEffects(ctx context.Context,id string,p dbada
  result,err:=dbadapter.DecodeAgentEffectResult(response.Payload)
  if err!=nil||result.Catalog!=p.Catalog||result.Source!=p.Source{return empty,errors.New("effect discovery result binding changed")}
  return result,nil
+}
+
+// MutateAgentDeleteEffects is reserved for the private one-use native Agent
+// manager. No generic Request or Workbench route accepts this operation.
+func(m *Manager)MutateAgentDeleteEffects(ctx context.Context,id string,p dbadapter.AgentDeleteEffectMutationPayload)(dbadapter.Envelope,error){
+ if ctx==nil{return dbadapter.Envelope{},errors.New("effect mutation context required")}
+ if err:=dbadapter.ValidateAgentDeleteEffectMutation(p.Mutation,p.Proof);err!=nil{return dbadapter.Envelope{},err}
+ item,err:=m.getSession(id);if err!=nil{return dbadapter.Envelope{},err}
+ manifest:=item.process.Manifest()
+ if manifest.ID!="mysql-cli"||manifest.Kind!="mysql"||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||!manifest.Capabilities.AgentEffectMutation{return dbadapter.Envelope{},errors.New("built-in MySQL effect mutation required")}
+ return item.process.Request(ctx,dbadapter.OpAgentMutateDeleteEffects,p,item.meta.ID)
 }

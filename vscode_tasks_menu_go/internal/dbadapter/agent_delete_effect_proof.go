@@ -2,6 +2,8 @@ package dbadapter
 
 import (
  "encoding/hex"
+ "encoding/json"
+ "io"
  "errors"
  "strings"
 )
@@ -38,4 +40,20 @@ func ValidateAgentDeleteEffectMutation(p MutateRowsPayload,proof AgentDeleteEffe
  if ValidateAgentDeleteEffectProof(proof)!=nil||!p.AgentGuarded||p.AgentBatch!=nil||p.Kind!="table"||p.Schema!=""||p.Catalog!=proof.Catalog||p.Name!=proof.Source||len(p.Mutations)==0{return errors.New("effect proof outside supported DELETE scope")}
  for _,m:=range p.Mutations{if m.Action!="delete"{return errors.New("indirect effects require DELETE-only mutation")}}
  return nil
+}
+
+type AgentDeleteEffectMutationPayload struct{
+ Mutation MutateRowsPayload `json:"mutation"`
+ Proof AgentDeleteEffectProof `json:"proof"`
+}
+func DecodeAgentDeleteEffectMutation(raw []byte)(AgentDeleteEffectMutationPayload,error){
+ var p AgentDeleteEffectMutationPayload
+ if len(raw)==0||len(raw)>MaxMessageBytes{return p,errors.New("invalid effect mutation length")}
+ d:=json.NewDecoder(strings.NewReader(string(raw)));d.UseNumber();d.DisallowUnknownFields()
+ if err:=d.Decode(&p);err!=nil{return p,errors.New("invalid effect mutation")}
+ var extra interface{};if d.Decode(&extra)!=io.EOF{return p,errors.New("trailing effect mutation")}
+ if err:=ValidateAgentDeleteEffectMutation(p.Mutation,p.Proof);err!=nil{return p,err}
+ normalized,err:=NormalizeMutateRowsPayload(p.Mutation);if err!=nil{return p,err}
+ p.Mutation=normalized
+ return p,nil
 }

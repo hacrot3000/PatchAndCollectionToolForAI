@@ -26,6 +26,8 @@ type agentDBReceipt struct{
  Database string `json:"database,omitempty"`
  Table string `json:"table,omitempty"`
  AffectedRows int64 `json:"affected_rows,omitempty"`
+ EffectGraphDigest string `json:"effect_graph_digest,omitempty"`
+ ReviewedEffects []dbadapter.AgentDeleteEffectRight `json:"reviewed_effects,omitempty"`
  Tables []string `json:"tables,omitempty"`
  Created bool `json:"created,omitempty"`
  Message string `json:"message,omitempty"`
@@ -53,12 +55,17 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
  resolved,err:=s.agentDBResolve(x,req.ProfileID,req.Database)
  if err!=nil{receipt.Code="DB_PROFILE_UNAVAILABLE";receipt.Message=err.Error();return receipt.text()}
  defer resolved.clear()
+ if req.UseReviewedDeleteEffects{
+  if !agentDBIndirectReviewEnabled{return agentDBRejected("DB_EFFECT_UNAVAILABLE","Reviewed DELETE effects are not enabled")}
+  manifest:=resolved.Manifest
+  if manifest.ID!=dbmysql.AdapterID||manifest.Kind!=dbmysql.AdapterKind||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||!manifest.Capabilities.AgentEffectMutation{return agentDBRejected("DB_EFFECT_UNSUPPORTED","Reviewed effects require the built-in MySQL adapter")}
+ }
  if req.Batch!=nil{
   if resolved.Manifest.ID!=dbmysql.AdapterID||resolved.Manifest.Kind!=dbmysql.AdapterKind||len(resolved.Manifest.Args)!=2||resolved.Manifest.Args[0]!="--db-adapter"||resolved.Manifest.Args[1]!="mysql"{receipt.Code="DB_BATCH_UNSUPPORTED";receipt.Message="Atomic multi-table batch currently requires the built-in MySQL adapter; no write dispatched.";return receipt.text()}
   seen:=map[string]bool{}
   for _,g:=range req.Batch{if !seen[g.Table]{seen[g.Table]=true;receipt.Tables=append(receipt.Tables,g.Table)}}
  }
- err=agentDatabaseGrants.WithAuthorization(agentDBScope(x),resolved.Target,req.Required(),func()error{
+ dispatch:=func(proof *dbadapter.AgentDeleteEffectProof)error{
   if ctx.Err()!=nil{receipt.Code="DB_CANCELLED_BEFORE_EXECUTION";return nil}
   // Private one-use adapter manager: no session ID enters browser Workbench
   // and no interactive connection or raw SQL capability is borrowed.
@@ -94,16 +101,22 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
   receipt.Status="UNKNOWN"
   receipt.Code="DB_WRITE_UNCONFIRMED"
   receipt.Message="Inspect actual database state before another mutation; do not repeat the uncertain operation."
-  response,e:=manager.Request(opCtx,meta.ID,op,payload)
+  var response dbadapter.Envelope
+  if proof!=nil{
+   op=dbadapter.OpAgentMutateDeleteEffects
+   response,e=manager.MutateAgentDeleteEffects(opCtx,meta.ID,dbadapter.AgentDeleteEffectMutationPayload{Mutation:req.MutatePayload(),Proof:*proof})
+  }else{response,e=manager.Request(opCtx,meta.ID,op,payload)}
   if e!=nil{
    var adapterErr *dbadapter.ResponseError
    if errors.As(e,&adapterErr){
     agentDBApplyAdapterFailure(&receipt,resolved.Manifest,op,&dbadapter.ProtocolError{Code:adapterErr.Code()})
    }else if errors.Is(e,context.DeadlineExceeded){receipt.Code="DB_WRITE_TIMEOUT"}else if errors.Is(e,context.Canceled){receipt.Code="DB_WRITE_CANCELLED"}else{receipt.Code="DB_WRITE_TRANSPORT_UNCONFIRMED"}
+   if proof!=nil&&receipt.Status=="REJECTED"&&(receipt.Code=="AGENT_DATABASE_EFFECT_DRIFT"||receipt.Code=="AGENT_DATABASE_METADATA_LOCK"){return agentdb.ErrEffectGraphDrift}
    return nil
   }
   if response.Error!=nil{
    agentDBApplyAdapterFailure(&receipt,resolved.Manifest,op,response.Error)
+   if proof!=nil&&receipt.Status=="REJECTED"&&(receipt.Code=="AGENT_DATABASE_EFFECT_DRIFT"||receipt.Code=="AGENT_DATABASE_METADATA_LOCK"){return agentdb.ErrEffectGraphDrift}
    return nil
   }
   if req.Create!=nil{
@@ -126,11 +139,17 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
    receipt.AffectedRows=int64(len(out.Results))
   }
   receipt.Status="PASS";receipt.Code="";receipt.Message=""
+  if proof!=nil{receipt.EffectGraphDigest=proof.GraphDigest;receipt.ReviewedEffects=proof.Effects}
   return nil
- })
+ }
+ if req.UseReviewedDeleteEffects{
+  err=agentDatabaseGrants.WithDeleteEffectProof(agentDBScope(x),resolved.Target,req.Table,func(p dbadapter.AgentDeleteEffectProof)error{return dispatch(&p)})
+ }else{err=agentDatabaseGrants.WithAuthorization(agentDBScope(x),resolved.Target,req.Required(),func()error{return dispatch(nil)})}
+ if errors.Is(err,agentdb.ErrEffectGraphDrift){return receipt.text()}
  if errors.Is(err,agentdb.ErrDenied){
   receipt.Code="DB_PERMISSION_REQUIRED"
   receipt.Message="Request only missing exact profile/database/table/operation rights via taskdeck_database_permission; do not use scripts, PATCH, COLLECT or raw SQL as a fallback."
+  if req.UseReviewedDeleteEffects{receipt.Code="DB_EFFECT_PERMISSION_REQUIRED";receipt.Message="Current direct DELETE and graph-bound indirect rights are required; request a fresh review. Do not bypass the guard."}
  }else if err!=nil{receipt.Code="DB_ADMISSION_FAILED"}
  return receipt.text()
 }
@@ -141,7 +160,7 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
 // Never classify a transport error, CREATE, third-party adapter error,
 // unknown code or raw error message as definite non-execution.
 func agentDBApplyAdapterFailure(r *agentDBReceipt,manifest dbadapter.Manifest,op dbadapter.Operation,pe *dbadapter.ProtocolError){
- if pe==nil||manifest.ID!=dbmysql.AdapterID||manifest.Kind!=dbmysql.AdapterKind||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||op!=dbadapter.OpMutateRows{return}
+ if pe==nil||manifest.ID!=dbmysql.AdapterID||manifest.Kind!=dbmysql.AdapterKind||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||(op!=dbadapter.OpMutateRows&&op!=dbadapter.OpAgentMutateDeleteEffects){return}
  if pe.Code=="AGENT_DATABASE_ROLLED_BACK"{
   r.Status="REJECTED";r.Code=pe.Code
   r.Message="The private InnoDB DML transaction failed and rollback was confirmed. No mutations from this request were committed. Inspect the exact schema/rows and correct the request; do not repeat unchanged failures."
@@ -152,6 +171,8 @@ func agentDBApplyAdapterFailure(r *agentDBReceipt,manifest dbadapter.Manifest,op
  case "INVALID_PAYLOAD","INVALID_MUTATION":message="Adapter rejected the structured mutation payload before execution."
  case "READ_ONLY":message="Adapter connection is read-only."
  case "TRANSACTION_ACTIVE":message="Adapter rejected the mutation because a transaction is already active."
+ case "AGENT_DATABASE_EFFECT_SCOPE":message="Reviewed effect mutation is outside the supported single-table DELETE scope."
+ case "AGENT_DATABASE_EFFECT_DRIFT":message="The complete locked effect graph does not match the live approved rights. Indirect rights are retired; request a fresh review."
  case "AGENT_DATABASE_SCOPE":message="Target catalog or table does not match the connected database."
  case "AGENT_DATABASE_TRANSACTION":message="Could not start the dedicated transaction."
  case "AGENT_DATABASE_METADATA_VISIBILITY":message="Cannot prove complete trigger and foreign-key metadata visibility with this connection."

@@ -119,6 +119,8 @@ type ExecuteRequest struct{
  Batch []dbadapter.AgentMutationGroup `json:"batch,omitempty"`
  Create *CreateTable `json:"create,omitempty"`
  Mutations []dbadapter.RowMutation `json:"mutations,omitempty"`
+ // Explicit intent only; never accepts a graph, digest or proof from AI.
+ UseReviewedDeleteEffects bool `json:"use_reviewed_delete_effects,omitempty"`
 }
 func ParseExecute(raw string)(ExecuteRequest,error){
  var r ExecuteRequest
@@ -127,6 +129,10 @@ func ParseExecute(raw string)(ExecuteRequest,error){
 }
 func (r ExecuteRequest) Validate()error{
  if !validProfileSelector(r.ProfileID)||!ValidDatabase(r.Database){return errors.New("exact saved profile name or ID and database required")}
+ if r.UseReviewedDeleteEffects{
+  if r.Batch!=nil||r.Create!=nil||!ValidTable(r.Table)||len(r.Mutations)==0{return errors.New("reviewed effects require single-table DELETE-only mutation")}
+  for _,m:=range r.Mutations{if m.Action!="delete"{return errors.New("reviewed effects require DELETE-only mutation")}}
+ }
  if r.Batch!=nil{
   if r.Table!=""||r.Create!=nil||r.Mutations!=nil||len(r.Batch)==0||len(r.Batch)>dbadapter.MaxAgentBatchGroups{return errors.New("batch is exclusive with table/create/mutations")}
   total:=0

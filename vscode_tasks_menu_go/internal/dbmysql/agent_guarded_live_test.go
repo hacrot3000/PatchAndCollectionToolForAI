@@ -119,7 +119,7 @@ func TestAgentGuardedLiveMariaDB(t *testing.T){
  query("ALTER TABLE effect_null ADD note VARCHAR(20)")
  if _,pe:=h.mutateRowsAgentGuardedWithProof(ctx,makeDelete(1),&p);pe==nil||pe.Code!="AGENT_DATABASE_EFFECT_DRIFT"{t.Fatalf("stale proof accepted: %+v",pe)}
  p=buildProof()
- if _,pe:=h.mutateRowsAgentGuardedWithProof(ctx,makeDelete(1),&p);pe!=nil{t.Fatalf("authorized cascade: %s",pe.Code)}
+ if _,pe:=h.Handle(ctx,adapterRequest(t,"effect-mutate",dbadapter.OpAgentMutateDeleteEffects,dbadapter.AgentDeleteEffectMutationPayload{Mutation:makeDelete(1),Proof:p}));pe!=nil{t.Fatalf("authorized cascade operation: %s",pe.Code)}
  if r:=query("SELECT (SELECT COUNT(*) FROM effect_parent WHERE id=1),(SELECT COUNT(*) FROM effect_delete WHERE id=11),(SELECT COUNT(*) FROM effect_null WHERE id=21 AND parent_id IS NULL)");resultCellString(r.Rows[0][0])!="0"||resultCellString(r.Rows[0][1])!="0"||resultCellString(r.Rows[0][2])!="1"{t.Fatalf("wrong cascade result: %+v",r)}
  mixed:=makeDelete(2);mixed.Mutations=append(mixed.Mutations,dbadapter.RowMutation{Action:"insert",Values:map[string]interface{}{"id":9}})
  if _,pe:=h.mutateRowsAgentGuardedWithProof(ctx,mixed,&p);pe==nil||pe.Code!="AGENT_DATABASE_EFFECT_SCOPE"{t.Fatalf("mixed write accepted: %+v",pe)}
