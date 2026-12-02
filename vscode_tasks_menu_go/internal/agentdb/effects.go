@@ -68,6 +68,7 @@ func retireEffectDrift(st *state,t Target,r EffectReview){
   if k.Target==t&&k.Effect.Source==source&&k.Digest!=r.GraphDigest{delete(st.effectGrants,k)}
  }
  if p:=st.effectPending;p!=nil&&p.target==t&&p.Review.Effects[0].Source==source&&p.Review.GraphDigest!=r.GraphDigest{st.effectPending=nil}
+ if p:=st.pending;p!=nil&&p.combined!=nil&&p.target==t&&p.combined.review.Effects[0].Source==source&&p.combined.review.GraphDigest!=r.GraphDigest{st.pending=nil}
 }
 // BeginEffectReview is server-owned, not reachable from either tool yet.
 // Call digest and revision bind the authenticated durable request.
@@ -153,4 +154,5 @@ func(m *Manager)RevokeEffect(s Scope,g EffectGrant){
   if k.ProfileID==g.ProfileID&&k.Database==g.Database&&k.Digest==g.GraphDigest&&k.Effect==g.Effect{delete(st.effectGrants,k)}
  }
  if p:=st.effectPending;p!=nil&&p.target.ProfileID==g.ProfileID&&p.target.Database==g.Database&&p.Review.GraphDigest==g.GraphDigest{st.effectPending=nil}
+ if p:=st.pending;p!=nil&&p.combined!=nil&&p.target.ProfileID==g.ProfileID&&p.target.Database==g.Database&&p.combined.review.GraphDigest==g.GraphDigest{st.pending=nil}
 }

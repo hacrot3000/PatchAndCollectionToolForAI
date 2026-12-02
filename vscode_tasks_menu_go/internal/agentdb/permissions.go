@@ -40,7 +40,7 @@ type Pending struct{
  CallID string `json:"call_id"`
  Request PermissionRequest `json:"request"`
 }
-type pendingState struct{Pending;target Target;revision uint64}
+type pendingState struct{Pending;target Target;revision uint64;combined *combinedReviewBinding}
 type state struct{
  mu sync.Mutex
  retired bool
@@ -95,7 +95,7 @@ func(m *Manager)BeginResolvedAtRevision(s Scope,t Target,callID string,r Permiss
  st.mu.Lock();defer st.mu.Unlock()
  if st.retired||st.effectPending!=nil{return Pending{},ErrStale}
  if st.pending!=nil{
-  if st.pending.CallID!=callID||st.pending.target!=t||st.pending.revision!=revision||!reflect.DeepEqual(st.pending.Request,r){return Pending{},ErrStale}
+  if st.pending.combined!=nil||st.pending.CallID!=callID||st.pending.target!=t||st.pending.revision!=revision||!reflect.DeepEqual(st.pending.Request,r){return Pending{},ErrStale}
   p:=st.pending.Pending;p.Request=cloneRequest(p.Request);return p,nil
  }
  var id [24]byte
@@ -119,7 +119,7 @@ func(m *Manager)MatchesPending(s Scope,t Target,id,callID string,r PermissionReq
  st,err:=m.get(s,false);if err!=nil{return false}
  st.mu.Lock();defer st.mu.Unlock()
  p:=st.pending
- return !st.retired&&p!=nil&&p.ID==id&&p.CallID==callID&&p.target==t&&p.revision==revision&&reflect.DeepEqual(p.Request,r)
+ return !st.retired&&p!=nil&&p.combined==nil&&p.ID==id&&p.CallID==callID&&p.target==t&&p.revision==revision&&reflect.DeepEqual(p.Request,r)
 }
 
 // Decide consumes exactly one pending request. The caller re-resolves the
@@ -138,7 +138,7 @@ func(m *Manager)DecideAtRevision(s Scope,t Target,id,callID string,selected []Ch
  st,err:=m.get(s,false);if err!=nil{return nil,ErrStale}
  st.mu.Lock();defer st.mu.Unlock()
  p:=st.pending
- if st.retired||p==nil||p.ID!=id||p.CallID!=callID||p.target!=t||p.revision!=revision{return nil,ErrStale}
+ if st.retired||p==nil||p.combined!=nil||p.ID!=id||p.CallID!=callID||p.target!=t||p.revision!=revision{return nil,ErrStale}
  allowed:=map[Choice]bool{}
  for _,table:=range p.Request.Tables{for _,op:=range table.Operations{allowed[Choice{table.Table,op}]=true}}
  seen:=map[Choice]bool{}
@@ -191,6 +191,7 @@ func(m *Manager)Revoke(s Scope,g Grant){
  // and pending review on that profile/catalog.
  for k:=range st.effectGrants{if k.ProfileID==g.ProfileID&&k.Database==g.Database{delete(st.effectGrants,k)}}
  if p:=st.effectPending;p!=nil&&p.target.ProfileID==g.ProfileID&&p.target.Database==g.Database{st.effectPending=nil}
+ if p:=st.pending;p!=nil&&p.combined!=nil&&p.target.ProfileID==g.ProfileID&&p.target.Database==g.Database{st.pending=nil}
 }
 // Clear retires the old scope even if a caller had already obtained its
 // pointer. A stale request can never authorize on a retired state.
