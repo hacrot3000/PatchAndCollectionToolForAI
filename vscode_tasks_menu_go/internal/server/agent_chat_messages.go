@@ -765,6 +765,8 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 			session.Status = "cancelled"
 			stage = "collection_cancelled"
 		}
+		var dbLocal *agentCollectionLocalError
+		if errors.As(callErr,&dbLocal)&&dbLocal.Stage=="database_write_unconfirmed"{stage="database_write_unconfirmed"}
 		// Local Collection failures do not make acknowledged egress ambiguous.
 		agentCloseInterruptedCollection(&session)
 		session.AppendEvent("collect_failed", session.Status, "", stage)
@@ -789,6 +791,8 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 			var localErr *agentCollectionLocalError
 			if errors.As(callErr, &localErr) {
 				switch localErr.Stage {
+				case "database_write_unconfirmed":
+					code,httpStatus="DB_WRITE_UNCONFIRMED",http.StatusConflict
 				case "invalid_project_identity":
 					code, httpStatus = "COLLECTION_IDENTITY_REJECTED", http.StatusConflict
 				case "collection_progress_checkpoint":
@@ -809,6 +813,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		s.recordAgentDebugEvent(owner, id, "", "collection", "collection.failed", code,
 			"stage="+stage+" trace="+traceID+" cause="+scrubAIContext(agentchat.SafeProviderText(callErr.Error()), 600))
 		publicMessage := "Collection result or request was saved, but continuation could not finish. No Patch was executed. Inspect the provider trace and Agent events."
+		if code=="DB_WRITE_UNCONFIRMED"{publicMessage="Database write outcome unconfirmed; receipt saved, write grants cleared. Continue with read-only verification of the exact rows; do not repeat the uncertain write."}
 		if code == "COLLECTION_PROGRESS_CHECKPOINT" {
 			publicMessage = "Collection paused at a committed native receipt. Resume the same conversation with a new missing scope; no old provider request will be replayed."
 		}

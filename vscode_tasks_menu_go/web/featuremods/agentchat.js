@@ -1924,7 +1924,7 @@ function agentReceiptOutput(session,item,label){
 }
 function agentHistoryRow(session,item,callNames){
  if(item.type==='activity_event'){
-  const name=item.kind==='collect_failed'?'Collection failed':
+  const name=item.kind==='collect_failed'?(item.detail==='database_write_unconfirmed'?'Database write unconfirmed · verify before further writes':'Collection failed'):
    item.kind==='collect_request_rejected'?'Collection request rejected':
    item.kind==='collect_native_failed'?'Native Collection failed':
    item.kind==='turn_failed'?'AI request failed':
@@ -1977,7 +1977,12 @@ function agentHistoryRow(session,item,callNames){
   return item.request_at?agentProviderBadge(row,item,session):row;
  }
  if(item.type==='function_call_output'){
-  const isCollection=callNames.get(item.call_id)==='taskdeck_collect_workspace';
+  const toolName=callNames.get(item.call_id);
+  if(toolName==='taskdeck_database_execute'||toolName==='taskdeck_database_permission'){
+   const label=toolName==='taskdeck_database_execute'?'Database write receipt recorded · view contents':'Database permission decision recorded · view contents';
+   return agentToolIO(label,String(item.content||''));
+  }
+  const isCollection=toolName==='taskdeck_collect_workspace';
   return agentReceiptOutput(session,item,callNames.get(item.call_id)==='taskdeck_ask_user'?'User answers sent to AI · view contents':isCollection?'Collection result sent to AI · view contents':'Native Patch result sent to AI · view contents');
  }
  return null;

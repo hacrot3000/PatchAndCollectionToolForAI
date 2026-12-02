@@ -145,3 +145,21 @@ func TestAgentDatabaseManualWorkbenchCannotSetGuard(t *testing.T){
  raw:=json.RawMessage(`{"catalog":"main","kind":"table","name":"items","agent_guarded":true,"mutations":[{"action":"insert","values":{"id":1}}]}`)
  if _,err:=normalizeBrowserDBOperation(dbadapter.OpMutateRows,raw);err==nil{t.Fatal("browser accepted internal mode")}
 }
+
+func TestAgentDatabaseAdapterPreflightClassification(t *testing.T){
+ manifest:=dbadapter.Manifest{ID:"mysql-cli",Kind:"mysql",Args:[]string{"--db-adapter","mysql"}}
+ for _,code:=range []string{"AGENT_DATABASE_SCOPE","AGENT_DATABASE_TRANSACTION","AGENT_DATABASE_METADATA_VISIBILITY","AGENT_DATABASE_METADATA_LOCK","AGENT_DATABASE_BASE_TABLE_REQUIRED","AGENT_DATABASE_METADATA_UNVERIFIED","AGENT_DATABASE_INDIRECT_WRITE","AGENT_DATABASE_ROW_IDENTITY","AGENT_DATABASE_INVALID_MUTATION","AGENT_DATABASE_MUTATION_FAILED","AGENT_DATABASE_ROW_NOT_CHANGED","AGENT_DATABASE_COMMIT_UNKNOWN","UNRECOGNIZED"}{
+  r:=agentDBReceipt{Status:"UNKNOWN",Code:"DB_WRITE_UNCONFIRMED",Message:"verify exact rows"}
+  agentDBApplyAdapterFailure(&r,manifest,dbadapter.OpMutateRows,&dbadapter.ProtocolError{Code:code,Message:"secret SQL and row values"})
+  unknown:=code=="AGENT_DATABASE_MUTATION_FAILED"||code=="AGENT_DATABASE_ROW_NOT_CHANGED"||code=="AGENT_DATABASE_COMMIT_UNKNOWN"||code=="UNRECOGNIZED"
+  if (r.Status=="UNKNOWN")!=unknown||strings.Contains(r.text(),"secret SQL"){t.Fatalf("%s: %+v",code,r)}
+  if code!="UNRECOGNIZED"&&r.Code!=code{t.Fatal("lost adapter code",r)}
+ }
+ for _,tc:=range []struct{m dbadapter.Manifest;op dbadapter.Operation}{
+  {manifest,dbadapter.OpExecute},{dbadapter.Manifest{ID:"other",Kind:"mysql"},dbadapter.OpMutateRows},
+ }{
+  r:=agentDBReceipt{Status:"UNKNOWN",Code:"DB_WRITE_UNCONFIRMED"}
+  agentDBApplyAdapterFailure(&r,tc.m,tc.op,&dbadapter.ProtocolError{Code:"AGENT_DATABASE_METADATA_VISIBILITY"})
+  if r.Status!="UNKNOWN"{t.Fatal("untrusted phase classification",r)}
+ }
+}

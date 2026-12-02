@@ -389,6 +389,12 @@ func (s *Server) agentChatRunCollection(
 			}
 			*x=saved
 			nextCommitted=true
+			var dbReceipt agentDBReceipt
+			if json.Unmarshal([]byte(observed),&dbReceipt)==nil{
+				// The receipt codes/messages are server-defined; never export
+				// the adapter's raw SQL, data or error text into AI Debug.
+				s.recordAgentDebugEvent(x.Owner,x.ID,next.CallID,"database","database.write_observed",dbReceipt.Code,"status="+agentDBReceiptStatus(observed))
+			}
 			// An unknown commit must be reconciled by the owner, not continued
 			// into another potentially duplicate model write.
 			if agentDBReceiptStatus(observed)=="UNKNOWN" {

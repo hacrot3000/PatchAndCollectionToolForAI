@@ -9,6 +9,7 @@ import (
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/agentdb"
  "bletonfc/vscode_tasks_menu/internal/dbadapter"
+ "bletonfc/vscode_tasks_menu/internal/dbmysql"
  "bletonfc/vscode_tasks_menu/internal/dbsession"
 )
 
@@ -88,7 +89,11 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
   receipt.Code="DB_WRITE_UNCONFIRMED"
   receipt.Message="Inspect actual database state before another mutation; do not repeat the uncertain operation."
   response,e:=manager.Request(opCtx,meta.ID,op,payload)
-  if e!=nil||response.Error!=nil{return nil}
+  if e!=nil{return nil}
+  if response.Error!=nil{
+   agentDBApplyAdapterFailure(&receipt,resolved.Manifest,op,response.Error)
+   return nil
+  }
   if req.Create!=nil{
    var out dbadapter.ExecuteResult
    if json.Unmarshal(response.Payload,&out)!=nil||dbadapter.ValidateExecuteResult(out)!=nil{return nil}
@@ -109,6 +114,34 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
   receipt.Message="Request only missing exact profile/database/table/operation rights via taskdeck_database_permission; do not use scripts, PATCH, COLLECT or raw SQL as a fallback."
  }else if err!=nil{receipt.Code="DB_ADMISSION_FAILED"}
  return receipt.text()
+}
+
+// Only the built-in guarded MySQL DML implementation has this exact
+// phase contract. Its preflight codes are emitted before any mutation
+// statement, while the remaining codes can follow a dispatched write.
+// Never classify a transport error, CREATE, third-party adapter error,
+// unknown code or raw error message as definite non-execution.
+func agentDBApplyAdapterFailure(r *agentDBReceipt,manifest dbadapter.Manifest,op dbadapter.Operation,pe *dbadapter.ProtocolError){
+ if pe==nil||manifest.ID!=dbmysql.AdapterID||manifest.Kind!=dbmysql.AdapterKind||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||op!=dbadapter.OpMutateRows{return}
+ var message string
+ switch pe.Code{
+ case "AGENT_DATABASE_SCOPE":message="Target catalog or table does not match the connected database."
+ case "AGENT_DATABASE_TRANSACTION":message="Could not start the dedicated transaction."
+ case "AGENT_DATABASE_METADATA_VISIBILITY":message="Cannot prove complete trigger and foreign-key metadata visibility with this connection."
+ case "AGENT_DATABASE_METADATA_LOCK":message="Could not acquire the target table metadata lock."
+ case "AGENT_DATABASE_BASE_TABLE_REQUIRED":message="Target could not be verified as an InnoDB base table."
+ case "AGENT_DATABASE_METADATA_UNVERIFIED":message="Could not verify required table, constraint or column metadata."
+ case "AGENT_DATABASE_INDIRECT_WRITE":message="Target participates in a trigger or foreign key; indirect writes are not enabled."
+ case "AGENT_DATABASE_ROW_IDENTITY":message="Complete non-null row identity is required."
+ case "AGENT_DATABASE_INVALID_MUTATION":message="Mutation does not match the verified table schema or row identity."
+ case "AGENT_DATABASE_INTERRUPTED","AGENT_DATABASE_MUTATION_FAILED","AGENT_DATABASE_ROW_NOT_CHANGED","AGENT_DATABASE_RESULT_INVALID","AGENT_DATABASE_COMMIT_UNKNOWN":
+  r.Code=pe.Code
+  return
+ default:return
+ }
+ r.Status="REJECTED"
+ r.Code=pe.Code
+ r.Message=message+" No mutation statement was dispatched. Inspect metadata/read-only evidence, correct the request if possible, or report the exact blocker. Do not retry an unchanged denial or bypass the native write guard."
 }
 
 func agentDBReceiptStatus(raw string)string{

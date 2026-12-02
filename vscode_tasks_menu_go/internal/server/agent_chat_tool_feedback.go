@@ -493,6 +493,8 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 			code = 409
 			stage = "collection_cancelled"
 		}
+		var dbLocal *agentCollectionLocalError
+		if errors.As(err,&dbLocal)&&dbLocal.Stage=="database_write_unconfirmed"{stage="database_write_unconfirmed";code=409}
 		// Collection flow already marks actual provider errors UNKNOWN.
 		agentCloseInterruptedCollection(&x)
 		x.AppendEvent("collect_failed", x.Status, "", stage)
@@ -500,6 +502,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 			s.recordAgentDebugEvent(owner, x.ID, call.CallID, "collection", "collection.checkpoint_save_failed", "COLLECTION_JOURNAL_WRITE_FAILED", "Collection terminal checkpoint could not be persisted; use Cancel to reconcile the acknowledged local checkpoint")
 			return agentDeliverResult{}, agentContinueError{409, "Collection terminal checkpoint could not be saved; inspect journal and cancel the interrupted local Collection"}
 		}
+		if stage=="database_write_unconfirmed"{return agentDeliverResult{},agentContinueError{409,"Database write outcome unconfirmed; receipt saved, write grants cleared. Continue with read-only verification of the exact rows; do not repeat the uncertain write."}}
 		var local *agentCollectionLocalError
 		if code != 409 && errors.As(err, &local) && local.Stage == "collection_context_checkpoint" {
 			return agentDeliverResult{}, agentContinueError{http.StatusRequestEntityTooLarge, agentCollectionContextCheckpointMessage}
