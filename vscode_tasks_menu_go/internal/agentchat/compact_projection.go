@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -298,7 +299,7 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 		if json.Unmarshal(text, &excerpt) == nil {
 			if bound {
 				clipped := string(in["text_excerpt_truncated"]) == "true"
-				if _, compact, ok := nativeTextCompanion(excerpt, clipped); ok {
+				if _, compact, ok := nativeTextCompanion(excerpt, clipped, compactCollectionFileLabels(in["uce_catalog"])); ok {
 					out["t"], _ = json.Marshal(compact)
 					completeText = !clipped
 				}
@@ -373,6 +374,33 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 		return "", false
 	}
 	return string(encoded), true
+}
+
+var compactCollectionFileLabel = regexp.MustCompile(`^(Fn[0-9a-z]+) (.+) (?:full lines=[0-9]+|seen=[0-9:,]+)$`)
+
+func compactCollectionFileLabels(raw json.RawMessage) map[string]string {
+	var catalog string
+	if json.Unmarshal(raw, &catalog) != nil {
+		return nil
+	}
+	const header = "UCE refs (immutable; delivered coverage only):\n"
+	if !strings.HasPrefix(catalog, header) {
+		return nil
+	}
+	labels := map[string]string{}
+	for _, row := range strings.Split(strings.TrimPrefix(catalog, header), "\n") {
+		fields := compactCollectionFileLabel.FindStringSubmatch(row)
+		if fields == nil {
+			continue
+		}
+		path := "files/" + fields[2]
+		if _, exists := labels[path]; exists {
+			labels[path] = ""
+		} else {
+			labels[path] = fields[1]
+		}
+	}
+	return labels
 }
 
 // Match the native collector's result directory, never expose arbitrary
@@ -490,10 +518,10 @@ func compactAttachedCollection(raw string) string {
 }
 
 func verifiedNativeTextCompanion(raw string)(string,string,bool){
-	return nativeTextCompanion(raw, false)
+	return nativeTextCompanion(raw, false, nil)
 }
 
-func nativeTextCompanion(raw string, allowPartial bool)(string,string,bool){
+func nativeTextCompanion(raw string, allowPartial bool, labels map[string]string)(string,string,bool){
  const marker="[PTV CLEAR-TEXT ENTRY "
  const begin="\n[BEGIN TEXT CONTENT]\n"
  const end="\n[END TEXT CONTENT]\n"
@@ -555,7 +583,9 @@ func nativeTextCompanion(raw string, allowPartial bool)(string,string,bool){
   }
   if kind=="text"&&!nativeCollectionMetadataPath(path){
    framed.WriteByte('\n');framed.WriteString(rest[:consumed])
-   projected.WriteByte('\n');projected.WriteString(path);projected.WriteByte('\n');projected.WriteString(body);projected.WriteByte('\n')
+   label:=path
+   if known:=labels[path];known!=""{label=known}
+   projected.WriteByte('\n');projected.WriteString(label);projected.WriteByte('\n');projected.WriteString(body);projected.WriteByte('\n')
    count++
   }
   rest=strings.TrimLeft(rest[consumed:],"\r\n")

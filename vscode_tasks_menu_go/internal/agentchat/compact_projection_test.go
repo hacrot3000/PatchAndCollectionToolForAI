@@ -298,6 +298,12 @@ func TestBoundCollectionWireRemovesOnlyVerifiedFraming(t *testing.T) {
 	if len(got) != 3 || got["s"] != "PASS" || got["c"] != in["ucr_bound"] || got["t"] != "files/a.txt\n"+body {
 		t.Fatalf("unexpected full projection: %#v", got)
 	}
+	in["uce_catalog"] = "UCE refs (immutable; delivered coverage only):\nFn2 a.txt full lines=1"
+	got = project(t)
+	if got["t"] != "Fn2\n"+body || got["u"] != in["uce_catalog"] {
+		t.Fatalf("verified path was not carried once with exact source: %#v", got)
+	}
+	delete(in, "uce_catalog")
 	clipped := header("files/b.txt", "part never completed") + "part"
 	in["text_excerpt"], in["text_excerpt_truncated"] = full+clipped, true
 	got = project(t)

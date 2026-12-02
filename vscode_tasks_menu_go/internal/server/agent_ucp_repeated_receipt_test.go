@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,18 @@ func testUCPRepeatedNativeReceipt(t *testing.T, unified bool) {
 		t.Fatal(err)
 	}
 	var round int
+	var f1, f2 string
+	fileRef := regexp.MustCompile(`\b(Fn[0-9a-z]+) sample\.txt\b`)
+	findFileRef := func(raw string) string {
+		var receipt struct{ U string }
+		_ = json.Unmarshal([]byte(raw), &receipt)
+		match := fileRef.FindStringSubmatch(receipt.U)
+		if len(match) != 2 {
+			t.Errorf("missing immutable file ref: %s", raw)
+			return "F0"
+		}
+		return match[1]
+	}
 	s.AgentChatCall = func(_ context.Context, _ agentchat.ProviderConfig, _ string, payload []byte) (agentchat.ResponsesResult, error) {
 		round++
 		var req struct {
@@ -79,6 +92,7 @@ func testUCPRepeatedNativeReceipt(t *testing.T, unified bool) {
 		switch round {
 		case 1:
 		case 2:
+			f1 = findFileRef(latest)
 			if !strings.Contains(latest, "revision alpha") {
 				t.Errorf("first read: %s", latest)
 			}
@@ -86,6 +100,10 @@ func testUCPRepeatedNativeReceipt(t *testing.T, unified bool) {
 				return agentchat.ResponsesResult{}, err
 			}
 		case 3:
+			f2 = findFileRef(latest)
+			if f1 == f2 {
+				t.Error("source revisions shared an immutable F ref")
+			}
 			if !strings.Contains(latest, "revision beta") || strings.Contains(latest, "revision alpha") {
 				t.Errorf("second read: %s", latest)
 			}
@@ -109,6 +127,21 @@ func testUCPRepeatedNativeReceipt(t *testing.T, unified bool) {
 			if !strings.Contains(latest, "revision beta") || strings.Contains(latest, "revision alpha") {
 				t.Errorf("L4 did not retain beta: %s", latest)
 			}
+			args = fmt.Sprintf(`{"c":"recall %s 1:1"}`, f1)
+		case 8:
+			if !strings.Contains(latest, "revision alpha") || strings.Contains(latest, "revision beta") {
+				t.Errorf("F1 did not retain alpha: %s", latest)
+			}
+			args = fmt.Sprintf(`{"c":"recall %s 1:1"}`, f2)
+		case 9:
+			if !strings.Contains(latest, "revision beta") || strings.Contains(latest, "revision alpha") {
+				t.Errorf("F2 did not retain beta: %s", latest)
+			}
+			args = `{"c":"pack D1/sample.txt\nread D1/sample.txt","limits":{"max_files":2}}`
+		case 10:
+			if !strings.Contains(latest, "revision beta") || !strings.Contains(latest, "C3 ") {
+				t.Errorf("alias/limit variant did not publish a new receipt: %s", latest)
+			}
 			return agentchat.ResponsesResult{ResponseID: "done", Text: "Two receipts recalled."}, nil
 		default:
 			return agentchat.ResponsesResult{}, fmt.Errorf("unexpected provider call %d", round)
@@ -124,35 +157,64 @@ func testUCPRepeatedNativeReceipt(t *testing.T, unified bool) {
 		if _, err := manager.Submit(spec, history); err != nil {
 			t.Fatal(err)
 		}
-		waitForAgentRunStatus(t, manager, spec.RunID, agentrun.Completed)
+		for deadline := time.Now().Add(15 * time.Second); ; {
+			record, _ := manager.Get(spec.RunID)
+			if record.Status == agentrun.Completed {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("Unified native/provider loop did not complete: %s", record.Status)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	} else {
-		w := invokeAI(t, s.agentChatSessionItemAPI, "POST", "/api/agent/sessions/"+id+"/messages", map[string]any{"message": "Read twice and recall both revisions", "confirm_external": true, "expected_revision": 1})
+		endpoint := "/api/agent/sessions/" + id + "/messages"
+		payload := map[string]any{"message": "Read twice and recall both revisions", "confirm_external": true, "expected_revision": 1, "request_id": "repeated-collect-fixture"}
+		w := invokeAI(t, s.agentChatSessionItemAPI, "POST", endpoint, payload)
 		if w.Code != 200 || !strings.Contains(w.Body.String(), "Two receipts recalled.") {
 			t.Fatalf("provider loop HTTP %d: %s", w.Code, w.Body)
 		}
-		identity, err := patchtool.ReadProjectIdentity(s.Workspace)
-		if err != nil {
-			t.Fatal(err)
+		w = invokeAI(t, s.agentChatSessionItemAPI, "POST", endpoint, payload)
+		if w.Code != 200 || round != 10 {
+			t.Fatalf("same admitted send replayed provider/native work: HTTP %d, %d calls", w.Code, round)
 		}
-		scope := agentUCMScope(s.Workspace, identity, "local", id, spec.RunID)
-		reopened, err := ucm.NewStore(s.Workspace)
-		if err != nil {
-			t.Fatal(err)
+	}
+	identity, err := patchtool.ReadProjectIdentity(s.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := agentUCMScope(s.Workspace, identity, "local", id, spec.RunID)
+	reopened, err := ucm.NewStore(s.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := reopened.LookupHandle(scope, "C1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := reopened.LookupHandle(scope, "C2")
+	if err != nil || first.ArtifactPath == "" || second.ArtifactPath == "" || first.ArtifactPath == second.ArtifactPath || first.CollectionID == second.CollectionID || first.SHA256 == second.SHA256 {
+		t.Fatalf("reopened bindings are not exact and distinct: %v", err)
+	}
+	foreign := scope
+	foreign.SessionID = "other-conversation"
+	for _, ref := range []string{"C1", "C2", "L2", "L4"} {
+		if _, err := reopened.LookupHandle(foreign, ref); err == nil {
+			t.Fatalf("foreign conversation resolved %s", ref)
 		}
-		first, err := reopened.LookupHandle(scope, "C1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		second, err := reopened.LookupHandle(scope, "C2")
-		if err != nil || first.ArtifactPath == "" || second.ArtifactPath == "" || first.ArtifactPath == second.ArtifactPath || first.CollectionID == second.CollectionID || first.SHA256 == second.SHA256 {
-			t.Fatalf("reopened bindings are not exact and distinct: %v", err)
-		}
-		foreign := scope
-		foreign.SessionID = "other-conversation"
-		for _, ref := range []string{"C1", "C2", "L2", "L4"} {
-			if _, err := reopened.LookupHandle(foreign, ref); err == nil {
-				t.Fatalf("foreign conversation resolved %s", ref)
-			}
-		}
+	}
+	if _, _, err := s.agentUCRRecallUCE("local", foreign.SessionID, agentUCRRecallRequest{Ref: f1, Start: 1, End: 1}); err == nil {
+		t.Fatal("foreign conversation recalled F evidence")
+	}
+	archive := filepath.Join(s.Workspace, first.ArtifactPath)
+	bytes, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archive, append(bytes, []byte("replacement")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := agentUCRRecallByHandle(s.Workspace, identity, scope, agentUCRRecallRequest{Collection: "C1", Path: "sample.txt", Start: 1, End: 1}); err == nil || !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("recall accepted an altered archive with the original invocation: %v", err)
 	}
 }

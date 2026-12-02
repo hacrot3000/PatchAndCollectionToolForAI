@@ -5,13 +5,13 @@
 
 ## 0. DASHBOARD — cập nhật đầu file sau mỗi lượt
 
-**Status:** REAUDIT_OPEN · R01 native C/L regression PASS · R02 independent corpus PASS · R03 compact projection landed · R04 measured inline pack and schema landed · **Next:** R05 final wire and owner workflow · **Technical verification:** A10 open · **Owner acceptance:** PENDING (not counted).
+**Status:** REAUDIT_OPEN · R01/R02/R04 verified locally · R03 compact projection verified with bounded fallbacks · R05 local tokenizer measured, external provider unverified · **Next:** remaining R03/R05 checks and owner paired benchmark · **Code progress:** 65/66 · **Technical verification:** 4/5, A10 open · **Owner acceptance:** PENDING (not counted).
 
 **Evidence:** latest integration `d68e406be` + `69aeb2599` + `c446d4a54` + `652f61caf` + `3f1774f88` + `92aa1d8fa` + `d4063fb62` + `cb0bb3f8e` + B98 `26bf12fc5` + B100 compact SSH help `0540068f5` + test fixes `6d6aa7adf` + B101 stranded-tool recovery `71948557c` follow current main `6d756756c`. Native SQLite guarded commit/rollback and connection reuse pass; the local Task receipt owner/project binding, recovery-budget gate fixture, compact prompt/schema separation, provider-visible Run Pack snapshot binding, real HTTPS provider transport, Run Manager internal overlap/snapshot paths, the newly enabled local Run Manager DB lane, CLP lease, WSS auth, process-kill recovery, and UCE saved-register/approval/ACK all pass focused tests. The full Run Pack may exceed 400 KiB locally; only bounded provider-visible content is fingerprinted and sent, while local pack contents remain available. B96’s pre-execution repair guidance was compacted after it pushed canonical UCE policy to 3,174 bytes; B97’s separate Auto execute COLLECT consent was folded into the concise policy without conflating it with AutoPatch. B98 adds actionable UCC guidance for the native read-only database SELECT AST. Retry/consent/unknown-egress semantics remain covered under the 3,000-byte policy guard. On current main, full `go test ./internal/agentchat/...`, B97 consent, B101 stranded-tool status/recovery (including UNKNOWN non-replay), DB lifecycle/Run Manager gates, and server/agentchat build pass. UCC benchmark: 39.5% fewer owner-corpus argument bytes; after B100 SSH help was moved on demand, matched serialized compact request is 4,393 vs 5,291 bytes (17.0% fewer). UCE guard/edit args: 92.6% fewer bytes. Latest B100 paired UCE projection: feedback reductions 49%/52%/28%; full Responses request reductions 3.6%/3.1%/1.0% (Chat Completions 3.6%/3.1%/1.0%). These are byte/heuristic results, not token claims. B99 surfaces provider-reported input/output token counts and provenance in status; no controlled real-provider baseline/UCP pair, semantic-quality, cache/latency/retry measurements have been collected. Final B101 full server campaign on `6d756756c`: `go test ./internal/server -count=1 -timeout=15m` PASS in 661.944s, zero failing tests, including real WSS and revocation integration. Full `go test ./internal/agentchat/...`, `go test ./internal/agentrun ./internal/patchtool ./internal/agentdb ./internal/dbsqlite`, B101 stranded-tool status/recovery tests, current UCP/consent/DB/UI contract selectors, and `go build ./internal/server ./internal/agentchat/...` PASS. Technical leaf 11.1.3 is verified; 11.2.1 security/lifecycle/manual/package/docs compatibility is verified by the full server and native package gates. Do not claim overall DONE: technical verification is 4/5 with UCP-A10/11.1.2 still open. No compatible exact tokenizer or controlled real-provider baseline/UCP quality/cache/latency/retry run is available; the >=60% COLLECT token target is unproven. Owner real-workflow acceptance remains separately PENDING.
 
-**Audit closure:** A10 exact token/quality gates remain open. The earlier 39.5% argument and 17.0% whole-request byte figures used a different corpus and are historical only. The corrected owner typed comparison is 1,999 versus 1,226 bytes; this is not a token measurement. No controlled real-provider baseline/UCP quality/cache/latency/retry comparison has been collected.
+**Audit closure:** A10 remains open. `o200k_base`: owner typed COLLECT arguments 518 → 377 tokens (27.2%; target 60% unmet); installed tool schema 1,568 → 199 (87.3%). Section 17.4 separates other fixture counts, HTTP bytes and provider usage. Earlier 39.5%/17.0% byte figures used a different corpus and are historical only. No controlled real-provider quality/cache/latency/retry comparison has been collected.
 
-**Tiến độ kỹ thuật tổng (coder checklist snapshot): 70/71 = 98.59%** previously checked, not independently verified; section 17 re-audit 0/5, technical closure pending. Original denominator unchanged. Reopen/recount contradicted leaves after source reconciliation.
+**Tiến độ kỹ thuật tổng (coder checklist snapshot): 69/71 = 97.18%.** Reopened 10.2.2 (not all target workloads have an executable baseline). 11.1.2 remains open. Section 17 re-audit 3/5; original denominator and owner gate unchanged.
 
 | Phase | Nhóm công việc | Lane | Task | Leaf | % | Status |
 |---|---|---|---:|---:|---:|---|
@@ -25,7 +25,7 @@
 | UCP-07 | UCR compact result và evidence recall | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-08 | Compact schema, prompt, docs sync và capability discovery | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
 | UCP-09 | Compact task orchestration, progress và repair | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
-| UCP-10 | Migration, packaging, observability và source gate | A/B | 2/2 | 6/6 | 100.00% | CHECKED (audit pending) |
+| UCP-10 | Migration, packaging, observability và source gate | A/B | 1/2 | 5/6 | 83.33% | 10.2.2 REOPENED |
 | UCP-11 | Consolidated verification, delivery và acceptance | C | 1/2 | 4/5 | 80.00% | IN_PROGRESS |
 
 Lane A = independent parser/spec/metadata/doc/catalog/benchmark work in new or explicitly assigned files; Lane B = shared runtime integration after per-file ownership transfer/reconciliation with HANDOFF 23 and urgent AI Pack fix; Lane C = final verification. A/B row means split by subtask, not permission to touch shared files simultaneously. Keep a file ownership ledger with exact paths, responsible coder, handover SHA, dependency and state. Do independent work immediately, never mark entire project blocked for one shared file.
@@ -219,7 +219,7 @@ Proposed targets for representative matched workloads (not measured):
   - [x] 01.1.2 Bind server từ request đã phát, không dùng project đang mở lúc response tới; validate permission, workspace fence, provider/tool identity và request version.
   - [x] 01.1.3 Đồng bộ Legacy/Unified, retry/restart/hot-switch, duplicate calls và late response; không rebind in-flight request. Focused exact-call/projection, provider-switch, late-response checkpoint and process-restart no-replay tests PASS.
 - [x] UCP-01.2 — Metadata compiler
-  - [x] 01.2.1 Bỏ id/title/project/agent_id/version/hash/targets khỏi AI compact schema; generate native root/action id và title deterministic, scope-safe.
+  - [x] 01.2.1 Bỏ id/title/project/agent_id/version/hash/targets khỏi AI compact schema; native invocation ID unique per authorized dispatch, separate from deterministic progress fingerprint/title.
   - [x] 01.2.2 Tự điền native identity, sync state, default limits, timestamps, preflight metadata theo policy; giữ metadata đầy đủ trong native ZIP/history.
   - [x] 01.2.3 Giữ upload thủ công explicit identity checks và legacy import; không cho compact text không có binding tin cậy tự chạy.
 
@@ -310,7 +310,7 @@ Proposed targets for representative matched workloads (not measured):
   - [x] 10.1.3 Expose usage counters, exact/estimated provenance, tool schema bytes, result bytes and profile/ref diagnostics in existing UI without bloating model context. Focused token-usage persistence, safe debug-report/redaction, payload-budget and UCE projection tests PASS; Debug view displays the existing report without adding telemetry to provider context.
 - [ ] UCP-10.2 — Source integration
   - [x] 10.2.1 Reconcile HANDOFF 22/23 and urgent sync fix, ensure no duplicate module/engine or concurrent overwrite; document final call-site mapping. Reuses OMP-owned `uce.Registry`/compiler/lifecycle and H22 native engine; AI Pack docs/full-sync uses existing manifest/doc sync; UCP serializers/projections are provider-only. HANDOFF 23 remains owner for native UCE registry and saved-register ACK; no parallel ledger/engine added. Latest B68/B69 rebase and focused UCE/collection tests PASS.
-  - [x] 10.2.2 Implement deterministic paired benchmark harness and fixture manifests for all target workloads; defer broad test execution.
+  - [ ] 10.2.2 Deterministic tokenizer and final-wire/receipt fixtures implemented; executable matched legacy edit baseline and full target workload coverage remain unverified.
   - [x] 10.2.3 Reviewed all 66 source leaves; focused package tests and integrated Go build PASS; fixed the canonical UCE rejection projection gap, provider-switch fixture, legacy full-pack upgrade fixture and run-manager ACK-before-approval race. Commit/push SOURCE_COMPLETE checkpoint; final technical gates remain open.
 
 ### UCP-11 — Consolidated verification, delivery và acceptance [TODO]
@@ -511,20 +511,53 @@ Reported B100 figures: synthetic UCE args 92.6% fewer bytes, feedback 49%/52%/28
 
 ### 17.3 Completion checklist and progress
 
-- [ ] UCP-R01 — exact scoped invocation/receipt identity and repeated-read recall; prove both pipelines.
+- [x] UCP-R01 — exact scoped invocation/receipt identity and repeated-read recall; both pipelines.
 - [x] UCP-R02 — independent owner fixture against the actual pre-UCP typed contract.
 - [ ] UCP-R03 — compact-only minimal response/export; safe complete and partial coverage, no repeated metadata.
-- [ ] UCP-R04 — measured minimum model-generated args/progress and stable minimal schema.
+- [x] UCP-R04 — measured inline pack, numeric/freeform comparisons and stable stripped schema; retained existing positional progress.
 - [ ] UCP-R05 — corrected token benchmark, actual provider/quality evidence or explicitly unresolved external verification with reproducible owner procedure.
 
-**Review closure: 1/5.** This is a focused supplement to A10 and affected original leaves, not a second 71-leaf project. Preserve previous checked evidence but do not report TECHNICALLY_COMPLETE while R01 or original technical gates remain open. Coder must reconcile current HEAD, reopen only contradicted original leaves and recalculate dashboard, note exact source/receipt/commit/test evidence. Owner's real-world test is not counted in technical effort. Do not introduce speculative unrelated new features or regress native policy. Priority R01 then R02, R03–R04, R05. Code first, limited focused checks, one final regression/benchmark pass. Commit batches on main, update this same document.
+**Review closure: 3/5.** This is a focused supplement to A10 and affected original leaves, not a second 71-leaf project. Do not report TECHNICALLY_COMPLETE while original technical gates remain open. Owner's real-world test is not counted in technical effort.
 
 **Short continuation prompt:** Read section 17 of HANDOFF 24 at latest main. Fix R01–R05, especially repeat-COLLECT scoped receipt identity and exact matched benchmark, minimize actual model output and provider-visible result overhead without losing evidence. Reuse existing UCE/UCC/OMP, preserve native checks and full local artifacts. No redundant verbose metadata or generated Python. Implement, commit/push main, update checklist/evidence and run final targeted verification. Do not claim token KPI or technical completion without evidence.
 
-**R01 batch evidence (2026-12-02):** New Agent UCP invocations carry a server-assigned native request nonce, separate from the existing progress fingerprint. Legacy no longer shadows the bound request; Unified uses the same principal for publication and lookup, distinct from the owner-workspace ID. The worker strips the existing full private binding only at native egress. C/L persist the exact native ZIP pointer and SHA-256, and new recall never scans archives by request ID. Missing scope fails closed; old scoped handles still use the bounded unique-artifact lookup. Focused server suite PASS (4.892s): two real native worker executions with identical arguments and different source, provider-loop C/L recall of both revisions in Legacy and Unified, registry reload, cross-conversation denial and old receipt compatibility. Additional F, variant and retry matrix verification remains open.
+**R01 batch evidence (2026-12-02):** New Agent UCP invocations carry a server-assigned native request nonce, separate from the existing progress fingerprint. Legacy no longer shadows the bound request; Unified uses the same principal for publication and lookup, distinct from the owner-workspace ID. The worker strips the existing full private binding only at native egress. C/L persist the exact native ZIP pointer and SHA-256, and new recall never scans archives by request ID. Missing scope fails closed; old scoped handles still use the bounded unique-artifact lookup. Initial focused suite PASS (4.892s); expanded F, variant and retry evidence below.
 
 **R02 batch evidence:** `TestUCPBenchmarkOwnerFiveActionCorpus` compared all action fields and order against independently authored Section 5 JSON, with 23 pack paths, both regexes and six `wc` operands. It caught `search-r` losing `regex=true`; fixed in the existing compiler (explicit `regex=false` still overrides). Baseline is minimal pre-UCP typed `actions` from `a9a0b13dcb`, not the separate manual package with identity. PASS: 1,999 typed / 1,226 compact bytes; tokenizer results below when available.
 
 **R03 batch evidence:** Bound `c` is `C# [D#="dir"] [i:L#[!]]`; outer `s` is the only collection status, `!` means partial, and absent `p`/`x` in a bound receipt mean false. A fully verified PASS companion needs no `z`; incomplete, clipped, historical and unrecognized companions retain fallback locators. Clipped framing compacts only complete verified prefix entries and preserves the remainder. Recall sends exact `t` and `x` only when partial. Manifest chunk digests stay local. Single verified TXT attachment is projected only on provider egress and remains untrusted; mixed/unknown attachments stay raw. Exact UCE binding uses the existing wire proof producer, no change in coverage policy. All agentchat packages PASS; focused server run PASS (8.283s). Repeated path/catalog deduplication and additional mixed/partial fixture verification remain open.
 
 **R04 batch evidence:** Same owner actions verified for both old block and `pack path1 path2` inline form; both use the same parser, limits and native validation. `o200k_base` (tiktoken 0.12.0): typed 518, block UCC 402, inline 377 (27.2% below typed, 6.2% below block); raw freeform 370 tokens but not negotiated and not enabled. Keep existing c/e and permissions; compact schemas no longer duplicate grammar in property descriptions. Focused compact contract/benchmark tests PASS. The 60% COLLECT argument target is unmet for this workload.
+
+### 17.4 Reproducible measurements and remaining gates
+
+Code on `main`: R01 `6e27ce04a`, R02 `972719829`, R03 `fd8f05a2a`, R04 `791d56f70`; this follow-up extends native regression coverage and adds local and owner-opt-in benchmarks. `TestUCPRepeatedNativeReceipt` uses actual queue/native worker in both orchestration modes: same `c` at two revisions, C/L/F recalls, D alias with limits, independent invocation/ZIP digest, persisted reload, foreign scope denial, and Legacy idempotent same-request admission. Old scoped/manual ZIP fixtures remain readable through the bounded legacy lookup. New bound wire uses F for the pack body label when its exact path is already in the UCE catalog; canonical proof and catalog remain untouched. Native report bodies remain exact, including their own headers; known complete framing is compacted, unknown/mixed and truncated fragments conservatively remain. R03 stays open for further mixed/report-path overhead without weakening proof.
+
+Final impacted Go campaign PASS: server 22.546s; all selected agentchat packages PASS. Covered native worker C/L/F/alias/idempotency and altered ZIP denial, 150 MiB targeted COLLECT, post-mutation coverage fence, manual/old recalls, wire proof, bounded projection and docs/repair selectors. Full 661.944s server run above is historical, not rerun here. Syntax check for the tokenizer script PASS; both encodings ran locally. External provider benchmark skipped by default.
+
+Run from the repository root: `uv run scripts/benchmark_ucp_tokens.py`, optionally `--encoding cl100k_base`. The optional dev dependency is pinned to `tiktoken==0.12.0`; no runtime dependency. Counts are exact for the reported encoding and decoded fixture strings, not a claim about custom models, per-provider framing/cache, billing, or model-generated real-provider completions. The request counts concatenate decoded instructions, JSON tool descriptors, history/arguments/results (no HTTP string escaping); cold/warm/long are replay fixture sizes, not actual cache states. Local measured `o200k_base`:
+
+| Component | Typed/previous | Compact | Reduction |
+|---|---:|---:|---:|
+| Owner COLLECT args (23 paths, 5 exact actions) | 518 | 377 | 27.2% (unmet 60%) |
+| Tool schema | 1,568 | 199 | 87.3% |
+| Result PASS / partial / repair | 112 / 116 / 49 | 38 / 48 / 41 | 66.1% / 58.6% / 16.3% |
+| SELECT / command failure / recall fixture | 118 / 118 / 32 | 44 / 46 / 10 | 62.7% / 61.0% / 68.8% |
+| Responses cold / warm replay / long replay | 3,492 / 3,630 / 6,643 | 632 / 689 / 1,839 | 81.9% / 81.0% / 72.3% |
+| Chat Completions cold / warm replay / long replay | 3,514 / 3,652 / 6,665 | 629 / 686 / 1,836 | 82.1% / 81.2% / 72.5% |
+| Known path operand | 16 | 3 | 81.2% (unmet 90%) |
+| Synthetic edit metadata/control, not executable legacy baseline | 526 | 74 | 85.9% (does not establish legacy edit 90% gate) |
+
+The numeric opcode candidate was 375 vs 377 tokens (0.5%) without dialect teaching or repairs; not adopted. The second encoding also measured owner args at 511 → 381 (25.4%) and schema at 1,435 → 194 (86.5%).
+
+Owner opt-in (select an existing saved local Agent configuration and a tool-capable model; sends only synthetic instructions and a one-file synthetic fixture, never production file contents or a model-requested command):
+
+```bash
+cd vscode_tasks_menu_go
+TASKDECK_UCP_SEND_SYNTHETIC=1 \
+TASKDECK_UCP_CONFIG_WORKSPACE=/absolute/path/to/config-workspace \
+TASKDECK_UCP_PROVIDER=provider-id TASKDECK_UCP_MODEL=model-id \
+go test ./internal/server -run '^TestUCPProviderPairedBenchmark$' -count=1 -v -timeout=13m
+```
+
+Harness holds saved provider/model/effort/output cap fixed; typed and compact arms each repeat once. It logs usage/calls/repairs/latency, verifies the generated action and exact final answer, and checks that the isolated fixture is unchanged. `null` means unreported; cached input and reasoning are reported separately, not added to total again. No credentials or raw payloads in output; normal provider transport and endpoint policy apply. This opt-in read-only fixture is a starting comparison, not a substitute for matched owner COLLECT and executable edit workflows. The real-provider arms were not run in this session; A10/11.1.2 and R05 remain open.

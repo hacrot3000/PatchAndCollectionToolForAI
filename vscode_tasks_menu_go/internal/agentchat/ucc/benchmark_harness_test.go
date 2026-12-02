@@ -110,7 +110,9 @@ func TestUCPBenchmarkOwnerFiveActionCorpus(t *testing.T) {
 	shortWire, _ := json.Marshal(map[string]string{"c": shortProgram})
 	t.Logf("owner arguments: typed=%d compact=%d bytes (not tokens)", baseline.Len(), len(wire))
 	if os.Getenv("TASKDECK_UCP_TOKEN_CORPUS") == "1" {
-		for _, pair := range [][3]string{{"collect.args.owner", baseline.String(), string(shortWire)}, {"collect.args.pack_dialect", string(wire), string(shortWire)}, {"collect.args.freeform_unnegotiated", string(shortWire), shortProgram}} {
+		numeric := strings.NewReplacer("\ndir ", "\n0 ", "\npack ", "\n1 ", "\nsearch-r ", "\n2 ", "\nfind ", "\n3 ", "\ncmd ", "\n4 ").Replace("\n" + shortProgram)[1:]
+		numericWire, _ := json.Marshal(map[string]string{"c": numeric})
+		for _, pair := range [][3]string{{"collect.args.owner", baseline.String(), string(shortWire)}, {"collect.args.pack_dialect", string(wire), string(shortWire)}, {"collect.args.freeform_unnegotiated", string(shortWire), shortProgram}, {"collect.args.numeric_experimental", string(shortWire), string(numericWire)}} {
 			data, _ := json.Marshal(pair)
 			t.Logf("UCP_PAIR %s", data)
 		}
