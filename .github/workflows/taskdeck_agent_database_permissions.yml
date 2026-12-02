@@ -9,6 +9,7 @@ on:
       - 'vscode_tasks_menu_go/internal/agentrun/database_*'
       - 'vscode_tasks_menu_go/web/featuremods/agentchat_runs_ui.js'
       - 'vscode_tasks_menu_go/web/agentchat_runs_isolation_test.cjs'
+      - 'vscode_tasks_menu_go/web/agentchat_database_effect_test.cjs'
       - 'vscode_tasks_menu_go/internal/dbmysql/agent_guarded*'
       - 'vscode_tasks_menu_go/internal/dbsqlite/test_agent_guarded*'
       - 'vscode_tasks_menu_go/internal/dbsqlite/sqlite_helper.py'
@@ -44,6 +45,7 @@ jobs:
           go test -v ./internal/server -run '^TestAgentDatabase' -count=1
           go test -count=1 ./internal/agentrun -run '^TestDatabase'
           node web/agentchat_runs_isolation_test.cjs
+          node web/agentchat_database_effect_test.cjs
           node --check web/featuremods/agentchat.js
           node web/agentchat_bootstrap_test.cjs
   live-mariadb:

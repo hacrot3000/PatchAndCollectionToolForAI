@@ -80,8 +80,33 @@
    const b=Object.hasOwn(databaseReviewBindings,run.spec.run_id)?databaseReviewBindings[run.spec.run_id]:null;
    return b&&b.attempt_id===run.spec.attempt_id&&b.input_snapshot_id===run.spec.context_snapshot_id&&b.call_id===call.call_id&&/^[a-f0-9]{64}$/.test(b.arguments_sha256||'')?b.arguments_sha256:'';
   }
-  async function databaseDecision(run,call,draft,action,deny=false){
-   if(draft.busy||currentSession?.id!==run.spec.conversation_id||sessionRevision===null)return;
+  // Backend graph and mapping must describe exactly the same ordered effects.
+  // Browser validation is display/consent hygiene only; server is authoritative.
+  function verifiedDatabaseEffectReview(request,data){
+   const review=data.effect_review,metadata=data.effect_metadata,source=request.review_delete_effects;
+   if(!source){if(review!=null||metadata!=null)throw new Error('Unexpected indirect effect review.');return null;}
+   const ident=v=>typeof v==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(v);
+   if(!review||!metadata||!/^[a-f0-9]{64}$/.test(review.graph_digest||'')||
+      metadata.version!=='mysql-delete-single-hop-v1'||metadata.catalog!==request.database||metadata.source!==source||metadata.event!=='delete'||metadata.graph_digest!==review.graph_digest||
+      !Array.isArray(review.effects)||!review.effects.length||review.effects.length>16||!Array.isArray(metadata.effects)||metadata.effects.length!==review.effects.length)throw new Error('Indirect effect metadata unavailable or changed.');
+   const seen=new Set();let count=0;
+   const mappings=review.effects.map((e,i)=>{
+    const m=metadata.effects[i];
+    if(!e||!m||e.source!==source||e.event!=='delete'||!ident(e.target)||!ident(e.constraint)||e.target.toLowerCase()===source.toLowerCase()||seen.has(e.target.toLowerCase())||
+       !((e.rule==='CASCADE'&&e.operation==='delete')||(e.rule==='SET NULL'&&e.operation==='update'))||m.target!==e.target||m.constraint!==e.constraint||m.rule!==e.rule||m.operation!==e.operation||
+       !Array.isArray(m.mappings)||!m.mappings.length)throw new Error('Indirect effect mapping changed.');
+    seen.add(e.target.toLowerCase());
+    const parents=new Set(),children=new Set();
+    return m.mappings.map((c,j)=>{
+     if(!c||c.ordinal!==j+1||!ident(c.parent)||!ident(c.child)||parents.has(c.parent.toLowerCase())||children.has(c.child.toLowerCase())||++count>64)throw new Error('Invalid indirect effect column mapping.');
+     parents.add(c.parent.toLowerCase());children.add(c.child.toLowerCase());
+     return c.parent+' → '+c.child;
+    }).join(', ');
+   });
+   return {review,mappings,signature:JSON.stringify([review,mappings])};
+  }
+    async function databaseDecision(run,call,draft,action,deny=false){
+   if(draft.busy||currentSession?.id!==run.spec.conversation_id||sessionRevision===null||databaseDrafts.get(databaseKey(run,call))!==draft)return;
    if(action==='decide'&&!deny&&(!draft.challenge||!(draft.selected.size+(draft.effectSelected?.size||0))))return;
    draft.busy=true;render();
    let failure=null;
@@ -101,14 +126,15 @@
     if(action==='prepare'){
      if(!data.challenge||data.review_revision!==draft.revision||data.attempt_id!==run.spec.attempt_id||data.input_snapshot_id!==run.spec.context_snapshot_id||data.arguments_sha256!==digest||sessionRevision!==draft.revision||databaseDigest(run,call)!==digest||databaseDrafts.get(databaseKey(run,call))!==draft)throw new Error('Review binding changed.');
      let original;try{original=JSON.parse(call.arguments||'{}');}catch{original={};}
-     if(original.review_delete_effects&&(!data.effect_review||!Array.isArray(data.effect_review.effects)||!data.effect_review.effects.length||!/^[a-f0-9]{64}$/.test(data.effect_review.graph_digest||'')||data.effect_review.effects.some(e=>e.source!==original.review_delete_effects||e.event!=='delete')))throw new Error('Indirect effect review unavailable.');
-     if(draft.challenge!==data.challenge){draft.selected.clear();draft.effectSelected?.clear();}
-     if(draft.effectReview?.graph_digest!==data.effect_review?.graph_digest)draft.effectSelected?.clear();
-     draft.effectReview=data.effect_review||null;
+     const verified=verifiedDatabaseEffectReview(original,data);
+     if(draft.challenge===data.challenge&&draft.effectSignature!==(verified?.signature||''))throw new Error('Review changed without a new challenge; refresh.');
+     if(draft.challenge!==data.challenge){draft.selected.clear();draft.effectSelected.clear();}
+     if(draft.effectSignature!==(verified?.signature||''))draft.effectSelected.clear();
+     draft.effectReview=verified?.review||null;draft.effectMappings=verified?.mappings||[];draft.effectSignature=verified?.signature||'';
      draft.challenge=data.challenge;draft.request=data.request;draft.profileName=data.profile_name||'';
     }else{databaseDrafts.delete(databaseKey(run,call));}
     await refresh();
-   }catch(error){draft.challenge='';draft.request=null;draft.selected.clear();draft.effectSelected?.clear();draft.effectReview=null;failure=error;}
+   }catch(error){draft.challenge='';draft.request=null;draft.selected.clear();draft.effectSelected?.clear();draft.effectReview=null;draft.effectMappings=[];draft.effectSignature='';failure=error;}
    finally{draft.busy=false;if(currentSession?.id===run.spec.conversation_id){render();if(failure)showError(failure);}}
   }
   function appendDatabasePermission(card,run,call){
@@ -118,21 +144,23 @@
    let draft=databaseDrafts.get(key);
    const digest=databaseDigest(run,call);
    if(!draft||draft.revision!==sessionRevision||draft.digest!==digest){
-    draft={revision:sessionRevision,digest,challenge:'',selected:new Set(),effectSelected:new Set(),effectReview:null,request:null,profileName:'',busy:false,ownerReason:draft?.digest===digest?draft.ownerReason||'':''};databaseDrafts.set(key,draft);
+    draft={revision:sessionRevision,digest,challenge:'',selected:new Set(),effectSelected:new Set(),effectReview:null,effectMappings:[],effectSignature:'',request:null,profileName:'',busy:false,ownerReason:draft?.digest===digest?draft.ownerReason||'':''};databaseDrafts.set(key,draft);
    }
+   const view={};draft.view=view;
+   const viewCurrent=()=>draft.view===view&&databaseDrafts.get(key)===draft&&currentSession?.id===run.spec.conversation_id&&sessionRevision===draft.revision&&databaseDigest(run,call)===draft.digest;
    let request=draft.request;if(!request){try{request=JSON.parse(call.arguments||'{}');}catch{request={};}}
    const desc=doc.createElement('div');desc.textContent='Profile: '+String(draft.profileName?draft.profileName+' ('+request?.profile_id+')':request?.profile_id||'unknown')+' · Database: '+String(request?.database||'unknown');section.append(desc);
    const reason=doc.createElement('div');reason.textContent=String(request?.reason||'').slice(0,2000);section.append(reason);
    const controls=doc.createElement('div');controls.className='agentchat-run-actions';
-   const review=doc.createElement('button');review.type='button';review.textContent='Review exact request';review.disabled=draft.busy||sessionRevision===null||!digest;review.onclick=()=>databaseDecision(run,call,draft,'prepare');
-   const grant=doc.createElement('button');grant.type='button';grant.textContent='Grant selected';grant.disabled=draft.busy||!draft.challenge||draft.selected.size+(draft.effectSelected?.size||0)===0||sessionRevision===null||!digest;grant.onclick=()=>databaseDecision(run,call,draft,'decide');
-   const deny=doc.createElement('button');deny.type='button';deny.textContent='Deny all';deny.disabled=draft.busy||sessionRevision===null||!digest;deny.onclick=()=>databaseDecision(run,call,draft,'decide',true);
+   const review=doc.createElement('button');review.type='button';review.textContent='Review exact request';review.disabled=draft.busy||sessionRevision===null||!digest;review.onclick=()=>{if(viewCurrent())return databaseDecision(run,call,draft,'prepare');};
+   const grant=doc.createElement('button');grant.type='button';grant.textContent='Grant selected';grant.disabled=draft.busy||!draft.challenge||draft.selected.size+(draft.effectSelected?.size||0)===0||sessionRevision===null||!digest;grant.onclick=()=>{if(viewCurrent())return databaseDecision(run,call,draft,'decide');};
+   const deny=doc.createElement('button');deny.type='button';deny.textContent='Deny all';deny.disabled=draft.busy||sessionRevision===null||!digest;deny.onclick=()=>{if(viewCurrent())return databaseDecision(run,call,draft,'decide',true);};
    for(const table of (Array.isArray(request?.tables)?request.tables:[]).slice(0,64)){
     for(const operation of (Array.isArray(table?.operations)?table.operations:[]).slice(0,4)){
      const label=doc.createElement('label'),check=doc.createElement('input');
      const value=JSON.stringify([table.table,operation]);
      check.type='checkbox';check.checked=draft.selected.has(value);check.disabled=!draft.challenge||draft.busy||sessionRevision===null||!digest;
-     check.onchange=()=>{if(check.disabled)return;if(check.checked)draft.selected.add(value);else draft.selected.delete(value);grant.disabled=draft.busy||draft.selected.size+(draft.effectSelected?.size||0)===0;};
+     check.onchange=()=>{if(check.disabled||!viewCurrent()||draft.busy)return;if(check.checked)draft.selected.add(value);else draft.selected.delete(value);grant.disabled=draft.busy||draft.selected.size+(draft.effectSelected?.size||0)===0;};
      label.append(check);const text=doc.createElement('span');text.textContent=' '+String(table.table)+' · '+String(operation).toUpperCase();label.append(text);section.append(label);
     }
    }
@@ -142,13 +170,13 @@
     else for(const [i,e] of draft.effectReview.effects.entries()){
      const label=doc.createElement('label'),check=doc.createElement('input'),text=doc.createElement('span');
      check.type='checkbox';check.checked=draft.effectSelected.has(i);check.disabled=draft.busy||sessionRevision===null||!digest;
-     check.onchange=()=>{if(check.disabled)return;if(check.checked)draft.effectSelected.add(i);else draft.effectSelected.delete(i);grant.disabled=draft.busy||draft.selected.size+draft.effectSelected.size===0;};
-     text.textContent=' '+String(e.event).toUpperCase()+' '+e.source+' → '+String(e.operation).toUpperCase()+' '+e.target+' · '+e.rule+' ('+e.constraint+')';label.append(check,text);section.append(label);
+     check.onchange=()=>{if(check.disabled||!viewCurrent()||draft.busy)return;if(check.checked)draft.effectSelected.add(i);else draft.effectSelected.delete(i);grant.disabled=draft.busy||draft.selected.size+draft.effectSelected.size===0;};
+     text.textContent=' '+String(e.event).toUpperCase()+' '+e.source+' → '+String(e.operation).toUpperCase()+' '+e.target+' · '+e.rule+' ('+e.constraint+') · columns: '+draft.effectMappings[i];label.append(check,text);section.append(label);
     }
    }
    const ownerLabel=doc.createElement('label');ownerLabel.textContent='Reason for AI (optional)';
    const ownerReason=doc.createElement('textarea');ownerReason.rows=3;ownerReason.maxLength=500;ownerReason.value=draft.ownerReason||'';ownerReason.placeholder='Explain your decision; do not enter secrets.';
-   ownerReason.disabled=draft.busy;ownerReason.oninput=()=>{draft.ownerReason=ownerReason.value;};
+   ownerReason.disabled=draft.busy;ownerReason.oninput=()=>{if(viewCurrent()&&!draft.busy)draft.ownerReason=ownerReason.value;};
    ownerLabel.append(ownerReason);section.append(ownerLabel);
    controls.append(review,grant,deny);section.append(controls);card.append(section);
   }

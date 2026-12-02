@@ -1424,6 +1424,32 @@ function renderAgentQuestionnaire(session,item,record,box){
 
 // Dedicated database consent card. The backend alone grants authority.
 const agentDBPermissionDrafts=new Map();
+// Backend graph and mapping must describe exactly the same ordered effects.
+// Browser validation is display/consent hygiene only; server is authoritative.
+function verifiedDatabaseEffectReview(request,data){
+ const review=data.effect_review,metadata=data.effect_metadata,source=request.review_delete_effects;
+ if(!source){if(review!=null||metadata!=null)throw new Error('Unexpected indirect effect review.');return null;}
+ const ident=v=>typeof v==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(v);
+ if(!review||!metadata||!/^[a-f0-9]{64}$/.test(review.graph_digest||'')||
+    metadata.version!=='mysql-delete-single-hop-v1'||metadata.catalog!==request.database||metadata.source!==source||metadata.event!=='delete'||metadata.graph_digest!==review.graph_digest||
+    !Array.isArray(review.effects)||!review.effects.length||review.effects.length>16||!Array.isArray(metadata.effects)||metadata.effects.length!==review.effects.length)throw new Error('Indirect effect metadata unavailable or changed.');
+ const seen=new Set();let count=0;
+ const mappings=review.effects.map((e,i)=>{
+  const m=metadata.effects[i];
+  if(!e||!m||e.source!==source||e.event!=='delete'||!ident(e.target)||!ident(e.constraint)||e.target.toLowerCase()===source.toLowerCase()||seen.has(e.target.toLowerCase())||
+     !((e.rule==='CASCADE'&&e.operation==='delete')||(e.rule==='SET NULL'&&e.operation==='update'))||m.target!==e.target||m.constraint!==e.constraint||m.rule!==e.rule||m.operation!==e.operation||
+     !Array.isArray(m.mappings)||!m.mappings.length)throw new Error('Indirect effect mapping changed.');
+  seen.add(e.target.toLowerCase());
+  const parents=new Set(),children=new Set();
+  return m.mappings.map((c,j)=>{
+   if(!c||c.ordinal!==j+1||!ident(c.parent)||!ident(c.child)||parents.has(c.parent.toLowerCase())||children.has(c.child.toLowerCase())||++count>64)throw new Error('Invalid indirect effect column mapping.');
+   parents.add(c.parent.toLowerCase());children.add(c.child.toLowerCase());
+   return c.parent+' → '+c.child;
+  }).join(', ');
+ });
+ return {review,mappings,signature:JSON.stringify([review,mappings])};
+}
+
 function renderAgentDatabasePermission(session,item,record,box){
  const key=session.id+':'+item.call_id;
  box.append(agentEl('strong','','AI requests database permissions'));
@@ -1442,9 +1468,10 @@ function renderAgentDatabasePermission(session,item,record,box){
  const revision=session.revision,digest=record.arguments_sha256;
  if(!draft||draft.digest!==digest||draft.revision!==revision){
   const ownerReason=draft?.digest===digest?draft.ownerReason:'';
-  draft={digest,revision,selected:new Set(),effectSelected:new Set(),effectReview:null,challenge:'',reviewRevision:null,busy:'',ownerReason:ownerReason||'',error:'',autoStarted:false};
+  draft={digest,revision,selected:new Set(),effectSelected:new Set(),effectReview:null,effectMappings:[],effectSignature:'',challenge:'',reviewRevision:null,busy:'',ownerReason:ownerReason||'',error:'',autoStarted:false};
   agentDBPermissionDrafts.set(key,draft);
  }
+ const view={};draft.view=view;
  const profile=agentEl('p','','');
  const fields=agentEl('div','agentchat-questions');
  const effectFields=agentEl('div','agentchat-questions');
@@ -1454,6 +1481,7 @@ function renderAgentDatabasePermission(session,item,record,box){
  const endpoint='/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/database-permission';
  const base=()=>({expected_revision:draft.revision,arguments_sha256:draft.digest});
  const isCurrent=()=>agentActive===session.id&&agentCurrentSession?.id===session.id&&agentCurrentSession.revision===draft.revision&&agentDBPermissionDrafts.get(key)===draft;
+ const viewCurrent=()=>isCurrent()&&draft.view===view;
  const sync=()=>draft.updateView?.();
  for(const table of req.tables){
   const field=agentEl('fieldset','agentchat-question');
@@ -1461,12 +1489,12 @@ function renderAgentDatabasePermission(session,item,record,box){
   for(const operation of table.operations||[]){
    const label=agentEl('label','agentchat-question-choice'),input=agentEl('input');
    const id=JSON.stringify([table.table,operation]);input.type='checkbox';input.checked=draft.selected.has(id);
-   input.addEventListener('change',()=>{if(input.disabled||!isCurrent()||draft.busy==='decide')return;if(input.checked)draft.selected.add(id);else draft.selected.delete(id);sync();});
+   input.addEventListener('change',()=>{if(input.disabled||!viewCurrent()||draft.busy==='decide')return;if(input.checked)draft.selected.add(id);else draft.selected.delete(id);sync();});
    label.append(input,agentEl('span','',String(operation).toUpperCase()==='CREATE'?'CREATE TABLE':String(operation).toUpperCase()));field.append(label);inputs.push({input,id});
   }
   fields.append(field);
  }
- const prepare=agentButton('Review request',()=>reviewRequest());
+ const prepare=agentButton('Review request',()=>{if(viewCurrent())return reviewRequest();});
  async function reviewRequest(){
   if(draft.busy||!isCurrent())return;
   draft.autoStarted=true;draft.busy='prepare';draft.error='';sync();
@@ -1475,23 +1503,24 @@ function renderAgentDatabasePermission(session,item,record,box){
    if(!isCurrent())return;
    const challenge=String(data.challenge||'');
    if(!challenge||data.review_revision!==draft.revision)throw new Error('Review revision changed; refresh and review again.');
-   if(req.review_delete_effects&&(!data.effect_review||!Array.isArray(data.effect_review.effects)||!data.effect_review.effects.length||!/^[a-f0-9]{64}$/.test(data.effect_review.graph_digest||'')||data.effect_review.effects.some(e=>e.source!==req.review_delete_effects||e.event!=='delete')))throw new Error('Indirect effect review unavailable.');
+   const verified=verifiedDatabaseEffectReview(req,data);
+   if(draft.challenge===challenge&&draft.effectSignature!==(verified?.signature||''))throw new Error('Review changed without a new challenge; refresh.');
    if(draft.challenge&&draft.challenge!==challenge){draft.selected.clear();draft.effectSelected.clear();}
-   if(draft.effectReview?.graph_digest!==data.effect_review?.graph_digest)draft.effectSelected.clear();
-   draft.effectReview=data.effect_review||null;
+   if(draft.effectSignature!==(verified?.signature||''))draft.effectSelected.clear();
+   draft.effectReview=verified?.review||null;draft.effectMappings=verified?.mappings||[];draft.effectSignature=verified?.signature||'';
    draft.challenge=challenge;draft.reviewRevision=data.review_revision;
    draft.profileName=String(data.profile_name||req.profile_id);
   }catch(e){
-   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();draft.effectSelected.clear();draft.effectReview=null;
+   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();draft.effectSelected.clear();draft.effectReview=null;draft.effectMappings=[];draft.effectSignature='';
    draft.error=String(e?.message||e);
   }finally{draft.busy='';sync();}
  }
- const approve=agentButton('Grant selected',()=>decide(false));
- const deny=agentButton('Deny all',()=>decide(true));
+ const approve=agentButton('Grant selected',()=>{if(viewCurrent())return decide(false);});
+ const deny=agentButton('Deny all',()=>{if(viewCurrent())return decide(true);});
  const reasonLabel=agentEl('label','agentchat-question','Reason for AI (optional; sent with your decision)');
  const ownerReason=agentEl('textarea');ownerReason.rows=3;ownerReason.maxLength=500;ownerReason.value=draft.ownerReason;
  ownerReason.placeholder='Explain why you grant or deny these rights. Do not enter secrets.';
- ownerReason.addEventListener('input',()=>{if(isCurrent()&&draft.busy!=='decide')draft.ownerReason=ownerReason.value;});
+ ownerReason.addEventListener('input',()=>{if(viewCurrent()&&draft.busy!=='decide')draft.ownerReason=ownerReason.value;});
  reasonLabel.append(ownerReason);
  function update(){
   const current=isCurrent(),reviewed=current&&Boolean(draft.challenge)&&draft.reviewRevision===draft.revision;
@@ -1503,6 +1532,7 @@ function renderAgentDatabasePermission(session,item,record,box){
   ownerReason.disabled=!current||draft.busy==='decide';
   approve.textContent='Grant selected ('+(draft.selected.size+draft.effectSelected.size)+')';
   effectFields.replaceChildren();
+  const effectView={};draft.effectView=effectView;
   if(req.review_delete_effects){
    const field=agentEl('fieldset','agentchat-question');
    field.append(agentEl('legend','','Indirect effects · separate approval'));
@@ -1510,8 +1540,8 @@ function renderAgentDatabasePermission(session,item,record,box){
    else for(const [i,e] of draft.effectReview.effects.entries()){
     const label=agentEl('label','agentchat-question-choice'),check=agentEl('input');
     check.type='checkbox';check.checked=draft.effectSelected.has(i);check.disabled=Boolean(draft.busy)||!current;
-    check.addEventListener('change',()=>{if(check.disabled||!isCurrent()||draft.busy)return;if(check.checked)draft.effectSelected.add(i);else draft.effectSelected.delete(i);sync();});
-    label.append(check,agentEl('span','',String(e.event).toUpperCase()+' '+e.source+' → '+String(e.operation).toUpperCase()+' '+e.target+' · '+e.rule+' ('+e.constraint+')'));field.append(label);
+    check.addEventListener('change',()=>{if(check.disabled||!viewCurrent()||draft.effectView!==effectView||draft.busy)return;if(check.checked)draft.effectSelected.add(i);else draft.effectSelected.delete(i);sync();});
+    label.append(check,agentEl('span','',String(e.event).toUpperCase()+' '+e.source+' → '+String(e.operation).toUpperCase()+' '+e.target+' · '+e.rule+' ('+e.constraint+') · columns: '+draft.effectMappings[i]));field.append(label);
    }
    effectFields.append(field);
   }
@@ -1532,7 +1562,7 @@ function renderAgentDatabasePermission(session,item,record,box){
    if(agentDBPermissionDrafts.get(key)===draft)agentDBPermissionDrafts.delete(key);
    if(agentActive===session.id)await selectAgentSession(session.id);
   }catch(e){
-   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();draft.effectSelected.clear();draft.effectReview=null;
+   draft.challenge='';draft.reviewRevision=null;draft.profileName='';draft.selected.clear();draft.effectSelected.clear();draft.effectReview=null;draft.effectMappings=[];draft.effectSignature='';
    draft.error=String(e?.message||e);
    if(agentActive===session.id){try{await selectAgentSession(session.id);}catch{}setAgentStatusNotice('Database permissions: '+draft.error);}
   }finally{draft.busy='';agentStopProgressPoll(session.id);markAgentSessionBusy(session.id,false);sync();}
