@@ -2,9 +2,14 @@ package agentchat
 
 import (
  "context"
+ "crypto/tls"
+ "io"
  "net"
  "net/http"
+ "net/http/httptest"
  "reflect"
+ "strings"
+ "sync/atomic"
  "testing"
  "time"
 )
@@ -44,8 +49,78 @@ func TestProviderConnectionPoolPolicyAndIsolation(t *testing.T){
  if a==pool.get(scope.key,"changed",now,makeT){t.Fatal("changed binding reused")}
  if a==pool.get("other",b,now,makeT){t.Fatal("cross-conversation reuse")}
  old:=pool.get(scope.key,b,now,makeT)
+ pool.finish(scope.key,old,now,false)
  if old==pool.get(scope.key,b,now.Add(providerPoolIdle),makeT){t.Fatal("expired transport reused")}
  if c,e:=a.DialContext(context.Background(),"tcp","other.example:443");e==nil{c.Close();t.Fatal("cross-endpoint dial allowed")}
  for i:=0;i<providerPoolLimit+3;i++{pool.get(BodyDigest([]byte{byte(i)}),b,now,makeT)}
  if len(pool.entries)>providerPoolLimit{t.Fatal("unbounded pool")}
+}
+
+
+func TestProviderPoolTLSReuseAfterLongResponseAndFreshDNS(t *testing.T){
+ var count atomic.Int32
+ srv:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  n:=count.Add(1)
+  if r.Method!=http.MethodPost{t.Error("wrong method")}
+  if n==3{
+   // Simulate a gateway closing the socket after receiving a POST.
+   c,_,e:=w.(http.Hijacker).Hijack();if e!=nil{t.Error(e);return};c.Close();return
+  }
+  w.Header().Set("Content-Type","text/event-stream")
+  io.WriteString(w,"data: [DONE]\n\n")
+ }))
+ defer srv.Close()
+ pool:=providerConnectionPool{};defer pool.clear()
+ _,p:=affinityFixture(t)
+ scope:=providerPoolScope{key:BodyDigest([]byte("tls-test")),endpoint:"https://example.com/v1/responses"}
+ r:=scopedProviderRoundTripper{p:p,scope:scope,credentialFingerprint:RunCredentialFingerprint([]byte("fixture"))}
+ dnsCalls:=0;blocked:=false
+ lookup:=func(context.Context,string)([]net.IPAddr,error){
+  dnsCalls++
+  ips:=[]net.IPAddr{{IP:net.ParseIP("8.8.8.8")}}
+  if blocked{ips=append(ips,net.IPAddr{IP:net.ParseIP("127.0.0.1")})}
+  return ips,nil
+ }
+ factory:=func(host,port string,ips []string)*http.Transport{
+  tr:=newPinnedPoolTransport(host,port,ips)
+  // Test-only TLS trust and socket routing to httptest; production uses
+  // the validated public IP and standard certificate verification.
+  fixture:=srv.Client().Transport.(*http.Transport)
+  tr.TLSClientConfig=fixture.TLSClientConfig.Clone()
+  tr.TLSClientConfig.ServerName="example.com"
+  tr.TLSClientConfig.MinVersion=tls.VersionTLS12
+  tr.DialContext=func(ctx context.Context,network,_ string)(net.Conn,error){return (&net.Dialer{}).DialContext(ctx,network,srv.Listener.Addr().String())}
+  return tr
+ }
+ now:=time.Now()
+ sink:=&testDiagnosticSink{}
+ do:=func()(*http.Response,error){
+  req,e:=newProviderRequest(WithDiagnosticSink(context.Background(),sink),scope.endpoint,"fixture",[]byte("{}"));if e!=nil{t.Fatal(e)}
+  return r.roundTrip(req,&pool,lookup,factory,func()time.Time{return now})
+ }
+ resp,e:=do();if e!=nil{t.Fatal(e)}
+ now=now.Add(2*providerPoolIdle)
+ raw,e:=io.ReadAll(resp.Body);if e!=nil||!strings.Contains(string(raw),"[DONE]"){t.Fatal(e,string(raw))}
+ if e=resp.Body.Close();e!=nil{t.Fatal(e)}
+ now=now.Add(time.Second)
+ resp,e=do();if e!=nil{t.Fatal(e)}
+ io.Copy(io.Discard,resp.Body);resp.Body.Close()
+ if len(sink.events)!=2||sink.events[0].SafeMessage!="http1_connection=new"||sink.events[1].SafeMessage!="http1_connection=reused"{t.Fatal("TLS reuse not observed",sink.events)}
+ if resp,e=do();e==nil{resp.Body.Close();t.Fatal("lost POST response accepted")}
+ if count.Load()!=3{t.Fatal("POST replayed",count.Load())}
+ blocked=true
+ if resp,e=do();e==nil{resp.Body.Close();t.Fatal("mixed DNS allowed")}
+ if count.Load()!=3||dnsCalls!=4{t.Fatal("DNS was not refreshed before every request",dnsCalls,count.Load())}
+}
+
+func TestProviderPoolLateCompletionCannotReviveReplacedBinding(t *testing.T){
+ pool:=providerConnectionPool{};defer pool.clear()
+ now:=time.Now()
+ makeT:=func()*http.Transport{return newPinnedPoolTransport("example.com","443",[]string{"8.8.8.8"})}
+ old:=pool.get("scope","old",now,makeT)
+ next:=pool.get("scope","new",now,makeT)
+ pool.finish("scope",old,now.Add(time.Hour),true)
+ if pool.entries["scope"].transport!=next||pool.entries["scope"].active!=1{t.Fatal("old completion evicted current binding")}
+ pool.finish("scope",next,now,false)
+ if pool.entries["scope"].active!=0{t.Fatal("active lease leaked")}
 }

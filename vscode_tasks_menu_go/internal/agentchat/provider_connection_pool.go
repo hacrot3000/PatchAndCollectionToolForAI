@@ -6,6 +6,7 @@ import (
  "encoding/json"
  "errors"
  "fmt"
+ "io"
  "net"
  "net/http"
  "net/http/httptrace"
@@ -28,6 +29,7 @@ type providerPoolEntry struct{
  transport *http.Transport
  binding string
  touched time.Time
+ active int
 }
 type providerConnectionPool struct{
  mu sync.Mutex
@@ -48,17 +50,29 @@ func (p *providerConnectionPool) clear(){
  defer p.mu.Unlock()
  for k,e:=range p.entries{e.transport.CloseIdleConnections();delete(p.entries,k)}
 }
+// Only completed/closed responses start the idle-age clock. Never let a
+// late close/error from an old transport update a replacement's state.
+func (p *providerConnectionPool) finish(scope string,t *http.Transport,now time.Time,failed bool){
+ p.mu.Lock()
+ defer p.mu.Unlock()
+ e,ok:=p.entries[scope]
+ if !ok||e.transport!=t{t.CloseIdleConnections();return}
+ if failed{t.CloseIdleConnections();delete(p.entries,scope);return}
+ if e.active>0{e.active--}
+ e.touched=now
+ p.entries[scope]=e
+}
 func (p *providerConnectionPool) get(scope,binding string,now time.Time,makeTransport func()*http.Transport)*http.Transport{
  p.mu.Lock()
  defer p.mu.Unlock()
  if p.entries==nil{p.entries=map[string]providerPoolEntry{}}
  for k,e:=range p.entries{
-  if now.Sub(e.touched)>=providerPoolIdle||(k==scope&&e.binding!=binding){
+  if (e.active==0&&now.Sub(e.touched)>=providerPoolIdle)||(k==scope&&e.binding!=binding){
    e.transport.CloseIdleConnections()
    delete(p.entries,k)
   }
  }
- if e,ok:=p.entries[scope];ok{e.touched=now;p.entries[scope]=e;return e.transport}
+ if e,ok:=p.entries[scope];ok{e.active++;e.touched=now;p.entries[scope]=e;return e.transport}
  if len(p.entries)>=providerPoolLimit{
   oldest:=""
   for k,e:=range p.entries{if oldest==""||e.touched.Before(p.entries[oldest].touched){oldest=k}}
@@ -66,7 +80,7 @@ func (p *providerConnectionPool) get(scope,binding string,now time.Time,makeTran
   delete(p.entries,oldest)
  }
  t:=makeTransport()
- p.entries[scope]=providerPoolEntry{t,binding,now}
+ p.entries[scope]=providerPoolEntry{transport:t,binding:binding,touched:now,active:1}
  return t
 }
 
@@ -121,7 +135,22 @@ type scopedProviderRoundTripper struct{
  scope providerPoolScope
  credentialFingerprint string
 }
+// Package-local seams permit real TLS/SSE tests without allowing private
+// IPs or installing a custom resolver in production.
 func (r scopedProviderRoundTripper) RoundTrip(req *http.Request)(*http.Response,error){
+ return r.roundTrip(req,&sharedProviderConnections,net.DefaultResolver.LookupIPAddr,newPinnedPoolTransport,time.Now)
+}
+type pooledResponseBody struct{
+ io.ReadCloser
+ once sync.Once
+ done func()
+}
+func (b *pooledResponseBody) Close()error{
+ err:=b.ReadCloser.Close()
+ b.once.Do(b.done)
+ return err
+}
+func (r scopedProviderRoundTripper) roundTrip(req *http.Request,pool *providerConnectionPool,lookup func(context.Context,string)([]net.IPAddr,error),makeTransport func(string,string,[]string)*http.Transport,now func()time.Time)(*http.Response,error){
  if req.Method!=http.MethodPost||req.URL==nil||req.URL.String()!=r.scope.endpoint{return nil,errors.New("provider pooled request endpoint mismatch")}
  host,port:=req.URL.Hostname(),req.URL.Port()
  if port==""{port="443"}
@@ -130,14 +159,14 @@ func (r scopedProviderRoundTripper) RoundTrip(req *http.Request)(*http.Response,
  var ips []net.IPAddr
  if ip:=net.ParseIP(host);ip!=nil{ips=[]net.IPAddr{{IP:ip}}}else{
   var err error
-  ips,err=net.DefaultResolver.LookupIPAddr(ctx,host)
-  if err!=nil{sharedProviderConnections.remove(r.scope.key);return nil,fmt.Errorf("provider DNS lookup failed: %w",err)}
+  ips,err=lookup(ctx,host)
+  if err!=nil{pool.remove(r.scope.key);return nil,fmt.Errorf("provider DNS lookup failed: %w",err)}
  }
  addresses,err:=providerPoolAddresses(ips,r.p)
- if err!=nil{sharedProviderConnections.remove(r.scope.key);return nil,err}
+ if err!=nil{pool.remove(r.scope.key);return nil,err}
  if err=req.Context().Err();err!=nil{return nil,err}
  binding:=providerPoolBinding(r.p,r.scope,r.credentialFingerprint,addresses)
- transport:=sharedProviderConnections.get(r.scope.key,binding,time.Now(),func()*http.Transport{return newPinnedPoolTransport(host,port,addresses)})
+ transport:=pool.get(r.scope.key,binding,now(),func()*http.Transport{return makeTransport(host,port,addresses)})
  // Prevent net/http from recreating a non-idempotent request body on a
  // stale idle socket. The existing audited server retry loop owns retry.
  q:=req.Clone(req.Context())
@@ -151,8 +180,9 @@ func (r scopedProviderRoundTripper) RoundTrip(req *http.Request)(*http.Response,
  state:="unobserved"
  switch connection.Load(){case 1:state="new";case 2:state="reused"}
  RecordProviderDiagnostic(req.Context(),DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.connection",SafeMessage:"http1_connection="+state})
- if err!=nil{sharedProviderConnections.remove(r.scope.key)}
- return resp,err
+ if err!=nil{pool.finish(r.scope.key,transport,now(),true);return resp,err}
+ resp.Body=&pooledResponseBody{ReadCloser:resp.Body,done:func(){pool.finish(r.scope.key,transport,now(),false)}}
+ return resp,nil
 }
 
 func providerAttemptClient(ctx context.Context,p ProviderConfig,key string)(*http.Client,func()){

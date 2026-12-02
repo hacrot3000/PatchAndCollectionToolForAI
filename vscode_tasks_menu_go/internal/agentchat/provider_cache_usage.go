@@ -59,3 +59,14 @@ func recordProviderBackend(ctx context.Context,h http.Header){
  }
  RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.backend_hints",SafeMessage:strings.Join(hints,"; ")})
 }
+
+
+// Exact, bounded per-attempt sample independent of the optional observation
+// sidecar. Comparable is explicit; never infer token totals from percentages.
+func(u ProviderCacheUsage) ExperimentSample(total int,success bool)string{
+ input,read:="unreported","unreported"
+ if total>0&&total<=1000000000&&success{input=fmt.Sprint(total)}
+ if validReportedTokenCount(u.ReadTokens)&&success{read=fmt.Sprint(*u.ReadTokens)}
+ comparable:=success&&u.ComparableTotal&&input!="unreported"&&read!="unreported"&&*u.ReadTokens<=total
+ return fmt.Sprintf("success=%t; input=%s; read=%s; comparable=%t",success,input,read,comparable)
+}
