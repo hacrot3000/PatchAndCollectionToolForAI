@@ -8,8 +8,11 @@ import (
  "fmt"
  "os"
  "path/filepath"
+ "reflect"
  "strconv"
  "strings"
+
+ "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 )
 
 const (
@@ -33,6 +36,9 @@ func (s *Store) patchArchivePath(id string,n uint64)string {
  return filepath.Join(s.dir,id+".patch."+strconv.FormatUint(n,10)+".json")
 }
 func archivedPatchSummary(call ToolCallRecord,history []HistoryItem)string {
+ if call.Status=="rejected"&&call.FeedbackStatus=="unknown"{
+  return fmt.Sprintf("Historical UCE denial | delivery unknown | no native execution | call=%s",call.CallID)
+ }
  if call.Name==AutomationPermissionToolName&&call.Status=="done"{return fmt.Sprintf("Owner automation permission decision | call=%s",call.CallID)}
  if call.Name==AskUserToolName&&call.Status=="done"{
   return fmt.Sprintf("User questionnaire answered or cancelled | call=%s",call.CallID)
@@ -63,16 +69,47 @@ func patchArchiveEligible(call ToolCallRecord,history []HistoryItem)bool {
  }
  return foundCall&&(foundOutput||call.TextFallback)
 }
+// A protocol-only UCE denial may have UNKNOWN provider delivery even after
+// an explicit new continuation returned a later model response. Preserve
+// that denial verbatim (including UNKNOWN), rather than making it occupy an
+// active ToolCall slot forever. Native attempts, owner decisions, and any
+// denial without explicit no-queue/no-execution evidence are excluded.
+func historicalUCEProtocolDenialArchivable(x Session,call ToolCallRecord)bool{
+ if call.Status!="rejected"||call.FeedbackStatus!="unknown"||
+  !HistoricalUnconfirmedFeedback(x,call)||call.TextFallback{return false}
+ pristine:=ToolCallRecord{CallID:call.CallID,Name:call.Name,ModelTurnID:call.ModelTurnID,
+  Status:call.Status,ArgumentsSHA256:call.ArgumentsSHA256,Result:call.Result,
+  FeedbackSent:call.FeedbackSent,FeedbackStatus:call.FeedbackStatus}
+ if !reflect.DeepEqual(pristine,call){return false}
+ var denial struct{
+  Status string `json:"status"`
+  Reason string `json:"reason_code"`
+  Queued *bool `json:"patch_queued"`
+  Executed *bool `json:"patch_executed"`
+ }
+ if json.Unmarshal([]byte(call.Result),&denial)!=nil||denial.Status!="REJECTED"||
+  (denial.Reason!="UCE_INVALID"&&denial.Reason!="INVALID_PATCH_ARGUMENTS")||
+  denial.Queued==nil||*denial.Queued||denial.Executed==nil||*denial.Executed{return false}
+ for _,it:=range x.History{
+  if it.Type!="function_call"||it.CallID!=call.CallID{continue}
+  if it.Name!=uce.ToolName||!toolRecordHistorySourceMatches(call,it){return false}
+  if call.Name==uce.ToolName{return call.ArgumentsSHA256==ProviderPayloadDigest([]byte(it.Arguments))}
+  return call.Name=="taskdeck_submit_patch"
+ }
+ return false
+}
+
 // archivePatchHistory is a persistence operation, not a provider context
-// operation. It only moves already-final, acknowledged Patch commitments to
-// immutable private segments. An unresolved/ambiguous native side effect is
-// never touched. The canonical session pointer is committed last by Save().
+// operation. Move final acknowledged commitments, or narrowly proven
+// superseded protocol-only UCE denials, to immutable private segments.
+// An unresolved/ambiguous native side effect is never touched. The
+// canonical session pointer is committed last by Save().
 func (s *Store) archivePatchHistory(x *Session)error{
  if len(x.ToolCalls)<activePatchRecordsTrigger {return nil}
  for len(x.ToolCalls)>activePatchRecordsTarget {
   indices:=make([]int,0,patchArchiveBatchLimit)
   for i,call:=range x.ToolCalls{
-   if patchArchiveEligible(call,x.History){
+   if patchArchiveEligible(call,x.History)||historicalUCEProtocolDenialArchivable(*x,call){
     indices=append(indices,i)
     if len(indices)>=patchArchiveBatchLimit{break}
    }
