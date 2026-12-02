@@ -16,3 +16,8 @@ Quality first: valid native calls should succeed on first attempt. Give an exact
 - TR-03 safe per-tool reliability counts from retained canonical call/output pairs (not invented lifetime metrics); validate Clear behavior, no source/credential export.
 - TR-04 contract examples through real parser/validator, both Legacy/Unified lifecycle; avoid repeated equivalent denials while allowing genuinely changed repair inputs. No arbitrary limit increase, no automatic permission widening.
 - TR-05 focused integration and real provider acceptance, including long-context UCE F/H/Q delivery and resume/restart; track first attempt, repair success, unnecessary collection and token overhead with actual evidence.
+
+## TR-02/03/04 partial source implementation
+- DB argument/profile/connection/mode rejections now explain no dispatch and distinct correction; transaction/UNKNOWN semantics unchanged.
+- Safe AI Debug per-session retained canonical pair counts by tool with explicit unknown/unclassified and ambiguous counts; no raw content, no fabricated first-attempt/lifetime rates. Clear tail stays the same.
+- Focused tests exercise actual compact compiler on generated examples, Recall dispatcher, unavailable Manifest nonretryable state, and telemetry pairing. Not yet executed. Remaining: full contract catalog coverage, UI presentation, equivalent denial-loop integration, Unified J/pin implementation, measured first-attempt/repair/token statistics and live acceptance.

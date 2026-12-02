@@ -32,6 +32,6 @@ func TestAgentDatabaseProductionAvailabilityAndHelp(t *testing.T){
   if err!=nil{t.Fatal(err)}
   if available{
    if repair||doc.Name!="DATABASE"||doc.Status!="help"||!strings.Contains(doc.Content,agentdb.PermissionTool)||!strings.Contains(doc.Content,agentdb.ExecuteTool){t.Fatal("missing scoped DB grammar")}
-  }else if !repair||!strings.Contains(observed,"DB_TOOL_UNAVAILABLE")||doc.Content!=""{t.Fatal("unavailable lane exposed grammar")}
+  }else if repair||!strings.Contains(observed,"DB_TOOL_UNAVAILABLE")||doc.Content!=""||!strings.Contains(observed,`"retry_allowed":false`){t.Fatal("unavailable lane exposed grammar or requested repair")}
  }
 }

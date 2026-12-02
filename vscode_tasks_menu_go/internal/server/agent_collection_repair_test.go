@@ -10,6 +10,7 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -333,4 +334,26 @@ func TestAgentWireCollectionRepairCompactDiagnostic(t *testing.T){
   {`{"i":2,"r":"COLLECT_SCHEMA_INVALID"}`,false},
   {`{"i":2,"s":"PASS"}`,false},
  }{if agentWireCollectionRepair(tc.raw)!=tc.want{t.Fatal(tc.raw)}}
+}
+
+func TestAgentCompactRepairExamplesCompile(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ for _,msg:=range []string{
+  "invalid collection request",
+  "action[1].paths must be a non-empty array of project-relative paths",
+  "action[1]: git.operations must be an array",
+  "action[1]: executable outside read-only whitelist",
+  "ucc: UCC_UNKNOWN line=1 unknown verb",
+  "invalid compact collection field c",
+ }{
+  raw:=agentCollectionRepairFeedback("COLLECT_SCHEMA_INVALID",msg,1)
+  var receipt struct{Validation struct{Example string;Expected string}}
+  if err:=json.Unmarshal([]byte(raw),&receipt);err!=nil{t.Fatal(err)}
+  c,_,err:=ucc.ParseWireArguments(receipt.Validation.Example);if err!=nil{t.Fatalf("%s: %s: %v",msg,receipt.Validation.Example,err)}
+  if _,err=ucc.CompileRequest(c);err!=nil{t.Fatalf("%s: %s: %v",msg,c,err)}
+ }
+ raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","recall range must be bounded and 1-based (lines for C/L/F/H, bytes for J)",1)
+ var receipt struct{Validation struct{Example string}}
+ if json.Unmarshal([]byte(raw),&receipt)!=nil{t.Fatal(raw)}
+ if _,ok,err:=agentParseCompactRecall(receipt.Validation.Example);!ok||err!=nil{t.Fatal("invalid advertised recall example",err)}
 }

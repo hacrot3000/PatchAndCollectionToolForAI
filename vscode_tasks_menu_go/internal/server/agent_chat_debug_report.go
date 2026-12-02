@@ -210,6 +210,7 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
      "unified_runs":unifiedRuns[sess.ID],
      "history_items":hist,"history_item_count":len(sess.History),
      "tool_calls":calls,"auto_feedback_diagnostic":feedbackDiagnostic,
+     "tool_reliability":agentToolReliability(sess.History),
      "continuation_diagnostic":continuationDiagnostic,
     })
    }

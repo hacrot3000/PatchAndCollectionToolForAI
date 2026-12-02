@@ -41,7 +41,7 @@ func agentDBInterruptedReceipt()string{return (agentDBReceipt{Status:"UNKNOWN",C
 // holding the conversation turn lease. This function never sends provider
 // requests, restores grants, accepts SQL text or retries a DB write.
 func(s *Server) agentDBExecuteObservation(ctx context.Context,x agentchat.Session,raw string)string{
- if !s.agentDatabaseToolsAvailable(x){return agentDBRejected("DB_TOOL_UNAVAILABLE","Agent database execution unavailable in this mode")}
+ if !s.agentDatabaseToolsAvailable(x){return agentDBRejected("DB_TOOL_UNAVAILABLE","Agent database execution unavailable in this mode. No write dispatched. Use native read-only SELECT if sufficient or report the missing capability; do not retry or bypass the guard.")}
  return s.agentDBExecuteAuthorizedObservation(ctx,x,raw)
 }
 
@@ -49,12 +49,12 @@ func(s *Server) agentDBExecuteObservation(ctx context.Context,x agentchat.Sessio
 // availability, exact durable write intent and owner-conversation lease.
 func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentchat.Session,raw string)string{
  req,err:=agentdb.ParseExecute(raw)
- if err!=nil{return agentDBRejected("DB_INVALID_ARGUMENTS",err.Error())}
+ if err!=nil{return agentDBRejected("DB_INVALID_ARGUMENTS",scrubAIContext(err.Error(),240)+". No write dispatched. Correct the indicated structured argument; use taskdeck_ai_manifest name=DATABASE if needed. Supply exact saved profile/database/table and exactly one create, mutations or exclusive batch; preserve valid values and current grants. No raw SQL or repeat of unchanged invalid request.")}
  receipt:=agentDBReceipt{Status:"REJECTED",ProfileID:req.ProfileID,Database:req.Database,Table:req.Table}
  agentDatabaseProfileMu.RLock()
  defer agentDatabaseProfileMu.RUnlock()
  resolved,err:=s.agentDBResolve(x,req.ProfileID,req.Database)
- if err!=nil{receipt.Code="DB_PROFILE_UNAVAILABLE";receipt.Message=err.Error();return receipt.text()}
+ if err!=nil{receipt.Code="DB_PROFILE_UNAVAILABLE";receipt.Message="Saved profile or database unavailable in the current scope. No write dispatched. Verify the exact existing profile selector and database; ask the owner if unavailable. Do not invent connection details or retry unchanged.";return receipt.text()}
  defer resolved.clear()
  if req.UseReviewedDeleteEffects{
   if !agentDBIndirectReviewEnabled{return agentDBRejected("DB_EFFECT_UNAVAILABLE","Reviewed DELETE effects are not enabled")}
@@ -83,7 +83,7 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
   opCtx,cancel:=context.WithTimeout(ctx,120*time.Second)
   defer cancel()
   meta,e:=manager.Open(opCtx,resolved.Profile.ID,resolved.Manifest.ID,dbadapter.ProcessOptions{Dir:s.Workspace},resolved.Connect)
-  if e!=nil{receipt.Code="DB_CONNECTION_FAILED";receipt.Message="No write was dispatched";return nil}
+  if e!=nil{receipt.Code="DB_CONNECTION_FAILED";receipt.Message="Database connection could not be established. No write was dispatched. Check the selected saved profile, database, connection availability and owner access; retry only after the cause changes.";return nil}
   // Re-resolve credentials, adapter and file identity immediately before
   // DB write egress; changes while opening the connection revoke admission.
   fresh,e:=s.agentDBResolve(x,req.ProfileID,req.Database)
