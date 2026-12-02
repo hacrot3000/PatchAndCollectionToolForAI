@@ -271,6 +271,9 @@ func Parse(raw string) (*Program, error) {
 			if flags["must"] || flags["must_find"] {
 				act["must_find"] = true
 			}
+			if _, explicit := opts["regex"]; !explicit && (verb == "search-r" || flags["regex"]) {
+				act["regex"] = true
+			}
 			if err := validateCompactActionPendingQuery(act, lineNo); err != nil {
 				return nil, err
 			}
