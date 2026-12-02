@@ -61,6 +61,12 @@ func TestAgentGuardedLiveMariaDB(t *testing.T){
  if e!=nil||len(digest)!=64||len(effect.Targets)!=1||effect.Targets[0].Table!="child"{t.Fatalf("effect discovery: %v %s %+v",e,digest,effect)}
  _,same,e:=h.agentDiscoverDeleteEffects(ctx,"taskdeck_agentdb_fixture","items",effectQuery)
  if e!=nil||same!=digest{t.Fatalf("unstable live effect graph: %v %s",e,same)}
+ discoveryReq:=dbadapter.AgentEffectDiscoveryPayload{Catalog:"taskdeck_agentdb_fixture",Source:"items"}
+ discovered,pe:=h.Handle(ctx,adapterRequest(t,"effect-discovery",dbadapter.OpAgentDiscoverDeleteEffects,discoveryReq))
+ if pe!=nil{t.Fatalf("effect operation: %s",pe.Code)}
+ projected,ok:=discovered.(dbadapter.AgentEffectDiscoveryResult)
+ if !ok||dbadapter.ValidateAgentEffectResult(projected)!=nil||projected.GraphDigest!=digest||len(projected.Effects)!=1||projected.Effects[0].Target!="child"{t.Fatalf("effect projection: %+v",discovered)}
+ if pe:=mutate("items",dbadapter.RowMutation{Action:"delete",Identity:identity});pe==nil||pe.Code!="AGENT_DATABASE_FK_CASCADE"{t.Fatal("discovery enabled a write")}
  if pe:=mutate("child",dbadapter.RowMutation{Action:"insert",Values:map[string]interface{}{"id":id}});pe!=nil{t.Fatalf("child insert: %s",pe.Code)}
  if pe:=mutate("items",dbadapter.RowMutation{Action:"update",Identity:identity,Values:map[string]interface{}{"label":"FK unrelated column"}});pe!=nil{t.Fatalf("unrelated update: %s",pe.Code)}
  query("DROP TABLE child")

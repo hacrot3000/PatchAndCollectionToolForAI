@@ -31,6 +31,7 @@ const (
 	OpDescribeObject Operation = "describe_object"
 	OpBrowseRows     Operation = "browse_rows"
 	OpMutateRows     Operation = "mutate_rows"
+	OpAgentDiscoverDeleteEffects Operation = "agent_discover_delete_effects"
 	OpObjectAction   Operation = "object_action"
 	OpExecute        Operation = "execute"
 	OpExecuteBatch   Operation = "execute_batch"
@@ -232,6 +233,9 @@ func ValidateResponsePayload(env Envelope) error {
 		return nil
 	}
 	switch env.Operation {
+	case OpAgentDiscoverDeleteEffects:
+		_, err := DecodeAgentEffectResult(env.Payload)
+		return err
 	case OpExecuteBatch:
 		var result ExecuteBatchResult
 		if err := json.Unmarshal(env.Payload, &result); err != nil { return err }
@@ -384,7 +388,7 @@ func KnownOperation(operation Operation) bool {
 	switch operation {
 	case OpHello, OpCapabilities, OpConnect, OpDisconnect, OpPing,
 		OpListCatalogs, OpListObjects, OpDescribeObject, OpBrowseRows, OpMutateRows,
-		OpObjectAction, OpExecute, OpExecuteBatch, OpImportSQL, OpCancel,
+		OpObjectAction, OpExecute, OpExecuteBatch, OpImportSQL, OpCancel, OpAgentDiscoverDeleteEffects,
 		OpBegin, OpCommit, OpRollback:
 		return true
 	default:

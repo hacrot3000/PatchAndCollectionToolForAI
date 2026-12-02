@@ -92,7 +92,7 @@ func (h *Handler) agentLoadEffectTable(ctx context.Context,catalog,table string,
  rows,e:=read("SELECT TABLE_SCHEMA,TABLE_NAME,TABLE_TYPE,ENGINE FROM information_schema.TABLES WHERE "+predicate,4)
  if e!=nil||len(rows)!=1||rows[0][0]!=catalog||rows[0][1]!=table||!strings.EqualFold(rows[0][2],"BASE TABLE")||!strings.EqualFold(rows[0][3],"InnoDB"){return out,errors.New("unverified exact InnoDB effect table")}
  out.Engine="InnoDB"
- rows,e=read("SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,EXTRA,COALESCE(GENERATION_EXPRESSION,'') FROM information_schema.COLUMNS WHERE BINARY "+predicate+" ORDER BY ORDINAL_POSITION",5)
+ rows,e=read("SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,EXTRA,COALESCE(GENERATION_EXPRESSION,'') FROM information_schema.COLUMNS WHERE BINARY TABLE_SCHEMA = "+cat+" AND BINARY TABLE_NAME = "+name+" ORDER BY ORDINAL_POSITION",5)
  if e!=nil||len(rows)==0{return out,errors.New("unverified effect columns")}
  for _,r:=range rows {out.Columns=append(out.Columns,agentEffectColumn{r[0],r[1],r[2],r[3],r[4]})}
  rows,e=read("SELECT TRIGGER_NAME,EVENT_MANIPULATION,ACTION_TIMING,ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = "+cat+" AND EVENT_OBJECT_TABLE = "+name,4)

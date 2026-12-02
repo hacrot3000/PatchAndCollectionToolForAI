@@ -13,6 +13,7 @@ type CapabilitySet struct {
 	DescribeObject bool `json:"describe_object"`
 	BrowseRows     bool `json:"browse_rows"`
 	MutateRows     bool `json:"mutate_rows"`
+	AgentEffectDiscovery bool `json:"agent_effect_discovery,omitempty"`
 	ObjectActions  bool `json:"object_actions"`
 	Execute        bool `json:"execute"`
 	ExecuteBatch   bool `json:"execute_batch,omitempty"`
@@ -82,6 +83,8 @@ func (c CapabilitySet) Supports(operation Operation) bool {
 		return c.BrowseRows
 	case OpMutateRows:
 		return c.MutateRows
+	case OpAgentDiscoverDeleteEffects:
+		return c.AgentEffectDiscovery
 	case OpObjectAction:
 		return c.ObjectActions
 	case OpExecute:

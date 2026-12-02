@@ -152,6 +152,8 @@ func (h *Handler) Handle(ctx context.Context, request dbadapter.Envelope) (inter
 			return nil, mysqlProtocolError("INVALID_BROWSE", err)
 		}
 		return h.browseRows(ctx, normalized)
+	case dbadapter.OpAgentDiscoverDeleteEffects:
+		return h.handleAgentEffectDiscovery(ctx, request)
 	case dbadapter.OpMutateRows:
 		if protocolErr := h.requireConnected(); protocolErr != nil {
 			return nil, protocolErr

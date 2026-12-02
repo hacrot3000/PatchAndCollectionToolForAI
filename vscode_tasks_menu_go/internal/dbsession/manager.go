@@ -264,7 +264,7 @@ func (m *Manager) Request(ctx context.Context, id string, operation dbadapter.Op
 		return dbadapter.Envelope{}, errors.New("database request context is required")
 	}
 	switch operation {
-	case dbadapter.OpHello, dbadapter.OpCapabilities, dbadapter.OpConnect, dbadapter.OpDisconnect:
+	case dbadapter.OpHello, dbadapter.OpCapabilities, dbadapter.OpConnect, dbadapter.OpDisconnect, dbadapter.OpAgentDiscoverDeleteEffects:
 		return dbadapter.Envelope{}, fmt.Errorf("database operation %q is managed internally", operation)
 	}
 	item, err := m.getSession(id)
@@ -414,4 +414,22 @@ func newSessionID() (string, error) {
 		return "", fmt.Errorf("generate database session id: %w", err)
 	}
 	return hex.EncodeToString(raw[:]), nil
+}
+
+ // DiscoverAgentDeleteEffects is an internal typed operation. General Request
+ // rejects it, and browser Workbench has no route to this method. The caller
+ // uses a one-use manager registered with only the verified built-in adapter.
+func(m *Manager)DiscoverAgentDeleteEffects(ctx context.Context,id string,p dbadapter.AgentEffectDiscoveryPayload)(dbadapter.AgentEffectDiscoveryResult,error){
+ var empty dbadapter.AgentEffectDiscoveryResult
+ if ctx==nil{return empty,errors.New("effect discovery context required")}
+ if err:=dbadapter.ValidateAgentEffectRequest(p);err!=nil{return empty,err}
+ item,err:=m.getSession(id);if err!=nil{return empty,err}
+ manifest:=item.process.Manifest()
+ if manifest.ID!="mysql-cli"||manifest.Kind!="mysql"||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||!manifest.Capabilities.AgentEffectDiscovery{return empty,errors.New("built-in MySQL effect discovery required")}
+ response,err:=item.process.Request(ctx,dbadapter.OpAgentDiscoverDeleteEffects,p,item.meta.ID)
+ if err!=nil{return empty,err}
+ if response.Error!=nil{return empty,errors.New("effect discovery rejected")}
+ result,err:=dbadapter.DecodeAgentEffectResult(response.Payload)
+ if err!=nil||result.Catalog!=p.Catalog||result.Source!=p.Source{return empty,errors.New("effect discovery result binding changed")}
+ return result,nil
 }
