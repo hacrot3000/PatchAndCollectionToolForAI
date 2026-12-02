@@ -215,6 +215,8 @@ func (s *Server) agentChatProvidersAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unable to store encrypted provider key", 500)
 			return
 		}
+		// The secret write may succeed even if subsequent metadata fails.
+		agentchat.InvalidateProviderConnectionPool()
 	}
 	if err = store.Put(owner, req.Provider); err != nil {
 		http.Error(w, "unable to persist provider configuration", 500)
@@ -351,6 +353,7 @@ func (s *Server) agentChatProviderDeleteAPI(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		keyDeleted = true
+		agentchat.InvalidateProviderConnectionPool()
 	}
 	if err := store.Delete(owner, req.ProviderID); err != nil {
 		writeJSON(w, 200, map[string]any{

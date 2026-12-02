@@ -34,6 +34,7 @@ type providerPoolEntry struct{
 type providerConnectionPool struct{
  mu sync.Mutex
  entries map[string]providerPoolEntry
+ generation uint64
 }
 var sharedProviderConnections=providerConnectionPool{}
 
@@ -48,7 +49,23 @@ func (p *providerConnectionPool) remove(scope string){
 func (p *providerConnectionPool) clear(){
  p.mu.Lock()
  defer p.mu.Unlock()
+ p.generation++
  for k,e:=range p.entries{e.transport.CloseIdleConnections();delete(p.entries,k)}
+}
+
+// Public configuration and credential mutations close idle sockets and
+// fence clients already constructed before the mutation. Active requests
+// retain their pinned authority and are not canceled or replayed.
+func InvalidateProviderConnectionPool(){sharedProviderConnections.clear()}
+
+func(p *providerConnectionPool) currentGeneration()uint64{
+ p.mu.Lock();defer p.mu.Unlock()
+ return p.generation
+}
+func(p *providerConnectionPool) removeForGeneration(scope string,generation uint64){
+ p.mu.Lock();defer p.mu.Unlock()
+ if p.generation!=generation{return}
+ if e,ok:=p.entries[scope];ok{e.transport.CloseIdleConnections();delete(p.entries,scope)}
 }
 // Only completed/closed responses start the idle-age clock. Never let a
 // late close/error from an old transport update a replacement's state.
@@ -63,8 +80,16 @@ func (p *providerConnectionPool) finish(scope string,t *http.Transport,now time.
  p.entries[scope]=e
 }
 func (p *providerConnectionPool) get(scope,binding string,now time.Time,makeTransport func()*http.Transport)*http.Transport{
+ return p.getForGeneration(scope,binding,p.currentGeneration(),now,makeTransport)
+}
+func (p *providerConnectionPool) getForGeneration(scope,binding string,generation uint64,now time.Time,makeTransport func()*http.Transport)*http.Transport{
  p.mu.Lock()
  defer p.mu.Unlock()
+ if generation!=p.generation{
+  // An admitted old attempt may finish, but cannot recreate a shared
+  // transport after invalidation. Its network checks are still fresh.
+  t:=makeTransport();t.DisableKeepAlives=true;return t
+ }
  if p.entries==nil{p.entries=map[string]providerPoolEntry{}}
  for k,e:=range p.entries{
   if (e.active==0&&now.Sub(e.touched)>=providerPoolIdle)||(k==scope&&e.binding!=binding){
@@ -134,6 +159,7 @@ type scopedProviderRoundTripper struct{
  p ProviderConfig
  scope providerPoolScope
  credentialFingerprint string
+ generation uint64
 }
 // Package-local seams permit real TLS/SSE tests without allowing private
 // IPs or installing a custom resolver in production.
@@ -190,22 +216,26 @@ func (r scopedProviderRoundTripper) roundTrip(req *http.Request,pool *providerCo
  if req.Method!=http.MethodPost||req.URL==nil||req.URL.String()!=r.scope.endpoint{return nil,errors.New("provider pooled request endpoint mismatch")}
  host,port:=req.URL.Hostname(),req.URL.Port()
  if port==""{port="443"}
- ctx,cancel:=context.WithTimeout(req.Context(),8*time.Second)
+ // Keep the whole-attempt timeout inside the transport context rather
+ // than http.Client.Timeout, whose cancelTimerBody hides pooledResponseBody
+ // from the SSE terminal drain helper. Close cancels the child after EOF.
+ requestCtx,requestCancel:=context.WithTimeout(req.Context(),ProviderAttemptTimeout)
+ defer func(){if !handedOff{requestCancel()}}()
+ ctx,cancel:=context.WithTimeout(requestCtx,8*time.Second)
  defer cancel()
  var ips []net.IPAddr
  if ip:=net.ParseIP(host);ip!=nil{ips=[]net.IPAddr{{IP:ip}}}else{
   var err error
   ips,err=lookup(ctx,host)
-  if err!=nil{pool.remove(r.scope.key);return nil,fmt.Errorf("provider DNS lookup failed: %w",err)}
+  if err!=nil{pool.removeForGeneration(r.scope.key,r.generation);return nil,fmt.Errorf("provider DNS lookup failed: %w",err)}
  }
  addresses,err:=providerPoolAddresses(ips,r.p)
- if err!=nil{pool.remove(r.scope.key);return nil,err}
- if err=req.Context().Err();err!=nil{return nil,err}
+ if err!=nil{pool.removeForGeneration(r.scope.key,r.generation);return nil,err}
+ if err=requestCtx.Err();err!=nil{return nil,err}
  binding:=providerPoolBinding(r.p,r.scope,r.credentialFingerprint,addresses)
- transport:=pool.get(r.scope.key,binding,now(),func()*http.Transport{return makeTransport(host,port,addresses)})
+ transport:=pool.getForGeneration(r.scope.key,binding,r.generation,now(),func()*http.Transport{return makeTransport(host,port,addresses)})
  // Prevent net/http from recreating a non-idempotent request body on a
  // stale idle socket. The existing audited server retry loop owns retry.
- requestCtx,requestCancel:=context.WithCancel(req.Context())
  q:=req.Clone(requestCtx)
  q.GetBody=nil
  q.Header.Del("Idempotency-Key")
@@ -230,7 +260,7 @@ func providerAttemptClient(ctx context.Context,p ProviderConfig,key string)(*htt
   if p.CacheConnectionReuse&&key!=""&&len(key)<=8192{
    // Copy mutable config slice before binding the network policy.
    p.TrustedSharedIPs=append([]string(nil),p.TrustedSharedIPs...)
-   return &http.Client{Transport:scopedProviderRoundTripper{p,scope,RunCredentialFingerprint([]byte(key))},Timeout:ProviderAttemptTimeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return errors.New("provider redirect refused")}},func(){}
+   return &http.Client{Transport:scopedProviderRoundTripper{p:p,scope:scope,credentialFingerprint:RunCredentialFingerprint([]byte(key)),generation:sharedProviderConnections.currentGeneration()},CheckRedirect:func(*http.Request,[]*http.Request)error{return errors.New("provider redirect refused")}},func(){}
   }
   sharedProviderConnections.remove(scope.key)
  }

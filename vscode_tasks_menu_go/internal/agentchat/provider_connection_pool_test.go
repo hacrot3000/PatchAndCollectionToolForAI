@@ -1,6 +1,7 @@
 package agentchat
 
 import (
+ "bufio"
  "context"
  "crypto/tls"
  "io"
@@ -96,11 +97,22 @@ func TestProviderPoolTLSReuseAfterLongResponseAndFreshDNS(t *testing.T){
  sink:=&testDiagnosticSink{}
  do:=func()(*http.Response,error){
   req,e:=newProviderRequest(WithDiagnosticSink(context.Background(),sink),scope.endpoint,"fixture",[]byte("{}"));if e!=nil{t.Fatal(e)}
-  return r.roundTrip(req,&pool,lookup,factory,func()time.Time{return now})
+  client:=&http.Client{Transport:providerPoolTestRoundTripper(func(q *http.Request)(*http.Response,error){
+   return r.roundTrip(q,&pool,lookup,factory,func()time.Time{return now})
+  })}
+  return client.Do(req)
  }
  resp,e:=do();if e!=nil{t.Fatal(e)}
  now=now.Add(2*providerPoolIdle)
- raw,e:=io.ReadAll(resp.Body);if e!=nil||!strings.Contains(string(raw),"[DONE]"){t.Fatal(e,string(raw))}
+ // Use the real Client.Do body (not direct RoundTrip) and a buffered
+ // SSE terminal read. Verify the helper sees the concrete pooled body.
+ if _,ok:=resp.Body.(*pooledResponseBody);!ok{t.Fatal("client hid pooled body")}
+ reader:=bufio.NewReader(resp.Body)
+ raw,e:=reader.ReadString('\n');if e!=nil||!strings.Contains(raw,"[DONE]"){t.Fatal(e,raw)}
+ result,e:=finishPooledStream(WithDiagnosticSink(context.Background(),sink),resp.Body,ResponsesResult{Text:"ok"},nil)
+ if e!=nil||result.Text!="ok"{t.Fatal("validated stream result changed",e)}
+ if len(sink.events)!=2||sink.events[1].Event!="cache.stream_tail"{t.Fatal("tail helper not reached through HTTP client",sink.events)}
+ sink.events=sink.events[:1]
  if e=resp.Body.Close();e!=nil{t.Fatal(e)}
  now=now.Add(time.Second)
  resp,e=do();if e!=nil{t.Fatal(e)}
@@ -158,4 +170,27 @@ func TestProviderPoolSSETerminalTailBounded(t *testing.T){
    <-done
   })
  }
+}
+
+
+type providerPoolTestRoundTripper func(*http.Request)(*http.Response,error)
+func(f providerPoolTestRoundTripper)RoundTrip(r *http.Request)(*http.Response,error){return f(r)}
+
+func TestProviderPoolInvalidationFencesOldClients(t *testing.T){
+ pool:=providerConnectionPool{};defer pool.clear()
+ now:=time.Now()
+ factory:=func()*http.Transport{return newPinnedPoolTransport("example.com","443",[]string{"8.8.8.8"})}
+ generation:=pool.currentGeneration()
+ old:=pool.getForGeneration("scope","old",generation,now,factory)
+ pool.clear()
+ nextGeneration:=pool.currentGeneration()
+ if nextGeneration==generation||len(pool.entries)!=0{t.Fatal("pool not invalidated")}
+ next:=pool.getForGeneration("scope","new",nextGeneration,now,factory)
+ stale:=pool.getForGeneration("scope","old",generation,now,factory)
+ if stale==old||stale==next||!stale.DisableKeepAlives{t.Fatal("stale client admitted to shared pool")}
+ pool.removeForGeneration("scope",generation)
+ pool.finish("scope",old,now,false)
+ pool.finish("scope",stale,now,false)
+ if pool.entries["scope"].transport!=next||pool.entries["scope"].active!=1{t.Fatal("old client modified replacement")}
+ pool.finish("scope",next,now,false)
 }

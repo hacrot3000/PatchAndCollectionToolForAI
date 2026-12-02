@@ -355,11 +355,15 @@ func (s *ProviderStore) Put(owner string, p ProviderConfig) error {
 		return err
 	}
 	replaced := false
+	changed := true
 	for i := range cfg.Providers {
 		if cfg.Providers[i].ID == p.ID {
 			if err := s.archiveProviderVersionsLocked(owner, cfg.Providers[i]); err != nil {
 				return err
 			}
+			oldBytes,_:=json.Marshal(cfg.Providers[i])
+			newBytes,_:=json.Marshal(p)
+			changed=string(oldBytes)!=string(newBytes)
 			cfg.Providers[i] = p
 			replaced = true
 			break
@@ -400,7 +404,9 @@ func (s *ProviderStore) Put(owner string, p ProviderConfig) error {
 	if err = temp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temp.Name(), path)
+	if err=os.Rename(temp.Name(),path);err!=nil{return err}
+	if changed{InvalidateProviderConnectionPool()}
+	return nil
 }
 
 // Delete removes a provider's public metadata for the owner. It NEVER claims
@@ -461,7 +467,9 @@ func (s *ProviderStore) Delete(owner, id string) error {
 	if err = temp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temp.Name(), path)
+	if err=os.Rename(temp.Name(),path);err!=nil{return err}
+	InvalidateProviderConnectionPool()
+	return nil
 }
 
 // ProviderAttemptTimeout is the hard wall-clock limit per AI provider call.
