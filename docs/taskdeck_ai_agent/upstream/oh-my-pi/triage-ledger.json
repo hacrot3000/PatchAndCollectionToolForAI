@@ -10,6 +10,16 @@
       "baseline_integration_evidence": null,
       "integrated": false,
       "items": []
+    },
+    {
+      "base": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "candidate": "fbac17db52765f7e09916c08f9020000ef37a824",
+      "review_evidence": "PORT_MAP.md initial scope disposition; prior review at unchanged pin",
+      "baseline_scope_review_evidence": "Prior ledger review, 286 tracked blobs classified",
+      "integration_verification_evidence": "TaskDeck cf682de9 core 46810337575 both jobs SUCCESS; self-update 46810337667 both jobs SUCCESS; prior paired fixture 46591559588 and upstream pin evidence 46357246507",
+      "baseline_integration_evidence": "Selected Go adaptations and deliberate reference-only exclusions, exact local fixtures, notice packaging, no Rust parity claim; cf682de9",
+      "integrated": true,
+      "items": []
     }
   ],
   "pending": []

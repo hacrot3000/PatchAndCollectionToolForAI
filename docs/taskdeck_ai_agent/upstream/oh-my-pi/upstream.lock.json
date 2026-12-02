@@ -8,7 +8,7 @@
   "integration_mode": "selective-go-port",
   "last_fetched_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
   "last_reviewed_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
-  "last_integrated_commit": null,
+  "last_integrated_commit": "fbac17db52765f7e09916c08f9020000ef37a824",
   "tracked_paths": [
     "crates/edit",
     "crates/ast",
