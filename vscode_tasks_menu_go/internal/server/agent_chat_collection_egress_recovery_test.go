@@ -6,7 +6,7 @@ import (
  "bletonfc/vscode_tasks_menu/internal/agentchat"
 )
 
-func TestLegacyCollectionEgressHistoricalFeedbackFence(t *testing.T) {
+func TestAgentLegacyCollectionEgressHistoricalFeedbackFence(t *testing.T) {
  c:=agentchat.ToolCallRecord{CallID:"old-patch",Name:"taskdeck_submit_patch",Status:"done",Result:`{"status":"PASS"}`,FeedbackSent:true,FeedbackStatus:"unknown"}
  h:=[]agentchat.HistoryItem{
   {Type:"function_call",Name:c.Name,CallID:c.CallID,Arguments:`{"name":"old"}`},

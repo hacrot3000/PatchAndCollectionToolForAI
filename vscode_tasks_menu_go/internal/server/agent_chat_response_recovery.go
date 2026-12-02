@@ -93,6 +93,13 @@ func (s *Server) recoverAgentReceivedResponseLocked(store *agentchat.Store,x age
    return saved,true,nil
   }
   if err!=nil{s.recordAgentResponseSaveDiagnostic(x,"response.recovery_failed",err)}
+  saved,found,err=store.RecoverClosedOverflowResponse(x.ID,x.Owner)
+  if found&&err==nil{
+   s.recordAgentDebugEvent(x.Owner,x.ID,"","response_storage","response.recovered","tool_record_limit_archive","Recovered exact parked response after safe ToolCall archival; no provider request replayed")
+   s.agentReportUCECommittedLegacy(store,saved)
+   return saved,true,nil
+  }
+  if err!=nil{s.recordAgentResponseSaveDiagnostic(x,"response.recovery_failed",err)}
   return x,false,nil
  }
  if x.Status!="requesting_ai"||x.ProviderRun==nil||

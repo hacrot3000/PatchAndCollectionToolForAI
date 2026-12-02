@@ -214,6 +214,99 @@ func (s *Store) RecoverClosedQuestionnaireResponse(id,owner string)(Session,bool
  return saved,found,err
 }
 
+// RecoverClosedOverflowResponse repairs only a still-current legacy response
+// parked by the response-save recovery worker at the immediately next CAS.
+// This is a local journal operation, never a request or native replay. An
+// ambiguous or superseded turn, changed history, and unresolved native
+// work remain fenced. The old checkpoint is retained until durable commit.
+func (s *Store) RecoverClosedOverflowResponse(id,owner string)(Session,bool,error){
+ if !validID(id){return Session{},false,ErrNotFound}
+ var saved Session
+ found:=false
+ err:=s.withLock(func()error{
+  base,e:=s.readLocked(id)
+  if e!=nil{return e}
+  if base.Owner!=owner||!s.matchesProject(base){return ErrNotFound}
+  if base.Archived||base.Status!="failed"||base.PendingUserTurn!=nil||
+   base.ProviderRun==nil||base.ProviderRun.Phase!="unknown"||len(base.Events)==0{return nil}
+  last:=base.Events[len(base.Events)-1]
+  if last.Kind!="turn_interrupted"||last.Status!="failed"||last.Detail!="provider_response_save_failed"||last.Seq!=base.EventSeq{return nil}
+  record,e:=s.readResponseCheckpointLocked(base,true)
+  if os.IsNotExist(e){return nil}
+  if e!=nil{return e}
+  // Only the single parking write is permitted, not a later continuation,
+  // Stop, retry, local history rewrite or an independently changed plan.
+  if base.Revision!=record.BaseRevision+1{return nil}
+  var candidate Session
+  if json.Unmarshal(record.Candidate,&candidate)!=nil{return ErrInvalidSession}
+  before:=base
+  run:=*base.ProviderRun;run.Phase="sending";before.ProviderRun=&run
+  before.Status="requesting_ai";before.Revision=record.BaseRevision
+  if !validResponseProjection(before,candidate)||!recoverableClosedToolOverflow(base,candidate){return nil}
+  candidate.Revision=base.Revision
+  candidate.Events=append([]SessionEvent(nil),base.Events...)
+  candidate.EventSeq=base.EventSeq
+  candidate.CollectionGuard=base.CollectionGuard
+  // The parking write intentionally cleared opaque provider refs. Keep
+  // them clear so subsequent authorized work uses a fresh local context.
+  candidate.PreviousResponseID="";candidate.ConversationID=""
+  candidate.TurnBinding=nil
+  candidate.AppendEvent("response_recovered",candidate.Status,"","tool_record_limit_archive")
+  found=true
+  saved,e=s.saveSessionLocked(candidate,base.Revision)
+  if e!=nil{return e}
+  _=os.Remove(s.providerResponseCheckpointPath(id,record.RunID))
+  _=s.syncDirectory()
+  return nil
+ })
+ return saved,found,err
+}
+
+func recoverableClosedToolOverflow(base,candidate Session)bool{
+ // The specific regression is a valid old projection with >32 live
+ // tool records and sufficient exact, acknowledged pairs to archive.
+ // Do not use this recovery path for general invalid projections.
+ if candidate.Archived||candidate.PendingUserTurn!=nil||
+  (candidate.Status!="waiting_tool"&&candidate.Status!="tool_rejected")||
+  len(candidate.ToolCalls)<=32||len(candidate.ToolCalls)<=len(base.ToolCalls)||
+  len(candidate.History)<=len(base.History)||
+  candidate.HistoryArchiveParts!=base.HistoryArchiveParts||candidate.ArchivedHistoryItems!=base.ArchivedHistoryItems||
+  candidate.PatchArchiveParts!=base.PatchArchiveParts||candidate.ArchivedPatchCalls!=base.ArchivedPatchCalls||
+  !reflect.DeepEqual(candidate.PatchArchiveSummaries,base.PatchArchiveSummaries)||
+  !reflect.DeepEqual(candidate.TaskPlan,base.TaskPlan)||!reflect.DeepEqual(candidate.TaskPlanSegments,base.TaskPlanSegments)||
+  !reflect.DeepEqual(candidate.CollectionResumeHistory,base.CollectionResumeHistory){return false}
+ for i,it:=range base.History{if candidate.History[i]!=it{return false}}
+ eligible:=0
+ for i,c:=range base.ToolCalls{
+  next:=candidate.ToolCalls[i]
+  if !reflect.DeepEqual(c,next){return false}
+  switch c.Status{
+  case "done","error","rejected":
+  default:return false
+  }
+  if c.FeedbackStatus=="prepared"||c.FeedbackStatus=="sending"||c.FeedbackStatus=="unknown"{return false}
+  if patchArchiveEligible(c,base.History){eligible++}
+ }
+ if len(candidate.ToolCalls)-eligible>32{return false}
+ // Only a received proposal/denial can be restored here; no new
+ // execution, queue, permission answer or result is inferred.
+ newCalls:=make(map[string]ToolCallRecord)
+ for _,c:=range candidate.ToolCalls[len(base.ToolCalls):]{
+  if c.Status!="pending"&&c.Status!="rejected"{return false}
+  pristine:=ToolCallRecord{CallID:c.CallID,Name:c.Name,ModelTurnID:c.ModelTurnID,ArgumentsSHA256:c.ArgumentsSHA256,Status:c.Status,Result:c.Result}
+  if !reflect.DeepEqual(c,pristine)|| (c.Status=="pending"&&c.Result!=""){return false}
+  if _,ok:=newCalls[c.CallID];ok{return false}
+  newCalls[c.CallID]=c
+ }
+ for _,it:=range candidate.History[len(base.History):]{
+  if it.Type=="assistant"{continue}
+  c,ok:=newCalls[it.CallID]
+  if !ok||!toolRecordHistorySourceMatches(c,it)||it.OriginRunID!=""{return false}
+  delete(newCalls,it.CallID)
+ }
+ return len(newCalls)==0
+}
+
 // Remove only an already-committed run's checkpoint after an ordinary Save.
 // The current journal must itself prove that this run completed.
 func (s *Store) ClearCommittedProviderResponse(id,owner,runID string)error{
