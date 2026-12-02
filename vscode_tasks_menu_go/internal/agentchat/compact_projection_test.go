@@ -4,8 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
 )
 
 func TestCompactCollectionDiagnosticKeepsRepairSemantics(t *testing.T) {
@@ -98,6 +101,20 @@ func TestMatchedToolRoundTripWireShrinksSerializedProviderRequest(t *testing.T) 
 	verboseOutput := `{"source":"native_patch_tool_collect","status":"INCOMPLETE","native_status":"PASS","evidence_verified":true,"partial_evidence_available":true,"project":{"key":"project-long-name","id":"4fb18d97-cbc2-433b-8234-538b32ed0189"},"native_session_id":"session-long-id","run_id":"run-long-id","request_name":"CODE_COLLECTION_REQUEST_long-title","result_zip":"artifacts/patch_tool_code_collections/CODE_COLLECTION_RESULT_long-title.zip","text_excerpt":"verified requested source lines","text_excerpt_truncated":false,"continuation":"Use a narrower native COLLECT action.","ai_tool_sync":{"prepared":true,"documents":{"DATABASE_SELECT_ACTIVE_BUILDER.md":{"status":"delivered","content":"large contract document"}}}}`
 	compactArgs := `{"c":"dir C server/classes\npack\n C/a.nim\n C/b.nim\nend\nsearch-r C max=80 coverage must\n(?i)Damage|Barrier\n"}`
 	verboseArgs := `{"id":"inspect-project-long-unique-id","title":"Inspect project source","project":{"key":"project-long-name","id":"4fb18d97-cbc2-433b-8234-538b32ed0189"},"agent_id":"agent_chat:conversation-long-id","actions":[{"type":"pack","paths":["server/classes/a.nim","server/classes/b.nim"]},{"type":"search","paths":["server/classes"],"query":"(?i)Damage|Barrier","max_matches":80,"report_coverage":true,"must_find":true}]}`
+	var compactInput struct { C string `json:"c"` }
+	if err := json.Unmarshal([]byte(compactArgs), &compactInput); err != nil {
+		t.Fatal(err)
+	}
+	compiledNative, err := ucc.CompileRequest(compactInput.C)
+	if err != nil {
+		t.Fatalf("compact UCC did not compile: %v", err)
+	}
+	var compactActions, verboseActions struct { Actions []map[string]any `json:"actions"` }
+	if json.Unmarshal(compiledNative, &compactActions) != nil || json.Unmarshal([]byte(verboseArgs), &verboseActions) != nil || !reflect.DeepEqual(compactActions.Actions, verboseActions.Actions) {
+		t.Fatalf("matched COLLECT arguments do not preserve exact native actions: compact=%+v verbose=%+v", compactActions.Actions, verboseActions.Actions)
+	}
+	argumentReduction := 100 * float64(len(verboseArgs)-len(compactArgs)) / float64(len(verboseArgs))
+	t.Logf("matched COLLECT argument bytes: compact=%d legacy=%d reduction=%.1f%%; native actions are exactly equal", len(compactArgs), len(verboseArgs), argumentReduction)
 	compact, err := BuildResponsesRequest(RequestConfig{Model: "m", Instructions: "UCP policy", Mode: Stateless, Next: []HistoryItem{{Type: "function_call", CallID: "c", Name: "taskdeck_collect_workspace", Arguments: compactArgs}, {Type: "function_call_output", CallID: "c", Content: verboseOutput}}, MaxOutputTokens: 2048, EnableCollectionTool: true, EnableCompactCollectionTool: true})
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +128,13 @@ func TestMatchedToolRoundTripWireShrinksSerializedProviderRequest(t *testing.T) 
 		t.Fatalf("serialized provider request did not shrink: compact=%d legacy=%d", len(compact), len(verbose))
 	}
 	t.Logf("serialized matched request bytes: compact=%d legacy=%d reduction=%.1f%%; no tokenizer/provider usage claimed", len(compact), len(verbose), reduction)
+	var compactParts, legacyParts map[string]json.RawMessage
+	if json.Unmarshal(compact, &compactParts) != nil || json.Unmarshal(verbose, &legacyParts) != nil {
+		t.Fatal("cannot inspect matched request components")
+	}
+	for _, key := range []string{"instructions", "input", "tools"} {
+		t.Logf("%s bytes: compact=%d legacy=%d", key, len(compactParts[key]), len(legacyParts[key]))
+	}
 	if strings.Contains(string(compact), "project-long-name") || strings.Contains(string(compact), "large contract document") || !strings.Contains(string(compact), "verified requested source lines") {
 		t.Fatal("compact request lost or retained prohibited payload content")
 	}

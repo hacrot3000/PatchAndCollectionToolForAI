@@ -27,7 +27,7 @@ func TestParseAIManifestRequest(t *testing.T) {
 func TestCompactCapabilityHelpUsesInstalledSchemaFingerprint(t *testing.T) {
 	root := t.TempDir()
 	help, ok := agentUCPCapabilityHelp(root, "UCC")
-	if !ok || help.Status != "help" || help.Name != "UCC" || len(help.Fingerprint) != 64 || !strings.Contains(help.Content, "UCC ucc-1") || !strings.Contains(help.Content, "native_schema_sha256=") {
+	if !ok || help.Status != "help" || help.Name != "UCC" || len(help.Fingerprint) != 64 || !strings.Contains(help.Content, "UCC ucc-1") || !strings.Contains(help.Content, "native_schema_sha256=") || !strings.Contains(help.Content, "db + one complete inline JSON AST") || !strings.Contains(help.Content, "SSH read: native command requires transport=ssh") {
 		t.Fatalf("UCC help unavailable/incomplete: %+v", help)
 	}
 	if _, ok := agentUCPCapabilityHelp(root, "filesystem"); ok {

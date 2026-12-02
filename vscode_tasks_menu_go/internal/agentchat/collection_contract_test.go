@@ -21,9 +21,9 @@ func TestCollectionContractTracksInstalledSchema(t *testing.T){
  }
 }
 
-func TestCompactCollectionAdvertisesDatabaseSelectGrammar(t *testing.T) {
+func TestCompactCollectionAdvertisesDatabaseSelectHelpOnDemand(t *testing.T) {
  _,guide:=compactCollectionToolContract(nil)
- for _,want:=range []string{"db + one complete inline JSON AST","DATABASE_SELECT_ACTIVE_BUILDER.md","known_db.known_table","Reuse a known valid AST"}{if !strings.Contains(guide,want){t.Fatalf("missing SELECT guidance %q",want)}}
+ for _,want:=range []string{"db + one inline SELECT AST","taskdeck_ai_manifest name=DATABASE_SELECT_ACTIVE_BUILDER.md","Partial/UNKNOWN is not absence or PASS"}{if !strings.Contains(guide,want){t.Fatalf("missing compact SELECT/recovery pointer %q",want)}}
 }
 
 func TestCompactCollectionDefersDetailedSSHRulesToUCCHelp(t *testing.T) {
