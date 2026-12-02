@@ -204,6 +204,8 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		observed = runCollectionDiagnostic(code, reason, true)
 	} else if agentCollectHasScript(request) && !s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs) {
 		observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires independent pinned and current Auto execute COLLECT commands consent and collection.execute.approval_required scope. No command ran. Ask the owner to enable that setting and start a fresh authorized run if the snapshot or scope is missing. Manual COLLECT approval remains available. Do not enable Auto apply Patch or bypass policy.", false)
+	} else if isRecall && compactRecall.RefKind==agentJournalRecallKind {
+		observed=runCollectionDiagnostic("UCR_JOURNAL_MODE_UNAVAILABLE","Journal J recall/pin is not implemented in this Unified run path. No journal operation or native command ran. Reuse current run evidence or an existing C/L/F/H artifact handle; use targeted current COLLECT only for missing source. Do not rerun completed/UNKNOWN work.",false)
 	} else if isRecall {
 		var text string
 		var partial bool
@@ -214,7 +216,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			text, partial, recallErr = agentUCRRecallByHandle(inputs.ExecutionWorkspacePath, identity, ucmScope, compactRecall)
 		}
 		if recallErr != nil {
-			observed = runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE", scrubAIContext(recallErr.Error(), 240), false)
+			observed = agentUCRRecallFailure(compactRecall,recallErr)
 		} else {
 			encoded, _ := json.Marshal(map[string]any{
 				"source": "native_collection_recall", "status": "PASS", "path": compactRecall.Path,

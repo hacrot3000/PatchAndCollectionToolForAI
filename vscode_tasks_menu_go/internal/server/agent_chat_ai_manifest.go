@@ -70,7 +70,7 @@ func agentManifestObservation(workspace, arguments string, databaseAvailable ...
  }
  if strings.EqualFold(name,"DATABASE"){
   if len(databaseAvailable)!=1||!databaseAvailable[0] {
-   return runCollectionDiagnostic("DB_TOOL_UNAVAILABLE","Database write tools are not available in this Agent Chat mode.",false),patchtool.AIPackDocResponse{},name,true,nil
+   return runCollectionDiagnostic("DB_TOOL_UNAVAILABLE","Database write tools are not available in this Agent Chat mode. Do not retry DATABASE help or bypass permission; use native read-only SELECT if sufficient, otherwise report the unavailable capability.",false),patchtool.AIPackDocResponse{},name,false,nil
   }
   if part>1{return runCollectionDiagnostic("AI_MANIFEST_INVALID","DATABASE grammar has one part; omit part or use part=1.",true),patchtool.AIPackDocResponse{},name,true,nil}
   sum:=sha256.Sum256([]byte(agentdb.Help))

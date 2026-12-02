@@ -286,7 +286,7 @@ func (s *Server) agentChatRunCollection(
 				text, partial, recallErr = agentUCRRecallByHandle(s.Workspace, identity, scope, *compactRecall)
 			}
 			if recallErr != nil {
-				observed = runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE", scrubAIContext(recallErr.Error(), 240), false)
+				observed = agentUCRRecallFailure(*compactRecall,recallErr)
 			} else {
 				encoded, _ := json.Marshal(map[string]any{
 					"source": "native_collection_recall", "status": "PASS", "path": compactRecall.Path,

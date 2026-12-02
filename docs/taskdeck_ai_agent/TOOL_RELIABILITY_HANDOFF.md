@@ -1,0 +1,18 @@
+# HANDOFF — Native Tool Reliability Hardening
+
+Date: 2026-12-02. Repository: hacrot3000/PatchAndCollectionToolForAI / main.
+
+## Owner direction
+Quality first: valid native calls should succeed on first attempt. Give an exact reason and corrective action for every rejected call. Keep UCE/UCC/UCR, no model-generated Python PATCH or shell bypass. Do not proactively compact conversation history; only on actual provider context-limit error. Preserve existing evidence, approval scopes, and uncertain native/DB/provider states.
+
+## TR-01 source implementation
+- UCC repair guidance follows active compact mode, with full tool envelopes and action-specific examples (command, pack, git, recall, manifest, compact envelope); existing legacy compatibility preserved.
+- UCR accepts JSON-quoted collection paths with exact whitespace; rejects unquoted multiword or unsafe paths. Both Legacy and Unified share bounded actionable recall-failure feedback. Never replay completed/unknown command for historical output. Unified J/pin currently explicit unavailable rather than misleading UCM lookup.
+- Manifest DATABASE unavailable is a nonrepairable observation, not an internal repair error. Other manifest failures guide exact name/part and catalog rather than unrelated UCC.
+- Focused regression tests authored; runtime/CI not yet verified.
+
+## Remaining acceptance
+- TR-02 audit canonical/compact tool diagnostics, including DB transaction outcome, native execution preflight vs failure vs UNKNOWN; preserve exact side-effect states.
+- TR-03 safe per-tool reliability counts from retained canonical call/output pairs (not invented lifetime metrics); validate Clear behavior, no source/credential export.
+- TR-04 contract examples through real parser/validator, both Legacy/Unified lifecycle; avoid repeated equivalent denials while allowing genuinely changed repair inputs. No arbitrary limit increase, no automatic permission widening.
+- TR-05 focused integration and real provider acceptance, including long-context UCE F/H/Q delivery and resume/restart; track first attempt, repair success, unnecessary collection and token overhead with actual evidence.

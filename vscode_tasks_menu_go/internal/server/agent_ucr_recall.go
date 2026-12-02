@@ -73,12 +73,22 @@ func agentParseCompactRecall(raw string) (agentUCRRecallRequest, bool, error) {
 		for _,ch:=range fields[1][1:]{if !strings.ContainsRune("0123456789abcdef",ch){return agentUCRRecallRequest{},true,errors.New("invalid journal receipt digest")}}
 		request.Ref,request.RefKind=fields[1][1:],agentJournalRecallKind
 	} else if kind, _, ok := ucm.ParseRef(fields[1]); ok && kind == ucm.RefCollection {
-		if len(fields) != 4 {
+		if len(fields) < 4 {
 			return agentUCRRecallRequest{}, true, errors.New("collection recall requires C handle, exact path and range")
 		}
 		request.Collection = fields[1]
 		request.RefKind = kind
-		request.Path = filepath.ToSlash(fields[2])
+		// Preserve exact spaces within a JSON-quoted path, not Fields joins.
+		rest:=strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[0]),"recall"))
+		rest=strings.TrimSpace(strings.TrimPrefix(rest,fields[1]))
+		pathToken:=strings.TrimSpace(strings.TrimSuffix(rest,fields[len(fields)-1]))
+		if strings.HasPrefix(pathToken,"\""){
+			if json.Unmarshal([]byte(pathToken),&request.Path)!=nil{return request,true,errors.New("recall path must be one valid JSON-quoted string")}
+		}else{
+			if len(fields)!=4||strings.ContainsAny(pathToken,"\"\t "){return request,true,errors.New("recall path with spaces must be JSON-quoted")}
+			request.Path=pathToken
+		}
+		request.Path=filepath.ToSlash(request.Path)
 		if request.Path == "" || strings.HasPrefix(request.Path, "/") || strings.Contains(request.Path, "..") || strings.ContainsAny(request.Path, "\\\x00\r\n") {
 			return agentUCRRecallRequest{}, true, errors.New("recall path must be project-relative")
 		}
@@ -267,4 +277,34 @@ func agentUCRRecallReportFromZip(root, zipRel string, identity patchtool.Project
 		return ucr.RecallReportExcerpt(&z.Reader, manifest, action, archive, start, end, 16<<10)
 	}
 	return "", false, io.EOF
+}
+
+ // Return a bounded, actionable denial without leaking arbitrary filesystem
+ // errors or encouraging a rerun of an already executed command.
+func agentUCRRecallFailure(request agentUCRRecallRequest, err error)string{
+ reason:="Historical reference or its verified artifact is unavailable in the current scope."
+ next:="Do not retry the same handle unchanged. Use existing verified evidence or a different valid in-scope handle; if current source is needed, native COLLECT only the missing file/range."
+ if err!=nil{
+  switch err.Error(){
+  case "recall start is outside the immutable snapshot":
+   reason="Requested starting line is outside the immutable snapshot."
+   next="Correct the 1-based line range using the same verified F/H; no fresh COLLECT unless current source is required."
+  case "requested lines exceed verified snapshot coverage":
+   reason="Requested rows were not covered by the immutable snapshot."
+   next="Recall only covered rows from the same handle, or native COLLECT the missing current range; do not invent source."
+  case "path is not present in the verified collection":
+   reason="The exact path is absent from this verified C collection."
+   next="Use its actual listed path (quote spaces) or another verified C/F; collect only missing current source."
+  case "partial or unavailable collection cannot serve authoritative recall":
+   reason="Collection is partial or unavailable and cannot prove the requested historical rows."
+  case "collection artifact search limit exceeded":
+   reason="Legacy artifact lookup exceeded its bounded search limit."
+   next="Use a different exact verified artifact handle or local Patch Tool History; do not rerun a completed command to recreate a receipt."
+  case "collection ID maps to multiple verified artifacts":
+   reason="Collection ID is ambiguous across multiple verified artifacts."
+   next="Use an exact different bound handle or inspect native History; do not guess the artifact."
+  }
+ }
+ if request.RefKind==byte(ucm.RefLog){next+=" For historical command evidence inspect the existing native receipt/History; never rerun a completed or UNKNOWN command solely to recover output."}
+ return runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE",reason+" No new native operation ran. "+next,false)
 }

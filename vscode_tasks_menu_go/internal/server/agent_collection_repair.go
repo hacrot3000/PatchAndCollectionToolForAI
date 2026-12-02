@@ -30,6 +30,8 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  field:=agentCollectionFieldPattern.FindString(message)
  expected:="Use the required/allowed fields in the current native COLLECT schema."
  example:=`{"actions":[{"type":"overview","path":"."}]}`
+ compact:=agentUCPCompactCollectEnabled()
+ if compact{expected="Use one compact c string with one UCC action per line; omit project identity.";example=agentRepairUCCExample("overview .")}
  dbRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&strings.Contains(strings.ToLower(message),"database_select")
  sshRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&(strings.Contains(message,"SSH transport")||strings.Contains(message,"SSH profile_name")||strings.Contains(message,"local mode must not specify SSH")||strings.Contains(message,"SSH cwd")||strings.Contains(message,"profile_name must name an exact saved SSH profile"))
  if sshRepair {
@@ -41,26 +43,36 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   example=string(body)
   message+="; use db followed by a single-line native JSON AST in c; repair using the provided example (h in compact receipt); for missing grammar only request Manifest DATABASE_SELECT_ACTIVE_BUILDER.md. No SQL or rerun of completed work."
  }else if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{
-  expected="Manifest requires name; optional 1-based part."
-  example=`{"name":"UCC"}`
+  expected="Manifest requires exact name; omit part or use a valid 1-based part. For unknown names request catalog first."
+  example=`{"name":"catalog"}`
  }else if code=="COLLECT_SCHEMA_INVALID"&&strings.Contains(message,"executable outside read-only whitelist"){
   expected="For eligible standalone local commands, explicit execution=run belongs on the command action; omitted execution defaults to read. UCC: cmd execution=run before argv. Current execution consent is required."
   example=`{"actions":[{"type":"command","execution":"run","argv":["python3","known-existing-script.py"],"tail_lines":80}]}`
+  if compact{example=agentRepairUCCExample("cmd execution=run tail_lines=80 python3 known-existing-script.py")}
+ }else if strings.Contains(message,"recall ")||strings.Contains(message,"journal recall")||strings.Contains(message,"pin operations")||strings.Contains(message,"pin/unpin")||strings.Contains(message,"journal digest"){
+  expected="Recall is a separate compact c call: recall F/H/L start:end (lines), recall C path start:end, recall J<full SHA256> start:end (bytes, <=16 KiB). Quote paths with spaces. Use only existing handles; pin/unpin J and pins are separate calls."
+  example=agentRepairUCCExample("recall F1 1:40")
  }else if strings.Contains(message,"UCC_"){
   expected="UCC: one verb and operands per line; quote paths with spaces. No shell inference."
   example=`{"c":"read HANDOFF.md"}`
  }else if strings.Contains(message,"paths must be a non-empty array"){
   expected="Non-empty JSON array of project-relative strings. Native action indexes are one-based."
-  example=`{"type":"pack","paths":["known-relative-file"]}`
+  example=`{"actions":[{"type":"pack","paths":["known-relative-file"]}]}`
+  if compact{expected="pack requires at least one known project-relative path; quote paths containing spaces.";example=agentRepairUCCExample("pack known-relative-file")}
  }else if strings.Contains(message,"git.operations"){
   expected="Non-empty array of objects with op, not strings. Native operation indexes are one-based."
-  example=`{"type":"git","operations":[{"op":"status"}]}`
+  example=`{"actions":[{"type":"git","operations":[{"op":"status"}]}]}`
+  if compact{expected="Use a supported read-only Git operation after git; do not pass a JSON list or a shell command.";example=agentRepairUCCExample("git status")}
  }else if strings.Contains(message,"project")&&strings.Contains(message,"identity"){
   field="project";expected="Typed calls omit project; standalone text must use the verified object with key and id, never a string."
+ }else if compact&&(strings.Contains(message,"compact collection field")||strings.Contains(message,"compact ai_context")||strings.Contains(message,"request_full_sync")){
+  expected="Use c as a nonempty JSON string; optional limits object and ai_context.request_full_sync boolean only. Remove unsupported fields; preserve original action."
+  example=agentRepairUCCExample("read HANDOFF.md")
  }
  semantic:=regexp.MustCompile(`\[[0-9]+\]`).ReplaceAllString(message,"[]")
  digest:=sha256.Sum256([]byte(code+"\n"+semantic))
  action:="Repair the original invalid field; preserve valid actions, never invent paths. Examples demonstrate shapes only."
+ if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{action="No document delivered. Correct the requested name/part; request catalog once if unknown, then the exact available document part. Do not repeat an unavailable request or switch to unrelated help."}
  if attempt>=2 {action+=" Refresh your understanding using the current native COLLECT contract."}
  if attempt>=3 {action+=" Submit only one small native action at a time."}
  if attempt>=4 {action+=" Last automatic repair opportunity: use a different valid native action (overview/find for unknown paths), or checkpoint unresolved work without claiming completion."}
@@ -160,4 +172,8 @@ func agentConsecutiveNativeRepairOutputs(history []agentchat.HistoryItem)int{
   break
  }
  return n
+}
+
+func agentRepairUCCExample(program string)string{
+ body,_:=json.Marshal(map[string]string{"c":program});return string(body)
 }

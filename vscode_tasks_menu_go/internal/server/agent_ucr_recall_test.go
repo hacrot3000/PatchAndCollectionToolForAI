@@ -150,3 +150,16 @@ func TestParseLocalEvidencePin(t *testing.T){
   if _,ok,e:=agentParseCompactRecall(`{"c":"`+cmd+`"}`);!ok||e==nil{t.Fatal("invalid pin accepted",cmd)}
  }
 }
+
+func TestAgentRecallQuotedPathAndRepair(t *testing.T){
+ for _,path:=range []string{"src/a b.go","src/a  b.go","src/日本 語.go"}{
+  quoted,_:=json.Marshal(path)
+  args,_:=json.Marshal(map[string]string{"c":"recall C1 "+string(quoted)+" 2:4"})
+  req,ok,err:=agentParseCompactRecall(string(args))
+  if err!=nil||!ok||req.Path!=path{t.Fatalf("quoted path mismatch: %+v %v",req,err)}
+ }
+ for _,p:=range []string{`"../secret a"`,`"/secret a"`,`"a\\b"`,`a b`}{
+  args,_:=json.Marshal(map[string]string{"c":"recall C1 "+p+" 2:4"})
+  if _,ok,err:=agentParseCompactRecall(string(args));!ok||err==nil{t.Fatal("invalid path accepted",p)}
+ }
+}
