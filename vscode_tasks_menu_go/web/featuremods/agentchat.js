@@ -1831,7 +1831,7 @@ function renderAgentTool(session,item){
 }
 function agentHistoryItemEqual(a,b){
  return a?.type===b?.type && a?.content===b?.content &&
-  a?.call_id===b?.call_id && a?.name===b?.name && a?.arguments===b?.arguments &&
+  a?.call_id===b?.call_id && a?.name===b?.name && a?.arguments===b?.arguments && a?.user_request_id===b?.user_request_id &&
   a?.seq===b?.seq && a?.kind===b?.kind && a?.status===b?.status && a?.detail===b?.detail &&
   a?.provider_id===b?.provider_id && a?.model_id===b?.model_id &&
   a?.request_effort===b?.request_effort && a?.request_context===b?.request_context &&
@@ -2003,10 +2003,47 @@ function agentChronologicalHistory(session){
  return result;
 }
 function agentTurnIsPersisted(session,turn){
- if(!turn)return false;
- const history=session?.history||[];
+ if(!turn||!session)return false;
+ const history=session.history||[];
+ if(turn.requestID){
+  if(session.last_request_key===turn.requestID||history.some(item=>item.type==='user'&&item.user_request_id===turn.requestID))return true;
+  if(session.last_request_key||history.some(item=>item.user_request_id))return false;
+ }
+ // Compatibility with older snapshots that expose neither identity.
  return history.slice(turn.baseHistoryLength).some(item=>item.type==='user'&&
   userMessageText(item.content)===turn.message);
+}
+function agentAcknowledgeSentTurn(id,turn){
+ if(turn.acknowledged)return;
+ turn.acknowledged=true;
+ const request=agentRequestIDs.get(id);
+ const sameRequest=request?.id===turn.requestID;
+ if(sameRequest)agentRequestIDs.delete(id);
+ // Consume only submitted attachment snapshots, once, on durable admission.
+ const staged=id===agentActive?agentAttachments:(agentAttachmentDrafts.get(id)||[]);
+ const remaining=staged.slice();
+ for(const sent of turn.attachments||[]){
+  const index=remaining.findIndex(a=>a.name===sent.name&&a.mime===sent.mime&&a.text===sent.text);
+  if(index>=0)remaining.splice(index,1);
+ }
+ if(remaining.length!==staged.length){
+  if(remaining.length)agentAttachmentDrafts.set(id,remaining.map(a=>({...a})));
+  else agentAttachmentDrafts.delete(id);
+  if(id===agentActive){agentAttachments=remaining;renderAgentAttachments();}
+ }
+ if(turn.restoredDraft&&sameRequest){
+  const draft=id===agentActive?prompt.value:agentDrafts.get(id);
+  if(draft===turn.restoredDraft){
+   agentDrafts.delete(id);
+   if(id===agentActive)setAgentPromptValue('');
+  }
+ }
+}
+function agentReconcileSentTurn(session,turn){
+ if(!turn?.requestID||!agentTurnIsPersisted(session,turn))return false;
+ agentAcknowledgeSentTurn(session.id,turn);
+ if(turn.optimisticNode){turn.optimisticNode.remove();turn.optimisticNode=null;}
+ return true;
 }
 function agentFeedbackWaitMessage(session){
  const d=session?.auto_feedback_diagnostic;
@@ -2119,13 +2156,9 @@ function agentUpdateLiveRow(session){
   return;
  }
  const turn=agentLiveTurns.get(id);
- if(turn?.optimisticNode&&!agentTurnIsPersisted(session,turn)){
-  // Move nothing on a no-op poll. A pending user message is always above the
-  // single ephemeral status row and is never also rendered from history.
+ agentReconcileSentTurn(session,turn);
+ if(turn?.optimisticNode){
   if(!turn.optimisticNode.parentElement)transcript.append(turn.optimisticNode);
- }else if(turn?.optimisticNode){
-  turn.optimisticNode.remove();turn.optimisticNode=null;
-  turn.acknowledged=true;
  }
  const phase=agentLivePhase(session);
  if(!phase){
@@ -2595,10 +2628,7 @@ function displayAgentSession(session){
  // The canonical user message replaces the optimistic bubble, without
  // duplicating it or moving unrelated visible history nodes.
  const live=agentLiveTurns.get(session.id);
- if(live?.optimisticNode&&agentTurnIsPersisted(session,live)){
-  live.optimisticNode.remove();
-  live.optimisticNode=null;live.acknowledged=true;
- }
+ agentReconcileSentTurn(session,live);
  agentRenderedHistory=history;
  agentHistoryContext={history,records,outputs,callNames};
  agentRenderHistoryWindow(start,end);
@@ -3139,12 +3169,19 @@ const useRunManager=false;
    throw error;
   }
  }
+ const requestFingerprint=JSON.stringify({message:msg,attachments:wireAttachments,resumeCollectionRunID,provider:nextProvider.providerId,model:nextProvider.modelId,effort:nextEffort});
+ let request=agentRequestIDs.get(sessionID);
+ if(!request||request.fingerprint!==requestFingerprint){
+  request={id:'ui-'+sessionID+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8),fingerprint:requestFingerprint};
+  agentRequestIDs.set(sessionID,request);
+ }
+ const requestID=request.id;
  const old=agentLiveTurns.get(sessionID);
- if(old?.optimisticNode&&old.error)old.optimisticNode.remove();
+ if(old?.optimisticNode)old.optimisticNode.remove();
  // Render the user's message synchronously, before session preflight, provider
  // egress, or any await. Only one ephemeral status row follows it.
  const turn={
-  message:msg,phase:'sending',error:'',
+  message:msg,requestID,attachments,phase:'sending',error:'',
   baseHistoryLength:agentCurrentSession?.history?.length||0,
   baseEventSeq:agentCurrentSession?.event_seq||0,
   optimisticNode:agentUserMessageNode(msg,wireAttachments.length?wireAttachments.map(a=>a.name+' ('+a.mime+')\n'+a.text).join('\n\n'):'',wireAttachments.length),
@@ -3166,13 +3203,6 @@ const useRunManager=false;
  try{
   const s=agentCurrentSession?.id===sessionID?agentCurrentSession:await selectAgentSession(sessionID);
   if(!s||agentActive!==sessionID)throw new Error('Conversation changed before the message could be submitted.');
-  const requestFingerprint=JSON.stringify({message:msg,attachments:wireAttachments,resumeCollectionRunID,provider:nextProvider.providerId,model:nextProvider.modelId,effort:nextEffort});
-  let request=agentRequestIDs.get(sessionID);
-  if(!request||request.fingerprint!==requestFingerprint){
-   request={id:'ui-'+sessionID+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8),fingerprint:requestFingerprint};
-   agentRequestIDs.set(sessionID,request);
-  }
-  const requestID=request.id;
   const composerProvider=nextProvider;
   const composerEffort=nextEffort!==undefined?nextEffort:(composerProvider.providerId===s.provider_id&&composerProvider.modelId===s.model_id?(s.reasoning_effort||''):'');
   const response=await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(sessionID)+'/messages',{
@@ -3184,46 +3214,46 @@ const useRunManager=false;
     reasoning_effort:composerEffort}),
    signal:agentAbort.signal
   });
+  agentAcknowledgeSentTurn(sessionID,turn);
   if(response?.queued){
-   turn.acknowledged=true;
    turn.phase='queued';
    if(agentActive===sessionID)setAgentStatusNotice('Message queued for the next turn · '+composerProvider.providerId+'/'+composerProvider.modelId);
-   agentLiveTurns.delete(sessionID);
-   if(agentActive===sessionID)await selectAgentSession(sessionID);
-   return response;
   }
-  agentRequestIDs.delete(sessionID);
-  agentAttachmentDrafts.delete(sessionID);
   if(agentActive===sessionID){
-   if(!prompt.value)agentDrafts.delete(sessionID);
-   agentAttachments=[];
-   renderAgentAttachments();
-   await selectAgentSession(sessionID);
+   try{await selectAgentSession(sessionID);}
+   catch{setAgentStatusNotice('Message accepted · conversation refresh unavailable.');}
   }
-  turn.acknowledged=true;
-  // Tool proposals, model messages and verified output are already persisted
-  // in canonical history. Only the transient progress line is discarded.
-  agentLiveTurns.delete(sessionID);
+  if(turn.optimisticNode){turn.optimisticNode.remove();turn.optimisticNode=null;}
+  if(agentLiveTurns.get(sessionID)===turn)agentLiveTurns.delete(sessionID);
   if(agentActive===sessionID&&agentCurrentSession)agentUpdateLiveRow(agentCurrentSession);
   return response;
  }catch(error){
   turn.error=String(error?.message||error).slice(0,450);
-  // A confirmed admission refusal never reached the provider. Keep the
-  // draft, not a misleading failed bubble or a competing live status.
-  if(agentTurnAdmissionBusy(error)||agentTurnAdmissionRecovery(error))agentDiscardRefusedTurn(sessionID,turn);
-  else if(turn.optimisticNode)turn.optimisticNode.append(agentEl('div','agentchat-info','(Not confirmed sent)'));
-  agentAttachmentDrafts.set(sessionID,attachments);
+  // Reconcile before restoring the draft: provider failure is not proof
+  // that the server failed to admit the user's message.
   if(agentActive===sessionID){
-   if(!prompt.value.trim())setAgentPromptValue(msg);
-   agentDrafts.set(sessionID,prompt.value);
-   agentAttachments=attachments.map(a=>({...a}));
-   renderAgentAttachments();
-   // A timeout may have persisted the user turn; reconcile with the
-   // authoritative journal instead of assuming it was not delivered.
-   try{await selectAgentSession(sessionID);}
-   catch{}
-   if(agentCurrentSession?.id===sessionID)agentUpdateLiveRow(agentCurrentSession);
+   try{await selectAgentSession(sessionID);}catch{}
+   if(agentCurrentSession?.id===sessionID)agentReconcileSentTurn(agentCurrentSession,turn);
+  }else if(!turn.acknowledged){
+   try{
+    const latest=await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(sessionID),{cache:'no-store'});
+    agentReconcileSentTurn(latest.session,turn);
+   }catch{}
   }
+  if(turn.acknowledged){
+   if(agentLiveTurns.get(sessionID)===turn)agentLiveTurns.delete(sessionID);
+  }else{
+   if(agentTurnAdmissionBusy(error)||agentTurnAdmissionRecovery(error))agentDiscardRefusedTurn(sessionID,turn);
+   else if(turn.optimisticNode)turn.optimisticNode.append(agentEl('div','agentchat-info','(Not confirmed sent)'));
+   // Unaccepted attachments remain staged; never overwrite a newer draft.
+   const draft=agentActive===sessionID?prompt.value:(agentDrafts.get(sessionID)||'');
+   if(!draft.trim()){
+    turn.restoredDraft=msg;
+    agentDrafts.set(sessionID,msg);
+    if(agentActive===sessionID)setAgentPromptValue(msg);
+   }
+  }
+  if(agentActive===sessionID&&agentCurrentSession)agentUpdateLiveRow(agentCurrentSession);
   throw error;
  }finally{
   agentStopProgressPoll(sessionID);

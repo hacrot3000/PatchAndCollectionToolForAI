@@ -1308,6 +1308,27 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
   assert.equal(transcript.children.filter(x=>x.className==='agentchat-activity error').length,1,
     'journal polling must not repeat the same failure event');
   console.log('PASS: optimistic user send, Sending→Thinking→Collection progress, tool history and durable failure');
+  // The server can archive old history while admitting this exact send.
+  // Neither the array offset nor equal text from an earlier send is an ACK.
+  vm.runInNewContext(`
+   agentAttachments=[{name:'sent.txt',mime:'text/plain',text:'old data'},{name:'new.txt',mime:'text/plain',text:'new draft'}];
+   agentAttachmentDrafts.set('natural-flow',agentAttachments.slice());
+   agentRequestIDs.set('natural-flow',{id:'ui-exact'});
+   const pendingNode=agentUserMessageNode('Repeated instruction');
+   transcript.append(pendingNode);
+   agentLiveTurns.set('natural-flow',{requestID:'ui-exact',message:'Repeated instruction',baseHistoryLength:256,baseEventSeq:0,attachments:[{name:'sent.txt',mime:'text/plain',text:'old data'}],optimisticNode:pendingNode});
+  `,context);
+  assert.equal(vm.runInNewContext(`agentTurnIsPersisted({last_request_key:'older',history:[{type:'user',content:'Repeated instruction',user_request_id:'older'}]},agentLiveTurns.get('natural-flow'))`,context),false);
+  context.flowSession={...baseFlow,status:'requesting_ai',revision:6,event_seq:6,last_request_key:'ui-exact',history:[{type:'user',content:'Repeated instruction',user_request_id:'ui-exact'}]};
+  vm.runInNewContext('displayAgentSession(flowSession)',context);
+  assert.equal(transcript.children.filter(x=>x.className.includes('bubble user')).length,1);
+  assert.equal(vm.runInNewContext("agentLiveTurns.get('natural-flow').optimisticNode",context),null);
+  assert.equal(vm.runInNewContext("agentAttachments.map(a=>a.name).join(',')",context),'new.txt');
+  vm.runInNewContext("agentAttachments.push({name:'sent.txt',mime:'text/plain',text:'old data'});displayAgentSession(flowSession)",context);
+  assert.equal(vm.runInNewContext('agentAttachments.length',context),2,'later poll must not consume newly staged attachments twice');
+  assert.equal(vm.runInNewContext(`agentTurnIsPersisted({last_request_key:'later',history:[{type:'user',user_request_id:'ui-exact'}]},agentLiveTurns.get('natural-flow'))`,context),true);
+  vm.runInNewContext("agentLiveTurns.clear();agentAttachments=[];agentAttachmentDrafts.delete('natural-flow');renderAgentAttachments()",context);
+
 
   // A second manual Send can race server-owned Auto Continue. A 409 from
   // that action must not replace the live request with a red failure row.

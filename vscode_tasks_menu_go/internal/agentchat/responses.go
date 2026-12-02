@@ -33,6 +33,8 @@ type HistoryItem struct {
 	Name                  string `json:"name,omitempty"`
 	Arguments             string `json:"arguments,omitempty"`
 	OriginRunID           string `json:"origin_run_id,omitempty"`
+	// Local journal/UI identity only; provider encoders emit content and role.
+	UserRequestID string `json:"user_request_id,omitempty"`
 	ProviderID            string `json:"provider_id,omitempty"`
 	ModelID               string `json:"model_id,omitempty"`
 	ParentTurnID          string `json:"parent_turn_id,omitempty"`
@@ -83,6 +85,9 @@ const (
 )
 
 func validHistoryItem(item HistoryItem) error {
+	if item.UserRequestID != "" && (item.Type != "user" || len(item.UserRequestID)>128 || strings.ContainsAny(item.UserRequestID,"\x00\r\n")) {
+		return errors.New("invalid user request identity")
+	}
 	if len(item.Content) > maxItemBytes || len(item.Arguments) > maxItemBytes {
 		return errors.New("history item exceeds limit")
 	}
