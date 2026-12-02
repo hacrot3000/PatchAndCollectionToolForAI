@@ -52,6 +52,9 @@ type declaredTurnProgress struct {
  NextAction string `json:"next_action,omitempty"`
  CheckpointPath string `json:"checkpoint_path,omitempty"`
  EvidenceRefs []string `json:"evidence_refs,omitempty"`
+ // Legacy model prose is display-only. Never copy it into evidence references
+ // or the trusted continuation ledger. The bounded original stays in history.
+ Evidence []string `json:"evidence,omitempty"`
 }
 var progressFence=regexp.MustCompile(`(?is)\x60{3}taskdeck-progress[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}`)
 var progressWhitespace=regexp.MustCompile(`[[:space:]]+`)
@@ -119,6 +122,7 @@ func parseDeclaredTurnProgress(text string)(declaredTurnProgress,bool){
   declared.NextAction=truncateTurnUTF8(declared.NextAction,MaxTurnNextActionBytes-len(suffix))+suffix
  }
  if declared.CheckpointPath!=""&&!safeCheckpointPath(declared.CheckpointPath){return declaredTurnProgress{},false}
+ for _,note:=range declared.Evidence{if strings.TrimSpace(note)==""{return declaredTurnProgress{},false}}
  for _,ref:=range declared.EvidenceRefs{if ref==""||len(ref)>128||strings.ContainsAny(ref,"\r\n\x00"){return declaredTurnProgress{},false}}
  // All refs remain untrusted. Validate the entire bounded block, but do
  // not discard an explicit disposition because its advisory evidence list

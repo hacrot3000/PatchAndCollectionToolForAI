@@ -155,9 +155,10 @@
   let data;try{data=JSON.parse(raw);}catch{return null;}
   const statuses=['IN_PROGRESS','NEEDS_CONTINUATION','WAITING_TOOL','BLOCKED','CLAIMED_COMPLETE','UNKNOWN'];
   if(!data||typeof data!=='object'||Array.isArray(data)||!statuses.includes(data.status)||
-   Object.keys(data).some(k=>!['status','next_action','checkpoint_path','evidence_refs'].includes(k)))return null;
+   Object.keys(data).some(k=>!['status','next_action','checkpoint_path','evidence_refs','evidence'].includes(k)))return null;
   for(const key of ['next_action','checkpoint_path'])if(Object.hasOwn(data,key)&&typeof data[key]!=='string')return null;
   if(Object.hasOwn(data,'evidence_refs')&&(!Array.isArray(data.evidence_refs)||data.evidence_refs.some(v=>typeof v!=='string'||!v||v.length>128||/[\r\n\0]/.test(v))))return null;
+  if(Object.hasOwn(data,'evidence')&&data.evidence!==null&&(!Array.isArray(data.evidence)||data.evidence.some(v=>typeof v!=='string'||!v.trim())))return null;
   if(data.checkpoint_path&&(data.checkpoint_path.length>240||data.checkpoint_path.trim()!==data.checkpoint_path||/[\\:\r\n\0]/.test(data.checkpoint_path)||data.checkpoint_path.split('/').some(v=>!v||v==='.'||v==='..')))return null;
   const root=el('section','agentchat-progress-card');root.setAttribute('data-status',data.status);root.setAttribute('aria-label','AI-reported task progress');
   const header=el('div','agentchat-progress-header');
@@ -171,6 +172,9 @@
    for(const ref of data.evidence_refs.slice(0,8))refs.append(el('span','agentchat-progress-ref',ref));
    if(data.evidence_refs.length>8)refs.append(el('span','agentchat-progress-ref','+'+(data.evidence_refs.length-8)+' more · Copy raw'));
    row.append(el('div','agentchat-progress-label','Evidence references (reported)'),refs);root.append(row);
+  }
+  if(data.evidence?.length){
+   field('Evidence notes (reported)',data.evidence.slice(0,4).join('\n\n')+(data.evidence.length>4?'\n\n+'+(data.evidence.length-4)+' more · Copy raw':''));
   }
   root.append(el('div','agentchat-progress-note','AI-reported progress · Not independently verified'));
   return root;

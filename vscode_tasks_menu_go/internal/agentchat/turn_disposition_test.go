@@ -325,3 +325,19 @@ func TestTurnProgressManyEvidenceRefsPreservesDisposition(t *testing.T){
  raw,_:=json.Marshal(declaredTurnProgress{Status:TurnNeedsContinuation,EvidenceRefs:refs})
  if _,ok:=parseDeclaredTurnProgress("\x60\x60\x60taskdeck-progress\n"+string(raw)+"\n\x60\x60\x60");ok{t.Fatal("invalid overflow reference accepted")}
 }
+
+func TestTurnProgressLegacyEvidenceNotesContinue(t *testing.T){
+ text:="\x60\x60\x60taskdeck-progress\n"+`{"status":"NEEDS_CONTINUATION","next_action":"Kiểm tra chỉ đọc trạng thái job export hiện tại và readiness EP00.","evidence":["Handoff ghi nhận 7 case PASS; evidence sau handoff xác nhận thêm 10 case PASS, gồm up100 ở history 438 và các case tận lực thường/clone đến history 447.","ShieldHero: NOT RUN."]}`+"\n\x60\x60\x60"
+ got:=AnalyzeTurnText(text)
+ if got.Disposition!=TurnNeedsContinuation||got.Reason!="model_progress_metadata_unverified"||got.NextAction==""||len(got.EvidenceRefs)!=0||!ValidTurnContinuation(got){t.Fatalf("legacy evidence lost disposition or granted evidence: %+v",got)}
+ x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,ProviderRun:&ProviderRun{Kind:"message",Phase:"completed"},History:[]HistoryItem{{Type:"assistant",Content:text}},Continuation:&TurnContinuation{Disposition:TurnUnknown,Reason:"unknown_model_turn",ResponseDigest:turnHash(text),RepeatedTurns:3}}
+ if !StandaloneAutoContinueCandidate(x)||EffectiveTurnContinuation(x).RepeatedTurns!=3{t.Fatal("exact stored UNKNOWN should recover")}
+ x.ProviderRun.Phase="unknown"
+ if StandaloneAutoContinueCandidate(x){t.Fatal("ambiguous provider outcome must remain fenced")}
+ x.ProviderRun.Phase="completed"
+ x.AutoContinueText=false
+ if StandaloneAutoContinueCandidate(x){t.Fatal("owner opt-out must remain fenced")}
+ for _,raw:=range []string{`{"status":"NEEDS_CONTINUATION","evidence":[{"verified":true}]}`,`{"status":"NEEDS_CONTINUATION","evidence":[""]}`,`{"status":"NEEDS_CONTINUATION","evidence":["note"],"secret_authority":true}`}{
+  if _,ok:=parseDeclaredTurnProgress("\x60\x60\x60taskdeck-progress\n"+raw+"\n\x60\x60\x60");ok{t.Fatalf("accepted invalid metadata: %s",raw)}
+ }
+}

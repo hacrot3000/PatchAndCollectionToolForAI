@@ -474,7 +474,15 @@ assert.equal(manyRefsCard.getAttribute('data-status'),'NEEDS_CONTINUATION');
 assert.ok(nodeText(manyRefsCard).includes('+4 more'));
 find(manyRefsCard,n=>n.className.includes('agentchat-progress-copy')).onclick();
 assert.equal(copiedMessages.at(-1),manyRefsProgress,'all references retained in raw copy');
-for(const raw of ['{"status":"PASS"}','{"status":"BLOCKED","next_action":123}','{"status":"BLOCKED","extra":true}','{"status":"BLOCKED","checkpoint_path":"../outside"}','{bad']){
+const legacyNotesProgress=JSON.stringify({status:'NEEDS_CONTINUATION',next_action:'Kiểm tra readiness EP00',evidence:['Handoff ghi nhận 17 case PASS.','ShieldHero: NOT RUN.']});
+const legacyNotesCard=find(richProgress(legacyNotesProgress),n=>n.className==='agentchat-progress-card');
+assert.equal(legacyNotesCard.getAttribute('data-status'),'NEEDS_CONTINUATION');
+assert.ok(nodeText(legacyNotesCard).includes('Evidence notes (reported)'));
+assert.ok(nodeText(legacyNotesCard).includes('ShieldHero: NOT RUN.'));
+assert.ok(!nodeText(legacyNotesCard).includes('Evidence references (reported)'));
+find(legacyNotesCard,n=>n.className.includes('agentchat-progress-copy')).onclick();
+assert.equal(copiedMessages.at(-1),legacyNotesProgress);
+for(const raw of ['{"status":"NEEDS_CONTINUATION","evidence":[{"verified":true}]}','{"status":"PASS"}','{"status":"BLOCKED","next_action":123}','{"status":"BLOCKED","extra":true}','{"status":"BLOCKED","checkpoint_path":"../outside"}','{bad']){
  const row=richProgress(raw);
  assert.ok(find(row,n=>n.className==='agentchat-code-block'),'invalid progress must remain raw');
  assert.equal(find(row,n=>n.className==='agentchat-progress-card'),undefined);
