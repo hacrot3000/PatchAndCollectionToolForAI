@@ -154,9 +154,10 @@ func agentTabOwnerInput(x agentchat.Session,runs []agentrun.Record)(string,strin
  }
  return "approval",""
 }
-func(s *Server) writeAgentTabActivity(w http.ResponseWriter,owner string,sessions []agentchat.Session,observedAt time.Time){
+// Shared read-only projection for browser and local host notifications.
+func(s *Server) agentTabActivitySnapshot(owner string,sessions []agentchat.Session)([]agentTabActivity,error){
  records,err:=s.agentRunRecords(owner)
- if err!=nil{http.Error(w,"agent activity unavailable",http.StatusServiceUnavailable);return}
+ if err!=nil{return nil,err}
  // A read-only snapshot, not a start/recover request. Only IDs/states cross
  // the wire; no history, arguments, provider credentials or question text.
  out:=make([]agentTabActivity,0,len(sessions))
@@ -175,6 +176,11 @@ func(s *Server) writeAgentTabActivity(w http.ResponseWriter,owner string,session
   if row.State=="input"{row.InputKind,row.EventKey=agentTabOwnerInput(x,records)}
   out=append(out,row)
  }
+ return out,nil
+}
+func(s *Server) writeAgentTabActivity(w http.ResponseWriter,owner string,sessions []agentchat.Session,observedAt time.Time){
+ out,err:=s.agentTabActivitySnapshot(owner,sessions)
+ if err!=nil{http.Error(w,"agent activity unavailable",http.StatusServiceUnavailable);return}
  w.Header().Set("Cache-Control","no-store")
  scope:=sha256.Sum256([]byte(s.agentOwnerWorkspace()+"\x00"+owner))
  writeJSON(w,http.StatusOK,map[string]any{"activity":out,"scope":hex.EncodeToString(scope[:16]),"observed_at":observedAt.Format(time.RFC3339Nano)})

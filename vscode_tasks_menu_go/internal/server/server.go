@@ -366,6 +366,8 @@ func (s *Server) Serve(listener net.Listener) error {
 	}()
 	defer autoCancel()
 	go s.startAgentAutoFeedback(autoCtx)
+	// Local OS delivery is independent of browser lifetime and provider work.
+	go s.startAgentHostNotifications(autoCtx)
 	scheduleCtx, scheduleCancel := context.WithCancel(context.Background())
 	defer scheduleCancel()
 	defer s.scheduleStopAll()
