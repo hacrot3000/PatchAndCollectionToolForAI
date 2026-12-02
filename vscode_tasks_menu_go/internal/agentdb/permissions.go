@@ -46,6 +46,8 @@ type state struct{
  retired bool
  pending *pendingState
  grants map[grantKey]bool
+ effectPending *effectPendingState
+ effectGrants map[effectGrantKey]bool
 }
 
 // Manager has no persistence API. It must be instantiated once per daemon;
@@ -61,7 +63,7 @@ func(m *Manager)get(s Scope,create bool)(*state,error){
  st:=m.scopes[s]
  if st==nil&&create{
   if len(m.scopes)>=maxScopes{return nil,errors.New("database permission scope limit reached")}
-  st=&state{grants:map[grantKey]bool{}}
+  st=&state{grants:map[grantKey]bool{},effectGrants:map[effectGrantKey]bool{}}
   m.scopes[s]=st
  }
  if st==nil{return nil,ErrDenied}
@@ -91,7 +93,7 @@ func(m *Manager)BeginResolvedAtRevision(s Scope,t Target,callID string,r Permiss
  if err:=r.Validate();err!=nil{return Pending{},err}
  st,err:=m.get(s,true);if err!=nil{return Pending{},err}
  st.mu.Lock();defer st.mu.Unlock()
- if st.retired{return Pending{},ErrStale}
+ if st.retired||st.effectPending!=nil{return Pending{},ErrStale}
  if st.pending!=nil{
   if st.pending.CallID!=callID||st.pending.target!=t||st.pending.revision!=revision||!reflect.DeepEqual(st.pending.Request,r){return Pending{},ErrStale}
   p:=st.pending.Pending;p.Request=cloneRequest(p.Request);return p,nil
@@ -146,7 +148,7 @@ func(m *Manager)DecideAtRevision(s Scope,t Target,id,callID string,selected []Ch
   seen[c]=true
   if !st.grants[grantKey{t,c}]{added++}
  }
- if len(st.grants)+added>maxGrants{return nil,errors.New("database grant limit reached")}
+ if len(st.grants)+len(st.effectGrants)+added>maxGrants{return nil,errors.New("database grant limit reached")}
  out:=make([]Grant,0,len(selected))
  for _,c:=range selected{out=append(out,Grant{t.ProfileID,t.Database,c.Table,c.Operation})}
  if commit!=nil{if err:=commit(append([]Grant(nil),out...));err!=nil{return nil,err}}
@@ -185,13 +187,17 @@ func(m *Manager)Revoke(s Scope,g Grant){
  st,err:=m.get(s,false);if err!=nil{return}
  st.mu.Lock();defer st.mu.Unlock()
  for k:=range st.grants{if k.ProfileID==g.ProfileID&&k.Database==g.Database&&k.Table==g.Table&&k.Operation==g.Operation{delete(st.grants,k)}}
+ // Conservative: revoking a direct right also retires indirect authority
+ // and pending review on that profile/catalog.
+ for k:=range st.effectGrants{if k.ProfileID==g.ProfileID&&k.Database==g.Database{delete(st.effectGrants,k)}}
+ if p:=st.effectPending;p!=nil&&p.target.ProfileID==g.ProfileID&&p.target.Database==g.Database{st.effectPending=nil}
 }
 // Clear retires the old scope even if a caller had already obtained its
 // pointer. A stale request can never authorize on a retired state.
 func(m *Manager)Clear(s Scope){
  st,err:=m.get(s,false);if err!=nil{return}
  st.mu.Lock()
- st.retired=true;st.pending=nil;st.grants=nil
+ st.retired=true;st.pending=nil;st.grants=nil;st.effectPending=nil;st.effectGrants=nil
  st.mu.Unlock()
  m.mu.Lock();if m.scopes[s]==st{delete(m.scopes,s)};m.mu.Unlock()
 }
@@ -203,6 +209,8 @@ func(m *Manager)InvalidateProfile(profileID string){
  for _,st:=range states{
   st.mu.Lock()
   if st.pending!=nil&&st.pending.target.ProfileID==profileID{st.pending=nil}
+  if st.effectPending!=nil&&st.effectPending.target.ProfileID==profileID{st.effectPending=nil}
+  for k:=range st.effectGrants{if k.ProfileID==profileID{delete(st.effectGrants,k)}}
   for k:=range st.grants{if k.ProfileID==profileID{delete(st.grants,k)}}
   st.mu.Unlock()
  }

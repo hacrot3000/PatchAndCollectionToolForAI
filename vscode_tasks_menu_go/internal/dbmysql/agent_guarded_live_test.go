@@ -54,6 +54,13 @@ func TestAgentGuardedLiveMariaDB(t *testing.T){
  query("DELETE FROM items WHERE id=3")
  query("CREATE TABLE child(id BIGINT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE) ENGINE=InnoDB")
  if pe:=mutate("items",dbadapter.RowMutation{Action:"delete",Identity:identity});pe==nil||pe.Code!="AGENT_DATABASE_FK_CASCADE"{t.Fatalf("FK not denied: %+v",pe)}
+ // Actual metadata discovery remains read-only; existing write guard
+ // still denies the cascade even when a candidate graph can be built.
+ effectQuery:=func(c context.Context,sql string,max int)(dbadapter.ExecuteResult,error){return h.query(c,sql,max)}
+ effect,digest,e:=h.agentDiscoverDeleteEffects(ctx,"taskdeck_agentdb_fixture","items",effectQuery)
+ if e!=nil||len(digest)!=64||len(effect.Targets)!=1||effect.Targets[0].Table!="child"{t.Fatalf("effect discovery: %v %s %+v",e,digest,effect)}
+ _,same,e:=h.agentDiscoverDeleteEffects(ctx,"taskdeck_agentdb_fixture","items",effectQuery)
+ if e!=nil||same!=digest{t.Fatalf("unstable live effect graph: %v %s",e,same)}
  if pe:=mutate("child",dbadapter.RowMutation{Action:"insert",Values:map[string]interface{}{"id":id}});pe!=nil{t.Fatalf("child insert: %s",pe.Code)}
  if pe:=mutate("items",dbadapter.RowMutation{Action:"update",Identity:identity,Values:map[string]interface{}{"label":"FK unrelated column"}});pe!=nil{t.Fatalf("unrelated update: %s",pe.Code)}
  query("DROP TABLE child")
