@@ -656,6 +656,56 @@ assert.equal(context.TaskMenuAgentChat.dockPosition, 'bottom');
 assert.ok(section.classList.contains('agent-dock-bottom'), 'Bottom dock layout applied');
 context.TaskMenuAgentChat.setAutoHide(true);
 assert.equal(context.TaskMenuAgentChat.autoHide, true);
+// Save after workspace readiness, restore before it (the real reload order).
+{
+ const originalTaskData=context.TaskMenuApp.taskData;
+ const key=vm.runInNewContext('agentDockKey()',context);
+ const initial=localStorageValues.get(key);
+ try{
+  context.TaskMenuApp.taskData={workspace:'/first/project'};
+  vm.runInNewContext("Object.assign(agentDock,{position:'bottom',expanded:true,autoHide:false,rightWidth:570,bottomHeight:460});saveAgentDock();",context);
+  const saved=localStorageValues.get(key);
+  context.TaskMenuApp.taskData=undefined;
+  vm.runInNewContext("Object.assign(agentDock,{position:'right',expanded:false,autoHide:true,rightWidth:420,bottomHeight:320,preferenceLoaded:false});",context);
+  assert.equal(vm.runInNewContext('agentDockKey()',context),key);
+  assert.equal(vm.runInNewContext('restoreAgentDock()',context),true);
+  vm.runInNewContext('applyAgentDock()',context);
+  assert.equal(context.TaskMenuAgentChat.visible,true,'reload must reopen the expanded panel');
+  assert.equal(context.TaskMenuAgentChat.dockPosition,'bottom');
+  assert.equal(context.TaskMenuAgentChat.autoHide,false);
+  assert.equal(vm.runInNewContext('agentDock.rightWidth',context),570);
+  assert.equal(vm.runInNewContext('agentDock.bottomHeight',context),460);
+  assert.ok(section.classList.contains('agent-dock-bottom'));
+  assert.equal(section.classList.contains('agent-dock-collapsed'),false);
+  context.TaskMenuApp.taskData={workspace:'/second/project'};
+  assert.equal(vm.runInNewContext('agentDockKey()',context),key);
+  assert.equal(localStorageValues.get(key),saved);
+  // A temporary smaller viewport must not overwrite the saved preferences.
+  const oldHeight=context.window.innerHeight;
+  context.window.innerHeight=500;
+  vm.runInNewContext('applyAgentDock();saveAgentDock();',context);
+  assert.equal(JSON.parse(localStorageValues.get(key)).bottomHeight,460);
+  context.window.innerHeight=oldHeight;
+  context.TaskMenuAgentChat.close();
+  vm.runInNewContext('agentDock.expanded=true;restoreAgentDock();',context);
+  assert.equal(context.TaskMenuAgentChat.visible,false,'explicit Hide persists too');
+  // One-time migration of the old workspace-scoped preference.
+  localStorageValues.delete(key);
+  context.TaskMenuApp.taskData=undefined;
+  const legacyKey='vscode-tasks-menu:agent-chat-dock:v1:/legacy';
+  localStorageValues.set(legacyKey,JSON.stringify({position:'right',expanded:true,autoHide:false,rightWidth:520,bottomHeight:310}));
+  assert.equal(vm.runInNewContext('restoreAgentDock()',context),false);
+  context.TaskMenuApp.taskData={workspace:'/legacy'};
+  assert.equal(vm.runInNewContext('restoreAgentDock()',context),true);
+  assert.equal(JSON.parse(localStorageValues.get(key)).rightWidth,520);
+  assert.ok(localStorageValues.has(legacyKey),'migration is non-destructive');
+  localStorageValues.delete(legacyKey);
+ }finally{
+  context.TaskMenuApp.taskData=originalTaskData;
+  if(initial===undefined)localStorageValues.delete(key);else localStorageValues.set(key,initial);
+  vm.runInNewContext("Object.assign(agentDock,{position:'bottom',expanded:false,autoHide:true,rightWidth:420,bottomHeight:320});applyAgentDock();",context);
+ }
+}
 console.log('PASS: Agent Chat bootstraps and dock position/auto-hide state transitions work');
 
 (async () => {

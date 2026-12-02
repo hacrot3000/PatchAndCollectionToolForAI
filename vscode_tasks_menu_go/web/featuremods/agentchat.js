@@ -288,7 +288,7 @@ debugClear.title='Hide old AI Debug traces, journal summaries and local browser 
 debugToolbar.append(debugStateLabel,debugCopy,debugClear);
 const debugOutput=agentEl('pre','agentchat-debug-output','Opening AI Debug will load one complete safe diagnostic report.');
 debugPanel.append(debugToolbar,debugOutput);
-const agentDock={position:'right',autoHide:false,expanded:false,rightWidth:420,bottomHeight:320,observer:null};
+const agentDock={position:'right',autoHide:false,expanded:false,rightWidth:420,bottomHeight:320,observer:null,preferenceLoaded:false};
 const dockResizer=agentEl('div','agentchat-dock-resizer');dockResizer.tabIndex=0;dockResizer.setAttribute('role','separator');
 const agentStrip=agentButton('✦ AI Agent Chat',()=>openAgentPanel().catch(showAgentError));
 agentStrip.className='agentchat-strip';agentStrip.setAttribute('aria-label','Open Agent Chat');
@@ -4724,12 +4724,42 @@ async function loadAgentState(options={}){
  else displayAgentSession(null);
  renderAgentAttachments();
 }
-function agentDockKey(){
- const workspace=String(agentApp.taskData?.workspace||'').trim()||'default';
- return 'vscode-tasks-menu:agent-chat-dock:v1:'+workspace;
-}
+// Browser-only layout preference. The key must not change when the async
+// workspace bootstrap finishes or when the user switches projects.
+function agentDockKey(){return 'vscode-tasks-menu:agent-chat-dock:v2';}
 function saveAgentDock(){
+ agentDock.preferenceLoaded=true;
  try{localStorage.setItem(agentDockKey(),JSON.stringify({position:agentDock.position,autoHide:agentDock.autoHide,expanded:agentDock.expanded,rightWidth:agentDock.rightWidth,bottomHeight:agentDock.bottomHeight}));}catch{}
+}
+function restoreAgentDock(){
+ const read=key=>{
+  try{
+   const value=JSON.parse(localStorage.getItem(key)||'null');
+   return value&&typeof value==='object'&&typeof value.expanded==='boolean'&&
+    (value.position==='right'||value.position==='bottom')?value:null;
+  }catch{return null;}
+ };
+ let restored=read(agentDockKey()),legacy=false;
+ if(!restored){
+  const workspace=String(agentApp.taskData?.workspace||'').trim();
+  // Do not use a possibly stale "default" record before the real workspace
+  // arrives. Migrate its old preference once, without deleting old records.
+  if(!workspace)return false;
+  restored=read('vscode-tasks-menu:agent-chat-dock:v1:'+workspace)||
+   read('vscode-tasks-menu:agent-chat-dock:v1:default');
+  legacy=Boolean(restored);
+ }
+ if(!restored)return false;
+ agentDock.position=restored.position;
+ agentDock.autoHide=typeof restored.autoHide==='boolean'?restored.autoHide:agentApp.layoutProfile==='mobile';
+ agentDock.expanded=restored.expanded;
+ // Keep preferred dimensions, not the temporary viewport-clamped size.
+ const size=(value,fallback)=>typeof value==='number'&&Number.isFinite(value)&&value>0?value:fallback;
+ agentDock.rightWidth=size(restored.rightWidth,420);
+ agentDock.bottomHeight=size(restored.bottomHeight,320);
+ agentDock.preferenceLoaded=true;
+ if(legacy)saveAgentDock();
+ return true;
 }
 function applyAgentDock(){
  const section=root.parentElement;
@@ -4739,7 +4769,7 @@ function applyAgentDock(){
  section.classList.toggle('agent-dock-collapsed',!agentDock.expanded);
  section.classList.toggle('agent-dock-floating',agentDock.autoHide&&agentDock.expanded);
  section.classList.toggle('agent-dock-responsive',agentDock.expanded&&(agentDock.position==='right'?section.clientWidth<640:section.clientHeight<440));
- const size=agentDock.position==='right'?agentDock.rightWidth:agentDock.bottomHeight;
+ const size=clampDockSize(agentDock.position==='right'?agentDock.rightWidth:agentDock.bottomHeight,agentDock.position);
  section.style.setProperty('--agent-dock-size',size+'px');
  root.classList.toggle('visible',agentDock.expanded);
  if(agentDock.expanded)resizeAgentPrompt();
@@ -4759,16 +4789,15 @@ function mountAgentDock(){
  const content=agentEl('div','task-agent-content');
  section.classList.add('task-agent-dock-section');
  content.append(tabs,panes);section.append(content,dockResizer,root,agentStrip);
- let restored=null;
- try{restored=JSON.parse(localStorage.getItem(agentDockKey())||'null');}catch{}
- if(restored&&typeof restored==='object'){
-  agentDock.position=restored.position==='bottom'?'bottom':'right';
-  agentDock.autoHide=Boolean(restored.autoHide);
-  agentDock.expanded=Boolean(restored.expanded);
-  agentDock.rightWidth=clampDockSize(restored.rightWidth,'right');
-  agentDock.bottomHeight=clampDockSize(restored.bottomHeight,'bottom');
- }
  if(agentApp.layoutProfile==='mobile')agentDock.autoHide=true;
+ if(!restoreAgentDock()&&!agentApp.taskData?.workspace){
+  window.addEventListener('taskmenu:tasks',()=>{
+   // A user action before workspace readiness wins over legacy migration.
+   if(agentDock.preferenceLoaded||!restoreAgentDock())return;
+   applyAgentDock();rebalanceAgentToolbar();
+   if(agentDock.expanded)loadAgentState().catch(showAgentError);
+  },{once:true});
+ }
  if(typeof ResizeObserver==='function'){
   let lastSize='';
   agentDock.observer=new ResizeObserver(()=>{
@@ -4836,7 +4865,7 @@ function setAgentDockAutoHide(enabled){agentDock.autoHide=Boolean(enabled);apply
 function resizeAgentDock(event){
  if(event.button!==0)return;
  const start=agentDock.position==='right'?event.clientX:event.clientY;
- const initial=agentDock.position==='right'?agentDock.rightWidth:agentDock.bottomHeight;
+ const initial=clampDockSize(agentDock.position==='right'?agentDock.rightWidth:agentDock.bottomHeight,agentDock.position);
  dockResizer.setPointerCapture?.(event.pointerId);event.preventDefault();
  const move=e=>{
   const delta=agentDock.position==='right'?start-e.clientX:start-e.clientY;
@@ -4853,7 +4882,7 @@ function resizeAgentDock(event){
 }
 dockResizer.addEventListener('pointerdown',resizeAgentDock);
 dockResizer.addEventListener('keydown',event=>{
- const step=event.shiftKey?25:10;let next=agentDock.position==='right'?agentDock.rightWidth:agentDock.bottomHeight;
+ const step=event.shiftKey?25:10;let next=clampDockSize(agentDock.position==='right'?agentDock.rightWidth:agentDock.bottomHeight,agentDock.position);
  if(event.key==='Home')next=agentDock.position==='right'?300:190;
  else if(event.key==='End')next=agentDock.position==='right'?window.innerWidth*.65:window.innerHeight*.65;
  else if(agentDock.position==='right'&&event.key==='ArrowLeft')next-=step;
@@ -4889,7 +4918,7 @@ document.addEventListener?.('pointerdown',event=>{
  if(root.contains(event.target)||agentStrip.contains(event.target)||moreMenu.contains(event.target)||settingsOverlay.contains(event.target)||planOverlay.contains(event.target)||dockResizer.contains(event.target))return;
  agentDock.expanded=false;applyAgentDock();saveAgentDock();
 },true);
-window.addEventListener('resize',()=>{agentDock.rightWidth=clampDockSize(agentDock.rightWidth,'right');agentDock.bottomHeight=clampDockSize(agentDock.bottomHeight,'bottom');applyAgentDock();rebalanceAgentToolbar();});
+window.addEventListener('resize',()=>{applyAgentDock();rebalanceAgentToolbar();});
 function setAgentDebugView(view){
  agentDebugView=view==='debug'?'debug':'chat';
  layout.style.display=agentDebugView==='chat'?'flex':'none';
