@@ -29,6 +29,7 @@ type Policy struct {
  MaxInputTokens int
  TargetInputPercent int // optional lower target; never raises the safe ceiling
  CollectionPercent int
+ CompactCollection bool // estimate wire; classify canonical history
  Minimal bool // omit optional full observations and narration on technical overflow
  Instructions string
  Next []agentchat.HistoryItem
@@ -69,6 +70,11 @@ func Tokens(s string) int {
 func itemTokens(x agentchat.HistoryItem) int {return Tokens(x.Content)+Tokens(x.Arguments)+24}
 func groupTokens(items []agentchat.HistoryItem) int{
  n:=0;for _,v:=range items{n+=itemTokens(v)};return n
+}
+// Estimate projected observation cost without replacing canonical evidence.
+func policyGroupTokens(items []agentchat.HistoryItem,p Policy)int{
+ if p.CompactCollection {return groupTokens(agentchat.CompactProviderHistory(items))}
+ return groupTokens(items)
 }
 func truncate(s string,limit int)string{
  if len(s)<=limit{return s}
@@ -118,7 +124,7 @@ func patchSummary(call,output agentchat.HistoryItem) string{
 func collectionSummary(call,output agentchat.HistoryItem)string{
  label:="Collection"
  evidence:=make([]string,0,10)
- var args struct{Actions []struct{
+ var args struct{C string `json:"c"`; Actions []struct{
   Type string `json:"type"`
   Path string `json:"path"`
   Paths []string `json:"paths"`
@@ -138,7 +144,7 @@ func collectionSummary(call,output agentchat.HistoryItem)string{
    actions=append(actions,desc)
    for _,p:=range a.Paths {if len(evidence)<10{evidence=append(evidence,truncate(p,110))}}
   }
-  if len(actions)>0 {label=strings.Join(actions,", ")}
+  if len(actions)>0 {label=strings.Join(actions,", ")} else if args.C!="" {label="UCC "+fmt.Sprintf("%q",truncate(args.C,140))}
  }
  var data struct{
  Status string `json:"status"`
@@ -179,9 +185,59 @@ func collectionSummary(call,output agentchat.HistoryItem)string{
  	evidence=append(evidence,"verified="+verified)
  	if data.PartialEvidence{evidence=append(evidence,"coverage=partial; re-read required before reuse")}
  }
+ evidence=append(evidence,compactCollectionSummaryFields(call,output)...)
  if len(evidence)==0{evidence=append(evidence,"See archived Collection result for file/evidence details")}
  return fmt.Sprintf("Prior Collection observation [%s]; call_id=%s; evidence: %s; result_hash=%s. This catalog is not proof of success; reuse prior evidence where sufficient and re-read only specific missing details.",
   truncate(label,180),truncate(call.CallID,100),strings.Join(evidence,"; "),digest(output.Content))
+}
+// Both canonical and already projected retry history are supported. These
+// fields are historical hints, not fresh receipts or permission.
+func compactCollectionSummaryFields(call,output agentchat.HistoryItem)[]string{
+ raw:=output.Content
+ projected:=agentchat.CompactProviderHistory([]agentchat.HistoryItem{call,output})
+ if len(projected)==2 {raw=projected[1].Content}
+ var m map[string]json.RawMessage
+ if json.Unmarshal([]byte(raw),&m)!=nil||m==nil{return nil}
+ var fields []string
+ add:=func(key,label string,limit int){
+  var v string
+  if json.Unmarshal(m[key],&v)==nil&&v!=""{fields=append(fields,label+"="+fmt.Sprintf("%q",truncate(v,limit)))}
+ }
+ // Diagnostic x means executed, not clipped.
+ if len(m["r"])>0{
+  add("s","status",40);add("r","diagnostic",80);add("e","error",160)
+  for _,k:=range []string{"q","x","a"}{
+   if string(m[k])=="true"||string(m[k])=="false"{
+    fields=append(fields,map[string]string{"q":"queued","x":"executed","a":"retry_allowed"}[k]+"="+string(m[k]))
+   }
+  }
+  return fields
+ }
+ if raw==output.Content&&len(m["status"])>0{return nil}
+ add("s","status",40);add("n","native_status",40);add("z","local ZIP",220)
+ var catalog string
+ if json.Unmarshal(m["c"],&catalog)==nil&&catalog!=""{
+  if parts:=strings.Fields(catalog);len(parts)>0&&strings.HasPrefix(parts[0],"C"){
+   fields=append(fields,"historical recall="+fmt.Sprintf("%q",truncate(parts[0],64)))
+  }
+  add("c","historical UCR catalog",280)
+ }
+ add("u","historical UCE refs",220);add("b","recall binding error",100);add("e","error",160)
+ if len(m["e"])>0&&m["e"][0]=='{'{
+  var err struct{Code string `json:"code"`;Message string `json:"message"`}
+  if json.Unmarshal(m["e"],&err)==nil{
+   fields=append(fields,"error="+fmt.Sprintf("%q",truncate(err.Code+" "+err.Message,160)))
+  }
+ }
+ for _,k:=range []string{"v","p","x"}{
+  if string(m[k])=="true"||string(m[k])=="false"{
+   fields=append(fields,map[string]string{"v":"reported_verified","p":"partial","x":"clipped"}[k]+"="+string(m[k]))
+  }
+ }
+ if len(m["t"])>0{
+  fields=append(fields,"source text omitted from summary; recall existing receipt before collecting again if available and sufficient (historical, check freshness)")
+ }
+ return fields
 }
 func plainSummary(text string)string{
  return "Earlier Collection fallback observation (not proof of success); receipt_hash="+digest(text)+"; full evidence remains in TaskDeck history."
@@ -474,13 +530,14 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
  percent:=SafeInputPercent
  if p.TargetInputPercent>=50&&p.TargetInputPercent<percent{percent=p.TargetInputPercent}
  ceiling:=p.MaxInputTokens*percent/100
- nextTokens:=groupTokens(p.Next)
+ nextTokens:=policyGroupTokens(p.Next,p)
  overhead:=Tokens(p.Instructions)+nextTokens
  lifecycleTokens:=0
  if lifecycle.Content!=""{lifecycleTokens=itemTokens(lifecycle)}
  budget:=ceiling-overhead-lifecycleTokens
  if budget<0{budget=0}
  gs:=groups(history,p.SyntheticPatchIDs,p.Next)
+ if p.CompactCollection{for i:=range gs{if len(gs[i].items)>0{gs[i].tokens=policyGroupTokens(gs[i].items,p)}}}
  if len(gs)>0&&len(history)>0&&len(p.Next)>0{
   tail:=append(append([]agentchat.HistoryItem(nil),history[len(history)-1]),p.Next[0])
   if agentchat.CollectionTextObservation(tail,1)&&tail[0].Type=="assistant"{gs[len(gs)-1].keep=true}
@@ -516,6 +573,8 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
   }
  }
  var catalog []string
+ optionalNarration:=map[agentchat.HistoryItem]bool{}
+ protectedNarration:=map[agentchat.HistoryItem]bool{}
  result:=make([]agentchat.HistoryItem,0,len(gs)+2)
  for i:=range gs{
   g:=gs[i]
@@ -527,10 +586,10 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
   case "orphan","catalog":
    catalog=append(catalog,g.summary)
   case "plain":
-   if g.keep {result=append(result,g.items...)}
+   if g.keep {result=append(result,g.items...);for _,it:=range g.items{protectedNarration[it]=true}}
    // Short recent assistant text is useful for workflow continuity; ancient
    // narration is discarded, not used as fabricated evidence.
-   if !p.Minimal && !g.keep && i>=len(gs)-8 && g.tokens<=768{result=append(result,g.items...)}
+   if !p.Minimal && !g.keep && i>=len(gs)-8 && g.tokens<=768{result=append(result,g.items...);for _,it:=range g.items{if it.Type=="assistant"{optionalNarration[it]=true}}}
   default:
    result=append(result,g.items...)
   }
@@ -542,7 +601,7 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
  }
  if p.Minimal{catalog=nil}
  if len(catalog)>0{
-  room:=ceiling-overhead-lifecycleTokens-groupTokens(result)-64
+  room:=ceiling-overhead-lifecycleTokens-policyGroupTokens(result,p)-64
   if p.ArchivedItems>0{room-=128}
   if room<0{room=0}
   if room>7400{room=7400}
@@ -565,11 +624,11 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
  if lifecycle.Content!=""{result=appendBeforePending(result,lifecycle,p.Next)}
  // Trim least-recent plain assistant messages if the provider input-count
  // constraint or shared input-token ceiling still would be exceeded.
- tokenCount:=overhead+groupTokens(result)
+ tokenCount:=overhead+policyGroupTokens(result,p)
  for len(result)+len(p.Next)>MaxProviderHistoryItems || tokenCount>ceiling{
   removed:=false
   for i:=1;i<len(result)-1;i++{
-   if result[i].Type=="assistant"&&(lifecycle.Content==""||result[i].Content!=lifecycle.Content){
+   if optionalNarration[result[i]]&&!protectedNarration[result[i]]{
     tokenCount-=itemTokens(result[i])
     result=append(result[:i],result[i+1:]...)
     removed=true;break
@@ -577,7 +636,7 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
   }
   if !removed{break}
  }
- stats.EstimatedTotalTokens=overhead+groupTokens(result)
+ stats.EstimatedTotalTokens=overhead+policyGroupTokens(result,p)
  stats.HistoryItems=len(result)
  stats.BudgetExceeded=stats.EstimatedTotalTokens>ceiling||len(result)+len(p.Next)>MaxProviderHistoryItems
  return result,stats

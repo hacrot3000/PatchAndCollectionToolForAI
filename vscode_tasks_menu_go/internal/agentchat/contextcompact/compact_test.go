@@ -290,3 +290,35 @@ func TestFullHistoryLifecycleChangesOnlyPendingSafeTail(t *testing.T){
   if api=="chat_completions"{if _,e=agentchat.BuildChatCompletionsRequest(raw);e!=nil{t.Fatal(e)}}
  }
 }
+
+func TestCompactCollectionSummaryRetainsRecallAndDiagnosticMeaning(t *testing.T){
+ call:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"read-c",Arguments:`{"c":"read src/a.go 10:20"}`}
+ canonical:=agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:`{"source":"native_patch_tool_collect","status":"INCOMPLETE","native_status":"INCOMPLETE","evidence_verified":true,"partial_evidence_available":true,"text_excerpt_truncated":true,"ucr_bound":"C17 D1=src 1:L9","text_excerpt":"line source"}`}
+ wire:=agentchat.CompactProviderHistory([]agentchat.HistoryItem{call,canonical})[1]
+ for _,out:=range []agentchat.HistoryItem{canonical,wire}{
+  summary:=collectionSummary(call,out)
+  for _,want:=range []string{"src/a.go","10:20","INCOMPLETE","C17","L9","partial=true","clipped=true","recall existing receipt","not proof of success"}{
+   if !strings.Contains(summary,want){t.Fatalf("missing %s: %s",want,summary)}
+  }
+  if strings.Contains(summary,"line source"){t.Fatal("historical summary leaked omitted source")}
+ }
+ diagnostic:=agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:`{"s":"REJECTED","r":"UCC_UNKNOWN","e":"invalid verb","q":false,"x":false,"a":true}`}
+ got:=collectionSummary(call,diagnostic)
+ if !strings.Contains(got,"UCC_UNKNOWN")||!strings.Contains(got,"executed=false")||!strings.Contains(got,"queued=false")||strings.Contains(got,"clipped="){t.Fatal("diagnostic confused with coverage",got)}
+ recall:=agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:`{"t":"recalled bytes","x":true}`}
+ got=collectionSummary(call,recall)
+ if !strings.Contains(got,"clipped=true")||strings.Contains(got,"status=")||strings.Contains(got,"verified="){t.Fatal("recall summary invented status",got)}
+}
+
+func TestCompactCollectionBudgetUsesWireButKeepsCanonicalPairs(t *testing.T){
+ call:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"read",Arguments:`{"c":"read src/a.go"}`}
+ out:=agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:`{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,"ucr_bound":"C1 D1=src 1:L1","text_excerpt":"useful source","unused_metadata":"`+strings.Repeat("x",20000)+`"}`}
+ goal:=agentchat.HistoryItem{Type:"user",Content:"Original goal"}
+ history:=[]agentchat.HistoryItem{goal,call,out}
+ next:=agentchat.HistoryItem{Type:"user",Content:"Continue"}
+ got,stats:=Build(history,Policy{MaxInputTokens:10000,CompactCollection:true,Next:[]agentchat.HistoryItem{next}})
+ if len(got)!=3||got[0]!=goal||got[1]!=call||got[2]!=out||stats.RecentFullCollections!=1||stats.BudgetExceeded{t.Fatal("compact estimate discarded useful evidence",stats)}
+ if history[2]!=out{t.Fatal("canonical receipt changed")}
+ body,e:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"m",Instructions:"trusted",Mode:agentchat.Stateless,EnableCompactCollectionTool:true,History:got,Next:[]agentchat.HistoryItem{next}})
+ if e!=nil||!strings.Contains(string(body),"useful source")||strings.Contains(string(body),"unused_metadata"){t.Fatal("final compact wire lost evidence",e)}
+}

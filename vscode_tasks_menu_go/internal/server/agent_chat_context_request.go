@@ -145,13 +145,10 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	}
 	reason = "compact_local_limit"
 	last := err
-	// The bounded fallback still estimates against compacted provider
-	// evidence, as before. Only the full-history ledger path requires the
-	// original receipt before projection. Preserve exact current input.
+	// Classify canonical pairs; estimate compact wire independently.
+	// The final serializer projects retained pairs, not the compactor.
 	fallbackHistory := x.History
-	if c.Mode == agentchat.Stateless && c.EnableCompactCollectionTool {
-		fallbackHistory = agentCompactProviderHistory(fallbackHistory)
-	}
+	policy.CompactCollection = c.Mode == agentchat.Stateless && c.EnableCompactCollectionTool
 	for _, minimal := range []bool{false, true} {
 		policy.Minimal = minimal
 		c.History, _ = contextcompact.Build(fallbackHistory, policy)
