@@ -8,11 +8,13 @@ import pathlib
 import re
 import statistics
 
-SAMPLE = re.compile(r"success=(true|false); input=(unreported|[0-9]+); read=(unreported|[0-9]+); comparable=(true|false)")
+SAMPLE = re.compile(r"success=(true|false); input=(unreported|[0-9]{1,10}); read=(unreported|[0-9]{1,10}); comparable=(true|false)")
+BACKEND = re.compile(r"(X-Backend-Id|X-Upstream-Id|X-Provider-Id)=([0-9a-f]{16})")
 LIMIT = 2 << 20
 
 def load(paths):
     traces, conflicts, warnings = {}, set(), collections.Counter()
+    observed_ids, observed_sessions = set(), set()
     for path in paths:
         with pathlib.Path(path).open("rb") as f:
             raw = f.read(LIMIT + 1)
@@ -23,12 +25,19 @@ def load(paths):
             raise ValueError("expected default redacted TaskDeck AI Debug report")
         warnings["truncated_exports"] += bool(report.get("traces_truncated"))
         for t in report.get("provider_traces", []):
-            tid = t.get("trace_id")
-            if not isinstance(tid, str) or not tid:
-                warnings["missing_trace_id"] += 1
+            if not isinstance(t, dict):
+                warnings["malformed_trace"] += 1
                 continue
             if t.get("action") not in ("provider_request", "unified_provider_attempt"):
                 continue
+            tid = t.get("trace_id")
+            session = t.get("session_id")
+            if isinstance(session, str) and session:
+                observed_sessions.add(session)
+            if not isinstance(tid, str) or not tid:
+                warnings["missing_trace_id"] += 1
+                continue
+            observed_ids.add(tid)
             row = parse(t)
             if row is None:
                 warnings["incomplete_or_unsupported_trace"] += 1
@@ -40,12 +49,14 @@ def load(paths):
     for tid in conflicts:
         traces.pop(tid, None)
     warnings["conflicting_trace_ids"] = len(conflicts)
-    return traces, dict(warnings)
+    return traces, dict(warnings), observed_ids, observed_sessions
 
 def parse(t):
     if t.get("dropped_events"):
         return None
     events = t.get("events", [])
+    if not isinstance(events, list) or any(not isinstance(e, dict) for e in events):
+        return None
     def one(name):
         rows = [e for e in events if e.get("event") == name]
         return rows[0] if len(rows) == 1 else {}
@@ -54,7 +65,9 @@ def parse(t):
     if not built or not m or not t.get("session_id") or not t.get("created_at"):
         return None
     scope = (t.get("provider_id") or built.get("provider_id"), t.get("model_id") or built.get("model_id"), built.get("api_type"), built.get("reasoning", ""), built.get("context_mode"), built.get("streaming", False), "unified" if t.get("action") == "unified_provider_attempt" else "legacy")
-    if not all(scope[i] for i in (0, 1, 2, 4)):
+    if not all(isinstance(scope[i], str) and scope[i] for i in (0, 1, 2, 4)) or not isinstance(scope[3], str) or type(scope[5]) is not bool:
+        return None
+    if not isinstance(t["session_id"], str) or not isinstance(t["created_at"], str):
         return None
     success, inp, read, comparable = m.groups()
     inp = None if inp == "unreported" else int(inp)
@@ -64,10 +77,14 @@ def parse(t):
     quality = one("cache.prefix_quality").get("safe_message", "")
     conn = one("cache.connection").get("safe_message", "")
     duration = sample.get("duration_ms")
+    backend = one("cache.backend_hints").get("safe_message", "")
+    backend_parts = dict(BACKEND.findall(backend)) if isinstance(backend, str) else {}
+    tail = one("cache.stream_tail").get("safe_message", "")
     return dict(scope=scope, session=t["session_id"], created=t["created_at"], success=success == "true", comparable=comparable == "true", input=inp, read=read,
                 ms=duration if type(duration) is int and duration >= 0 else None,
                 stable_zero="signal=zero_read_stable_local_prefix" in quality,
-                connection=conn if conn in ("http1_connection=new", "http1_connection=reused", "http1_connection=unobserved") else "unreported")
+                connection=conn if conn in ("http1_connection=new", "http1_connection=reused", "http1_connection=unobserved") else "unreported",
+                backend=backend_parts, tail=tail if tail in ("tail=already_eof", "tail=drained", "tail=timeout", "tail=byte_limit", "tail=read_error") else "unreported")
 
 def summarize(rows, warmup):
     groups = collections.defaultdict(list)
@@ -87,6 +104,19 @@ def summarize(rows, warmup):
         read = sum(r["read"] for r in valid)
         nz = sum(r["read"] * 100 < r["input"] for r in valid)
         durations = sorted(r["ms"] for r in kept if r["success"] and r["ms"] is not None)
+        # Compare consecutive observations within a session only; missing
+        # hints never count as a stable backend or a proven change.
+        previous, transitions, changed, reported = {}, collections.Counter(), collections.Counter(), collections.Counter()
+        for row in kept:
+            if not row["success"]:
+                continue
+            old = previous.get(row["session"], {})
+            for name, fingerprint in row["backend"].items():
+                reported[name] += 1
+                if name in old:
+                    transitions[name] += 1
+                    changed[name] += old[name] != fingerprint
+            previous[row["session"]] = row["backend"]
         result[scope] = dict(observed=len(group), retained=len(kept), warmup_removed=len(group)-len(kept),
             successful=sum(r["success"] for r in kept), failed=sum(not r["success"] for r in kept),
             comparable=len(valid), excluded_success=sum(r["success"] and not r["comparable"] for r in kept),
@@ -96,6 +126,8 @@ def summarize(rows, warmup):
             zero_near_zero_upper95_pct=100*(1-0.05**(1/len(valid))) if valid and nz == 0 else None,
             stable_prefix_zero=sum(r["stable_zero"] and r["read"] == 0 for r in valid),
             connection_states=dict(collections.Counter(r["connection"] for r in kept)),
+            stream_tail_states=dict(collections.Counter(r["tail"] for r in kept)),
+            backend_hint_counts={name:dict(reported=n, comparable_transitions=transitions[name], changed=changed[name]) for name,n in sorted(reported.items())},
             latency_samples=len(durations), median_ms=statistics.median(durations) if durations else None,
             p95_ms=durations[math.ceil(.95*len(durations))-1] if durations else None)
     return result
@@ -124,7 +156,9 @@ def main():
     args=ap.parse_args()
     if args.warmup<0: ap.error("warmup must be nonnegative")
     try:
-        a,wa=load(args.a);b,wb=load(args.b)
+        a,wa,aid,asid=load(args.a);b,wb,bid,bsid=load(args.b)
+        if aid & bid or asid & bsid:
+            raise ValueError("overlapping observed experiment arms")
         rows=compare(a,b,args.warmup)
     except (OSError,ValueError,TypeError,KeyError) as e:
         ap.exit(2,"Invalid/incompatible export or overlapping experiment arms. Check file format and isolation.\n")

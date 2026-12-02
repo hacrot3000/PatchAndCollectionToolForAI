@@ -275,7 +275,8 @@ func doChatCompletionsStreamWithClient(ctx context.Context, p ProviderConfig, ke
 				return ResponsesResult{}, err
 			}
 			if acc.done {
-				return acc.result()
+				result,resultErr:=acc.result()
+				return finishPooledStream(ctx,resp.Body,result,resultErr)
 			}
 		}
 		if readErr != nil {

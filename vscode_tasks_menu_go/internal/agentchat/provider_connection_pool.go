@@ -144,13 +144,49 @@ type pooledResponseBody struct{
  io.ReadCloser
  once sync.Once
  done func()
+ cancel context.CancelFunc
+ eof atomic.Bool
+}
+func(b *pooledResponseBody)Read(p []byte)(int,error){
+ n,e:=b.ReadCloser.Read(p)
+ if e==io.EOF{b.eof.Store(true)}
+ return n,e
+}
+
+// Only a fully validated terminal SSE result is eligible. The timer
+// cancels this request's context, never sets a shared socket deadline.
+// Bytes already buffered by the SSE reader have been read from transport.
+// No new model response, tool call, or receipt can be accepted here.
+const providerStreamTailBytes=4096
+const providerStreamTailTimeout=100*time.Millisecond
+
+func finishPooledStream(ctx context.Context,body io.ReadCloser,result ResponsesResult,err error)(ResponsesResult,error){
+ b,ok:=body.(*pooledResponseBody)
+ if !ok||err!=nil||ctx.Err()!=nil{return result,err}
+ state:="already_eof"
+ if !b.eof.Load(){
+  timer:=time.AfterFunc(providerStreamTailTimeout,b.cancel)
+  _,readErr:=io.CopyN(io.Discard,b,providerStreamTailBytes+1)
+  stopped:=timer.Stop()
+  switch {
+  case !stopped:state="timeout"
+  case readErr==io.EOF:state="drained"
+  case readErr==nil:state="byte_limit"
+  default:state="read_error"
+  }
+ }
+ RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.stream_tail",SafeMessage:"tail="+state})
+ return result,err
 }
 func (b *pooledResponseBody) Close()error{
  err:=b.ReadCloser.Close()
- b.once.Do(b.done)
+ b.once.Do(func(){b.cancel();b.done()})
  return err
 }
 func (r scopedProviderRoundTripper) roundTrip(req *http.Request,pool *providerConnectionPool,lookup func(context.Context,string)([]net.IPAddr,error),makeTransport func(string,string,[]string)*http.Transport,now func()time.Time)(*http.Response,error){
+ // RoundTripper owns the body even when rejecting before transport.
+ handedOff:=false
+ defer func(){if !handedOff&&req.Body!=nil{_ = req.Body.Close()}}()
  if req.Method!=http.MethodPost||req.URL==nil||req.URL.String()!=r.scope.endpoint{return nil,errors.New("provider pooled request endpoint mismatch")}
  host,port:=req.URL.Hostname(),req.URL.Port()
  if port==""{port="443"}
@@ -169,19 +205,21 @@ func (r scopedProviderRoundTripper) roundTrip(req *http.Request,pool *providerCo
  transport:=pool.get(r.scope.key,binding,now(),func()*http.Transport{return makeTransport(host,port,addresses)})
  // Prevent net/http from recreating a non-idempotent request body on a
  // stale idle socket. The existing audited server retry loop owns retry.
- q:=req.Clone(req.Context())
+ requestCtx,requestCancel:=context.WithCancel(req.Context())
+ q:=req.Clone(requestCtx)
  q.GetBody=nil
  q.Header.Del("Idempotency-Key")
  q.Header.Del("X-Idempotency-Key")
  var connection atomic.Int32
  trace:=&httptrace.ClientTrace{GotConn:func(info httptrace.GotConnInfo){if info.Reused{connection.Store(2)}else{connection.Store(1)}}}
  q=q.WithContext(httptrace.WithClientTrace(q.Context(),trace))
+ handedOff=true
  resp,err:=transport.RoundTrip(q)
  state:="unobserved"
  switch connection.Load(){case 1:state="new";case 2:state="reused"}
  RecordProviderDiagnostic(req.Context(),DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.connection",SafeMessage:"http1_connection="+state})
- if err!=nil{pool.finish(r.scope.key,transport,now(),true);return resp,err}
- resp.Body=&pooledResponseBody{ReadCloser:resp.Body,done:func(){pool.finish(r.scope.key,transport,now(),false)}}
+ if err!=nil{requestCancel();pool.finish(r.scope.key,transport,now(),true);return resp,err}
+ resp.Body=&pooledResponseBody{ReadCloser:resp.Body,cancel:requestCancel,done:func(){pool.finish(r.scope.key,transport,now(),false)}}
  return resp,nil
 }
 

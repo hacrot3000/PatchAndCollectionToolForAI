@@ -124,3 +124,38 @@ func TestProviderPoolLateCompletionCannotReviveReplacedBinding(t *testing.T){
  pool.finish("scope",next,now,false)
  if pool.entries["scope"].active!=0{t.Fatal("active lease leaked")}
 }
+
+
+func TestProviderPoolSSETerminalTailBounded(t *testing.T){
+ for _,mode:=range []string{"drained","timeout","byte_limit","invalid_result"}{
+  t.Run(mode,func(t *testing.T){
+   ctx,cancel:=context.WithCancel(context.Background());defer cancel()
+   reader,writer:=io.Pipe()
+   defer writer.Close()
+   done:=make(chan struct{})
+   go func(){
+    defer close(done)
+    switch mode{
+    case "drained":_,_=io.WriteString(writer,"\r\n");writer.Close()
+    case "byte_limit":_,_=io.WriteString(writer,strings.Repeat("x",providerStreamTailBytes+1));writer.Close()
+    default:<-ctx.Done();writer.CloseWithError(ctx.Err())
+    }
+   }()
+   // The real HTTP transport wakes blocked reads on request cancellation.
+   // Simulate precisely that ownership here with a cancel-aware pipe.
+   b:=&pooledResponseBody{ReadCloser:reader,cancel:func(){cancel();reader.CloseWithError(context.Canceled)},done:func(){}}
+   sink:=&testDiagnosticSink{}
+   start:=time.Now()
+   var terminalErr error
+   if mode=="invalid_result"{terminalErr=io.ErrUnexpectedEOF}
+   got,e:=finishPooledStream(WithDiagnosticSink(ctx,sink),b,ResponsesResult{Text:"validated"},terminalErr)
+   if got.Text!="validated"||e!=terminalErr{t.Fatal("tail changed terminal result",e)}
+   if time.Since(start)>2*time.Second{t.Fatal("tail blocked completion")}
+   if mode=="invalid_result"{
+    if len(sink.events)!=0||ctx.Err()!=nil{t.Fatal("invalid stream drained")}
+   }else if len(sink.events)!=1||sink.events[0].SafeMessage!="tail="+mode{t.Fatal("wrong tail result",sink.events)}
+   _=b.Close()
+   <-done
+  })
+ }
+}

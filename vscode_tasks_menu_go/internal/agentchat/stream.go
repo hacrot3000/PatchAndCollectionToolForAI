@@ -402,7 +402,8 @@ func DoResponsesStreamWithEvents(ctx context.Context, p ProviderConfig, key stri
 				return ResponsesResult{}, dispatchErr
 			}
 			if acc.sawDone {
-				return acc.result()
+				result,resultErr:=acc.result()
+				return finishPooledStream(ctx,resp.Body,result,resultErr)
 			}
 		}
 		if err != nil {
