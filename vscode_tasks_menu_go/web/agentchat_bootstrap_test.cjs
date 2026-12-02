@@ -2619,14 +2619,24 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  assert.equal(run("agentRequestIDs.get(draftSession.id).id"),'ui-reload-draft-exact');
  assert.equal(run("agentAttachmentDrafts.get(draftSession.id).length"),1);
  // A further reload after a refused/failed Send retains the same identity.
+ // Validate the exact on-disk field used by the restore branch.
  run("agentSaveComposerDraft(draftSession.id)");
+ assert.equal(JSON.parse(draftStorage.get(key)).pending.restoredDraft,'submitted');
  reload();run("agentRestoreComposerDraft(draftSession)");
  assert.equal(run("agentRequestIDs.get(draftSession.id).id"),'ui-reload-draft-exact');
  run("agentReconcileRestoredDraft({...draftSession,history:[{type:'user',content:'submitted',user_request_id:'ui-reload-draft-exact'}]})");
  assert.equal(run("agentAttachmentDrafts.has(draftSession.id)"),false,'exact ACK consumes only admitted attachments');
  assert.equal(run("agentDrafts.has(draftSession.id)"),false);
  assert.equal(draftStorage.has(key),false,'ACK removes private draft storage');
+ // A later independently edited draft is not the recovered request text.
+ run("agentPendingDraftSends.set(draftSession.id,{requestID:'ui-reload-draft-second',message:'old submitted',fingerprint:'second',attachments:[],restoredDraft:'old submitted'});agentDrafts.set(draftSession.id,'new independent draft');agentSaveComposerDraft(draftSession.id)");
+ reload();run("agentRestoreComposerDraft(draftSession)");
+ assert.equal(run("agentDrafts.get(draftSession.id)"),'new independent draft');
+ assert.equal(run("agentRequestIDs.has(draftSession.id)"),false,'edited draft must not inherit old request identity');
+ run("agentReconcileRestoredDraft({...draftSession,last_request_key:'ui-reload-draft-second'})");
+ assert.equal(run("agentDrafts.get(draftSession.id)"),'new independent draft','old ACK must not delete new draft');
  run("agentForgetComposerDraft(draftSession.id)");
+ assert.equal(draftStorage.has(key),false);
  reload();
  console.log('PASS: tab-scoped draft reload, owner/project isolation and exact request ACK without egress');
 }

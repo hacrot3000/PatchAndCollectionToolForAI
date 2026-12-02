@@ -2919,7 +2919,7 @@ function agentRestoreComposerDraft(session){
    // No text matching or history-length inference after reload.
    // Keep the original request key for an explicit identical retry.
    agentPendingDraftSends.set(id,pending);
-   if(!d.message||p.restoredDraft===d.message&&d.message===pending.message){
+   if(!d.message||(d.pending.restoredDraft===d.message&&d.message===pending.message)){
     agentDrafts.set(id,pending.message);pending.restoredDraft=pending.message;
     agentRequestIDs.set(id,{id:pending.requestID,fingerprint:pending.fingerprint});
    }
