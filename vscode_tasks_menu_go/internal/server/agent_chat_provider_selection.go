@@ -145,7 +145,9 @@ func (s *Server) agentBuildSelectionPayload(x agentchat.Session, p agentchat.Pro
 	// Provider switches must not carry an experimental developer message
 	// to a new endpoint that has not opted in. Preserve its full guidance
 	// inline, and preserve all ordinary input items byte-exact.
-	original,inlineErr:=agentchat.InlineTrustedCurrentSuffix(original)
+	current,inlineErr:=agentchat.TrustedCurrentSuffix(original)
+	if inlineErr!=nil{return nil,inlineErr}
+	original,inlineErr=agentchat.InlineTrustedCurrentSuffix(original)
 	if inlineErr!=nil{return nil,inlineErr}
 	var old map[string]json.RawMessage
 	if json.Unmarshal(original, &old) != nil || len(x.History) == 0 {
@@ -167,11 +169,25 @@ func (s *Server) agentBuildSelectionPayload(x agentchat.Session, p agentchat.Pro
 	projection := x
 	projection.History = x.History[:cut]
 	effort := agentProviderReasoningEffort(p, x.ReasoningEffort, m)
-	instructions += "\nOwner explicitly selected a new provider/model for this request. Continue the same original task using the existing verified receipts. Do not repeat native execution. Use only currently advertised tools."
-	if !tools {
-		instructions += " Function tools are unavailable for this model; use the existing project-bound text-only Collection/Patch proposal format."
+	// The UCE builder may intentionally replace an incompatible legacy base
+	// policy. Keep the old trusted suffix and the new selection guidance in
+	// CurrentInstructions, appended AFTER that normalization. Do not copy a
+	// developer wire item to the new endpoint or discard recovery guidance.
+	if current!=""{
+		instructions=strings.TrimSuffix(instructions,current)
 	}
-	c := agentchat.RequestConfig{Model: m.ID, Instructions: instructions, Mode: agentchat.Stateless, Next: next,
+	current += "\nOwner explicitly selected a new provider/model for this request. Continue the same original task using the existing verified receipts. Do not repeat native execution. Use only currently advertised tools."
+	if !tools {
+		current += " Function tools are unavailable for this model; use only the currently permitted project-bound text fallback."
+	}
+	// The refreshed session, not previously serialized guidance, governs
+	// current automation. Explicitly override any stale permission hints.
+	current += "\nCURRENT OWNER CONSENT (overrides earlier automation guidance):"
+	if x.AutoCollection==nil||*x.AutoCollection{current+=" read-only COLLECT is enabled subject to native admission."}else{current+=" COLLECT is disabled for this conversation; wait for owner authorization."}
+	if x.AutoPatch{current+=" Auto apply Patch is enabled subject to native validation."}else{current+=" Auto apply Patch is OFF; native execution requires separate approval."}
+	current+=agentCollectCommandConsentInstructions(x)
+	if plan:=agentChatTaskPlanInstructions(x);plan!=""&&!strings.Contains(current,plan){current+="\nLatest owner task plan takes precedence over prior plan text: "+plan}
+	c := agentchat.RequestConfig{Model: m.ID, Instructions: instructions, CurrentInstructions:current, Mode: agentchat.Stateless, Next: next,
 		ReasoningEffort: effort, MaxOutputTokens: agentInitialOutputBudget(m, effort, tools), EnablePatchTool: agentLegacyPatchToolEnabled() && tools, EnableEditTool: agentUCEToolEnabled() && tools, EnableCollectionTool: tools, EnableCompactCollectionTool: agentUCPCompactCollectEnabled() && tools,
 		EnableAskUserTool:        tools && x.Owner == "local" && !s.Config.SharedServerEnabled,
 		EnableDatabaseTools:      tools && s.agentDatabaseToolsAvailable(x),

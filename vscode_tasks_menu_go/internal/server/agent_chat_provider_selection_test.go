@@ -105,3 +105,26 @@ func TestAgentLiveProviderSelectionChangesNextCollectionRequest(t *testing.T){
  after,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
  if after.ProviderID!=second.ID||after.Status!="completed"||after.NextSelection==nil||after.NextSelection.ProviderID!=second.ID{t.Fatal("selected provider not persisted")}
 }
+
+
+func TestAgentLiveSelectionKeepsTrustedSuffixThroughUCENormalization(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ s,id,p:=agentHotSelectionFixture(t)
+ store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
+ x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+ x.History=[]agentchat.HistoryItem{{Type:"user",Content:"original goal"}}
+ off:=false;x.AutoCollection=&off;x.AutoPatch=false
+ old,e:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"old",Mode:agentchat.Stateless,Instructions:"legacy base",CurrentInstructions:"\nPreserve exact recovery objective XYZ.",TrustedCurrentSuffix:true,Next:x.History})
+ if e!=nil{t.Fatal(e)}
+ for _,api:=range []string{"responses","chat_completions"}{
+  p.APIType=api
+  got,e:=s.agentBuildSelectionPayload(x,p,p.Models[0],"key",old,true)
+  if e!=nil{t.Fatal(api,e)}
+  var req struct{Instructions string;Input []json.RawMessage}
+  if json.Unmarshal(got,&req)!=nil||len(req.Input)!=1||!strings.Contains(string(req.Input[0]),"original goal")||
+   !strings.Contains(req.Instructions,"Preserve exact recovery objective XYZ.")||
+   !strings.Contains(req.Instructions,"Owner explicitly selected")||
+   !strings.Contains(req.Instructions,"COLLECT is disabled for this conversation")||
+   !strings.Contains(req.Instructions,"Auto apply Patch is OFF"){t.Fatal("lost trusted guidance or exact input",api)}
+ }
+}

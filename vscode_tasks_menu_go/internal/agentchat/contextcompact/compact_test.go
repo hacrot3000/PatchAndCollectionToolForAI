@@ -268,3 +268,25 @@ func TestLifecycleCatalogIsBoundedAndJSONIsNotTruncated(t *testing.T){
   if strings.HasPrefix(line,lifecycleEvidencePrefix)&&!json.Valid([]byte(strings.TrimPrefix(line,lifecycleEvidencePrefix))){t.Fatal("JSON evidence truncated")}
  }
 }
+
+
+// Historical catalog is deliberately a transient, untrusted projection at
+// the last pending-safe boundary. A long cached prefix must remain exact
+// even when the catalog changes; do not move it to the start, freeze it,
+// or put it between a pending call and its current receipt.
+func TestFullHistoryLifecycleChangesOnlyPendingSafeTail(t *testing.T){
+ prefix:=[]agentchat.HistoryItem{{Type:"user",Content:"goal"},{Type:"assistant",Content:strings.Repeat("stable evidence ",1000)}}
+ call:=agentchat.HistoryItem{Type:"function_call",CallID:"read",Name:"taskdeck_collect_workspace",Arguments:"{}"}
+ p:=Policy{Next:[]agentchat.HistoryItem{{Type:"function_call_output",CallID:"read",Content:"exact current receipt"}}}
+ makeHistory:=func(state string)[]agentchat.HistoryItem{
+  return append(append([]agentchat.HistoryItem(nil),prefix...),call,agentchat.HistoryItem{Type:"assistant",Content:lifecycleCatalogHeader+lifecycleEvidencePrefix+`{"call_id":"old","run_id":"native","predecessor_disposition":"`+state+`"}`})
+ }
+ a:=FullHistory(makeHistory("unknown"),p)
+ b:=FullHistory(makeHistory("retired"),p)
+ if len(a)!=4||len(b)!=4||a[0]!=b[0]||a[1]!=b[1]||a[2]==b[2]||a[3]!=call||b[3]!=call||!strings.Contains(b[2].Content,"retired")||strings.Contains(b[2].Content,"unknown"){t.Fatal("lifecycle refresh disturbed stable prefix or pending receipt")}
+ for _,api:=range []string{"responses","chat_completions"}{
+  raw,e:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"trusted",History:b,Next:p.Next})
+  if e!=nil||strings.Count(string(raw),"exact current receipt")!=1{t.Fatal("lost receipt",e)}
+  if api=="chat_completions"{if _,e=agentchat.BuildChatCompletionsRequest(raw);e!=nil{t.Fatal(e)}}
+ }
+}
