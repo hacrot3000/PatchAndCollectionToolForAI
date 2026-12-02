@@ -24,7 +24,7 @@ func wireCheckpointDigest(c wireDeliveryCheckpoint)string{
 func(c *wireDeliveryCheckpoint) valid()bool{
  if c==nil||c.Scope.Owner==""||c.Scope.SessionID==""||c.Scope.Workspace==""||
   c.Scope.ProjectID==""||c.Scope.Contract!=ContractVersion||c.ExecutionAttemptID==""||len(c.ExecutionAttemptID)>256||
-  len(c.Evidence)==0||len(c.Evidence)>32||!validDigest(c.SHA256)||c.SHA256!=wireCheckpointDigest(*c){return false}
+  len(c.Evidence)==0||len(c.Evidence)>MaxWireDeliveryReceipts||!validDigest(c.SHA256)||c.SHA256!=wireCheckpointDigest(*c){return false}
  first:=c.Evidence[0]
  for _,e:=range c.Evidence{
   if !e.valid()||e.RunID!=first.RunID||e.Attempt!=first.Attempt||e.PayloadSHA256!=first.PayloadSHA256{return false}

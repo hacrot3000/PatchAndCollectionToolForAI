@@ -2,6 +2,7 @@ package agentchat
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 )
 
@@ -73,4 +74,36 @@ func TestOMPBoundPostStateProjectionPreservesExactBytes(t *testing.T) {
 		if json.Unmarshal([]byte(raw), &before)!=nil || json.Unmarshal([]byte(compact), &after)!=nil { t.Fatal("invalid feedback") }
 		if string(before["patch_executed"]) != string(after["x"]) { t.Fatal("execution state invented or lost") }
 	}
+}
+
+func TestUCEWireProjectionLongHistoryKeepsNewestExactReceipts(t *testing.T) {
+ raw := `{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,"text_excerpt_truncated":false,"text_excerpt":"actual rows","result_zip":"native.zip","uce_catalog":"UCE refs (immutable; delivered coverage only):\\nFn1 a.go seen=1:2","project":{"id":"p"}}`
+ // Construct the actual JSON newline escape (not a literal backslash-n).
+ var obj map[string]any
+ if err:=json.Unmarshal([]byte(raw),&obj);err!=nil{t.Fatal(err)}
+ obj["uce_catalog"]="UCE refs (immutable; delivered coverage only):\nFn1 a.go seen=1:2"
+ b,_:=json.Marshal(obj);raw=string(b)
+ compact,ok:=CompactNativeCollectionObservation(raw);if !ok{t.Fatal("compact receipt missing")}
+ for _,chat:=range []bool{false,true}{
+  for _,count:=range []int{33,maxUCEWireReceipts+2}{
+   var h []HistoryItem
+   var rows []map[string]any
+   for i:=0;i<count;i++{
+    id:=fmt.Sprintf("call-%04d",count-i)
+    h=append(h,HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:id},HistoryItem{Type:"function_call_output",CallID:id,Content:raw})
+    if chat{rows=append(rows,map[string]any{"role":"tool","tool_call_id":id,"content":compact})}else{rows=append(rows,map[string]any{"type":"function_call_output","call_id":id,"output":compact})}
+   }
+   key:="input";if chat{key="messages"}
+   wire,_:=json.Marshal(map[string]any{key:rows})
+   p:=ProjectUCEWire("p",h,"run",1,wire)
+   want:=count;if want>maxUCEWireReceipts{want=maxUCEWireReceipts}
+   if p==nil||len(p.Receipts)!=want||!validUCEWireProjection(p,"run",ProviderAttempt{Attempt:1,PayloadSHA256:ProviderPayloadDigest(wire)}){t.Fatalf("count %d: lost projection",count)}
+   if p.Receipts[0].CallID!="call-0001"{t.Fatal("newest receipt omitted")}
+   if p.Receipts[0].ObservationSHA256!=ProviderPayloadDigest([]byte(compact)){t.Fatal("wrong wire bytes")}
+   // A repeated newest call is ambiguous, even if the duplicate is malformed.
+   rows=append(rows,rows[len(rows)-1]);wire,_=json.Marshal(map[string]any{key:rows})
+   p=ProjectUCEWire("p",h,"run",2,wire)
+   if p==nil||p.Receipts[0].CallID!="call-0002"{t.Fatal("duplicate newest receipt admitted")}
+  }
+ }
 }

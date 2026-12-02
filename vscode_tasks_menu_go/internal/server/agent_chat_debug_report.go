@@ -301,7 +301,18 @@ func agentSafeDebugPatchMetadata(obj map[string]any)map[string]any{
  for _,k:=range []string{"status","mutation_state","source","reason_code"}{
   v,_:=obj[k].(string)
   switch v{
-  case "PASS","FAIL","FAILED","INCOMPLETE","PREFLIGHT_FAIL","SKIPPED_DUPLICATE_LOCAL","REJECTED","UNKNOWN","UNCHANGED","CHANGED","native_patch_history","native_patch_history_manual","native_patch_tool_collect","PATCH_APPROVAL_STALE","INVALID_PATCH_ARGUMENTS","UNSUPPORTED_TOOL","MULTIPLE_TOOL_CALLS":out[k]=v
+  case "PASS","FAIL","FAILED","INCOMPLETE","PREFLIGHT_FAIL","SKIPPED_DUPLICATE_LOCAL","REJECTED","UNKNOWN","UNCHANGED","CHANGED","native_patch_history","native_patch_history_manual","native_patch_tool_collect","PATCH_APPROVAL_STALE","INVALID_PATCH_ARGUMENTS","UNSUPPORTED_TOOL","MULTIPLE_TOOL_CALLS","UCE_INVALID":out[k]=v
+  }
+ }
+ // UCE diagnostics are fixed server codes. Do not export ref IDs, paths,
+ // source excerpts or free-form repair instructions from the receipt.
+ if obj["reason_code"]=="UCE_INVALID"{
+  if message,ok:=obj["message"].(string);ok{
+   code:=strings.Fields(message)
+   if len(code)>0{
+    c:=strings.TrimSuffix(strings.TrimPrefix(code[0],"code="),":")
+    switch c{case "UCE_UNSEEN","UCE_REF_EXPIRED","UCE_BAD_REF","UCE_SCOPE","UCE_DRIFT","UCE_SYNTAX","UCE_UNKNOWN_OP","UCE_LIMIT","UCE_UNSUPPORTED","UCE_CONFLICT","UCE_COMMAND_DENIED","UCE_SYNTAX_REGRESSION","UCE_NO_CHANGE","UCE_BOUNDARY_ECHO","UCE_STALE_CANDIDATE","UCE_PREDECESSOR","UCE_ENVELOPE_SIZE","UCE_ENVELOPE_OBJECT","UCE_ENVELOPE_FIELD","UCE_ENVELOPE_STRING":out["uce_code"]=c}
+   }
   }
  }
  return out

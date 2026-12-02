@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 )
 
 // A projection is a compact, checksummed index of exact native observations
@@ -27,7 +29,7 @@ type UCEWireProjection struct {
 	SHA256        string           `json:"sha256"`
 }
 
-const maxUCEWireReceipts = 32
+const maxUCEWireReceipts = uce.MaxWireDeliveryReceipts
 
 func uceWireDigest(p UCEWireProjection) string {
 	p.SHA256 = ""
@@ -199,6 +201,9 @@ func buildUCEWireProjection(x Session, runID string, attempt uint64, digest stri
 	}
 	out := map[string]UCEWireReceipt{}
 	seen := map[string]bool{}
+	// Track actual wire order, not lexical call IDs. Long histories must
+	// never discard the newest valid native observation merely due to count.
+	var order []string
 	add := func(id, raw string) {
 		if seen[id] {
 			delete(out, id)
@@ -208,6 +213,7 @@ func buildUCEWireProjection(x Session, runID string, attempt uint64, digest stri
 		for _, proof := range canonical[id] {
 			if proof.ObservationSHA256 == ProviderPayloadDigest([]byte(raw)) {
 				out[id] = proof
+				order = append(order, id)
 				return
 			}
 		}
@@ -228,12 +234,14 @@ func buildUCEWireProjection(x Session, runID string, attempt uint64, digest stri
 			add(item.CallID, raw)
 		}
 	}
-	if len(out) == 0 || len(out) > maxUCEWireReceipts {
+	if len(out) == 0 {
 		return nil
 	}
 	p := &UCEWireProjection{Version: 1, RunID: runID, Attempt: attempt, PayloadSHA256: digest}
-	for _, proof := range out {
-		p.Receipts = append(p.Receipts, proof)
+	// Keep the newest bounded exact observations. Older references already
+	// confirmed remain historical; an omitted one gains no new authority.
+	for i := len(order)-1; i >= 0 && len(p.Receipts)<maxUCEWireReceipts; i-- {
+		if proof, ok := out[order[i]]; ok { p.Receipts = append(p.Receipts, proof) }
 	}
 	sort.Slice(p.Receipts, func(i, j int) bool { return p.Receipts[i].CallID < p.Receipts[j].CallID })
 	p.SHA256 = uceWireDigest(*p)

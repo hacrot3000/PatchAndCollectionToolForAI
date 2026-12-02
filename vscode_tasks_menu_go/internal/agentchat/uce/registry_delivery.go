@@ -9,6 +9,10 @@ import (
 // A native observation binding is written before provider egress. It is not
 // evidence that a model saw the observation. Receipt IDs are scoped by the
 // registry key, not provider conversation IDs.
+// A canonical 256-item journal can hold up to 128 complete tool pairs.
+// Match the provider projection and durable checkpoint admission limits.
+const MaxWireDeliveryReceipts = 128
+
 type ObservationBinding struct {
  ObservationSHA256 string `json:"observation_sha256"`
  CatalogSHA256 string `json:"catalog_sha256"`
@@ -52,7 +56,8 @@ func(r *Registry) BindNativeObservation(scope RegistryScope,receipt string,refs 
 // or commits a provider response. It retains the first historical delivery
 // per reference; later compaction does not widen historical line authority.
 func(r *Registry) ConfirmHistoricalDelivery(scope RegistryScope,evidence []DeliveryEvidence)(int,error){
- if len(evidence)==0||len(evidence)>32{return 0,nil}
+ if len(evidence)==0{return 0,nil}
+ if len(evidence)>MaxWireDeliveryReceipts{return 0,errors.New("UCE wire delivery batch exceeds limit")}
  for _,e:=range evidence{if !e.valid(){return 0,errors.New("invalid UCE wire delivery evidence")}}
  done,err:=r.begin();if err!=nil{return 0,err};defer done()
  count:=r.confirmHistoricalDeliveryLocked(scope,evidence)
