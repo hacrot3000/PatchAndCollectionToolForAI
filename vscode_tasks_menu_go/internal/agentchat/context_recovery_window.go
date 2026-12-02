@@ -23,6 +23,16 @@ type recoveryWindow struct {
  SourceDigest string `json:"source_digest"`
  Items []recoveryWindowItem `json:"items"`
  Digest string `json:"digest"`
+ // Pending is a recipe for the exact last projection staged for a new
+ // request, NOT a provider-accepted window. Only a matching audited
+ // structured rejection and success can promote a composed recipe.
+ Pending *recoveryWindowProjection `json:"pending,omitempty"`
+}
+type recoveryWindowProjection struct {
+ PayloadSHA256 string `json:"payload_sha256"`
+ SourceCount int `json:"source_count"`
+ SourceDigest string `json:"source_digest"`
+ Items []recoveryWindowItem `json:"items"`
 }
 const maxRecoveryWindowBytes=256<<10
 
@@ -126,6 +136,70 @@ func makeRecoveryWindow(source,accepted []json.RawMessage,scope,binding string)(
  return w,true
 }
 
+// readRecoveryWindowLocked verifies private storage under the journal lock.
+func(s *Store)readRecoveryWindowLocked(x Session,scope string)(recoveryWindow,error){
+ var w recoveryWindow
+ path:=s.contextRecoveryWindowPath(x.ID)
+ fi,e:=os.Lstat(path);if e!=nil{return w,e}
+ if !fi.Mode().IsRegular()||fi.Mode().Perm()&0077!=0||fi.Size()>maxRecoveryWindowBytes{return w,ErrInvalidSession}
+ raw,e:=os.ReadFile(path);if e!=nil{return w,e}
+ if len(raw)>maxRecoveryWindowBytes||json.Unmarshal(raw,&w)!=nil||w.Version!=1||w.Binding!=cacheEpochBinding(x)||w.Scope!=scope||w.Digest!=recoveryWindowDigest(w)||!validRecoveryRecipe(w.SourceCount,w.SourceDigest,w.Items){return w,ErrInvalidSession}
+ return w,nil
+}
+func validRecoveryRecipe(count int,digest string,items []recoveryWindowItem)bool{
+ if count<1||count>MaxArchiveProjectionItems||!validGuardDigest(digest)||len(items)==0||len(items)>MaxArchiveProjectionItems{return false}
+ prev:=-1
+ for _,item:=range items{
+  if item.Index==-1&&recoverySummary(item.Summary){continue}
+  if item.Index<=prev||item.Index>=count||len(item.Summary)!=0{return false}
+  prev=item.Index
+ }
+ return true
+}
+func(s *Store)writeRecoveryWindowLocked(id string,w recoveryWindow)error{
+ w.Digest=recoveryWindowDigest(w)
+ raw,e:=json.Marshal(w);if e!=nil{return e};if len(raw)>maxRecoveryWindowBytes{return ErrInvalidSession}
+ tmp,e:=os.CreateTemp(s.dir,".agent-context-window-*");if e!=nil{return e}
+ defer os.Remove(tmp.Name());defer tmp.Close()
+ if e=tmp.Chmod(0600);e!=nil{return e}
+ if _,e=tmp.Write(raw);e!=nil{return e}
+ if e=tmp.Sync();e!=nil{return e}
+ if e=tmp.Close();e!=nil{return e}
+ if e=os.Rename(tmp.Name(),s.contextRecoveryWindowPath(id));e!=nil{return e}
+ return s.syncDirectory()
+}
+
+// Compose retained indices through the last applied recipe. Never infer
+// positions from a shortened source, or treat a pending recipe as accepted.
+// The old recipe is bound to the exact staged original payload by its hash.
+func composeRecoveryWindow(old recoveryWindow,short recoveryWindow,original []byte)(recoveryWindow,bool){
+ p:=old.Pending
+ if p==nil||p.PayloadSHA256!=ProviderPayloadDigest(original)||len(p.Items)!=short.SourceCount||
+  p.SourceCount<=old.SourceCount||!validRecoveryRecipe(p.SourceCount,p.SourceDigest,p.Items){return short,false}
+ // Verify that the pending mapping is precisely the old accepted recipe
+ // followed by all newly appended source indices, without reordering.
+ if len(p.Items)!=len(old.Items)+p.SourceCount-old.SourceCount{return short,false}
+ for i,it:=range old.Items{
+  if p.Items[i].Index!=it.Index||string(p.Items[i].Summary)!=string(it.Summary){return short,false}
+ }
+ for i,it:=range p.Items[len(old.Items):]{
+  if it.Index!=old.SourceCount+i||len(it.Summary)!=0{return short,false}
+ }
+ next:=short
+ next.SourceCount=p.SourceCount
+ next.SourceDigest=p.SourceDigest
+ next.Items=make([]recoveryWindowItem,0,len(short.Items))
+ for _,it:=range short.Items{
+  if it.Index==-1{next.Items=append(next.Items,it);continue}
+  if it.Index<0||it.Index>=len(p.Items){return short,false}
+  next.Items=append(next.Items,p.Items[it.Index])
+ }
+ if !validRecoveryRecipe(next.SourceCount,next.SourceDigest,next.Items){return short,false}
+ next.Pending=nil
+ next.Digest=recoveryWindowDigest(next)
+ return next,true
+}
+
 // Only a verified recorded structured length rejection followed by an exact
 // returned successful attempt may create this derived recipe. The caller is
 // the trusted retry loop, not a model or public API.
@@ -150,15 +224,15 @@ func(s *Store)RememberContextRecoveryWindow(id,owner,runID string,attempt uint64
   }
   if !confirmed{return ErrInvalidSession}
   w,ok:=makeRecoveryWindow(source,visible,scope,cacheEpochBinding(x));if !ok{return ErrInvalidSession}
-  raw,e:=json.Marshal(w);if e!=nil{return e};if len(raw)>maxRecoveryWindowBytes{return ErrInvalidSession}
-  tmp,e:=os.CreateTemp(s.dir,".agent-context-window-*");if e!=nil{return e}
-  defer os.Remove(tmp.Name());defer tmp.Close()
-  if e=tmp.Chmod(0600);e!=nil{return e}
-  if _,e=tmp.Write(raw);e!=nil{return e}
-  if e=tmp.Sync();e!=nil{return e}
-  if e=tmp.Close();e!=nil{return e}
-  if e=os.Rename(tmp.Name(),s.contextRecoveryWindowPath(id));e!=nil{return e}
-  return s.syncDirectory()
+  // If the original staged payload was an applied accepted window,
+  // compose back to its full source coordinates. If a matching pending
+  // mapping is damaged, preserve the previous accepted recipe.
+  if old,e:=s.readRecoveryWindowLocked(x,scope);e==nil&&old.Pending!=nil&&old.Pending.PayloadSHA256==ProviderPayloadDigest(original){
+   composed,ok:=composeRecoveryWindow(old,w,original)
+   if !ok{return ErrInvalidSession}
+   w=composed
+  }
+  return s.writeRecoveryWindowLocked(id,w)
  })
 }
 
@@ -174,12 +248,8 @@ func(s *Store)ApplyContextRecoveryWindow(id,owner string,revision uint64,p Provi
   if x.Owner!=owner||!s.matchesProject(x){return ErrNotFound}
   if x.Revision!=revision{return ErrStaleRevision}
   if x.RetryMode!=RetryLimited&&x.RetryMode!=RetryUnlimited{return ErrInvalidSession}
-  path:=s.contextRecoveryWindowPath(id)
-  fi,e:=os.Lstat(path);if e!=nil{return e}
-  if !fi.Mode().IsRegular()||fi.Mode().Perm()&0077!=0||fi.Size()>maxRecoveryWindowBytes{return ErrInvalidSession}
-  raw,e:=os.ReadFile(path);if e!=nil{return e}
-  var w recoveryWindow
-  if len(raw)>maxRecoveryWindowBytes||json.Unmarshal(raw,&w)!=nil||w.Version!=1||w.Binding!=cacheEpochBinding(x)||w.Scope!=scope||w.Digest!=recoveryWindowDigest(w)||w.SourceCount<1||w.SourceCount>=len(input)||len(w.Items)==0||len(w.Items)>MaxArchiveProjectionItems||w.SourceDigest!=recoveryInputDigest(input[:w.SourceCount]){return ErrInvalidSession}
+  w,e:=s.readRecoveryWindowLocked(x,scope);if e!=nil{return e}
+  if w.SourceCount>=len(input)||w.SourceDigest!=recoveryInputDigest(input[:w.SourceCount]){return ErrInvalidSession}
   retained:=make([]json.RawMessage,0,len(w.Items)+len(input)-w.SourceCount)
   prev:=-1
   for _,item:=range w.Items{
@@ -197,7 +267,13 @@ func(s *Store)ApplyContextRecoveryWindow(id,owner string,revision uint64,p Provi
   candidate,e=json.Marshal(req);if e!=nil{return e}
   if len(candidate)>=len(full){return ErrInvalidSession}
   if _,e=MeasureProviderPayload(p.APIType,candidate);e!=nil{return e}
-  return nil
+  // Persist only indices/digests for this exact candidate before returning
+  // it to the request builder. The accepted recipe itself stays unchanged.
+  // A write failure falls back to full input; no unbound composition.
+  mapping:=append([]recoveryWindowItem(nil),w.Items...)
+  for i:=w.SourceCount;i<len(input);i++{mapping=append(mapping,recoveryWindowItem{Index:i})}
+  w.Pending=&recoveryWindowProjection{PayloadSHA256:ProviderPayloadDigest(candidate),SourceCount:len(input),SourceDigest:recoveryInputDigest(input),Items:mapping}
+  return s.writeRecoveryWindowLocked(id,w)
  })
  if e!=nil{return full,false}
  return candidate,true
