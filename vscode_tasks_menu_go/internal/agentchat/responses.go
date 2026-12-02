@@ -56,7 +56,8 @@ type RequestConfig struct {
 	PromptCacheRetention        string
 	PromptCacheTTL              string
 	Instructions                string
-	CurrentInstructions         string // trusted, mutable server guidance; appended after stable native contract
+	CurrentInstructions         string // trusted, mutable server guidance
+	TrustedCurrentSuffix        bool // experimental wire-only developer suffix; never a HistoryItem
 	Mode                        ContextMode
 	PreviousResponseID          string
 	ConversationID              string
@@ -240,18 +241,26 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		}
 		c.Instructions += "\n\n" + guidance
 	}
-	c.Instructions += c.CurrentInstructions
+	// Keep current policy trusted in both layouts. Stateful requests must
+	// never accumulate old developer messages on the provider.
+	suffix := ""
+	if c.TrustedCurrentSuffix && c.Mode == Stateless && c.PreviousResponseID == "" && c.ConversationID == "" && strings.TrimSpace(c.CurrentInstructions) != "" && len(c.CurrentInstructions) <= maxItemBytes {
+		suffix = c.CurrentInstructions
+	} else {
+		c.Instructions += c.CurrentInstructions
+	}
 	if !c.EnableCollectionTool && c.NativeCollectionContract != "" {
 		// An installed native contract indicates a TaskDeck workspace prompt,
 		// not a generic transport-only caller. Override stale policy/pack examples
 		// without altering exact instructions of callers with no native contract.
-		c.Instructions += "\nCURRENT CAPABILITY: taskdeck_collect_workspace and taskdeck_ai_manifest are unavailable in this request. Do not call or bypass them; use only verified existing evidence or report the missing scope."
+		const disabled = "\nCURRENT CAPABILITY: taskdeck_collect_workspace and taskdeck_ai_manifest are unavailable in this request. Do not call or bypass them; use only verified existing evidence or report the missing scope."
+		if suffix != "" { suffix += disabled } else { c.Instructions += disabled }
 	}
 
 	if strings.TrimSpace(c.Model) == "" || len(c.Model) > 128 {
 		return nil, errors.New("invalid model")
 	}
-	if strings.TrimSpace(c.Instructions) == "" || len(c.Instructions) > maxInstructionsBytes {
+	if strings.TrimSpace(c.Instructions) == "" || len(c.Instructions)+len(suffix) > maxInstructionsBytes {
 		return nil, errors.New("mandatory instructions required or too large")
 	}
 	if len(c.Next) == 0 {
@@ -287,6 +296,15 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 	input, err := encodeHistory(items)
 	if err != nil {
 		return nil, err
+	}
+	// Use inline layout at the item/byte boundary; optimization must not
+	// introduce a new context admission limit.
+	if suffix != "" {
+		if len(input) >= maxItems || len(suffix) > maxItemBytes {
+			c.Instructions += suffix
+		} else {
+			input = append(input,map[string]string{"role":"developer","content":suffix})
+		}
 	}
 	req := map[string]any{
 		"model":        c.Model,
@@ -418,6 +436,14 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		return nil, err
 	}
 	if len(b) > maxRequestBytes {
+		if suffix != "" {
+			if len(input)>0&&input[len(input)-1]["role"]=="developer" {
+				req["input"]=input[:len(input)-1]
+				req["instructions"]=c.Instructions+suffix
+				b,err=json.Marshal(req)
+				if err==nil&&len(b)<=maxRequestBytes{return b,nil}
+			}
+		}
 		return nil, errors.New("AI request exceeds 4 MiB context limit")
 	}
 	return b, nil

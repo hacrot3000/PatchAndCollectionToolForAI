@@ -45,11 +45,19 @@ func BuildChatCompletionsRequest(responsesBody []byte) ([]byte, error) {
 	if len(in.Input) == 0 || len(in.Input) > maxItems {
 		return nil, errors.New("invalid canonical input length")
 	}
+	history,suffix,err:=splitTrustedWireSuffix(in.Input)
+	if err!=nil{return nil,err}
+	var stored bool
+	var envelope struct{Store bool `json:"store"`}
+	_ = json.Unmarshal(responsesBody,&envelope);stored=envelope.Store
+	if suffix!=""&&stored{return nil,errors.New("trusted suffix requires stateless replay")}
 	messages := make([]map[string]any, 0, len(in.Input)+1)
-	messages = append(messages, map[string]any{"role": "system", "content": in.Instructions})
+	role:="system"
+	if suffix!=""{role="developer"}
+	messages = append(messages, map[string]any{"role": role, "content": in.Instructions})
 	seenCalls := make(map[string]bool)
 	completedCalls := make(map[string]bool)
-	for _, rawItem := range in.Input {
+	for _, rawItem := range history {
 		var wire struct {
 			Role      string `json:"role"`
 			Type      string `json:"type"`
@@ -95,6 +103,10 @@ func BuildChatCompletionsRequest(responsesBody []byte) ([]byte, error) {
 		case "function_call_output":
 			messages = append(messages, map[string]any{"role": "tool", "tool_call_id": item.CallID, "content": item.Content})
 		}
+	}
+	if suffix!="" {
+		for id:=range seenCalls{if !completedCalls[id]{return nil,errors.New("trusted suffix after incomplete tool pair")}}
+		messages=append(messages,map[string]any{"role":"developer","content":suffix})
 	}
 	request := map[string]any{"model": in.Model, "messages": messages, "stream": false}
 	if len(in.PromptCacheOptions)!=0||!validPromptCacheLifetime(in.PromptCacheRetention,""){return nil,errors.New("incompatible Chat Completions cache lifetime")}

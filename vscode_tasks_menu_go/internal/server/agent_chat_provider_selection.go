@@ -142,6 +142,11 @@ type agentBoundProviderRequest struct {
 // attempts rebase from the canonical local transcript. Opaque provider
 // references and cache affinity must never cross providers.
 func (s *Server) agentBuildSelectionPayload(x agentchat.Session, p agentchat.ProviderConfig, m agentchat.ModelConfig, key string, original []byte, tools bool) ([]byte, error) {
+	// Provider switches must not carry an experimental developer message
+	// to a new endpoint that has not opted in. Preserve its full guidance
+	// inline, and preserve all ordinary input items byte-exact.
+	original,inlineErr:=agentchat.InlineTrustedCurrentSuffix(original)
+	if inlineErr!=nil{return nil,inlineErr}
 	var old map[string]json.RawMessage
 	if json.Unmarshal(original, &old) != nil || len(x.History) == 0 {
 		return nil, agentchat.ErrInvalidSession

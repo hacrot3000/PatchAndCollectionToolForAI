@@ -24,6 +24,9 @@ func MeasureProviderPayload(api string,canonical []byte)(ProviderPayloadMeasurem
  if len(canonical)==0||len(canonical)>maxRequestBytes{return m,errors.New("canonical payload exceeds technical size limit")}
  var fields map[string]json.RawMessage
  if json.Unmarshal(canonical,&fields)!=nil||fields==nil||len(fields["input"])==0{return m,errors.New("invalid canonical provider payload")}
+ // Validate the wire-only trusted suffix without widening canonical
+ // HistoryItem roles or treating arbitrary source text as trusted.
+ if _,err:=InlineTrustedCurrentSuffix(canonical);err!=nil{return m,err}
  m.CanonicalBytes=len(canonical)
  m.InstructionsBytes=len(fields["instructions"]);m.InputBytes=len(fields["input"]);m.ToolsBytes=len(fields["tools"])
  m.OtherBytes=m.CanonicalBytes-m.InstructionsBytes-m.InputBytes-m.ToolsBytes

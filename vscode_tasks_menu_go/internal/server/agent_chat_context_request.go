@@ -31,6 +31,8 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 		c.History = agentCompactProviderHistory(c.History)
 		c.Next = agentCompactProviderHistory(c.Next)
 	}
+	// Explicit experimental layout only for the legacy stateless builder.
+	c.TrustedCurrentSuffix = p.CacheTrustedSuffix && c.Mode == agentchat.Stateless
 	// Ask User is an interactive local legacy tool, not a Run Manager worker.
 	c.EnableAskUserTool = (c.EnablePatchTool || c.EnableEditTool) && x.Owner == "local" && !s.Config.SharedServerEnabled
 	c.EnableDatabaseTools=c.EnableCollectionTool&&s.agentDatabaseToolsAvailable(x)

@@ -99,6 +99,7 @@ func agentRetryConstrainedOutputPayload(payload []byte,p agentchat.ProviderConfi
 // current input and its source call(s) byte-exact at the field level. Never
 // rewrite the session journal or send another native tool execution.
 func agentRetryContextPayload(payload []byte)([]byte,bool){
+ payload,inlineErr:=agentchat.InlineTrustedCurrentSuffix(payload);if inlineErr!=nil{return nil,false}
  var req map[string]json.RawMessage
  if json.Unmarshal(payload,&req)!=nil||req==nil{return nil,false}
  if _,ok:=req["previous_response_id"];ok{return nil,false}

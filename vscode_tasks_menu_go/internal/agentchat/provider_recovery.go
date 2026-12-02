@@ -18,6 +18,7 @@ const incompleteRecoveryNote = "\nOUTPUT-BOUND RECOVERY (prior provider response
  "Do not dump large source files or repeat prior evidence; stay within max_output_tokens."
 
 func RetryConstrainedOutputPayload(payload []byte,p ProviderConfig)([]byte,int,bool){
+ payload,err:=InlineTrustedCurrentSuffix(payload);if err!=nil{return nil,0,false}
  var req map[string]json.RawMessage
  if json.Unmarshal(payload,&req)!=nil||req==nil{return nil,0,false}
  var current int
