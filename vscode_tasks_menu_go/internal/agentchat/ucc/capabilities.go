@@ -23,10 +23,10 @@ type CapabilityEntry struct {
 // DefaultCapabilities pins the normative UCC v1 mapping baseline for prompts/help.
 func DefaultCapabilities() []CapabilityEntry {
 	return []CapabilityEntry{
-		{NativeType: "pack", Verbs: []string{"pack", "zip"}, Notes: "pack/end path block; dir aliases"},
+		{NativeType: "pack", Verbs: []string{"pack", "zip"}, Notes: "inline paths or pack/end block; dir aliases"},
 		{NativeType: "file", Verbs: []string{"read", "file"}, Notes: "optional path:start:end range"},
 		{NativeType: "range", Verbs: []string{"read"}, Notes: "start_line/end_line"},
-		{NativeType: "search", Verbs: []string{"search", "search-r", "search_files", "content"}, Notes: "query on next line"},
+		{NativeType: "search", Verbs: []string{"search", "search-r", "search_files", "content"}, Notes: "query on next line; search-r defaults to regex"},
 		{NativeType: "find", Verbs: []string{"find"}, Notes: "patterns and collect flag"},
 		{NativeType: "command", Verbs: []string{"cmd", "command"}, Notes: "argv tail; execution=run for local command (script for strict existing script) with native execution grant; tail=N and grep=literal filter console; transport/profile_name/cwd/timeout/bytes options; native authority"},
 		{NativeType: "git", Verbs: []string{"git"}, Notes: "read-only allowlisted operation tokens only"},

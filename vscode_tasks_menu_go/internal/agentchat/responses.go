@@ -344,7 +344,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		// limit and exact project identity before any source inspection.
 		// Never reintroduce a second hard-coded Go Collection action parser.
 		tools, _ := req["tools"].([]any)
-		collectionDescription := "COLLECT FIRST: UCC dedicated actions before cmd; execution=run for approved local commands, tail=N and grep=literal."
+		collectionDescription := "Native COLLECT (UCC)."
 		if !c.EnableCompactCollectionTool {
 			collectionDescription = "Run native COLLECT using the current COLLECT_ACTION_SCHEMA.json. COLLECT FIRST: dedicated actions before command; execution=run for approved standalone local commands; tail_lines=N and grep=literal. Native consent and identity checks apply."
 		}
@@ -364,12 +364,12 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		req["tools"] = append(tools, map[string]any{
 			"type":        "function",
 			"name":        uce.ToolName,
-			"description": "UCE v1 edits or eligible non-COLLECT commands only; never replace COLLECT. Data-only; TaskDeck validates, previews and applies existing approval/lifecycle policy. See system contract.",
+			"description": "UCE v1 edit or eligible non-COLLECT command.",
 			"strict":      true,
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"e": map[string]string{"type": "string", "description": "Nonempty UCE v1 program (including run X profile commands)"},
+					"e": map[string]string{"type": "string"},
 				},
 				"required":             []string{"e"},
 				"additionalProperties": false,

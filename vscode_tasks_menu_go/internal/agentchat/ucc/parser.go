@@ -134,6 +134,21 @@ func Parse(raw string) (*Program, error) {
 			}
 			packType = verb
 			packOpen = true
+			if len(tokens) > 1 {
+				for _, token := range tokens[1:] {
+					p, err := resolvePath(token, lineNo)
+					if err != nil {
+						return nil, err
+					}
+					paths = append(paths, p)
+					if len(paths) > MaxPackPaths {
+						return nil, newError(CodeLimit, lineNo, actionCount, "too many pack paths")
+					}
+				}
+				if err := flushPack(lineNo); err != nil {
+					return nil, err
+				}
+			}
 		case "end":
 			return nil, newError(CodeSyntax, lineNo, 0, "end without open pack block")
 		case "read", "file":

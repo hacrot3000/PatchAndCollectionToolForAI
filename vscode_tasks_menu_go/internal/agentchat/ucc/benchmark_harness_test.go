@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -91,9 +92,27 @@ func TestUCPBenchmarkOwnerFiveActionCorpus(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire, _ := json.Marshal(map[string]string{"c": ownerProgram})
+	beforePack, rest, _ := strings.Cut(ownerProgram, "\npack\n")
+	pack, afterPack, _ := strings.Cut(rest, "\nend\n")
+	shortProgram := beforePack + "\npack " + strings.ReplaceAll(pack, "\n", " ") + "\n" + afterPack
+	shortNative, err := CompileRequest(shortProgram)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(shortNative, &lowered); err != nil {
+		t.Fatal(err)
+	}
+	delete(lowered, "id")
+	delete(lowered, "title")
+	if !reflect.DeepEqual(typed, lowered) {
+		t.Fatal("inline pack changed native actions")
+	}
+	shortWire, _ := json.Marshal(map[string]string{"c": shortProgram})
 	t.Logf("owner arguments: typed=%d compact=%d bytes (not tokens)", baseline.Len(), len(wire))
 	if os.Getenv("TASKDECK_UCP_TOKEN_CORPUS") == "1" {
-		pair, _ := json.Marshal([]string{"collect.args.owner", baseline.String(), string(wire)})
-		t.Logf("UCP_PAIR %s", pair)
+		for _, pair := range [][3]string{{"collect.args.owner", baseline.String(), string(shortWire)}, {"collect.args.pack_dialect", string(wire), string(shortWire)}, {"collect.args.freeform_unnegotiated", string(shortWire), shortProgram}} {
+			data, _ := json.Marshal(pair)
+			t.Logf("UCP_PAIR %s", data)
+		}
 	}
 }

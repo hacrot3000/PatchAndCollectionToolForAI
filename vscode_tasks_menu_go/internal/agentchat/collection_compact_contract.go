@@ -6,17 +6,14 @@ const NativeCollectionRecoveryGuidance = "INCOMPLETE/clipped: keep verified evid
 // mode is active. The native Python schema remains authoritative at execution.
 func compactCollectionToolContract(_ map[string]any) (map[string]any, string) {
 	props := map[string]any{
-		"c": map[string]any{
-			"type":        "string",
-			"description": "UCC v1, LF-separated: read HANDOFF.md; read src/a.go 1:40; db followed by one inline native SELECT AST JSON object (one action per line)",
-		},
+		"c": map[string]any{"type": "string"},
 	}
 	required := []string{"c"}
 	// The UCC compiler and installed Python schema validate these optional
 	// bounds. The transport must advertise what the dispatcher accepts.
-	props["limits"] = map[string]any{"type":"object","additionalProperties":true,"description":"Optional validated native COLLECT limits, e.g. max_search_file_bytes."}
+	props["limits"] = map[string]any{"type":"object","additionalProperties":true}
 	props["ai_context"] = map[string]any{"type":"object","properties":map[string]any{"request_full_sync":map[string]any{"type":"boolean"}},"additionalProperties":false}
-	guidance := "UCC v1: c is LF-separated native reads; e.g. read HANDOFF.md, read src/a.go 1:40, db + one inline SELECT AST. Quote paths; omit TaskDeck-bound identity/metadata. Prefer dedicated actions over cmd; native schema validates options. Result keys: s status, n native status, v verified, p partial, t text, x clipped, c receipt/coverage refs, u UCE refs, e error, w/k recovery, z ZIP, g coverage, h repair. " + NativeCollectionRecoveryGuidance + " Full artifacts stay local; recall C/L/F ranges. Help: taskdeck_ai_manifest name=UCC/UCE, catalog, full_sync or exact doc/part; request_full_sync asks for bounded prepared docs. DB grammar: taskdeck_ai_manifest name=DATABASE_SELECT_ACTIVE_BUILDER.md; SSH rules: UCC help."
+	guidance := "UCC v1, one action per LF: read src/a.go [1:40], pack path1 path2, db + one inline SELECT AST. Quote spaced paths; no identity/metadata. c receipt: C# D#=dir i:L# (! partial); archive local. recall C# path lo:hi or recall L#/F#/H# lo:hi. Result s=status,t=text,u=UCE refs,x=clipped/partial,p=partial,z=fallback ZIP,e=error. Absence of x/p on bound C or recall means not clipped/partial, not edit authority. " + NativeCollectionRecoveryGuidance + " Help: taskdeck_ai_manifest name=UCC (incl. SSH), UCE, catalog, full_sync or exact doc/part; ai_context.request_full_sync for prepared docs. SELECT: taskdeck_ai_manifest name=DATABASE_SELECT_ACTIVE_BUILDER.md."
 	return map[string]any{
 		"type":                 "object",
 		"properties":           props,
