@@ -58,10 +58,11 @@
   }
   const visibility=()=>{if(disposed)return;if(counts!==null)animate();if(!doc.hidden)refresh();};
   const tasks=()=>refresh();
+  const hint=()=>{if(!disposed&&canRead())schedule(250);};
   doc.addEventListener('visibilitychange',visibility);
   win.addEventListener('taskmenu:tasks',tasks);
-  win.addEventListener('taskmenu:agent-activity',tasks);
-  return {refresh,dispose(){disposed=true;generation++;if(timer)clearTimer(timer);timer=0;stopPulse();doc.removeEventListener('visibilitychange',visibility);win.removeEventListener('taskmenu:tasks',tasks);win.removeEventListener('taskmenu:agent-activity',tasks);title.setAgentPrefix('');}};
+  win.addEventListener('taskmenu:agent-activity',hint);
+  return {refresh,dispose(){disposed=true;generation++;if(timer)clearTimer(timer);timer=0;stopPulse();doc.removeEventListener('visibilitychange',visibility);win.removeEventListener('taskmenu:tasks',tasks);win.removeEventListener('taskmenu:agent-activity',hint);title.setAgentPrefix('');}};
  }
  root.TaskMenuAgentTabStatus={summarize,prefix,create};
  if(root.TaskMenuApp&&root.TaskMenuPageTitle&&root.document&&root.window){

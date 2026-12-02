@@ -21,3 +21,6 @@ D. Optional external webhook (Mattermost/Telegram) or local desktop native notif
 
 Acceptance: one event per actual transition; no notifications from auto-continuation gaps, no unsupported success claim, no duplicate on reload or multiple tabs, no owner leakage. Keep title indicator independent. Do not implement A–D until user chooses.
 References: https://developer.mozilla.org/en-US/docs/Web/API/Notifications_API ; https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API ; https://developer.mozilla.org/en-US/docs/Web/API/Push_API .
+
+## Integration follow-up
+- Parent 79b22825fb24b59471cf01060d69208a34168eb3. Coalesced local busy-state changes into an immediate activity refresh hint (250 ms); the authoritative read-only poll still owns state. Added no extra provider request. Corrected the previous questionnaire egress size gate after CI 46810850328 exposed 409 tool feedback too large. Canonically validated completed ask_user results now use MaxAskUserResultBytes; all other receipts retain their existing limit. The existing full lifecycle long-answer regression exercises the correction. New CI pending.

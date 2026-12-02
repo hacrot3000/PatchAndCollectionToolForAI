@@ -313,3 +313,5 @@ Add independent unchecked direct/indirect checkboxes to Legacy and Run Manager r
 
 ## Follow-up — larger owner questionnaire answers
 - Parent 93d582731bad9c8fcb8f1451e5c8c2e0125de34e. Reported input truncation in taskdeck_ask_user (not model output token budget). Raised per-answer limit from 1200 UTF-8 bytes to 32 KiB, canonical aggregate from 4096 bytes to 128 KiB, HTTP request to 256 KiB. Journal validation permits larger canonical completed ask_user records only; all other tool receipt bounds and security checks unchanged. Browser removes silent maxlength clipping, shows per-answer/aggregate UTF-8 byte counts and blocks oversized submission without deleting text. Added unit/HTTP/provider/UI regression source; CI pending. Existing sessions remain readable in new version; downgrade to older binaries can reject new long questionnaire records.
+
+- Follow-up after CI 46810850328: long owner answers were persisted but blocked by the generic PATCH feedback byte cap. Expanded only the canonical completed ask_user feedback path to MaxAskUserResultBytes after exact ValidAskUserRecord validation; no native receipt limit or authorization change. New CI pending.

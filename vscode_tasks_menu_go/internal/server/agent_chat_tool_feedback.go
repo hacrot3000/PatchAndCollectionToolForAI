@@ -348,7 +348,14 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 			}
 		}
 		output := strings.TrimSpace(sibling.Result)
-		if output == "" || len(output) > agentPatchFeedbackLimit {
+		feedbackLimit := agentPatchFeedbackLimit
+		// Only an exact canonical owner questionnaire can use the expanded
+		// answer budget. Native PATCH/COLLECT, denials and other receipts
+		// keep their original limits.
+		if sibling.Name == agentchat.AskUserToolName && sibling.Status == "done" && agentchat.ValidAskUserRecord(sibling, x.History) {
+			feedbackLimit = agentchat.MaxAskUserResultBytes
+		}
+		if output == "" || len(output) > feedbackLimit {
 			return agentDeliverResult{}, agentContinueError{409, "tool feedback is missing or too large"}
 		}
 		if sibling.TextFallback {

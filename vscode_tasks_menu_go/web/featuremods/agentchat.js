@@ -776,7 +776,9 @@ function agentDiscardRefusedTurn(id,turn){
 }
 function markAgentSessionBusy(id,busy){
  if(!id)return;
+ const changed=agentBusySessions.has(id)!==Boolean(busy);
  if(busy)agentBusySessions.add(id);else agentBusySessions.delete(id);
+ if(changed&&typeof CustomEvent==='function')window.dispatchEvent(new CustomEvent('taskmenu:agent-activity'));
  if(id===agentActive){
   agentUpdateSendAvailability(agentCurrentSession);newChat.disabled=busy;rename.disabled=busy;archive.disabled=busy;
   updateAgentModels();
