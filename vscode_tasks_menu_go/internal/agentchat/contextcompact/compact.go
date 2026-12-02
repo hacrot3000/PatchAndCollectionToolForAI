@@ -430,14 +430,31 @@ func FullHistory(history []agentchat.HistoryItem,p Policy)[]agentchat.HistoryIte
   }
   result=append(result,it)
  }
+ // Archive metadata describes the already archived prefix, not the current
+ // turn. Anchor unchanged metadata immediately after the first retained
+ // owner message so appending a normal turn does not move it on every replay.
+ // Actual archival still changes the prefix; do not freeze stale counts.
+ var archiveNotes []agentchat.HistoryItem
  if p.ArchivedPatchCalls>0{
   note:=fmt.Sprintf("TaskDeck has archived %d completed Native Patch receipts. Full receipts remain in the private journal.",p.ArchivedPatchCalls)
   if len(p.ArchivedPatchSummaries)>0{note+=" "+strings.Join(p.ArchivedPatchSummaries,"; ")}
-  result=appendBeforePending(result,agentchat.HistoryItem{Type:"assistant",Content:note},p.Next)
+  archiveNotes=append(archiveNotes,agentchat.HistoryItem{Type:"assistant",Content:note})
  }
  if p.ArchivedItems>0{
   note:=fmt.Sprintf("[TaskDeck archive checkpoint] %d older history items stored in %d durable segments. Exact evidence is NOT in this request; request scoped reads if required.",p.ArchivedItems,p.ArchivedParts)
-  result=appendBeforePending(result,agentchat.HistoryItem{Type:"assistant",Content:note},p.Next)
+  archiveNotes=append(archiveNotes,agentchat.HistoryItem{Type:"assistant",Content:note})
+ }
+ if len(archiveNotes)>0{
+  if len(result)>0&&result[0].Type=="user"{
+   anchored:=make([]agentchat.HistoryItem,0,len(result)+len(archiveNotes))
+   anchored=append(anchored,result[0])
+   anchored=append(anchored,archiveNotes...)
+   result=append(anchored,result[1:]...)
+  }else{
+   // Unusual history without an initial owner item: preserve the old
+   // pending-pair-safe position rather than inventing an anchor.
+   for _,note:=range archiveNotes{result=appendBeforePending(result,note,p.Next)}
+  }
  }
  if lifecycle.Content!=""{result=appendBeforePending(result,lifecycle,p.Next)}
  return result

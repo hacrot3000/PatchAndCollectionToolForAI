@@ -21,7 +21,12 @@ func agentBuildContextRequest(x agentchat.Session, model agentchat.ModelConfig, 
 // Checkpoints are optional derived projections, never a provider receipt,
 // PREPARED payload or execution authority. Failure falls back to rebuilding.
 func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentchat.Session, model agentchat.ModelConfig, p agentchat.ProviderConfig, credential string, c agentchat.RequestConfig) ([]byte, error) {
-	if c.EnableCompactCollectionTool {
+	// Full stateless replay must first compare ledger digests to canonical
+	// receipts and classify complete tool pairs. The final serializer already
+	// projects History+Next together. Early separate projection can change a
+	// receipt before the ledger check or give it a different representation
+	// once it moves from Next to History. Retain the legacy stateful path.
+	if c.EnableCompactCollectionTool && c.Mode != agentchat.Stateless {
 		x = agentCompactProviderSession(x)
 		c.History = agentCompactProviderHistory(c.History)
 		c.Next = agentCompactProviderHistory(c.Next)
@@ -128,9 +133,16 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	}
 	reason = "compact_local_limit"
 	last := err
+	// The bounded fallback still estimates against compacted provider
+	// evidence, as before. Only the full-history ledger path requires the
+	// original receipt before projection. Preserve exact current input.
+	fallbackHistory := x.History
+	if c.Mode == agentchat.Stateless && c.EnableCompactCollectionTool {
+		fallbackHistory = agentCompactProviderHistory(fallbackHistory)
+	}
 	for _, minimal := range []bool{false, true} {
 		policy.Minimal = minimal
-		c.History, _ = contextcompact.Build(x.History, policy)
+		c.History, _ = contextcompact.Build(fallbackHistory, policy)
 		body, e := agentchat.BuildResponsesRequest(c)
 		if e == nil {
 			_, e = agentchat.MeasureProviderPayload(p.APIType, body)

@@ -206,3 +206,21 @@ func TestAgentCacheEpochTracksActualToolsAndInstructions(t *testing.T){
   if e!=nil||d==nil||d.ID==b.ID||why=="append_only"{t.Fatal("changed trusted guidance not reflected",e,why)}
  }
 }
+
+
+func TestAgentCachedContextCanonicalLedgerBeforeCompactProjection(t *testing.T){
+ x:=agentchat.Session{History:[]agentchat.HistoryItem{
+  {Type:"user",Content:"owner goal"},
+  {Type:"function_call",CallID:"failed",Name:"taskdeck_submit_patch",Arguments:`{"patch_python":"private historical source"}`},
+  {Type:"function_call_output",CallID:"failed",Content:`{"status":"FAIL","run_id":"old-run","message":"failed native patch"}`},
+ }}
+ x.ToolCalls=[]agentchat.ToolCallRecord{{CallID:"failed",Name:"taskdeck_submit_patch",Status:"error",FeedbackSent:true,FeedbackStatus:"acknowledged",Result:x.History[2].Content}}
+ original:=x.History[2].Content
+ c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"trusted",EnableCompactCollectionTool:true,Next:[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}}
+ s:=&Server{}
+ for _,api:=range []string{"responses","chat_completions"}{
+  body,e:=s.agentBuildCachedContextRequest(nil,x,agentchat.ModelConfig{MaxInputTokens:65536},agentchat.ProviderConfig{APIType:api},"",c)
+  if e!=nil||strings.Contains(string(body),"private historical source")||!strings.Contains(string(body),"old-run"){t.Fatal("canonical ledger summary lost",api,e)}
+  if x.History[2].Content!=original||x.ToolCalls[0].Result!=original{t.Fatal("canonical receipt mutated")}
+ }
+}

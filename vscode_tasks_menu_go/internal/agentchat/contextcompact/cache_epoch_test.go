@@ -155,3 +155,30 @@ func TestSerializedEpochUsesFinalWireNotPreProjection(t *testing.T){
   })
  }
 }
+
+
+func TestFullHistoryArchiveNotesStayAtFixedPrefixAcrossTurns(t *testing.T){
+ for _,api:=range []string{"responses","chat_completions"}{
+  t.Run(api,func(t *testing.T){
+   h:=[]agentchat.HistoryItem{{Type:"user",Content:"original goal"},{Type:"assistant",Content:"first finding"}}
+   original:=append([]agentchat.HistoryItem(nil),h...)
+   p:=Policy{ArchivedItems:50,ArchivedParts:2,ArchivedPatchCalls:3,ArchivedPatchSummaries:[]string{"old completed receipt"},Next:[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}}
+   build:=func()[]agentchat.HistoryItem{return append(FullHistory(h,p),p.Next...)}
+   first:=build()
+   if first[0]!=h[0]||!strings.Contains(first[1].Content,"archived 3")||!strings.Contains(first[2].Content,"50 older")||!reflect.DeepEqual(h,original){t.Fatal("archive anchor or canonical history changed")}
+   h=append(h,p.Next...)
+   call:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"read",Arguments:"{}"}
+   h=append(h,call)
+   p.Next=[]agentchat.HistoryItem{{Type:"function_call_output",CallID:"read",Content:"exact receipt"}}
+   second:=build()
+   if !reflect.DeepEqual(first,second[:len(first)])||second[len(second)-2]!=call{t.Fatal("unchanged archive broke prefix or pending pair")}
+   c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"trusted",History:FullHistory(h,p),Next:p.Next}
+   body,e:=agentchat.BuildResponsesRequest(c)
+   if e!=nil||strings.Count(string(body),"exact receipt")!=1{t.Fatal("receipt lost",e)}
+   if api=="chat_completions"{if _,e=agentchat.BuildChatCompletionsRequest(body);e!=nil{t.Fatal(e)}}
+   p.ArchivedItems=60;p.ArchivedParts=3
+   changed:=build()
+   if !strings.Contains(changed[2].Content,"60 older")||strings.Contains(changed[2].Content,"50 older"){t.Fatal("stale archive metadata retained")}
+  })
+ }
+}
