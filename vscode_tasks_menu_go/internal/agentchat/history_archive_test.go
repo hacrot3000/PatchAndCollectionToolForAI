@@ -213,3 +213,53 @@ func TestHistoryArchiveNotesDoNotReduceJournalCapacity(t *testing.T){
  x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
  if x.HistoryArchiveParts!=parts+1||x.History[len(x.History)-1].Content!="New decision"{t.Fatal("real storage boundary not handled")}
 }
+
+func TestOrderedCollectionArchiveRestoresExactInterleaving(t *testing.T){
+ store,e:=NewStore(filepath.Join(t.TempDir(),"private"));if e!=nil{t.Fatal(e)}
+ x,e:=NewSession("local","/project","id","provider","model",Stateless);if e!=nil{t.Fatal(e)}
+ x.History=[]HistoryItem{{Type:"user",Content:"Original goal"}}
+ for i:=0;i<230;i++{
+  id:=fmt.Sprintf("read-%d",i)
+  x.History=append(x.History,HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:id,Arguments:`{"c":"read a"}`},HistoryItem{Type:"function_call_output",CallID:id,Content:"source "+id})
+  if i%25==0{x.History=append(x.History,HistoryItem{Type:"user",Content:"Owner decision "+id},HistoryItem{Type:"assistant",Content:"Finding "+id})}
+  if i==0 {x,e=store.Save(x,0);if e!=nil{t.Fatal(e)}}
+  if i==140{
+   x,e=store.Save(x,x.Revision);if e!=nil{t.Fatal(e)}
+   p,n,why,e:=store.RestoreOrderedCollectionHistory(x)
+   if e!=nil||n==0||why!="complete"{t.Fatal("first restore",n,why,e)}
+   // Check the second archive against the original full prefix below.
+   _=p
+  }
+ }
+ // Reconstruct the original transcript independently of archived metadata.
+ expected:=[]HistoryItem{{Type:"user",Content:"Original goal"}}
+ for i:=0;i<230;i++{
+  id:=fmt.Sprintf("read-%d",i)
+  expected=append(expected,HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:id,Arguments:`{"c":"read a"}`},HistoryItem{Type:"function_call_output",CallID:id,Content:"source "+id})
+  if i%25==0{expected=append(expected,HistoryItem{Type:"user",Content:"Owner decision "+id},HistoryItem{Type:"assistant",Content:"Finding "+id})}
+ }
+ x,e=store.Save(x,x.Revision);if e!=nil{t.Fatal(e)}
+ before,_:=json.Marshal(x.History)
+ p,n,why,e:=store.RestoreOrderedCollectionHistory(x)
+ want,_:=json.Marshal(expected);got,_:=json.Marshal(p.History)
+ if e!=nil||why!="complete"||x.HistoryArchiveParts<2||n==0||p.ArchivedHistoryItems!=0||p.HistoryArchiveParts!=0||string(want)!=string(got){t.Fatal("ordered archive reconstruction failed",n,why,e)}
+ saved,e:=store.Get(x.ID,x.Owner);if e!=nil{t.Fatal(e)}
+ after,_:=json.Marshal(saved.History)
+ if string(before)!=string(after)||saved.HistoryArchiveParts!=x.HistoryArchiveParts{t.Fatal("projection mutated journal")}
+ other:=x;other.Owner="other"
+ if _,_,_,e=store.RestoreOrderedCollectionHistory(other);!errors.Is(e,ErrNotFound){t.Fatal("cross-owner restore admitted",e)}
+ stale:=x;stale.Revision++
+ if _,_,_,e=store.RestoreOrderedCollectionHistory(stale);!errors.Is(e,ErrStaleRevision){t.Fatal("stale projection admitted",e)}
+ altered:=x;altered.History=append([]HistoryItem(nil),x.History...);altered.History[0].Content="changed anchor"
+ if _,n,why,e=store.RestoreOrderedCollectionHistory(altered);e!=nil||n!=0||why!="retained_prefix_changed"{t.Fatal("unverified prefix restored",n,why,e)}
+ // Legacy readers retain the exact Items checksum; missing order is not
+ // an invitation to prepend old observations in a guessed sequence.
+ path:=store.historyArchivePath(x.ID,x.HistoryArchiveParts)
+ raw,e:=os.ReadFile(path);if e!=nil{t.Fatal(e)}
+ var rec historyArchiveSegment
+ if json.Unmarshal(raw,&rec)!=nil{t.Fatal("invalid archive fixture")}
+ rec.Order=nil;rec.OrderSHA256=""
+ raw,_=json.Marshal(rec);if e=os.WriteFile(path,raw,0600);e!=nil{t.Fatal(e)}
+ if _,n,why,e=store.RestoreOrderedCollectionHistory(x);e!=nil||n!=0||why!="legacy_order_unavailable"{t.Fatal("legacy order guessed",n,why,e)}
+ if _,e=store.ArchivedCollectionHistory(x.ID,x.Owner,x.HistoryArchiveParts);e!=nil{t.Fatal("legacy audit unavailable",e)}
+}

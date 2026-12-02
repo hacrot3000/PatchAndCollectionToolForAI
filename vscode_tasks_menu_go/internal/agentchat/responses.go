@@ -61,6 +61,8 @@ type RequestConfig struct {
 	// Internal server stateless projection only: bounded room for generated
 	// archive/lifecycle notes and the current receipt before journal CAS.
 	AllowProjectionHeadroom bool
+	// Server-only verified ordered archive projection. Not a journal limit.
+	AllowArchiveProjection bool
 	Mode                        ContextMode
 	PreviousResponseID          string
 	ConversationID              string
@@ -88,6 +90,9 @@ const (
 	// Two archive notes, one lifecycle catalog and one current item. This
 	// does not raise the journal, per-item or 4 MiB request limits.
 	MaxProviderProjectionItems = maxItems + 4
+	// Independent hard bound for verified restored history. Bytes remain
+	// bounded by maxRequestBytes; generic callers keep the old item limit.
+	MaxArchiveProjectionItems = 1024
 	maxRequestBytes      = 4 << 20
 )
 
@@ -199,7 +204,10 @@ func UCEModeInstructions() string {
 // replaying local history rather than assuming the provider remembers it.
 func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 	itemLimit:=maxItems
-	if c.AllowProjectionHeadroom && c.Mode==Stateless && c.PreviousResponseID=="" && c.ConversationID=="" {itemLimit=MaxProviderProjectionItems}
+	if c.Mode==Stateless && c.PreviousResponseID=="" && c.ConversationID=="" {
+		if c.AllowProjectionHeadroom {itemLimit=MaxProviderProjectionItems}
+		if c.AllowArchiveProjection {itemLimit=MaxArchiveProjectionItems}
+	}
 	// Project a full replay together: a pending call can be in History
 	// while its output is in Next. The output must not change when replayed.
 	// Verified stateful chains retain their existing delta-only behavior.

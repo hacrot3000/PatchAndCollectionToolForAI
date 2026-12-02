@@ -107,7 +107,7 @@ func FullHistoryCacheEpoch(history,visible []agentchat.HistoryItem,p Policy,scop
 // No raw input is persisted; this cannot supply replay or prove upstream cache.
 func FullHistorySerializedEpoch(history []agentchat.HistoryItem,p Policy,scope,api string,body []byte,old *agentchat.CacheEpoch)(*agentchat.CacheEpoch,string){
  source:=append(append([]agentchat.HistoryItem(nil),history...),p.Next...)
- if len(source)<1||len(source)>agentchat.MaxProviderProjectionItems||len(body)==0||len(body)>4<<20{return nil,"full_history"}
+ if len(source)<1||len(source)>agentchat.MaxArchiveProjectionItems||len(body)==0||len(body)>4<<20{return nil,"full_history"}
  var wire struct{
   Instructions json.RawMessage `json:"instructions"`
   Tools json.RawMessage `json:"tools"`
@@ -123,7 +123,7 @@ func FullHistorySerializedEpoch(history []agentchat.HistoryItem,p Policy,scope,a
   wire.Instructions=wire.Messages[0]
   wire.Input=wire.Messages[1:]
  }else if api!="responses"||json.Unmarshal(body,&wire)!=nil||wire.Previous!=""||wire.Conversation!=""||wire.Store{return nil,"full_history"}
- if len(wire.Instructions)==0||len(wire.Input)<1||len(wire.Input)>agentchat.MaxProviderProjectionItems{return nil,"full_history"}
+ if len(wire.Instructions)==0||len(wire.Input)<1||len(wire.Input)>agentchat.MaxArchiveProjectionItems{return nil,"full_history"}
  // An actual final trusted developer suffix is not part of the stable
  // history prefix. Keep it in the request and in the attempt's full-wire
  // cache observation, but exclude it from this metadata-only prefix epoch.

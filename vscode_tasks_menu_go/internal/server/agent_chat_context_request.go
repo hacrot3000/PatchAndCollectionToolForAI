@@ -56,6 +56,17 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 		return body, err
 	}
 	old, readErr := store.ReadCacheEpoch(x.ID, x.Owner, x.Revision)
+	// Restore only verified ordered Collection archive history in this
+	// private provider projection. Keep the live journal/permissions intact.
+	archiveReason := ""
+	if x.HistoryArchiveParts>0 {
+		projected, restored, why, restoreErr := store.RestoreOrderedCollectionHistory(x)
+		archiveReason = fmt.Sprintf("; archive_restore=%s; restored_items=%d",why,restored)
+		if restoreErr==nil&&restored>0 {
+			x=projected
+			c.AllowArchiveProjection=true
+		}
+	}
 	// Token learning remains diagnostic only under full-history policy.
 	body, next, reason, err := agentBuildContextEpoch(x, model, p, c, old, true)
 	if err == nil {
@@ -68,7 +79,7 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 		if next != nil {
 			reason += "; epoch=" + next.ID
 		}
-		s.recordAgentDebugEvent(x.Owner, x.ID, "", "provider_cache", "cache.epoch", "", reason)
+		s.recordAgentDebugEvent(x.Owner, x.ID, "", "provider_cache", "cache.epoch", "", reason+archiveReason)
 	}
 	return body, err
 }

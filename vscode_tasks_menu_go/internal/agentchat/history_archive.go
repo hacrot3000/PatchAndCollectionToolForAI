@@ -36,6 +36,31 @@ type historyArchiveSegment struct {
  ItemCount int `json:"item_count"`
  SHA256 string `json:"sha256"`
  Items []HistoryItem `json:"items"`
+ // Optional ordered reconstruction metadata. Old readers still verify
+ // the original Items checksum. New readers never guess a v1 order.
+ Order *historyArchiveOrder `json:"order,omitempty"`
+ OrderSHA256 string `json:"order_sha256,omitempty"`
+}
+
+type historyArchiveOrder struct {
+ PrefixCount int `json:"prefix_count"`
+ Positions []int `json:"positions"`
+ RetainedSHA256 string `json:"retained_sha256"`
+}
+
+// Bind only immutable message fields (not request display statistics).
+func collectionHistoryOrderDigest(items []HistoryItem) string {
+ rows:=make([][8]string,0,len(items))
+ for _,it:=range items {
+  rows=append(rows,[8]string{it.Type,it.Content,it.CallID,it.Name,it.Arguments,it.OriginRunID,it.UserRequestID,it.ParentTurnID})
+ }
+ raw,_:=json.Marshal(rows)
+ return BodyDigest(raw)
+}
+
+func collectionArchiveOrderChecksum(rec historyArchiveSegment) string {
+ raw,_:=json.Marshal(struct{Session string;Sequence uint64;ItemsSHA256 string;Order *historyArchiveOrder}{rec.SessionID,rec.Sequence,rec.SHA256,rec.Order})
+ return BodyDigest(raw)
 }
 
 func (s *Store) historyArchivePath(id string, sequence uint64) string {
@@ -131,6 +156,15 @@ func (s *Store) archiveCollectionHistory(x *Session) error {
  record:=historyArchiveSegment{Format:"taskdeck-agent-collection-history-v1",
   SessionID:x.ID,Sequence:seq,ItemCount:len(archived),
   SHA256:hex.EncodeToString(sum[:]),Items:archived}
+ // Record the exact removed positions within the old prefix and bind
+ // its surviving items. Reverse each archive in descending sequence.
+ retainedPrefix:=make([]HistoryItem,0,until)
+ positions:=make([]int,0,len(archived))
+ for i:=0;i<until;i++ {
+  if removed[i]{positions=append(positions,i)}else{retainedPrefix=append(retainedPrefix,x.History[i])}
+ }
+ record.Order=&historyArchiveOrder{PrefixCount:until,Positions:positions,RetainedSHA256:collectionHistoryOrderDigest(retainedPrefix)}
+ record.OrderSHA256=collectionArchiveOrderChecksum(record)
  encoded,err:=json.Marshal(record)
  if err!=nil{return err}
  if len(encoded)>4<<20{return errors.New("Collection archive batch is unexpectedly oversized")}
@@ -166,7 +200,7 @@ func (s *Store) archiveCollectionHistory(x *Session) error {
 // readArchivedCollectionHistoryLocked uses the same verified immutable
 // archive decoder as the owner-scoped public API, while the caller already
 // holds Store.withLock. Never invoke the public API under that lock.
-func (s *Store) readArchivedCollectionHistoryLocked(x Session,part uint64)([]HistoryItem,error){
+func (s *Store) readArchivedCollectionSegmentLocked(x Session,part uint64)(*historyArchiveSegment,error){
  if !validID(x.ID)||part==0||part>x.HistoryArchiveParts{return nil,ErrNotFound}
  path:=s.historyArchivePath(x.ID,part)
  fi,e:=os.Lstat(path);if e!=nil{return nil,e}
@@ -178,7 +212,67 @@ func (s *Store) readArchivedCollectionHistoryLocked(x Session,part uint64)([]His
  payload,e:=json.Marshal(rec.Items);if e!=nil{return nil,e}
  digest:=sha256.Sum256(payload)
  if rec.SHA256!=hex.EncodeToString(digest[:]){return nil,ErrInvalidSession}
+ return &rec,nil
+}
+
+func (s *Store) readArchivedCollectionHistoryLocked(x Session,part uint64)([]HistoryItem,error){
+ rec,e:=s.readArchivedCollectionSegmentLocked(x,part)
+ if e!=nil{return nil,e}
  return rec.Items,nil
+}
+
+// RestoreOrderedCollectionHistory is a read-only provider projection. It
+// does not reinsert archived records into the journal or create tool rights.
+// Restore the newest contiguous verifiable suffix; stop at a legacy segment,
+// changed retained prefix (e.g. a later Patch archive), or technical bound.
+// Remaining archive counts stay explicit in the returned projection.
+func(s *Store) RestoreOrderedCollectionHistory(x Session)(Session,int,string,error){
+ result:=x
+ restored:=0
+ reason:="complete"
+ err:=s.withLock(func()error{
+  current,e:=s.readLocked(x.ID);if e!=nil{return e}
+  if current.Owner!=x.Owner||current.Workspace!=x.Workspace||current.ProjectID!=x.ProjectID||!s.matchesProject(current){return ErrNotFound}
+  if current.Revision!=x.Revision||current.HistoryArchiveParts!=x.HistoryArchiveParts||current.ArchivedHistoryItems!=x.ArchivedHistoryItems{return ErrStaleRevision}
+  // Bound local reconstruction independently of journal and final wire
+  // sizes. The final serializer still enforces its own 4 MiB hard limit.
+  const maxReconstructionBytes=16<<20
+  for part:=x.HistoryArchiveParts;part>0;part-- {
+   rec,e:=s.readArchivedCollectionSegmentLocked(current,part)
+   if e!=nil{reason="archive_unavailable";break}
+   o:=rec.Order
+   if o==nil&&rec.OrderSHA256==""{reason="legacy_order_unavailable";break}
+   if o==nil||rec.OrderSHA256!=collectionArchiveOrderChecksum(*rec)||len(o.Positions)!=len(rec.Items)||len(rec.Items)==0||o.PrefixCount<=len(rec.Items)||o.PrefixCount>maxItems+256||uint64(len(rec.Items))>result.ArchivedHistoryItems{
+    reason="archive_order_invalid";break
+   }
+   keep:=o.PrefixCount-len(rec.Items)
+   if keep>len(result.History)||collectionHistoryOrderDigest(result.History[:keep])!=o.RetainedSHA256{reason="retained_prefix_changed";break}
+   valid:=true
+   prev:=0
+   for i,pos:=range o.Positions {
+    if pos<=prev||pos>=o.PrefixCount||validHistoryItem(rec.Items[i])!=nil{valid=false;break}
+    prev=pos
+   }
+   if !valid{reason="archive_order_invalid";break}
+   if len(result.History)+len(rec.Items)>MaxArchiveProjectionItems{reason="archive_projection_item_limit";break}
+   merged:=make([]HistoryItem,0,len(result.History)+len(rec.Items))
+   ri,ki:=0,0
+   for i:=0;i<o.PrefixCount;i++ {
+    if ri<len(o.Positions)&&o.Positions[ri]==i{merged=append(merged,rec.Items[ri]);ri++}else{merged=append(merged,result.History[ki]);ki++}
+   }
+   merged=append(merged,result.History[keep:]...)
+   raw,e:=json.Marshal(merged)
+   if e!=nil{return e}
+   if len(raw)>maxReconstructionBytes{reason="archive_projection_byte_limit";break}
+   result.History=merged
+   result.ArchivedHistoryItems-=uint64(len(rec.Items))
+   result.HistoryArchiveParts=part-1
+   restored+=len(rec.Items)
+  }
+  return nil
+ })
+ if err!=nil{return x,0,"archive_projection_unavailable",err}
+ return result,restored,reason,nil
 }
 
 // ArchivedCollectionHistory returns historical evidence for audit without

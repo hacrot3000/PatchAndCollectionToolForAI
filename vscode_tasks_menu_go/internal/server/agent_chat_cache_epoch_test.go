@@ -398,3 +398,34 @@ func TestAgentCacheCorrectionPolicyUsesCurrentMutationMode(t *testing.T){
   })
  }
 }
+
+func TestAgentOrderedArchiveProjectionPreservesWirePrefix(t *testing.T){
+ store,e:=agentchat.NewStore(filepath.Join(t.TempDir(),"private"));if e!=nil{t.Fatal(e)}
+ x,e:=agentchat.NewSession("local","/project","id","provider","model",agentchat.Stateless);if e!=nil{t.Fatal(e)}
+ x.History=[]agentchat.HistoryItem{{Type:"user",Content:"Original goal"}}
+ for i:=0;i<127;i++{
+  id:=fmt.Sprintf("read-%d",i)
+  x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:id,Arguments:`{"c":"read a"}`},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:"source "+id})
+ }
+ x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"boundary",Arguments:`{"c":"read a"}`})
+ x.Status="requesting_ai"
+ x,e=store.Save(x,0);if e!=nil{t.Fatal(e)}
+ next:=agentchat.HistoryItem{Type:"function_call_output",CallID:"boundary",Content:"exact boundary receipt"}
+ server:=&Server{}
+ m:=agentchat.ModelConfig{MaxInputTokens:65536}
+ c:=agentchat.RequestConfig{Model:"model",Mode:agentchat.Stateless,Instructions:"trusted",EnableCollectionTool:true,EnableCompactCollectionTool:true,Next:[]agentchat.HistoryItem{next}}
+ // First wire is built before the journal crosses its storage limit.
+ p:=agentchat.ProviderConfig{APIType:"responses"}
+ first,e:=server.agentBuildCachedContextRequest(store,x,m,p,"",c);if e!=nil{t.Fatal(e)}
+ x.History=append(x.History,next)
+ x,e=store.Save(x,x.Revision);if e!=nil||x.HistoryArchiveParts==0{t.Fatal("archive boundary",e)}
+ // Append several turns beyond the previous 260-item wire limit.
+ for i:=0;i<10;i++{x.History=append(x.History,agentchat.HistoryItem{Type:"user",Content:fmt.Sprintf("Owner direction %d",i)},agentchat.HistoryItem{Type:"assistant",Content:fmt.Sprintf("Decision %d",i)})}
+ c.Next=[]agentchat.HistoryItem{{Type:"user",Content:"next step"}}
+ second,e:=server.agentBuildCachedContextRequest(store,x,m,p,"",c);if e!=nil{t.Fatal(e)}
+ var a,b struct{Instructions string;Input []json.RawMessage;Tools json.RawMessage}
+ if json.Unmarshal(first,&a)!=nil||json.Unmarshal(second,&b)!=nil||len(b.Input)<=agentchat.MaxProviderProjectionItems||len(a.Input)!=257||a.Instructions!=b.Instructions||string(a.Tools)!=string(b.Tools){t.Fatal("full restored projection lost")}
+ for i:=range a.Input{if string(a.Input[i])!=string(b.Input[i]){t.Fatalf("archive changed provider prefix at %d",i)}}
+ if _,e=agentchat.BuildChatCompletionsRequest(second);e!=nil{t.Fatal("restored chat completions rejected",e)}
+ if strings.Count(string(second),"exact boundary receipt")!=1||strings.Contains(string(second),"older history items stored"){t.Fatal("duplicate receipt or obsolete archive note")}
+}
