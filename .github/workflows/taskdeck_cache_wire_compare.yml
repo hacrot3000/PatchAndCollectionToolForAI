@@ -1,0 +1,42 @@
+name: TaskDeck offline cache wire comparison
+
+# Run only when this measurement harness changes, not on routine Agent
+# runtime commits. No secret, provider API, live journal, or native executor.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/taskdeck_cache_wire_compare.yml'
+      - 'scripts/cache_wire_fixture_compare.py'
+      - 'vscode_tasks_menu_go/internal/server/agent_chat_cache_cross_revision_fixture_test.go'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Compare identical synthetic workload across source revisions
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+        run: |
+          python3 scripts/cache_wire_fixture_compare.py --candidate "$GITHUB_SHA" > "$RUNNER_TEMP/cache-wire-compare.json"
+          cat "$RUNNER_TEMP/cache-wire-compare.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cache-wire-compare
+          path: ${{ runner.temp }}/cache-wire-compare.json
+          retention-days: 7
