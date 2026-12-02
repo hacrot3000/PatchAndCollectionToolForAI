@@ -52,6 +52,29 @@ class CacheABTests(unittest.TestCase):
         summary=next(iter(report.summarize(rows,0).values()))
         self.assertEqual(summary["backend_hint_counts"]["X-Upstream-Id"],{"reported":4,"comparable_transitions":2,"changed":1})
 
+    def test_single_report_stable_reused_and_key_breakdown(self):
+        rows=[]
+        for i,(read,connection,key) in enumerate([(0,"reused",False),(80,"reused",True),(0,"new",True)]):
+            r=trace(str(i),"s",f"success=true; input=100; read={read}; comparable=true")
+            r["events"] += [
+                {"event":"cache.prefix_quality","safe_message":"previous_coverage=100.00%; current_coverage=99.50%; common_segment_bytes=16000; reason=append_only; signal="+("zero_read_stable_local_prefix" if not read else "none")},
+                {"event":"cache.connection","safe_message":"http1_connection="+connection},
+                {"event":"affinity.header","safe_message":"session affinity sent; fingerprint=0123456789abcdef; headers=X-Session-Id,X-Session-Affinity,Session_id"}]
+            if key:
+                r["events"].append({"event":"affinity.cache_key","safe_message":"prompt_cache_key present; fingerprint=0123456789abcdef"})
+            rows.append(r)
+        with tempfile.TemporaryDirectory() as d:
+            p=self.write(d,"report.json",rows)
+            run=subprocess.run([sys.executable,str(pathlib.Path(report.__file__)),"--report",str(p)],capture_output=True,text=True)
+            self.assertEqual(run.returncode,0,run.stderr)
+            out=json.loads(run.stdout)
+            summary=out["strata"][0]["summary"]
+            self.assertEqual(out["warmup_per_session"],0)
+            self.assertEqual(summary["stable_prefix_connection_breakdown"]["http1_connection=reused"],{"samples":2,"zero_read":1,"zero_read_pct":50,"weighted_hit_pct":40})
+            self.assertEqual(summary["stable_prefix_key_hint_breakdown"]["both_match"]["samples"],2)
+            self.assertEqual(summary["stable_prefix_key_hint_breakdown"]["header_observed_only"]["zero_read"],1)
+            self.assertNotIn("0123456789abcdef",run.stdout)
+
     def test_invalid_comparable_and_warmup(self):
         self.assertIsNone(report.parse(trace("x","s","success=true; input=100; read=101; comparable=true")))
         self.assertIsNone(report.parse(trace("x","s","success=true; input=99999999999999; read=0; comparable=true")))

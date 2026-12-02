@@ -10,6 +10,9 @@ import statistics
 
 SAMPLE = re.compile(r"success=(true|false); input=(unreported|[0-9]{1,10}); read=(unreported|[0-9]{1,10}); comparable=(true|false)")
 BACKEND = re.compile(r"(X-Backend-Id|X-Upstream-Id|X-Provider-Id)=([0-9a-f]{16})")
+QUALITY = re.compile(r"previous_coverage=([0-9]{1,3}\.[0-9]{2})%; current_coverage=([0-9]{1,3}\.[0-9]{2})%; common_segment_bytes=([0-9]{1,10}); reason=([a-z_]+); signal=([a-z_]+)")
+KEY = re.compile(r"prompt_cache_key present; fingerprint=([0-9a-f]{16})")
+HEADER = re.compile(r"session affinity sent; fingerprint=([0-9a-f]{16}); headers=[A-Za-z0-9_,-]+")
 LIMIT = 2 << 20
 
 def load(paths):
@@ -75,6 +78,16 @@ def parse(t):
     if comparable == "true" and not (success == "true" and inp is not None and read is not None and 0 <= read <= inp <= 10**9 and inp > 0):
         return None
     quality = one("cache.prefix_quality").get("safe_message", "")
+    q = QUALITY.fullmatch(quality) if isinstance(quality, str) else None
+    prefix = "unreported"
+    if q and 0 <= float(q[1]) <= 100 and 0 <= float(q[2]) <= 100:
+        prefix = "stable" if float(q[1]) >= 95 and int(q[3]) >= 4096 else "changed_or_short"
+    key_message = one("affinity.cache_key").get("safe_message", "")
+    header_message = one("affinity.header").get("safe_message", "")
+    key = KEY.fullmatch(key_message) if isinstance(key_message, str) else None
+    header = HEADER.fullmatch(header_message) if isinstance(header_message, str) else None
+    # Absence of a diagnostic is not proof that the field was absent on wire.
+    key_hint = ("both_match" if key[1] == header[1] else "both_differ") if key and header else ("body_observed" if key else ("header_observed_only" if header else "unreported"))
     conn = one("cache.connection").get("safe_message", "")
     duration = sample.get("duration_ms")
     backend = one("cache.backend_hints").get("safe_message", "")
@@ -82,9 +95,19 @@ def parse(t):
     tail = one("cache.stream_tail").get("safe_message", "")
     return dict(scope=scope, session=t["session_id"], created=t["created_at"], success=success == "true", comparable=comparable == "true", input=inp, read=read,
                 ms=duration if type(duration) is int and duration >= 0 else None,
-                stable_zero="signal=zero_read_stable_local_prefix" in quality,
+                stable_zero=isinstance(quality, str) and "signal=zero_read_stable_local_prefix" in quality,
+                prefix=prefix, key_hint=key_hint,
                 connection=conn if conn in ("http1_connection=new", "http1_connection=reused", "http1_connection=unobserved") else "unreported",
                 backend=backend_parts, tail=tail if tail in ("tail=already_eof", "tail=drained", "tail=timeout", "tail=byte_limit", "tail=read_error") else "unreported")
+
+def breakdown(rows, field):
+    buckets = collections.defaultdict(list)
+    for r in rows:
+        buckets[r[field]].append(r)
+    return {k: dict(samples=len(v), zero_read=sum(r["read"] == 0 for r in v),
+                    zero_read_pct=100*sum(r["read"] == 0 for r in v)/len(v),
+                    weighted_hit_pct=100*sum(r["read"] for r in v)/sum(r["input"] for r in v))
+            for k,v in sorted(buckets.items())}
 
 def summarize(rows, warmup):
     groups = collections.defaultdict(list)
@@ -125,6 +148,9 @@ def summarize(rows, warmup):
             near_zero_count=nz, near_zero_pct=100*nz/len(valid) if valid else None,
             zero_near_zero_upper95_pct=100*(1-0.05**(1/len(valid))) if valid and nz == 0 else None,
             stable_prefix_zero=sum(r["stable_zero"] and r["read"] == 0 for r in valid),
+            prefix_breakdown=breakdown(valid,"prefix"),
+            stable_prefix_connection_breakdown=breakdown([r for r in valid if r["prefix"]=="stable"],"connection"),
+            stable_prefix_key_hint_breakdown=breakdown([r for r in valid if r["prefix"]=="stable"],"key_hint"),
             connection_states=dict(collections.Counter(r["connection"] for r in kept)),
             stream_tail_states=dict(collections.Counter(r["tail"] for r in kept)),
             backend_hint_counts={name:dict(reported=n, comparable_transitions=transitions[name], changed=changed[name]) for name,n in sorted(reported.items())},
@@ -150,12 +176,21 @@ def compare(a,b,warmup):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--a",nargs="+",required=True,help="baseline redacted exports")
-    ap.add_argument("--b",nargs="+",required=True,help="experiment redacted exports")
-    ap.add_argument("--warmup",type=int,default=1,help="exclude first N observed successes per session/stratum")
+    ap.add_argument("--a",nargs="+",help="baseline redacted exports")
+    ap.add_argument("--b",nargs="+",help="experiment redacted exports")
+    ap.add_argument("--report",nargs="+",help="inspect one or more exports without requiring an A/B experiment")
+    ap.add_argument("--warmup",type=int,help="exclude first N observed successes per session/stratum (report: 0, A/B: 1)")
     args=ap.parse_args()
+    if not ((args.report and not args.a and not args.b) or (args.a and args.b and not args.report)):
+        ap.error("choose --report OR both --a and --b")
+    if args.warmup is None: args.warmup=0 if args.report else 1
     if args.warmup<0: ap.error("warmup must be nonnegative")
     try:
+        if args.report:
+            data,warnings,_,_=load(args.report)
+            strata=[dict(scope=dict(zip(("provider","model","api","effort","context","stream","pipeline"),scope)),summary=summary) for scope,summary in summarize(data,args.warmup).items()]
+            print(json.dumps(dict(warnings=warnings,warmup_per_session=args.warmup,note="Observed trace windows only. Prefix coverage is a local segment comparison, not an upstream token guarantee. Header-only evidence is not proof of missing body key. No causal or live acceptance claim.",strata=strata),indent=2))
+            return
         a,wa,aid,asid=load(args.a);b,wb,bid,bsid=load(args.b)
         if aid & bid or asid & bsid:
             raise ValueError("overlapping observed experiment arms")
