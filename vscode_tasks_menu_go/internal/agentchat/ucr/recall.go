@@ -20,7 +20,7 @@ type RecallRequest struct {
 
 // RecallExcerpt reads at most MaxBytes from the ZIP member named Archive when
 // it matches the manifest file record for Path.
-func RecallExcerpt(z *zip.ReadCloser, m Manifest, req RecallRequest) (string, bool, error) {
+func RecallExcerpt(z *zip.Reader, m Manifest, req RecallRequest) (string, bool, error) {
 	if z == nil || req.Path == "" || req.MaxBytes < 1 {
 		return "", false, fmt.Errorf("invalid recall request")
 	}

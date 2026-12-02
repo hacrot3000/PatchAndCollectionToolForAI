@@ -48,6 +48,7 @@ type Scope struct {
 type Evidence struct {
 	CollectionID       string           `json:"collection_id"`
 	ReceiptID          string           `json:"receipt_id"`
+	ArtifactPath       string           `json:"artifact_path,omitempty"`
 	Status             string           `json:"status"`
 	ProjectKey         string           `json:"project_key,omitempty"`
 	ProjectID          string           `json:"project_id,omitempty"`
@@ -83,6 +84,7 @@ type Handle struct {
 	CollectionID string `json:"collection_id,omitempty"`
 	ActionIndex  int    `json:"action_index,omitempty"`
 	ArchivePath  string `json:"archive_path,omitempty"`
+	ArtifactPath string `json:"artifact_path,omitempty"`
 	Status       string `json:"status,omitempty"`
 	Scope        Scope  `json:"scope"`
 	SHA256       string `json:"sha256,omitempty"`
@@ -144,6 +146,9 @@ func Validate(e Evidence, scope Scope) error {
 	}
 	if scope.Workspace == "" && scope.SessionID == "" {
 		return fmt.Errorf("%w: registry scope required", ErrScope)
+	}
+	if e.ArtifactPath != "" && (!validDigest(e.ReceiptID) || scope.Owner == "" || scope.Workspace == "" || scope.SessionID == "") {
+		return fmt.Errorf("%w: exact receipt requires digest and conversation scope", ErrInvalid)
 	}
 	if e.ProjectKey != "" && scope.ProjectKey != "" && e.ProjectKey != scope.ProjectKey {
 		return fmt.Errorf("%w: project key", ErrScope)

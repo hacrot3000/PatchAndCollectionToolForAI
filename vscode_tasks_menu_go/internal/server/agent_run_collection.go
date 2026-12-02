@@ -187,7 +187,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		validationErr = recallParseErr
 	}
 	if !isRecall {
-		boundRequest, bindErr := agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: run.Spec.ConversationID, CallID: call.CallID, RunID: run.Spec.RunID, AttemptID: run.Spec.AttemptID, OwnerWorkspace: run.Spec.OwnerWorkspaceID, ExecWorkspace: inputs.ExecutionWorkspacePath, Generation: 1})
+		boundRequest, bindErr := agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: run.Spec.ConversationID, CallID: call.CallID, RunID: run.Spec.RunID, AttemptID: run.Spec.AttemptID, Owner: e.owner, OwnerWorkspace: run.Spec.OwnerWorkspaceID, ExecWorkspace: inputs.ExecutionWorkspacePath, Generation: 1})
 		request = boundRequest
 		if bindErr != nil {
 			validationErr = bindErr

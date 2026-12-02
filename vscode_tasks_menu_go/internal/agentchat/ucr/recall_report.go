@@ -9,7 +9,7 @@ import (
 
 // RecallReportExcerpt retrieves one exact action report from a verified
 // collection receipt. It never resolves a model-supplied archive path.
-func RecallReportExcerpt(z *zip.ReadCloser, m Manifest, action int, archive string, start, end, maxBytes int) (string, bool, error) {
+func RecallReportExcerpt(z *zip.Reader, m Manifest, action int, archive string, start, end, maxBytes int) (string, bool, error) {
 	if z == nil || action < 1 || archive == "" || start < 1 || end < start || end-start > 400 || maxBytes < 1 {
 		return "", false, fmt.Errorf("invalid report recall request")
 	}

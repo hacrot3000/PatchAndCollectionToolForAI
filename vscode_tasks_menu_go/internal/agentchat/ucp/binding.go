@@ -15,10 +15,12 @@ const BindingVersion = "ucp-bind-1"
 type ToolBinding struct {
 	Version        string                    `json:"ucp_version"`
 	ConversationID string                    `json:"conversation_id"`
+	InvocationID   string                    `json:"invocation_id,omitempty"`
 	CallID         string                    `json:"call_id,omitempty"`
 	RunID          string                    `json:"run_id,omitempty"`
 	AttemptID      string                    `json:"attempt_id,omitempty"`
 	Project        patchtool.ProjectIdentity `json:"project"`
+	Owner          string                    `json:"owner,omitempty"`
 	OwnerWorkspace string                    `json:"owner_workspace_id,omitempty"`
 	ExecWorkspace  string                    `json:"execution_workspace_id,omitempty"`
 	Generation     uint64                    `json:"generation"`

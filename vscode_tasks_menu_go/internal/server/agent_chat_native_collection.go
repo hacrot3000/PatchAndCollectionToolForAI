@@ -477,10 +477,6 @@ func agentCollectScriptContext(ctx context.Context, granted bool) context.Contex
 
 func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, request []byte, identity patchtool.ProjectIdentity, agentContextID string) (string, error) {
 	var err error
-	request, err = agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: agentContextID, ExecWorkspace: s.Workspace})
-	if err != nil {
-		return "", err
-	}
 	if agentContextID != "" {
 		requestFullSync := agentCollectRequestFullSync(request)
 		merged, err := agentMergeCollectAIContext(request, "agent_chat:"+agentContextID, requestFullSync)

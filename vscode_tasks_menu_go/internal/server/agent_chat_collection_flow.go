@@ -297,10 +297,8 @@ func (s *Server) agentChatRunCollection(
 			}
 			*x = saved
 			var nativeErr error
-			nativeRequest, bindErr := agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, OwnerWorkspace: x.Owner, ExecWorkspace: s.Workspace})
-			if bindErr != nil {
-				nativeErr = bindErr
-			} else {
+			nativeRequest, nativeErr = agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, Owner: x.Owner, OwnerWorkspace: s.Workspace, ExecWorkspace: s.Workspace})
+			if nativeErr == nil {
 				fresh, grantErr := store.Get(x.ID, x.Owner)
 				granted := grantErr == nil && !fresh.Archived && fresh.AutoExecuteCollection && (fresh.AutoCollection == nil || *fresh.AutoCollection) && fresh.ProjectID == identity.ID
 				observed, nativeErr = s.agentRunNativeCollection(agentCollectScriptContext(agentNativeWaitContext(ctx, s.Workspace, x.Owner, x.ID), granted), x.Owner, nativeRequest, identity, x.ID)

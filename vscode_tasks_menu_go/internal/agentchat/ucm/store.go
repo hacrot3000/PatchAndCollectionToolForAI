@@ -179,7 +179,7 @@ func (s *Store) Publish(scope Scope, e Evidence) ([]Handle, error) {
 	var cHandle Handle
 	for _, h := range rec.Handles {
 		if h.Kind == RefCollection && h.CollectionID == e.CollectionID {
-			if h.SHA256 != e.ReceiptID || h.Scope != scope {
+			if h.SHA256 != e.ReceiptID || h.Scope != scope || h.ArtifactPath != e.ArtifactPath {
 				return nil, fmt.Errorf("%w: collection handle identity conflict", ErrScope)
 			}
 			cHandle = h
@@ -188,7 +188,7 @@ func (s *Store) Publish(scope Scope, e Evidence) ([]Handle, error) {
 	}
 	if cHandle.Ref == "" {
 		cRef := newRef(RefCollection)
-		cHandle = Handle{Ref: cRef, Kind: RefCollection, CollectionID: e.CollectionID, Status: e.Status, Scope: scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete}
+		cHandle = Handle{Ref: cRef, Kind: RefCollection, CollectionID: e.CollectionID, ArtifactPath: e.ArtifactPath, Status: e.Status, Scope: scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete}
 		put(cHandle)
 		rec.Actions[cRef] = e.Actions
 		rec.Files[cRef] = append([]EvidenceFile(nil), e.Files...)
@@ -240,7 +240,7 @@ func (s *Store) Publish(scope Scope, e Evidence) ([]Handle, error) {
 		}
 		if logHandle.Ref == "" {
 			ref := newRef(RefLog)
-			logHandle = Handle{Ref: ref, Kind: RefLog, CollectionID: e.CollectionID, ActionIndex: action.Index, ArchivePath: action.ArchivePath, Status: e.Status, Scope: scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete && !action.Truncated}
+			logHandle = Handle{Ref: ref, Kind: RefLog, CollectionID: e.CollectionID, ActionIndex: action.Index, ArchivePath: action.ArchivePath, ArtifactPath: e.ArtifactPath, Status: e.Status, Scope: scope, SHA256: e.ReceiptID, Verified: true, Complete: !e.ResourceIncomplete && !action.Truncated}
 			put(logHandle)
 		}
 		out = append(out, logHandle)

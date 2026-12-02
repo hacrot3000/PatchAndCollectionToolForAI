@@ -169,8 +169,17 @@ func CompactWithRefs(m Manifest, scope ucm.Scope) (string, error) {
 // CompactWithStore additionally persists metadata-only handles so D/C survive
 // restart, compaction and provider switches without storing source bytes twice.
 func CompactWithStore(m Manifest, scope ucm.Scope, store *ucm.Store) (string, error) {
-	out := Compact(m)
+	return compactWithEvidence(m, scope, store, m.Evidence())
+}
+
+func CompactBoundReceipt(m Manifest, scope ucm.Scope, store *ucm.Store, artifact, digest string) (string, error) {
 	e := m.Evidence()
+	e.ArtifactPath, e.ReceiptID = artifact, digest
+	return compactWithEvidence(m, scope, store, e)
+}
+
+func compactWithEvidence(m Manifest, scope ucm.Scope, store *ucm.Store, e ucm.Evidence) (string, error) {
+	out := Compact(m)
 	if e.CollectionID == "" || e.ReceiptID == "" || len(e.Files) == 0 && len(e.Actions) == 0 {
 		return out, nil
 	}

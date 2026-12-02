@@ -2,8 +2,12 @@ package server
 
 import (
 	"archive/zip"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"os"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
@@ -26,15 +30,12 @@ func agentUCRAugmentObservation(root string, identity patchtool.ProjectIdentity,
 	if json.Unmarshal([]byte(observed), &probe) != nil || !probe.Verified || probe.ResultZip == "" {
 		return observed
 	}
-	compact, err := agentUCRCompactFromZip(root, probe.ResultZip, identity, agentUCRScopeFromRequest(requestJSON, root, identity))
-	if err != nil || compact == "" {
-		return observed
-	}
-	raw, err := json.Marshal(compact)
+	compact, err := agentUCRCompactFromZip(root, probe.ResultZip, identity, requestJSON)
 	if err != nil {
-		return observed
+		body["ucr_reference_error"], _ = json.Marshal(scrubAIContext(err.Error(), 180))
+	} else {
+		body["ucr_compact"], _ = json.Marshal(compact)
 	}
-	body["ucr_compact"] = raw
 	out, err := json.Marshal(body)
 	if err != nil {
 		return observed
@@ -42,48 +43,60 @@ func agentUCRAugmentObservation(root string, identity patchtool.ProjectIdentity,
 	return string(out)
 }
 
-// agentUCRScopeFromRequest reads the server-injected immutable binding. The
-// model never supplies this metadata; compact literals still carry full native
-// scope in private storage only.
-func agentUCRScopeFromRequest(requestJSON, root string, identity patchtool.ProjectIdentity) ucm.Scope {
-	scope := ucm.Scope{Workspace: root, ProjectKey: identity.Key, ProjectID: identity.ID}
+func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdentity, requestJSON string) (string, error) {
 	var request struct {
+		ID        string `json:"id"`
 		AIContext struct {
 			Binding ucp.ToolBinding `json:"ucp_binding"`
 		} `json:"ai_context"`
 	}
-	if json.Unmarshal([]byte(requestJSON), &request) != nil || !request.AIContext.Binding.Valid() {
-		return scope
+	if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
+		return "", errors.New("missing bound COLLECT invocation")
 	}
 	b := request.AIContext.Binding
-	scope.Owner = b.OwnerWorkspace
-	scope.Workspace = b.ExecWorkspace
-	scope.SessionID = b.ConversationID
-	scope.ProjectKey = b.Project.Key
-	scope.ProjectID = b.Project.ID
-	scope.RunID = b.RunID
-	return scope
-}
-
-func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdentity, scope ucm.Scope) (string, error) {
-	if _, err := agentNativeCollectionManifest(root, zipRel, identity); err != nil {
+	if err := ucp.ValidateBinding(b, identity); err != nil {
 		return "", err
 	}
+	if b.Owner == "" || b.OwnerWorkspace == "" || b.ExecWorkspace != root || b.InvocationID == "" || request.ID != b.InvocationID {
+		return "", errors.New("invalid bound COLLECT invocation scope")
+	}
+	return agentUCRReadExactZip(root, zipRel, identity, request.ID, "", func(_ *zip.Reader, m ucr.Manifest, digest string) (string, error) {
+		store, err := ucm.OpenStore(root)
+		if err != nil {
+			return "", err
+		}
+		return ucr.CompactBoundReceipt(m, agentUCMScope(root, identity, b.Owner, b.ConversationID, b.RunID), store, zipRel, digest)
+	})
+}
+
+// Verify and read the same open artifact; neither invocation nor digest can
+// resolve to another ZIP if the original is moved, replaced or cleaned up.
+func agentUCRReadExactZip(root, zipRel string, identity patchtool.ProjectIdentity, invocation, expectedDigest string, use func(*zip.Reader, ucr.Manifest, string) (string, error)) (string, error) {
 	path, err := agentNativeCollectionArtifactPath(root, zipRel, ".zip")
 	if err != nil {
 		return "", err
 	}
-	z, err := zip.OpenReader(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	defer z.Close()
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	z, err := zip.NewReader(f, st.Size())
+	if err != nil {
+		return "", err
+	}
+	var manifest ucr.Manifest
+	found := false
 	for _, entry := range z.File {
 		if entry.Name != "COLLECTION_MANIFEST.json" {
 			continue
 		}
-		if entry.UncompressedSize64 > 1<<20 {
-			return "", io.ErrUnexpectedEOF
+		if found || entry.UncompressedSize64 > 1<<20 {
+			return "", errors.New("invalid COLLECT manifest member")
 		}
 		rc, err := entry.Open()
 		if err != nil {
@@ -91,20 +104,31 @@ func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdent
 		}
 		raw, err := io.ReadAll(io.LimitReader(rc, (1<<20)+1))
 		_ = rc.Close()
-		if err != nil || len(raw) > 1<<20 {
-			return "", err
-		}
-		manifest, err := ucr.ParseManifestJSON(raw)
 		if err != nil {
 			return "", err
 		}
-		store, storeErr := ucm.OpenStore(root)
-		if storeErr != nil {
-			return ucr.CompactWithRefs(manifest, scope)
+		if len(raw) > 1<<20 {
+			return "", errors.New("COLLECT manifest exceeds limit")
 		}
-		return ucr.CompactWithStore(manifest, scope, store)
+		manifest, err = ucr.ParseManifestJSON(raw)
+		if err != nil {
+			return "", err
+		}
+		found = true
 	}
-	return "", io.EOF
+	if !found || manifest.RequestID != invocation || manifest.ProjectIdentity.Key != identity.Key || manifest.ProjectIdentity.ID != identity.ID ||
+		(manifest.CollectionStatus != "PASS" && manifest.CollectionStatus != "INCOMPLETE") {
+		return "", errors.New("COLLECT manifest does not match the bound invocation")
+	}
+	hash := sha256.New()
+	if _, err = io.Copy(hash, io.NewSectionReader(f, 0, st.Size())); err != nil {
+		return "", err
+	}
+	digest := fmt.Sprintf("%x", hash.Sum(nil))
+	if expectedDigest != "" && expectedDigest != digest {
+		return "", errors.New("COLLECT artifact digest mismatch")
+	}
+	return use(z, manifest, digest)
 }
 
 // agentUCRRecallFromZip returns a bounded source excerpt from a verified receipt.
@@ -138,7 +162,7 @@ func agentUCRRecallFromZip(root, zipRel string, identity patchtool.ProjectIdenti
 		if err != nil {
 			return "", false, err
 		}
-		return ucr.RecallExcerpt(z, manifest, req)
+		return ucr.RecallExcerpt(&z.Reader, manifest, req)
 	}
 	return "", false, io.EOF
 }

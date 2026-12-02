@@ -28,7 +28,7 @@ func TestRecallExcerptLineRange(t *testing.T) {
 	}
 	defer zr.Close()
 	m := Manifest{Files: []ManifestFile{{Path: "a.txt", ArchivePath: "sources/a.txt", SHA256: hex.EncodeToString(sum[:])}}}
-	out, partial, err := RecallExcerpt(zr, m, RecallRequest{Path: "a.txt", Start: 2, End: 2, MaxBytes: 4096})
+	out, partial, err := RecallExcerpt(&zr.Reader, m, RecallRequest{Path: "a.txt", Start: 2, End: 2, MaxBytes: 4096})
 	if err != nil || partial || out != "two" {
 		t.Fatalf("recall=%q partial=%v err=%v", out, partial, err)
 	}

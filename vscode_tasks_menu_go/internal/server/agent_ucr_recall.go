@@ -13,7 +13,6 @@ import (
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
-	"bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucr"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
@@ -98,15 +97,23 @@ func agentUCRRecallByHandle(root string, identity patchtool.ProjectIdentity, sco
 		if err != nil || handle.Kind != ucm.RefLog || handle.CollectionID == "" || handle.ArchivePath == "" {
 			return "", false, errors.New("log reference unavailable in bound collection scope")
 		}
-		zipRel, err := agentUCRFindCollectionZip(root, identity, handle.CollectionID)
-		if err != nil {
-			return "", false, err
+		var text string
+		var partial bool
+		if handle.ArtifactPath != "" {
+			text, err = agentUCRReadExactZip(root, handle.ArtifactPath, identity, handle.CollectionID, handle.SHA256, func(z *zip.Reader, m ucr.Manifest, _ string) (string, error) {
+				out, p, err := ucr.RecallReportExcerpt(z, m, handle.ActionIndex, handle.ArchivePath, request.Start, request.End, 16<<10)
+				partial = p
+				return out, err
+			})
+		} else {
+			zipRel, err := agentUCRFindCollectionZip(root, identity, handle.CollectionID)
+			if err != nil {
+				return "", false, err
+			}
+			text, partial, err = agentUCRRecallReportFromZip(root, zipRel, identity, handle.ActionIndex, handle.ArchivePath, request.Start, request.End)
+			return text, partial || handle.Status == "INCOMPLETE", err
 		}
-		text, partial, err := agentUCRRecallReportFromZip(root, zipRel, identity, handle.ActionIndex, handle.ArchivePath, request.Start, request.End)
-		if handle.Status == "INCOMPLETE" {
-			partial = true
-		}
-		return text, partial, err
+		return text, partial || !handle.Complete, err
 	}
 	if request.RefKind != 0 && request.RefKind != ucm.RefCollection {
 		return "", false, errors.New("unsupported UCM recall reference")
@@ -129,11 +136,21 @@ func agentUCRRecallByHandle(root string, identity patchtool.ProjectIdentity, sco
 	if !allowed {
 		return "", false, errors.New("path is not present in the verified collection")
 	}
+	req := ucr.RecallRequest{Path: request.Path, Start: request.Start, End: request.End, MaxBytes: 16 << 10}
+	if handle.ArtifactPath != "" {
+		var partial bool
+		text, err := agentUCRReadExactZip(root, handle.ArtifactPath, identity, handle.CollectionID, handle.SHA256, func(z *zip.Reader, m ucr.Manifest, _ string) (string, error) {
+			out, p, err := ucr.RecallExcerpt(z, m, req)
+			partial = p
+			return out, err
+		})
+		return text, partial, err
+	}
 	zipRel, err := agentUCRFindCollectionZip(root, identity, handle.CollectionID)
 	if err != nil {
 		return "", false, err
 	}
-	return agentUCRRecallFromZip(root, zipRel, identity, ucr.RecallRequest{Path: request.Path, Start: request.Start, End: request.End, MaxBytes: 16 << 10})
+	return agentUCRRecallFromZip(root, zipRel, identity, req)
 }
 
 func agentUCRFindCollectionZip(root string, identity patchtool.ProjectIdentity, collectionID string) (string, error) {
@@ -224,26 +241,7 @@ func agentUCRRecallReportFromZip(root, zipRel string, identity patchtool.Project
 		if err != nil {
 			return "", false, err
 		}
-		return ucr.RecallReportExcerpt(z, manifest, action, archive, start, end, 16<<10)
+		return ucr.RecallReportExcerpt(&z.Reader, manifest, action, archive, start, end, 16<<10)
 	}
 	return "", false, io.EOF
-}
-
-func agentUCRBoundScope(root string, identity patchtool.ProjectIdentity, requestJSON string) ucm.Scope {
-	scope := ucm.Scope{Workspace: root, ProjectKey: identity.Key, ProjectID: identity.ID}
-	var req struct {
-		AIContext struct {
-			Binding ucp.ToolBinding `json:"ucp_binding"`
-		} `json:"ai_context"`
-	}
-	if json.Unmarshal([]byte(requestJSON), &req) == nil && req.AIContext.Binding.Valid() {
-		binding := req.AIContext.Binding
-		scope.Owner = binding.OwnerWorkspace
-		scope.Workspace = binding.ExecWorkspace
-		scope.SessionID = binding.ConversationID
-		scope.ProjectKey = binding.Project.Key
-		scope.ProjectID = binding.Project.ID
-		scope.RunID = binding.RunID
-	}
-	return scope
 }

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"strings"
 	"testing"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucr"
@@ -22,11 +21,11 @@ func TestAgentUCRAugmentObservation(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{"status": "PASS", "evidence_verified": true, "result_zip": zipRel})
 	out := agentUCRAugmentObservation(root, id, string(body), "")
 	var probe map[string]any
-	if err := json.Unmarshal([]byte(out), &probe); err != nil || probe["ucr_compact"] == nil {
-		t.Fatalf("missing ucr_compact: %s", out)
+	if err := json.Unmarshal([]byte(out), &probe); err != nil || probe["ucr_compact"] != nil || probe["ucr_reference_error"] == nil {
+		t.Fatalf("unbound receipt must not publish references: %s", out)
 	}
-	if !strings.Contains(probe["ucr_compact"].(string), "C ") {
-		t.Fatalf("unexpected compact: %+v", probe["ucr_compact"])
+	if probe["result_zip"] != zipRel {
+		t.Fatal("unbound receipt lost the native locator")
 	}
 }
 
@@ -39,8 +38,8 @@ func TestAgentUCRRecallFromZip(t *testing.T) {
 	zw := zip.NewWriter(buf)
 	mf, _ := json.Marshal(map[string]any{
 		"collection_status": "PASS",
-		"project_identity":    id,
-		"files": []map[string]any{{"path": "a.txt", "archive_path": "sources/a.txt", "sha256": hex.EncodeToString(sum[:])}},
+		"project_identity":  id,
+		"files":             []map[string]any{{"path": "a.txt", "archive_path": "sources/a.txt", "sha256": hex.EncodeToString(sum[:])}},
 	})
 	w, _ := zw.Create("COLLECTION_MANIFEST.json")
 	_, _ = w.Write(mf)
