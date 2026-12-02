@@ -174,3 +174,44 @@ Batch 1 core CI 46792761389 FAILED: server TestAgentCollectionRepairBudgetChangi
 - Share parsed-envelope suffix validation with payload measurement; do not marshal a second full body merely to validate diagnostics. Actual recovery still validates and inlines.
 - Historical Evidence Catalog: selected bounded latest exact lifecycle observations already occupy the latest safe position before the mandatory pending call/output. Added a regression proving a changed lifecycle observation cannot move to the stable prefix, freeze a stale disposition, or split the current receipt in either API. Do not force a new untrusted-data-tail protocol solely to improve cache hit; that would require a new provider semantic contract and could change mandatory receipt ordering. This is the supported source design boundary, not a live provider test dependency.
 - Source progress excludes live validation. Remaining: integrated CI for 12/13, final diagnostics/epoch audit, documentation/checklist and source regression cleanup. R2D hit rate, backend stickiness, provider cache key/lifetime compatibility and actual A/B measurements are external acceptance only.
+
+
+### Batch 14 — final source audit: serialized stable-prefix epochs
+
+- Baseline `e2522f2758d976a20be83cb2b394f3650595feec`. Batch 12 core CI 46803376491: all AgentChat packages PASS; only logged server failure was pre-existing UI attachment assertion. Batch 13 core CI 46804077953: only logged server failure was the same assertion. Independent UI bootstrap remains red; full repository CI is not claimed green.
+- Fixed diagnostic epoch scope hashing pre-serialization budget instructions (including mutable developer suffix). Scope now excludes this redundant budget text and binds actual wire instructions/tools. Full budget text still used for all compaction calculations. Actual validated final developer suffix remains in request and per-attempt whole-wire prefix comparison; prefix-only epoch omits just that final item, in separate versioned layout namespace, with explicit stable_prefix_identical/stable_prefix_append_only reasons. Inline/static authority changes still reset epoch. Metadata cannot authorize replay. Regression source covers both APIs, latest objective, layout/static changes and no replay. Integrated CI pending.
+
+## Source delivery checklist (excludes live R2D validation)
+
+Implementation scope is the TaskDeck side of the cache recovery plan. All following source workstreams have an implementation or a documented conservative design boundary; automated verification of the final revision is tracked separately. This is not a claim of zero remaining bugs or of measured cache improvement.
+
+- [x] Stable combined History+Next projection (UCE/UCC/UCP), historical pack and archive anchor, exact canonical failed receipt matching.
+- [x] Historical Evidence Catalog: bounded latest observations, no stale lifecycle, latest pending-safe position, no promotion to developer. Preserve current mandatory call/output.
+- [x] Exact wire metadata epoch, last-success prefix quality and comparable cache usage; distinguish stable-prefix epoch from full payload identity.
+- [x] Legacy and Unified affinity headers/body key, explicit retention fields, owner/project/credential isolation, provider version binding.
+- [x] Opt-in verified trusted suffix with recent credential-bound probe; inline fallback; hot-switch/recovery retain guidance and current native consent.
+- [x] Opt-in HTTP/1 connection reuse, per-attempt fresh DNS, pinned TLS, no redirects/proxy/automatic POST replay, bounded SSE tail, configuration/credential invalidation.
+- [x] Separate Unified attempt traces and bounded concurrent success baseline.
+- [x] Redacted offline A/B tool, exact sample handling, arm isolation, backend/tail diagnostics, synthetic tests in existing CI.
+- [x] Source audit, regression fixtures and operational handoff; no live test required to mark implementation delivered.
+
+### Configuration and rollback reference
+
+Default existing behavior is preserved: custom HTTPS gateway session headers; official API affinity off; no extra body key, retention, pooled transport or developer suffix unless explicitly selected. Provider settings are ordinary provider JSON in the existing UI. Do not include secrets in exported debug.
+
+| Setting | Supported values / gate | Rollback |
+| --- | --- | --- |
+| cache_affinity | headers, prompt_cache_key, both, off; default per endpoint | headers for a custom gateway or off |
+| cache_session_header | X-Session-Id, X-Session-Affinity, session_id, x-opencode-session; omit for default headers | remove field |
+| prompt_cache_retention | in_memory or 24h; explicit provider support | remove field |
+| prompt_cache_ttl | 30m or 12h; Responses-compatible only, mutually exclusive with retention | remove field |
+| cache_connection_reuse | true; opt-in bound HTTP/1 transport | false or remove |
+| cache_trusted_suffix | true plus fresh successful consented probe, exact config/model/credential | false or remove; inline trusted policy |
+
+Change one setting at a time. Existing immutable sending attempts are not retroactively rewritten. Legacy explicit selection can adopt a new binding for next eligible retry/turn; Unified pinned runs retain their immutable config. Idle pool invalidation does not cancel current requests. Never enable unsupported gateway fields on the assumption that a probe guarantees provider caching.
+
+Offline verification: `python -m unittest discover -s scripts -p test_cache_ab_report.py`; compare independent redacted exports with `python scripts/cache_ab_report.py --a baseline.json --b experiment.json --warmup 1`. Source tests use Go fixtures and local TLS, not R2D. Report observed sample windows and missing/truncated data separately.
+
+### External acceptance queue — excluded from source progress
+
+R2D gateway forwarding/stickiness, supported cache body fields/lifetime, role serialization, actual token hit/near-zero rates and A/B latency/cost remain NOT_MEASURED. User will supply live reports later. Target 85–95% weighted hit and <1% near-zero remains a goal conditional on provider support; no guarantee. Keep experiments opt-in pending evidence. Existing unrelated UI bootstrap/attachment regression remains visible, not silently waived.

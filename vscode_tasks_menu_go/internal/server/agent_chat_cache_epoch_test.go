@@ -224,3 +224,31 @@ func TestAgentCachedContextCanonicalLedgerBeforeCompactProjection(t *testing.T){
   if x.History[2].Content!=original||x.ToolCalls[0].Result!=original{t.Fatal("canonical receipt mutated")}
  }
 }
+
+
+func TestAgentCacheEpochTrustedSuffixScopeUsesActualWireLayout(t *testing.T){
+ for _,api:=range []string{"responses","chat_completions"}{
+  t.Run(api,func(t *testing.T){
+   x:=agentchat.Session{History:[]agentchat.HistoryItem{{Type:"user",Content:"goal"},{Type:"assistant",Content:"verified observation"}}}
+   p:=agentchat.ProviderConfig{APIType:api}
+   m:=agentchat.ModelConfig{MaxInputTokens:65536}
+   c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"trusted static policy",CurrentInstructions:"\nCurrent objective A",TrustedCurrentSuffix:true,Next:[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}}
+   first,old,_,e:=agentBuildContextEpoch(x,m,p,c,nil,true)
+   if e!=nil||old==nil||old.VisibleCount!=3{t.Fatal("initial suffix epoch",e)}
+   c.CurrentInstructions="\nCurrent objective B"
+   second,same,why,e:=agentBuildContextEpoch(x,m,p,c,old,true)
+   if e!=nil||same==nil||same.ID!=old.ID||why!="stable_prefix_identical"{t.Fatal("dynamic guidance reset stable prefix",why,e)}
+   if string(first)==string(second)||!strings.Contains(string(second),"Current objective B")||strings.Contains(string(second),"Current objective A"){t.Fatal("stale guidance or unchanged actual payload")}
+   x.History=append(x.History,c.Next...)
+   c.Next=[]agentchat.HistoryItem{{Type:"user",Content:"new turn"}}
+   _,next,why,e:=agentBuildContextEpoch(x,m,p,c,same,true)
+   if e!=nil||next==nil||next.ID!=same.ID||why!="stable_prefix_append_only"{t.Fatal("append prefix",why,e)}
+   c.TrustedCurrentSuffix=false
+   _,inline,why,e:=agentBuildContextEpoch(x,m,p,c,next,true)
+   if e!=nil||inline==nil||inline.ID==next.ID||why!="full_history"{t.Fatal("layout change not reset",why,e)}
+   c.CurrentInstructions="\nCurrent objective C"
+   _,changed,why,e:=agentBuildContextEpoch(x,m,p,c,inline,true)
+   if e!=nil||changed==nil||changed.ID==inline.ID||why!="full_history"{t.Fatal("actual inline instruction change hidden",why,e)}
+  })
+ }
+}

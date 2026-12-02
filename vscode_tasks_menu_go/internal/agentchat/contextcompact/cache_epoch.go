@@ -124,9 +124,23 @@ func FullHistorySerializedEpoch(history []agentchat.HistoryItem,p Policy,scope,a
   wire.Input=wire.Messages[1:]
  }else if api!="responses"||json.Unmarshal(body,&wire)!=nil||wire.Previous!=""||wire.Conversation!=""||wire.Store{return nil,"full_history"}
  if len(wire.Instructions)==0||len(wire.Input)<1||len(wire.Input)>256{return nil,"full_history"}
+ // An actual final trusted developer suffix is not part of the stable
+ // history prefix. Keep it in the request and in the attempt's full-wire
+ // cache observation, but exclude it from this metadata-only prefix epoch.
+ // Distinct scope/reasons prevent claiming the whole request is append-only.
+ suffix,err:=agentchat.TrustedCurrentSuffix(body)
+ if err!=nil{return nil,"full_history"}
+ layout:="inline"
+ if suffix!=""{
+  if len(wire.Input)<2{return nil,"full_history"}
+  var tail struct{Role string `json:"role"`;Content string `json:"content"`}
+  if json.Unmarshal(wire.Input[len(wire.Input)-1],&tail)!=nil||tail.Role!="developer"||tail.Content!=suffix{return nil,"full_history"}
+  wire.Input=wire.Input[:len(wire.Input)-1]
+  layout="trusted_suffix"
+ }
  // Versioned namespace forces a one-time diagnostic reset of old epochs.
- // Include the actual static/dynamic instructions and tools, not estimates.
- scope=agentchat.BodyDigest([]byte("serialized-epoch-v1\x00"+scope+"\x00"+api+"\x00"+agentchat.BodyDigest(wire.Instructions)+"\x00"+agentchat.BodyDigest(wire.Tools)))
+ // Hash actual serialized instructions and tools, not token estimates.
+ scope=agentchat.BodyDigest([]byte("serialized-epoch-v2\x00"+scope+"\x00"+api+"\x00"+layout+"\x00"+agentchat.BodyDigest(wire.Instructions)+"\x00"+agentchat.BodyDigest(wire.Tools)))
  wireDigest:=func(items []json.RawMessage)string{
   // Hash each complete serialized item, not delimiter-joined content.
   hashes:=make([]string,0,len(items))
@@ -141,6 +155,7 @@ func FullHistorySerializedEpoch(history []agentchat.HistoryItem,p Policy,scope,a
  if old!=nil&&old.Scope==scope&&old.SourceCount>0&&old.SourceCount<=len(source)&&epochSourceDigest(source[:old.SourceCount])==old.SourceDigest&&old.VisibleCount>0&&old.VisibleCount<=len(wire.Input)&&len(old.Visible)==0&&wireDigest(wire.Input[:old.VisibleCount])==old.VisibleDigest{
   id=old.ID
   if old.VisibleCount<len(wire.Input){reason="append_only"}else{reason="identical"}
+  if suffix!=""{reason="stable_prefix_"+reason}
  }
  return &agentchat.CacheEpoch{ID:id,Scope:scope,SourceCount:len(source),SourceDigest:digest,VisibleCount:len(wire.Input),VisibleDigest:visible},reason
 }

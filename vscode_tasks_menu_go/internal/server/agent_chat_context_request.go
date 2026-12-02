@@ -110,7 +110,12 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	policy := agentContextPolicy(x, model, budgetInstructions, c.Next, false)
 	scoped := policy
 	scoped.Next = nil
-	scopeBytes, _ := json.Marshal([]any{"cache-epoch-full-v3", agentchat.RunProviderConfigVersion(p, model), c.Model, c.Mode, c.ReasoningEffort, c.EnablePatchTool, c.EnableEditTool, c.EnableCollectionTool, c.EnableAskUserTool, c.EnableDatabaseTools, c.NativeCollectionContract, c.PromptCacheKey, scoped})
+	// The final serialized epoch hashes the actual instruction envelope and
+	// tools. Do not bind it a second time to the pre-serialization budget
+	// text (which includes a mutable trusted suffix even when not inline).
+	// Keep the full instructions in policy for every budget calculation.
+	scoped.Instructions = ""
+	scopeBytes, _ := json.Marshal([]any{"cache-epoch-full-v4", agentchat.RunProviderConfigVersion(p, model), c.Model, c.Mode, c.ReasoningEffort, c.EnablePatchTool, c.EnableEditTool, c.EnableCollectionTool, c.EnableAskUserTool, c.EnableDatabaseTools, c.NativeCollectionContract, c.PromptCacheKey, scoped})
 	scope := agentchat.BodyDigest(scopeBytes)
 	// Always try the full valid history first. Token estimates, cache misses,
 	// changed instructions and low cache headroom are not compaction triggers.

@@ -182,3 +182,23 @@ func TestFullHistoryArchiveNotesStayAtFixedPrefixAcrossTurns(t *testing.T){
   })
  }
 }
+
+
+func TestSerializedEpochTrustedSuffixNeverBecomesReplay(t *testing.T){
+ for _,api:=range []string{"responses","chat_completions"}{
+  h:=[]agentchat.HistoryItem{{Type:"user",Content:"goal"}}
+  p:=Policy{Next:[]agentchat.HistoryItem{{Type:"user",Content:"next"}}}
+  c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"stable",CurrentInstructions:" advice A",TrustedCurrentSuffix:true,History:h,Next:p.Next}
+  build:=func()[]byte{body,e:=agentchat.BuildResponsesRequest(c);if e!=nil{t.Fatal(e)};return body}
+  scope:=agentchat.BodyDigest([]byte("scope"))
+  a,_:=FullHistorySerializedEpoch(h,p,scope,api,build(),nil)
+  if a==nil||a.VisibleCount!=2||len(a.Visible)!=0{t.Fatal("invalid prefix-only epoch")}
+  c.CurrentInstructions=" advice B"
+  b,why:=FullHistorySerializedEpoch(h,p,scope,api,build(),a)
+  if b==nil||b.ID!=a.ID||why!="stable_prefix_identical"{t.Fatal("bad prefix classification",why)}
+  if _,_,ok:=ReuseCacheEpoch(h,p,scope,b);ok{t.Fatal("metadata authorized replay")}
+  c.Instructions="changed static policy"
+  d,why:=FullHistorySerializedEpoch(h,p,scope,api,build(),b)
+  if d==nil||d.ID==b.ID||why!="full_history"{t.Fatal("static drift hidden",why)}
+ }
+}
