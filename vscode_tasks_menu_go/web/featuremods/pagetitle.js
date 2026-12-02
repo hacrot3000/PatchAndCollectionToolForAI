@@ -5,6 +5,10 @@ const defaultTitle='TaskDeck';
 const legacyTitle=['VS','Code','Tasks','Menu'].join(' ');
 const legacyCompactTitle=['VSCode','Tasks','Menu'].join(' ');
 const button=document.querySelector('#edit-title');
+let baseTitle=String(document.title||defaultTitle),agentPrefix='';
+function paintTitle(){const value=(agentPrefix?agentPrefix+' · ':'')+baseTitle;if(document.title!==value)document.title=value;}
+function setBaseTitle(value){baseTitle=renderTitle(value);paintTitle();}
+globalThis.TaskMenuPageTitle={setAgentPrefix(value){agentPrefix=String(value||'');paintTitle();},setBaseTitle,get baseTitle(){return baseTitle;}};
 
 function titleSuffix(value){
   let title=String(value||'').trim();
@@ -32,12 +36,12 @@ async function loadConfiguredTitle(){
   if(!app.taskData||(app.sharedMode&&!app.hasPermission?.('settings.read')))return;
   clearLegacyBrowserTitle();
   const data=await app.jsonFetch('/api/config/page-title');
-  document.title=renderTitle(data?.title);
+  setBaseTitle(data?.title);
 }
 
 async function editConfiguredTitle(){
   if(app.sharedMode&&!app.hasPermission?.('settings.write'))throw new Error('Settings write permission is required');
-  const current=titleSuffix(document.title);
+  const current=titleSuffix(baseTitle);
   const value=window.prompt('Page title suffix (leave blank to use TaskDeck):',current);
   if(value===null)return;
   const data=await app.jsonFetch('/api/config/page-title',{
@@ -46,7 +50,7 @@ async function editConfiguredTitle(){
     body:JSON.stringify({title:titleSuffix(value)})
   });
   clearLegacyBrowserTitle();
-  document.title=renderTitle(data?.title);
+  setBaseTitle(data?.title);
 }
 
 if(button){

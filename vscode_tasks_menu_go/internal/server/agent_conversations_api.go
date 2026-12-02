@@ -37,6 +37,10 @@ func (s *Server) agentConversationsAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "cannot list conversations", 500)
 			return
 		}
+		if r.URL.Query().Get("activity") == "1" {
+			s.writeAgentTabActivity(w, owner, sessions)
+			return
+		}
 		summaries := make([]map[string]any, 0, len(sessions))
 		for _, item := range sessions {
 			summaries = append(summaries, map[string]any{

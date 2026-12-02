@@ -23,7 +23,9 @@ func TestPageTitleFeatureUsesWorkspaceConfigAPI(t *testing.T) {
 		"function renderTitle(value)",
 		"return suffix?defaultTitle+' - '+suffix:defaultTitle",
 		"body:JSON.stringify({title:titleSuffix(value)})",
-		"document.title=renderTitle(data?.title)",
+		"setBaseTitle(data?.title)",
+        "titleSuffix(baseTitle)",
+        "setAgentPrefix(value)",
 		"button.onclick=()=>editConfiguredTitle().catch(app.showError)",
 	} {
 		if !strings.Contains(text, want) {

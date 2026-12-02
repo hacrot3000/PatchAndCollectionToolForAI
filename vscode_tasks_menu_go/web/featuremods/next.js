@@ -49,6 +49,7 @@ import '/featuremods/split.js';
 import '/featuremods/terminalrestore.js';
 import '/featuremods/tabdrag.js';
 import '/featuremods/pagetitle.js';
+import '/featuremods/agentchat_tab_status.js';
 import '/featuremods/ptvpriority.js';
 import '/featuremods/clearfiles.js';
 import '/featuremods/selfupdate.js';
