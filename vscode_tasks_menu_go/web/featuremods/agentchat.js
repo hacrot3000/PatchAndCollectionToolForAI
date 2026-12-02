@@ -4956,7 +4956,16 @@ window.addEventListener('keydown',e=>{
  else if(settingsOverlay.classList.contains('visible'))settingsOverlay.classList.remove('visible');
  else if(agentDock.expanded&&agentDock.autoHide){e.preventDefault();closeAgentPanel();}
 });
-globalThis.TaskMenuAgentChat={open:openAgentPanel,close:closeAgentPanel,settings:openAgentSettings,
+async function openAgentNotificationConversation(id){
+ if(typeof id!=='string'||!id)throw new Error('Invalid conversation');
+ // GET is owner/project checked by the server. Do not create a conversation,
+ // send a prompt, approve anything or fall back to another conversation.
+ agentDock.expanded=true;applyAgentDock();saveAgentDock();
+ await loadAgentProviders();await loadAgentSessions();
+ if(!agentSessions.some(x=>x.id===id&&!x.archived))throw new Error('Conversation is unavailable');
+ return selectAgentSession(id);
+}
+globalThis.TaskMenuAgentChat={open:openAgentPanel,close:closeAgentPanel,settings:openAgentSettings,openNotificationConversation:openAgentNotificationConversation,
  setDockPosition:setAgentDockPosition,setAutoHide:setAgentDockAutoHide,
  stageContext,attachProjectFile:stageProjectFile,attachPatchArtifact:stagePatchArtifact,editorActions:editorContextActions,editorSelectionContextFromBrowserSelection,openAttachContextMenu,
  get activeSessionID(){return agentActive;},

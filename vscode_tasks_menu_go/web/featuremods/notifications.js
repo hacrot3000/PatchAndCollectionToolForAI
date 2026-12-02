@@ -7,6 +7,8 @@ const key=()=>`vscode-tasks-menu:notifications:${app.taskData.workspace}`;
 function enabled(){try{return localStorage.getItem(key())==='1';}catch{return false;}}
 function setEnabled(value){try{if(value)localStorage.setItem(key(),'1');else localStorage.removeItem(key());}catch(e){console.warn('Cannot persist notification preference',e);}updateButton();}
 function supportState(){if(!('Notification' in window))return 'unsupported';return Notification.permission;}
+// Shared permission capability, independent per-feature opt-in.
+globalThis.TaskMenuDesktopNotifications={supportState,requestPermission:()=>supportState()==='unsupported'?Promise.resolve('unsupported'):Notification.permission==='default'?Notification.requestPermission():Promise.resolve(Notification.permission)};
 function buttonLabel(){const state=supportState();if(state==='unsupported')return 'Notify: N/A';if(state==='denied')return 'Notify: blocked';return enabled()&&state==='granted'?'Notify: On':'Notify: Off';}
 
 let button=null;

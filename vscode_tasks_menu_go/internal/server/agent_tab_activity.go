@@ -2,6 +2,9 @@ package server
 
 import (
  "net/http"
+ "time"
+ "crypto/sha256"
+ "encoding/hex"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
@@ -12,6 +15,8 @@ import (
 type agentTabActivity struct {
  ID string `json:"id"`
  State string `json:"state"`
+ InputKind string `json:"input_kind,omitempty"`
+ EventKey string `json:"event_key,omitempty"`
 }
 func agentTabLegacyState(x agentchat.Session,nativeWait string,automatic bool)string{
  switch x.Status{
@@ -120,7 +125,36 @@ func agentTabMerge(x agentchat.Session,state string,runs []agentrun.Record)strin
  if latest!=nil&&!latest.UpdatedAt.Before(x.UpdatedAt)&&agentTabPriority(state)==0{return agentTabRunState(*latest)}
  return state
 }
-func(s *Server) writeAgentTabActivity(w http.ResponseWriter,owner string,sessions []agentchat.Session){
+// Stable opaque identity for a pending owner action, independent of
+// unrelated journal revisions and conversation renames.
+func agentTabOwnerInput(x agentchat.Session,runs []agentrun.Record)(string,string){
+ kind:=func(name string)string{
+  switch name{
+  case agentchat.AskUserToolName:return "question"
+  case agentdb.PermissionTool,agentchat.AutomationPermissionToolName,"taskdeck_submit_patch":return "approval"
+  }
+  return ""
+ }
+ hash:=func(v string)string{h:=sha256.Sum256([]byte(v));return hex.EncodeToString(h[:16])}
+ for _,r:=range runs{
+  if r.Spec.ConversationID!=x.ID||r.Status!=agentrun.WaitingTool{continue}
+  outputs:=map[string]bool{}
+  for i:=len(r.History)-1;i>=0;i--{
+   c:=r.History[i]
+   if c.Type=="function_call_output"{outputs[c.CallID]=true}
+   if c.Type!="function_call"||c.OriginRunID!=r.Spec.RunID||outputs[c.CallID]{continue}
+   if k:=kind(c.Name);k!=""{return k,hash(r.Spec.RunID+"\\x00"+c.CallID)}
+  }
+ }
+ for i:=len(x.ToolCalls)-1;i>=0;i--{
+  c:=x.ToolCalls[i]
+  if c.FeedbackSent{continue}
+  if c.Status=="pending"{if k:=kind(c.Name);k!=""{return k,hash(x.ID+"\\x00"+c.CallID)}}
+  break
+ }
+ return "approval",""
+}
+func(s *Server) writeAgentTabActivity(w http.ResponseWriter,owner string,sessions []agentchat.Session,observedAt time.Time){
  records,err:=s.agentRunRecords(owner)
  if err!=nil{http.Error(w,"agent activity unavailable",http.StatusServiceUnavailable);return}
  // A read-only snapshot, not a start/recover request. Only IDs/states cross
@@ -137,8 +171,11 @@ func(s *Server) writeAgentTabActivity(w http.ResponseWriter,owner string,session
    if !automatic{_,automatic=agentAutoFeedbackCandidate(x)}
   }
   state:=agentTabLegacyState(x,agentNativeWaitSnapshot(s.Workspace,owner,x.ID),automatic)
-  out=append(out,agentTabActivity{ID:x.ID,State:agentTabMerge(x,state,records)})
+  row:=agentTabActivity{ID:x.ID,State:agentTabMerge(x,state,records)}
+  if row.State=="input"{row.InputKind,row.EventKey=agentTabOwnerInput(x,records)}
+  out=append(out,row)
  }
  w.Header().Set("Cache-Control","no-store")
- writeJSON(w,http.StatusOK,map[string]any{"activity":out})
+ scope:=sha256.Sum256([]byte(s.agentOwnerWorkspace()+"\x00"+owner))
+ writeJSON(w,http.StatusOK,map[string]any{"activity":out,"scope":hex.EncodeToString(scope[:16]),"observed_at":observedAt.Format(time.RFC3339Nano)})
 }

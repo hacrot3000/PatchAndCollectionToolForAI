@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
@@ -32,13 +33,14 @@ func (s *Server) agentConversationsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
+		observedAt:=time.Now().UTC()
 		sessions, err := store.List(owner)
 		if err != nil {
 			http.Error(w, "cannot list conversations", 500)
 			return
 		}
 		if r.URL.Query().Get("activity") == "1" {
-			s.writeAgentTabActivity(w, owner, sessions)
+			s.writeAgentTabActivity(w, owner, sessions, observedAt)
 			return
 		}
 		summaries := make([]map[string]any, 0, len(sessions))

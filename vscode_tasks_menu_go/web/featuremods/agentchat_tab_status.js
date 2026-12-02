@@ -35,9 +35,9 @@
   async function refresh(){
    if(disposed)return;
    if(timer)clearTimer(timer);timer=0;
-   if(!canRead()){generation++;workspace='';counts=null;stopPulse();title.setAgentPrefix('');return;}
+   if(!canRead()){generation++;workspace='';counts=null;stopPulse();title.setAgentPrefix('');root.TaskMenuAgentNotifications?.reset?.();return;}
    const key=String(app.taskData.workspace);
-   if(workspace!==key){workspace=key;generation++;counts=null;stopPulse();paint();}
+   if(workspace!==key){workspace=key;generation++;counts=null;stopPulse();paint();root.TaskMenuAgentNotifications?.reset?.();}
    if(inFlight){again=true;return;}
    const token=generation;inFlight=true;again=false;
    let delay=45000;
@@ -47,9 +47,11 @@
     if(!Array.isArray(data?.activity))throw new Error('Agent activity unavailable');
     const next=summarize(data.activity),changed=JSON.stringify(next)!==JSON.stringify(counts);
     counts=next;if(changed)animate();else paint();
+    // Notification consumers share this validated snapshot; no second poll.
+    root.TaskMenuAgentNotifications?.observe?.(data,key);
     if(next.running||next.queued||next.waiting||next.input||next.attention)delay=12000;
    }catch{
-    if(!disposed&&token===generation){counts=null;animate();}
+    if(!disposed&&token===generation){counts=null;animate();root.TaskMenuAgentNotifications?.unavailable?.();}
     delay=30000;
    }finally{
     inFlight=false;

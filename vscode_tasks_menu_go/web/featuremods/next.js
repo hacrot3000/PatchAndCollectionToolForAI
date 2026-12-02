@@ -1,5 +1,6 @@
 import '/featuremods/contextviewport.js';
 import '/featuremods/notifications.js';
+import '/featuremods/agentchat_notifications.js';
 import '/featuremods/approvals.js';
 import '/featuremods/addons.js';
 import '/featuremods/upload.js';
