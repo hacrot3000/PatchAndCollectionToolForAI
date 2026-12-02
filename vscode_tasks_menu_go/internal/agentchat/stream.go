@@ -82,7 +82,7 @@ func (a *streamAccumulator) apply(ev StreamEvent, callbacks ...func(StreamEvent)
 	if ev.Conversation != "" {
 		a.conversation = ev.Conversation
 	}
-	if ev.CacheUsage.Reported(){a.cacheUsage=ev.CacheUsage}
+	if ev.CacheUsage.Reported()||ev.CacheUsage.FieldEvidence()!=""{a.cacheUsage=ev.CacheUsage}
 	if ev.InputTokens > 0 {
 		a.inputTokens = ev.InputTokens
 	}

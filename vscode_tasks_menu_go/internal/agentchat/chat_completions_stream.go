@@ -141,7 +141,7 @@ func (a *chatStreamAccumulator) apply(payload []byte, callbacks ...func(StreamEv
 	}
 	if chunk.Usage != nil {
 		a.input, a.output = chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens
-		if usage:=chunk.Usage.CacheUsageFields.normalized(a.input);usage.Reported(){a.cacheUsage=usage}
+		if usage:=chunk.Usage.CacheUsageFields.normalized(a.input);usage.Reported()||usage.FieldEvidence()!=""{a.cacheUsage=usage}
 	}
 	return nil
 }

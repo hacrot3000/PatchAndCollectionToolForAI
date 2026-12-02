@@ -238,6 +238,7 @@ func(r ownerAgentRunProviderResolver) BeginProviderAttemptCacheDiagnostics(ctx c
  if keyFingerprint!=""{recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"affinity.cache_key",SafeMessage:"prompt_cache_key present; fingerprint="+keyFingerprint})}
  return agentchat.WithDiagnosticSink(ctx,recorder),func(outcome agentchat.ProviderAttemptOutcome,usage agentchat.ProviderCacheUsage,input int,elapsed time.Duration){
   recordUnifiedAttemptBudget(recorder,spec,attempt,m,meta.RequestSHA256,outcome)
+  if outcome==agentchat.AttemptResponse&&usage.FieldEvidence()!=""{recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.usage_fields",SafeMessage:usage.FieldEvidence()})}
   recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.sample",SafeMessage:usage.ExperimentSample(input,outcome==agentchat.AttemptResponse),Duration:elapsed})
  }
 }

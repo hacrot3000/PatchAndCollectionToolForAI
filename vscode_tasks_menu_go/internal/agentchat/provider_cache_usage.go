@@ -12,6 +12,8 @@ type ProviderCacheUsage struct {
  ReadTokens *int
  WriteTokens *int
  ComparableTotal bool
+ // Safe, bounded per-response field provenance. Not persisted or used as authority.
+ fieldEvidence string
 }
 type CacheUsageFields struct {
  InputDetails struct{CachedTokens *int `json:"cached_tokens"`; CacheWriteTokens *int `json:"cache_write_tokens"`} `json:"input_tokens_details"`
@@ -21,15 +23,54 @@ type CacheUsageFields struct {
  CacheWrite *int `json:"cache_creation_input_tokens"`
 }
 func validReportedTokenCount(n *int)bool{return n!=nil&&*n>=0&&*n<=1000000000}
+// A compatibility gateway may emit more than one alias. Equal aliases are
+// harmless; contradictory aliases are not evidence of a hit OR a miss.
+// Do not select the largest value or assume which upstream accounting is right.
 func(f CacheUsageFields)normalized(total int)ProviderCacheUsage{
  var out ProviderCacheUsage
- for _,v:=range []*int{f.InputDetails.CachedTokens,f.PromptDetails.CachedTokens,f.PromptCacheHit}{
-  if validReportedTokenCount(v)&&total>0&&*v<=total{out.ReadTokens=v;out.ComparableTotal=true;break}
+ type field struct{name string; value *int}
+ reads:=[]field{{"input_cached",f.InputDetails.CachedTokens},{"prompt_cached",f.PromptDetails.CachedTokens},{"prompt_hit",f.PromptCacheHit},{"cache_read",f.CacheRead}}
+ writes:=[]field{{"input_write",f.InputDetails.CacheWriteTokens},{"prompt_write",f.PromptDetails.CacheWriteTokens},{"cache_creation",f.CacheWrite}}
+ var evidence []string
+ record:=func(fields []field){
+  for _,v:=range fields{
+   if v.value==nil{continue}
+   value:="invalid"
+   if validReportedTokenCount(v.value){value=fmt.Sprint(*v.value)}
+   evidence=append(evidence,v.name+"="+value)
+  }
  }
- if out.ReadTokens==nil&&validReportedTokenCount(f.CacheRead){out.ReadTokens=f.CacheRead}
- for _,v:=range []*int{f.InputDetails.CacheWriteTokens,f.PromptDetails.CacheWriteTokens,f.CacheWrite}{if validReportedTokenCount(v){out.WriteTokens=v;break}}
+ record(reads);record(writes)
+ // Compare all reported bounded read aliases, even a legacy cache_read
+ // field whose denominator is not independently comparable.
+ conflict:=func(fields []field)bool{
+  var first *int
+  for _,v:=range fields{
+   if !validReportedTokenCount(v.value){continue}
+   if first!=nil&&*first!=*v.value{return true}
+   first=v.value
+  }
+  return false
+ }
+ readConflict,writeConflict:=conflict(reads),conflict(writes)
+ selectedRead,selectedWrite:="unreported","unreported"
+ if !readConflict{
+  for _,v:=range reads[:3]{
+   if validReportedTokenCount(v.value)&&total>0&&total<=1000000000&&*v.value<=total{out.ReadTokens=v.value;out.ComparableTotal=true;selectedRead=v.name;break}
+  }
+  if out.ReadTokens==nil&&validReportedTokenCount(f.CacheRead){out.ReadTokens=f.CacheRead;selectedRead="cache_read"}
+ }
+ if !writeConflict{
+  for _,v:=range writes{if validReportedTokenCount(v.value){out.WriteTokens=v.value;selectedWrite=v.name;break}}
+ }
+ if len(evidence)>0{
+  out.fieldEvidence=fmt.Sprintf("read_conflict=%t; write_conflict=%t; selected_read=%s; selected_write=%s; %s",readConflict,writeConflict,selectedRead,selectedWrite,strings.Join(evidence,"; "))
+ }
  return out
 }
+// FieldEvidence contains only fixed field names, bounded integer counts and
+// fixed flags; no upstream identifiers, arbitrary strings or raw usage JSON.
+func(u ProviderCacheUsage) FieldEvidence()string{return u.fieldEvidence}
 func(u ProviderCacheUsage)Reported()bool{return u.ReadTokens!=nil||u.WriteTokens!=nil}
 func(u ProviderCacheUsage)Summary(total int)string{
  read,write,hit:="unreported","unreported","unreported"

@@ -102,6 +102,7 @@ func (s *Server) agentChatObservedCall(ctx context.Context, owner, action, sessi
 		}
 	} else {
 		recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level: "info", Stage: "provider_cache", Event: "cache.usage", SafeMessage: result.CacheUsage.Summary(result.InputTokens)})
+		if evidence:=result.CacheUsage.FieldEvidence();evidence!=""{recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.usage_fields",SafeMessage:evidence})}
 		recorder.finish("", "Provider request completed")
 	}
 	if action == "provider_request" && sessionID != "" && len(attempts) == 1 && attempts[0].runID != "" {
