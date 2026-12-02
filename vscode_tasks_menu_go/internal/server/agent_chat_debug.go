@@ -629,8 +629,8 @@ func agentCollectionRequestDiagnostics(raw []byte)(toolHash,contractHash string,
  if json.Unmarshal(raw,&req)!=nil{return}
  for _,t:=range req.Tools{if t.Name=="taskdeck_collect_workspace"{toolHash=agentchat.BodyDigest(t.Parameters)}else if t.Function!=nil&&t.Function.Name=="taskdeck_collect_workspace"{toolHash=agentchat.BodyDigest(t.Function.Parameters)}}
  instruction:=req.Instructions
- for _,m:=range req.Messages{if m.Role=="system"||m.Role=="developer"{var s string;if json.Unmarshal(m.Content,&s)==nil{instruction+="\n"+s}};if m.Role=="tool"&&strings.Contains(string(m.Content),"repair_attempt"){repair=true}}
- for _,m:=range req.Input{if (m.Type=="function_call_output"||m.Role=="user")&&(strings.Contains(m.Output,"repair_attempt")||strings.Contains(m.Content,"repair_attempt")){repair=true}}
+ for _,m:=range req.Messages{var s string; if json.Unmarshal(m.Content,&s)!=nil{continue};if m.Role=="system"||m.Role=="developer"{instruction+="\n"+s};if m.Role=="tool"&&agentWireCollectionRepair(s){repair=true}}
+ for _,m:=range req.Input{if (m.Type=="function_call_output"||m.Role=="user")&&(agentWireCollectionRepair(m.Output)||agentWireCollectionRepair(m.Content)){repair=true}}
  const marker="Installed native COLLECT contract version "
  if i:=strings.LastIndex(instruction,marker);i>=0{
   tail:=instruction[i+len(marker):];if j:=strings.Index(tail,", SHA-256 ");j>=0{
@@ -638,4 +638,12 @@ func agentCollectionRequestDiagnostics(raw []byte)(toolHash,contractHash string,
   }
  }
  return
+}
+
+// Read only bounded wire metadata. A compact repair uses i/r, while legacy
+// repair_attempt remains supported (including the text observation fallback).
+func agentWireCollectionRepair(s string)bool{
+ if strings.Contains(s,"repair_attempt"){return true}
+ var v struct{I int; R string; A *bool}
+ return json.Unmarshal([]byte(s),&v)==nil&&v.I>0&&v.R!=""&&v.A!=nil
 }

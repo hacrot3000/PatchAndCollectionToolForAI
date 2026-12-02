@@ -137,6 +137,19 @@ func CompactCollectionDiagnostic(raw string) (string, bool) {
 			}
 		}
 	}
+	// Keep actionable correction and validation guidance, not just the
+	// error message. The fingerprint is local-only. This also preserves
+	// the final repair opportunity and no-fallback instructions.
+	var message string
+	_ = json.Unmarshal(out["e"], &message)
+	for _, raw := range []json.RawMessage{in["action"], nested["action"], validation["expected"]} {
+		var part string
+		if json.Unmarshal(raw, &part) == nil && part != "" && !strings.Contains(message, part) {
+			if message != "" { message += "\n" }
+			message += part
+		}
+	}
+	if message != "" { out["e"], _ = json.Marshal(message) }
 	// A success receipt is not a diagnostic. Keep complete unknown/legacy
 	// observation formats rather than dropping their evidence fields.
 	if len(out["r"]) == 0 && len(in["error"]) == 0 {
