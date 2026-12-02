@@ -131,3 +131,20 @@ func TestAgentDatabaseObservedUnavailableSQLiteIdentityCannotRevive(t *testing.T
   nonce=fresh
  }
 }
+
+func TestAgentDatabaseProfileSelectorExactNameAndAmbiguity(t *testing.T){
+ store,e:=dbprofile.NewStore(filepath.Join(t.TempDir(),"profiles.json"));if e!=nil{t.Fatal(e)}
+ one:=dbprofile.Profile{ID:"abc123",Name:"HaiTacLocal",AdapterID:"mysql"}
+ if _,e=store.Create(one);e!=nil{t.Fatal(e)}
+ for _,selector:=range []string{"HaiTacLocal","abc123"}{
+  got,e:=agentDBResolveProfileSelector(store,selector);if e!=nil||got.ID!=one.ID{t.Fatalf("resolve %q: %+v %v",selector,got,e)}
+ }
+ for _,selector:=range []string{"haitaclocal","unknown",""}{if _,e=agentDBResolveProfileSelector(store,selector);e==nil{t.Fatalf("unexpected match: %q",selector)}}
+ two:=one;two.ID="def456"
+ if _,e=store.Create(two);e!=nil{t.Fatal(e)}
+ if _,e=agentDBResolveProfileSelector(store,"HaiTacLocal");e==nil{t.Fatal("duplicate name resolved")}
+ if got,e:=agentDBResolveProfileSelector(store,"abc123");e!=nil||got.ID!=one.ID{t.Fatal("unique exact ID rejected",e)}
+ two.Name=one.ID
+ if _,e=store.Replace(two.ID,two);e!=nil{t.Fatal(e)}
+ if _,e=agentDBResolveProfileSelector(store,"abc123");e==nil{t.Fatal("cross-profile name/ID collision resolved")}
+}

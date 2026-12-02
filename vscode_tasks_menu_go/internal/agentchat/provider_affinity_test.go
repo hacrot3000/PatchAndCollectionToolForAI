@@ -108,3 +108,16 @@ func TestProviderCacheRoutingDiagnosticsAreBoundedAndRedacted(t *testing.T){
  sink.events=nil;recordProviderBackend(ctx,http.Header{})
  if len(sink.events)!=1||sink.events[0].Event!="cache.backend_hints"||!strings.HasPrefix(sink.events[0].SafeMessage,"unreported"){t.Fatal(sink.events)}
 }
+
+
+func TestProviderCacheExperimentSampleExactComparable(t *testing.T){
+ zero:=0;read:=81
+ for _,tc:=range []struct{u ProviderCacheUsage;total int;success bool;want string}{
+ {ProviderCacheUsage{ReadTokens:&read,ComparableTotal:true},101,true,"success=true; input=101; read=81; comparable=true"},
+ {ProviderCacheUsage{ReadTokens:&zero,ComparableTotal:true},101,true,"success=true; input=101; read=0; comparable=true"},
+ {ProviderCacheUsage{ReadTokens:&zero},101,true,"success=true; input=101; read=0; comparable=false"},
+ {ProviderCacheUsage{},101,true,"success=true; input=101; read=unreported; comparable=false"},
+ {ProviderCacheUsage{ReadTokens:&read,ComparableTotal:true},1,true,"success=true; input=1; read=81; comparable=false"},
+ {ProviderCacheUsage{ReadTokens:&read,ComparableTotal:true},101,false,"success=false; input=unreported; read=unreported; comparable=false"},
+ }{if got:=tc.u.ExperimentSample(tc.total,tc.success);got!=tc.want{t.Fatal(got,tc.want)}}
+}

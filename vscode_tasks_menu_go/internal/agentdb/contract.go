@@ -9,6 +9,8 @@ import (
  "io"
  "regexp"
  "strings"
+ "unicode"
+ "unicode/utf8"
 
  "bletonfc/vscode_tasks_menu/internal/dbadapter"
 )
@@ -50,6 +52,14 @@ func ValidTable(s string) bool {
 }
 var opaqueID = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
+// Selectors are exact saved names or IDs, not SQL identifiers. Only the
+// backend resolves them; canonical Target still requires an opaque ID.
+func validProfileSelector(s string)bool{
+ if s==""||len(s)>128||!utf8.ValidString(s)||strings.TrimSpace(s)!=s{return false}
+ for _,r:=range s{if unicode.IsControl(r){return false}}
+ return true
+}
+
 type TablePermission struct {
  Table string `json:"table"`
  Operations []Operation `json:"operations"`
@@ -66,7 +76,7 @@ type Choice struct {
 }
 
 func (r PermissionRequest) Validate() error {
- if !opaqueID.MatchString(r.ProfileID)||!ValidDatabase(r.Database){return errors.New("exact profile_id and database required")}
+ if !validProfileSelector(r.ProfileID)||!ValidDatabase(r.Database){return errors.New("exact saved profile name or ID and database required")}
  if len(r.Tables)==0||len(r.Tables)>MaxTables||len(r.Reason)>1000||strings.TrimSpace(r.Reason)==""||strings.ContainsRune(r.Reason,0){return errors.New("provide 1..32 tables and a bounded reason")}
  seen:=map[string]bool{}
  for _,t:=range r.Tables{
@@ -106,7 +116,7 @@ func ParseExecute(raw string)(ExecuteRequest,error){
  return r,r.Validate()
 }
 func (r ExecuteRequest) Validate()error{
- if !opaqueID.MatchString(r.ProfileID)||!ValidDatabase(r.Database)||!ValidTable(r.Table){return errors.New("exact profile_id, database and table required")}
+ if !validProfileSelector(r.ProfileID)||!ValidDatabase(r.Database)||!ValidTable(r.Table){return errors.New("exact saved profile name or ID, database and table required")}
  if (r.Create!=nil)==(len(r.Mutations)>0){return errors.New("choose exactly one create or mutations")}
  if r.Create!=nil{
   _,err:=r.CreateSQL("mysql")

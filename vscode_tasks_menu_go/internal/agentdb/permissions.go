@@ -80,7 +80,14 @@ func(m *Manager)Begin(s Scope,t Target,callID string,r PermissionRequest)(Pendin
  return m.BeginAtRevision(s,t,callID,r,0)
 }
 func(m *Manager)BeginAtRevision(s Scope,t Target,callID string,r PermissionRequest,revision uint64)(Pending,error){
- if !t.valid()||callID==""||len(callID)>256||r.ProfileID!=t.ProfileID||r.Database!=t.Database{return Pending{},ErrDenied}
+ return m.BeginResolvedAtRevision(s,t,callID,r,revision,"")
+}
+
+// Only trusted server resolution may supply the exact saved display name.
+// Keep the original request for review, but bind authority to the immutable
+// canonical target, configuration fingerprint and conversation revision.
+func(m *Manager)BeginResolvedAtRevision(s Scope,t Target,callID string,r PermissionRequest,revision uint64,resolvedName string)(Pending,error){
+ if !t.valid()||callID==""||len(callID)>256||(r.ProfileID!=t.ProfileID&&(resolvedName==""||r.ProfileID!=resolvedName))||r.Database!=t.Database{return Pending{},ErrDenied}
  if err:=r.Validate();err!=nil{return Pending{},err}
  st,err:=m.get(s,true);if err!=nil{return Pending{},err}
  st.mu.Lock();defer st.mu.Unlock()
@@ -101,6 +108,16 @@ func(m *Manager)Pending(s Scope)(Pending,bool){
  st.mu.Lock();defer st.mu.Unlock()
  if st.retired||st.pending==nil{return Pending{},false}
  p:=st.pending.Pending;p.Request=cloneRequest(p.Request);return p,true
+}
+
+// Verify the exact reviewed request, including its original name selector.
+// The eventual DecideAtRevision still checks the same target/challenge under
+// lock and atomically commits the receipt before installing rights.
+func(m *Manager)MatchesPending(s Scope,t Target,id,callID string,r PermissionRequest,revision uint64)bool{
+ st,err:=m.get(s,false);if err!=nil{return false}
+ st.mu.Lock();defer st.mu.Unlock()
+ p:=st.pending
+ return !st.retired&&p!=nil&&p.ID==id&&p.CallID==callID&&p.target==t&&p.revision==revision&&reflect.DeepEqual(p.Request,r)
 }
 
 // Decide consumes exactly one pending request. The caller re-resolves the

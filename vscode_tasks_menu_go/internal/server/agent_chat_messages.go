@@ -105,6 +105,9 @@ func (s *Server) agentChatObservedCall(ctx context.Context, owner, action, sessi
 		recorder.finish("", "Provider request completed")
 	}
 	if action == "provider_request" && sessionID != "" && len(attempts) == 1 && attempts[0].runID != "" {
+		// Independent per-attempt measurement, including when the optional
+		// durable cache observation cannot be saved.
+		recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.sample",SafeMessage:result.CacheUsage.ExperimentSample(result.InputTokens,err==nil),Duration:time.Since(startedAt)})
 		if store, e := s.agentChatStore(); e == nil {
 			if note, stats, e := store.RecordCacheObservation(sessionID, owner, attempts[0].runID, attempts[0].attempt, p, key, payload, startedAt, result.InputTokens, result.CacheUsage, err == nil); e == nil {
 				recordAgentCacheObservationDiagnostics(recorder, note, stats)
