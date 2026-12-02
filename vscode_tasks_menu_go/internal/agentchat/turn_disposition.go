@@ -25,6 +25,7 @@ const (
  // Bound persisted advisory text independently from the status enum.
  MaxTurnNextActionBytes = 4096
  maxTurnProgressBlockBytes = 16 << 10
+ maxTurnEvidenceRefs = 8 // stored advisory sample, not a parser admission limit
 )
 
 // TurnContinuation is an untrusted provider-turn advisory and a trusted,
@@ -69,7 +70,7 @@ func validTurnDisposition(s string) bool {
 func ValidTurnContinuation(c *TurnContinuation)bool{
  if c==nil{return true}
  if !validTurnDisposition(c.Disposition)||len(c.NextAction)>MaxTurnNextActionBytes||!utf8.ValidString(c.NextAction)||len(c.CheckpointPath)>240||
-  len(c.EvidenceRefs)>8||len(c.Reason)>120||len(c.ResponseDigest)>64||len(c.ProgressSignature)>64||
+  len(c.EvidenceRefs)>maxTurnEvidenceRefs||len(c.Reason)>120||len(c.ResponseDigest)>64||len(c.ProgressSignature)>64||
   c.RepeatedTurns<0||c.RepeatedTurns>100||c.NoProgressTurns<0||c.NoProgressTurns>100||
   c.LastWorkSignatureVersion<0||c.LastWorkSignatureVersion>1||len(c.LastWorkSignature)>64||len(c.LastContinuationKey)>128||
   c.RetryStreak<0||c.RetryStreak>100{return false}
@@ -109,7 +110,7 @@ func parseDeclaredTurnProgress(text string)(declaredTurnProgress,bool){
  var extra any
  if dec.Decode(&extra)!=io.EOF{return declaredTurnProgress{},false}
  if !validTurnDisposition(declared.Status)||
-  len(declared.CheckpointPath)>240||len(declared.EvidenceRefs)>8{return declaredTurnProgress{},false}
+  len(declared.CheckpointPath)>240{return declaredTurnProgress{},false}
  declared.NextAction=strings.TrimSpace(declared.NextAction)
  // An overlong advisory is not an invalid task disposition. Retain the
  // exact status and a UTF-8-safe prefix; the original stays in history.
@@ -119,6 +120,10 @@ func parseDeclaredTurnProgress(text string)(declaredTurnProgress,bool){
  }
  if declared.CheckpointPath!=""&&!safeCheckpointPath(declared.CheckpointPath){return declaredTurnProgress{},false}
  for _,ref:=range declared.EvidenceRefs{if ref==""||len(ref)>128||strings.ContainsAny(ref,"\r\n\x00"){return declaredTurnProgress{},false}}
+ // All refs remain untrusted. Validate the entire bounded block, but do
+ // not discard an explicit disposition because its advisory evidence list
+ // exceeds the durable journal sample. Canonical text retains every ref.
+ if len(declared.EvidenceRefs)>maxTurnEvidenceRefs{declared.EvidenceRefs=declared.EvidenceRefs[:maxTurnEvidenceRefs]}
  return declared,true
 }
 func truncateTurnUTF8(s string,n int)string{

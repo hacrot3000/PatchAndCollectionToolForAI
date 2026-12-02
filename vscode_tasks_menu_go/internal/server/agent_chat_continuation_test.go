@@ -156,7 +156,7 @@ func TestAgentStandaloneLegacyUnknownLongProgressContinuesDirectly(t *testing.T)
  x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
  x.AutoContinueText=true
  action:=strings.Repeat("kiểm tra dữ liệu production và backup; ",20)+"continue exact next record"
- raw:=fmt.Sprintf("{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":%q}",action)
+ raw:=fmt.Sprintf("{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":%q,\"evidence_refs\":[\"C34\",\"C35\",\"C37\",\"C39\",\"C40\",\"C44\",\"C45\",\"C47\",\"C48\",\"C49\",\"C54\",\"receipt-12\"]}",action)
  text:="Report.\n\x60\x60\x60taskdeck-progress\n"+raw+"\n\x60\x60\x60"
  x.History=append(x.History,agentchat.HistoryItem{Type:"assistant",Content:text})
  x.Continuation=&agentchat.TurnContinuation{Disposition:agentchat.TurnUnknown,Reason:"unknown_model_turn",ResponseDigest:agentchat.ProviderPayloadDigest([]byte(text))}
