@@ -15,8 +15,22 @@ type DatabasePermissionResult struct{
  Granted map[string][]agentdb.Operation `json:"granted"`
  Scope string `json:"scope"`
  OwnerReason string `json:"owner_reason,omitempty"`
+ EffectDecision *DatabaseEffectDecision `json:"effect_decision,omitempty"`
+}
+
+// Audit only: Selected contains zero-based indices into the exact reviewed
+// effect list. No persisted receipt reconstructs RAM permissions.
+type DatabaseEffectDecision struct{
+ Review agentdb.EffectReview `json:"review"`
+ Selected []int `json:"selected"`
 }
 func EncodeDatabasePermissionResult(req agentdb.PermissionRequest,choices []agentdb.Choice,ownerReason ...string)(string,error){
+ return encodeDatabasePermissionResult(req,choices,nil,nil,ownerReason...)
+}
+func EncodeCombinedDatabasePermissionResult(req agentdb.PermissionRequest,choices []agentdb.Choice,review agentdb.EffectReview,selected []agentdb.EffectChoice,ownerReason ...string)(string,error){
+ return encodeDatabasePermissionResult(req,choices,&review,selected,ownerReason...)
+}
+func encodeDatabasePermissionResult(req agentdb.PermissionRequest,choices []agentdb.Choice,review *agentdb.EffectReview,selected []agentdb.EffectChoice,ownerReason ...string)(string,error){
  if len(ownerReason)>1{return "",ErrInvalidSession}
  reason:=""
  if len(ownerReason)==1{reason=strings.TrimSpace(ownerReason[0]);if !utf8.ValidString(reason)||len(reason)>1500{return "",ErrInvalidSession}}
@@ -26,7 +40,21 @@ func EncodeDatabasePermissionResult(req agentdb.PermissionRequest,choices []agen
  seen:=map[agentdb.Choice]bool{}
  for _,c:=range choices{if !allowed[c]||seen[c]{return "",agentdb.ErrDenied};seen[c]=true}
  out:=DatabasePermissionResult{Status:"DENIED",Granted:map[string][]agentdb.Operation{},Scope:"conversation_until_daemon_restart",OwnerReason:reason}
- if len(choices)>0{out.Status="GRANTED"}
+ if review==nil{
+  // A flagged request cannot be positively acknowledged by the old
+  // direct-only path; denial remains available after restart/profile loss.
+  if len(selected)!=0||(req.ReviewDeleteEffects!=""&&len(choices)!=0){return "",agentdb.ErrDenied}
+ }else{
+  if !agentdb.ValidateCombinedEffectReview(req,*review){return "",agentdb.ErrDenied}
+  requested:=map[agentdb.EffectChoice]bool{}
+  for _,e:=range review.Effects{requested[e]=true}
+  checked:=map[agentdb.EffectChoice]bool{}
+  for _,e:=range selected{if !requested[e]||checked[e]{return "",agentdb.ErrDenied};checked[e]=true}
+  decision:=&DatabaseEffectDecision{Review:*review,Selected:[]int{}}
+  for i,e:=range review.Effects{if checked[e]{decision.Selected=append(decision.Selected,i)}}
+  out.EffectDecision=decision
+ }
+ if len(choices)>0||len(selected)>0{out.Status="GRANTED"}
  for _,t:=range req.Tables{for _,op:=range t.Operations{if seen[agentdb.Choice{Table:t.Table,Operation:op}]{out.Granted[t.Table]=append(out.Granted[t.Table],op)}}}
  raw,err:=json.Marshal(out)
  if err!=nil||len(raw)>4096{return "",ErrInvalidSession}
@@ -50,7 +78,13 @@ func ValidDatabasePermissionRecord(call ToolCallRecord,history []HistoryItem)boo
  if askUserDecode(call.Result,&result)!=nil{return false}
  var choices []agentdb.Choice
  for table,ops:=range result.Granted{for _,op:=range ops{choices=append(choices,agentdb.Choice{Table:table,Operation:op})}}
- expected,err:=EncodeDatabasePermissionResult(req,choices,result.OwnerReason)
+ var expected string
+ if decision:=result.EffectDecision;decision!=nil{
+  if decision.Selected==nil{return false}
+  var selected []agentdb.EffectChoice
+  for _,i:=range decision.Selected{if i<0||i>=len(decision.Review.Effects){return false};selected=append(selected,decision.Review.Effects[i])}
+  expected,err=EncodeCombinedDatabasePermissionResult(req,choices,decision.Review,selected,result.OwnerReason)
+ }else{expected,err=EncodeDatabasePermissionResult(req,choices,result.OwnerReason)}
  return err==nil&&expected==call.Result
 }
 

@@ -32,11 +32,14 @@ func requestedDirectChoices(r PermissionRequest)map[Choice]bool{
  return allowed
 }
 func combinedReviewMatchesRequest(r PermissionRequest,effect EffectReview)bool{
- if r.Validate()!=nil||!effect.valid(){return false}
+ if r.Validate()!=nil||!effect.valid()||r.ReviewDeleteEffects==""||r.ReviewDeleteEffects!=effect.Effects[0].Source{return false}
  allowed:=requestedDirectChoices(r)
  for _,e:=range effect.Effects{if !allowed[Choice{e.Source,e.Event}]{return false}}
  return true
 }
+// ValidateCombinedEffectReview validates the shape of historical decisions.
+// It is not a proof of database metadata or a live permission.
+func ValidateCombinedEffectReview(r PermissionRequest,effect EffectReview)bool{return combinedReviewMatchesRequest(r,effect)}
 func combinedProjection(p *pendingState)CombinedPending{
  return CombinedPending{Pending:Pending{ID:p.ID,CallID:p.CallID,Request:cloneRequest(p.Request)},Review:cloneEffectReview(p.combined.review)}
 }

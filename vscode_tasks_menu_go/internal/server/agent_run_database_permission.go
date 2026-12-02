@@ -126,6 +126,9 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  }
  permission,err:=agentdb.ParsePermission(call.Arguments)
  if err!=nil{http.Error(w,"invalid saved permission request",409);return}
+ // Run Manager combined approval is a separate fenced integration. Until
+ // that path is implemented, never reinterpret a flagged request as direct.
+ if permission.ReviewDeleteEffects!=""&&(req.Action=="prepare"||len(req.Selected)!=0){http.Error(w,"indirect effect review is not enabled for Run Manager",403);return}
  scope:=agentDBScope(x)
  key:=agentrun.DatabasePermissionChallengeKey(run,callID)
  w.Header().Set("Cache-Control","no-store")

@@ -91,6 +91,7 @@ func(m *Manager)BeginAtRevision(s Scope,t Target,callID string,r PermissionReque
 func(m *Manager)BeginResolvedAtRevision(s Scope,t Target,callID string,r PermissionRequest,revision uint64,resolvedName string)(Pending,error){
  if !t.valid()||callID==""||len(callID)>256||(r.ProfileID!=t.ProfileID&&(resolvedName==""||r.ProfileID!=resolvedName))||r.Database!=t.Database{return Pending{},ErrDenied}
  if err:=r.Validate();err!=nil{return Pending{},err}
+ if r.ReviewDeleteEffects!=""{return Pending{},ErrDenied}
  st,err:=m.get(s,true);if err!=nil{return Pending{},err}
  st.mu.Lock();defer st.mu.Unlock()
  if st.retired||st.effectPending!=nil{return Pending{},ErrStale}

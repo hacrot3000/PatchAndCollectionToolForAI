@@ -69,6 +69,9 @@ type PermissionRequest struct {
  Database string `json:"database"`
  Tables []TablePermission `json:"tables"`
  Reason string `json:"reason"`
+ // Optional single source for server-owned DELETE effect discovery.
+ // Not advertised until both owner lanes and transaction enforcement pass.
+ ReviewDeleteEffects string `json:"review_delete_effects,omitempty"`
 }
 type Choice struct {
  Table string `json:"table"`
@@ -84,6 +87,12 @@ func (r PermissionRequest) Validate() error {
   seen[t.Table]=true
   ops:=map[Operation]bool{}
   for _,op:=range t.Operations{if !op.Valid()||ops[op]{return errors.New("invalid or repeated operation")};ops[op]=true}
+ }
+ if r.ReviewDeleteEffects!=""{
+  if !ValidTable(r.ReviewDeleteEffects){return errors.New("invalid effect review source")}
+  found:=false
+  for _,t:=range r.Tables{if t.Table==r.ReviewDeleteEffects{for _,op:=range t.Operations{if op==Delete{found=true}}}}
+  if !found{return errors.New("effect review requires exact source DELETE permission")}
  }
  return nil
 }

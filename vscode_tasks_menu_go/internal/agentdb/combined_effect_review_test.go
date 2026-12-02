@@ -13,7 +13,7 @@ func TestCombinedPermissionDecisionAtomic(t *testing.T){
  callDigest:=strings.Repeat("a",64)
  effect:=EffectChoice{"parent",Delete,"child",Delete,"fk_child","CASCADE"}
  review:=EffectReview{strings.Repeat("b",64),[]EffectChoice{effect}}
- req:=PermissionRequest{ProfileID:"saved name",Database:"fixture",Reason:"test",Tables:[]TablePermission{{"parent",[]Operation{Delete}},{"other",[]Operation{Insert}}}}
+ req:=PermissionRequest{ProfileID:"saved name",Database:"fixture",Reason:"test",ReviewDeleteEffects:"parent",Tables:[]TablePermission{{"parent",[]Operation{Delete}},{"other",[]Operation{Insert}}}}
  choices:=[]Choice{{"parent",Delete}}
  if _,e:=m.BeginCombinedReview(s,target,"call",callDigest,2,"wrong name",req,review);!errors.Is(e,ErrDenied){t.Fatal("unresolved profile",e)}
  p,e:=m.BeginCombinedReview(s,target,"call",callDigest,2,"saved name",req,review);if e!=nil{t.Fatal(e)}
@@ -47,7 +47,7 @@ func TestCombinedPermissionPartialAndInvalidation(t *testing.T){
  a:=EffectChoice{"parent",Delete,"child",Delete,"fk_child","CASCADE"}
  b:=EffectChoice{"parent",Delete,"other",Update,"fk_other","SET NULL"}
  r:=EffectReview{strings.Repeat("b",64),[]EffectChoice{a,b}}
- req:=PermissionRequest{ProfileID:"db",Database:"fixture",Reason:"test",Tables:[]TablePermission{{"parent",[]Operation{Delete}}}}
+ req:=PermissionRequest{ProfileID:"db",Database:"fixture",Reason:"test",ReviewDeleteEffects:"parent",Tables:[]TablePermission{{"parent",[]Operation{Delete}}}}
  direct:=[]Choice{{"parent",Delete}}
  journal:=func(CombinedDecision)error{return nil}
  p,e:=m.BeginCombinedReview(s,target,"first",callDigest,1,"",req,r);if e!=nil{t.Fatal(e)}
