@@ -17,6 +17,7 @@ type runProviderConfigVersionInput struct {
 	CacheSessionHeader string `json:"cache_session_header,omitempty"`
 	PromptCacheRetention string `json:"prompt_cache_retention,omitempty"`
 	PromptCacheTTL string `json:"prompt_cache_ttl,omitempty"`
+	CacheConnectionReuse bool `json:"cache_connection_reuse,omitempty"`
 }
 
 // RunProviderConfigVersion pins every public setting that can affect request
@@ -34,7 +35,7 @@ func RunProviderConfigVersion(provider ProviderConfig, model ModelConfig) string
 	input := runProviderConfigVersionInput{
 		ProviderID: provider.ID, APIType: provider.APIType, BaseURL: provider.BaseURL,
 		Stream: provider.Stream, TrustedSharedIPs: append([]string(nil), provider.TrustedSharedIPs...),
-		Model: model, CacheAffinity:provider.CacheAffinity, CacheSessionHeader:provider.CacheSessionHeader, PromptCacheRetention:provider.PromptCacheRetention, PromptCacheTTL:provider.PromptCacheTTL,
+		Model: model, CacheAffinity:provider.CacheAffinity, CacheSessionHeader:provider.CacheSessionHeader, PromptCacheRetention:provider.PromptCacheRetention, PromptCacheTTL:provider.PromptCacheTTL, CacheConnectionReuse:provider.CacheConnectionReuse,
 	}
 	body, _ := json.Marshal(input)
 	digest := sha256.Sum256(body)

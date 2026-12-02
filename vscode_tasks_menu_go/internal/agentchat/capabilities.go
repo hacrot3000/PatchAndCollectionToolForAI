@@ -76,6 +76,7 @@ func capabilityBaseFields(p ProviderConfig) string {
 	}
 	if p.CacheAffinity!=""||p.CacheSessionHeader!=""{base+="\x00cache-affinity\x00"+p.CacheAffinity+"\x00"+p.CacheSessionHeader}
 	if p.PromptCacheRetention!=""||p.PromptCacheTTL!=""{base+="\x00cache-lifetime\x00"+p.PromptCacheRetention+"\x00"+p.PromptCacheTTL}
+	if p.CacheConnectionReuse{base+="\x00cache-connection-reuse-v1"}
 	return base
 }
 
