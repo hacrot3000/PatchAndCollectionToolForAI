@@ -303,3 +303,25 @@ func TestRetiredBlockerTextAndRunReference(t *testing.T){
   {"run native-run.",true},{"run native-run9",false},{"run xnative-run",false},{"run native-run.other",false},{"run `native-run`",true},
  }{if retiredBlockerRunReference(tc.text,"native-run")!=tc.want{t.Fatalf("run reference mismatch: %q",tc.text)}}
 }
+
+func TestTurnProgressManyEvidenceRefsPreservesDisposition(t *testing.T){
+ refs:=[]string{"C34","C35","C37","C39","C40","C44","C45","C47","C48","C49","C54","7429b93cfdca42729b550b9eee3567e5"}
+ for _,status:=range []string{TurnNeedsContinuation,TurnInProgress,TurnBlocked,TurnClaimedComplete,TurnWaitingTool,TurnUnknown}{
+  raw,err:=json.Marshal(declaredTurnProgress{Status:status,NextAction:"Recover COLLECT to UCE reference linkage before a fresh edit.",CheckpointPath:"docs/hp64/checklist.md",EvidenceRefs:refs});if err!=nil{t.Fatal(err)}
+  text:="Report.\n\x60\x60\x60taskdeck-progress\n"+string(raw)+"\n\x60\x60\x60"
+  c:=AnalyzeTurnText(text)
+  if c.Disposition!=status||c.Reason!="model_progress_metadata_unverified"||c.NextAction==""||len(c.EvidenceRefs)!=maxTurnEvidenceRefs||c.EvidenceRefs[7]!="C47"||!ValidTurnContinuation(c){t.Fatalf("lost valid progress: %+v",c)}
+  x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,History:[]HistoryItem{{Type:"assistant",Content:text}},Continuation:&TurnContinuation{Disposition:TurnUnknown,Reason:"unknown_model_turn",ResponseDigest:turnHash(text),NoProgressTurns:9}}
+  effective:=EffectiveTurnContinuation(x)
+  if effective.Disposition!=status||effective.NoProgressTurns!=9||x.History[0].Content!=text||x.Continuation.Disposition!=TurnUnknown{t.Fatalf("legacy recovery: %+v",effective)}
+  want:=status==TurnNeedsContinuation||status==TurnInProgress
+  if StandaloneAutoContinueCandidate(x)!=want{t.Fatalf("unexpected scheduling for %s",status)}
+  x.AutoContinueText=false
+  if StandaloneAutoContinueCandidate(x){t.Fatal("opt-out bypassed")}
+  x.AutoContinueText=true;x.ProviderRun=&ProviderRun{Phase:"unknown"}
+  if StandaloneAutoContinueCandidate(x){t.Fatal("unknown provider fence bypassed")}
+ }
+ refs[11]="invalid\nref"
+ raw,_:=json.Marshal(declaredTurnProgress{Status:TurnNeedsContinuation,EvidenceRefs:refs})
+ if _,ok:=parseDeclaredTurnProgress("\x60\x60\x60taskdeck-progress\n"+string(raw)+"\n\x60\x60\x60");ok{t.Fatal("invalid overflow reference accepted")}
+}

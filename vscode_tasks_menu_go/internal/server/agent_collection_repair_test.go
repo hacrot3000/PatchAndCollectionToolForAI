@@ -2,6 +2,7 @@ package server
 
 import (
  "context"
+ "encoding/json"
  "fmt"
  "net/http"
  "strings"
@@ -21,7 +22,21 @@ func TestAgentCollectionRepairBudgetChangingRequests(t *testing.T){
  }
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,body []byte)(agentchat.ResponsesResult,error){
   calls++
-  if calls>1&&(!strings.Contains(string(body),"repair_attempt")||!strings.Contains(string(body),"error_fingerprint")){t.Fatal("missing structured repair guidance")}
+  if calls>1{
+   var wire struct{Input []struct{CallID string `json:"call_id"`;Output string `json:"output"`}}
+   if json.Unmarshal(body,&wire)!=nil{t.Fatal("invalid wire")}
+   found:=0
+   for _,item:=range wire.Input{
+    if item.CallID!=fmt.Sprintf("call-%d",calls-1)||item.Output==""{continue}
+    found++
+    var v struct{I int; R,E,H string; A,Q,X *bool; RepairAttempt int `json:"repair_attempt"`; Error struct{Code,Message,Action string; RetryAllowed *bool `json:"retry_allowed"`}; Validation struct{Example,Expected string}}
+    if json.Unmarshal([]byte(item.Output),&v)!=nil{t.Fatal("invalid receipt")}
+    if v.I>0 {
+     if v.I!=calls-1||v.R!="COLLECT_SCHEMA_INVALID"||v.A==nil||!*v.A||v.Q==nil||*v.Q||v.X==nil||*v.X||!strings.Contains(v.E,"Non-empty JSON array")||!strings.Contains(v.E,"Repair the original invalid field")||!strings.Contains(v.H,"known-relative-file")||strings.Contains(item.Output,"error_fingerprint"){t.Fatal("compact repair lost guidance or leaked fingerprint",item.Output)}
+    }else if v.RepairAttempt!=calls-1||v.Error.Code!="COLLECT_SCHEMA_INVALID"||v.Error.RetryAllowed==nil||!*v.Error.RetryAllowed||v.Validation.Example==""||v.Error.Action==""{t.Fatal("legacy repair lost guidance",item.Output)}
+   }
+   if found!=1{t.Fatal("current repair receipt not delivered exactly once")}
+  }
   if calls>agentCollectionRepairBudget+1{t.Fatal("unbounded repair loop")}
   return agentchat.ResponsesResult{ResponseID:fmt.Sprintf("response-%d",calls),Calls:[]agentchat.FunctionCall{{CallID:fmt.Sprintf("call-%d",calls),Name:"taskdeck_collect_workspace",Arguments:fmt.Sprintf(`{"title":"attempt-%d","actions":[{"type":"pack","paths":"bad"}]}`,calls)}}},nil
  }
@@ -31,6 +46,7 @@ func TestAgentCollectionRepairBudgetChangingRequests(t *testing.T){
  if x.Status!="failed"||x.ProviderRun==nil||x.ProviderRun.Phase!="acknowledged"{t.Fatalf("local error lost acknowledged boundary: %+v",x.ProviderRun)}
  last:=x.History[len(x.History)-1]
  if last.Type!="function_call_output"||last.CallID!=fmt.Sprintf("call-%d",calls)||!strings.Contains(last.Content,`"retry_allowed":false`){t.Fatal("terminal rejection not bound to original call")}
+ if !strings.Contains(last.Content,`"error_fingerprint"`)||!strings.Contains(last.Content,`"repair_attempt"`){t.Fatal("canonical repair metadata lost")}
 }
 
 func TestAgentProviderAcknowledgementCannotRegressToUnknown(t *testing.T){
@@ -308,4 +324,13 @@ func TestAgentDatabaseSelectRepairGuidance(t *testing.T) {
 func TestAgentSSHRouteRepairGuidance(t *testing.T){
  raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX line=1 SSH transport/profile_name options must precede command argv",1)
  for _,want:=range []string{`"queued":false`,`"executed":false`,`"retry_allowed":true`,"ext JSON","transport=ssh","remote pwd","no local aliases"}{if !strings.Contains(raw,want){t.Fatalf("missing SSH repair %q: %s",want,raw)}}
+}
+
+func TestAgentWireCollectionRepairCompactDiagnostic(t *testing.T){
+ for _,tc:=range []struct{raw string;want bool}{
+  {`{"i":2,"r":"COLLECT_SCHEMA_INVALID","a":true}`,true},
+  {`{"i":2,"r":"COLLECT_SCHEMA_INVALID","a":false}`,true},
+  {`{"i":2,"r":"COLLECT_SCHEMA_INVALID"}`,false},
+  {`{"i":2,"s":"PASS"}`,false},
+ }{if agentWireCollectionRepair(tc.raw)!=tc.want{t.Fatal(tc.raw)}}
 }

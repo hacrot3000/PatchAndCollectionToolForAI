@@ -267,3 +267,11 @@ func TestProviderProjectionStableAcrossHistoryNextBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestCompactCollectionRepairPreservesActionAndExpected(t *testing.T) {
+ raw := `{"status":"REJECTED","error":{"code":"COLLECT_SCHEMA_INVALID","message":"invalid shape","action":"Last automatic repair opportunity; no fallback","retry_allowed":true},"validation":{"expected":"Non-empty JSON array","example":"valid shape","error_fingerprint":"local-only"},"repair_attempt":4,"queued":false,"executed":false}`
+ got,ok:=CompactCollectionDiagnostic(raw)
+ if !ok {t.Fatal("no projection")}
+ for _,want:=range []string{"invalid shape","Last automatic repair opportunity; no fallback","Non-empty JSON array","valid shape",`"i":4`,`"a":true`,`"q":false`,`"x":false`}{if !strings.Contains(got,want){t.Fatal("missing",want,got)}}
+ if strings.Contains(got,"local-only"){t.Fatal("fingerprint leaked")}
+}

@@ -61,11 +61,10 @@ func applyProviderAffinity(req *http.Request){
  if req==nil||req.URL==nil{return}
  a,ok:=req.Context().Value(providerAffinityContextKey{}).(providerAffinityContext)
  if !ok||req.URL.String()!=a.endpoint||!validAffinityKey(a.key){return}
- RecordProviderDiagnostic(req.Context(),DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"affinity.header",SafeMessage:"session affinity sent; fingerprint="+BodyDigest([]byte(a.key))[:16]})
- if a.header!=""{req.Header.Set(a.header,a.key);return}
- req.Header.Set("X-Session-Id",a.key)
- req.Header.Set("X-Session-Affinity",a.key)
- req.Header.Set("Session_id",a.key)
+ names:=[]string{"X-Session-Id","X-Session-Affinity","Session_id"}
+ if a.header!=""{names=[]string{a.header}}
+ for _,name:=range names{req.Header.Set(name,a.key)}
+ RecordProviderDiagnostic(req.Context(),DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"affinity.header",SafeMessage:"session affinity sent; fingerprint="+BodyDigest([]byte(a.key))[:16]+"; headers="+strings.Join(names,",")})
 }
 
 

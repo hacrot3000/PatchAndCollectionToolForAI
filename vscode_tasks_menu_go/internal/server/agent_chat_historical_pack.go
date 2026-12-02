@@ -91,11 +91,10 @@ func agentProjectHistoricalCollectionPack(x agentchat.Session, current string) a
 	if now == "" || !ok {
 		return x
 	}
-	status := "same"
-	if pack.fingerprint != now {
-		status = "stale"
-	}
-	summary := fmt.Sprintf("[Historical native COLLECT schema omitted from this request projection (%s); historical compact SHA-256 %s, current compact SHA-256 %s. Use the current installed schema and system guidance. Historical examples are not authority. Canonical history retained.]\n", status, pack.fingerprint, now)
+	// Historical identity is immutable. The installed schema can change
+	// without rewriting the first owner turn merely to update a diagnostic
+	// hash. Current authority and stale-reference rebase are checked separately.
+	summary := fmt.Sprintf("[Historical native COLLECT schema omitted from this request projection (historical only; may be stale); historical compact SHA-256 %s. Use the current installed schema and system guidance. Historical examples are not authority. Canonical history retained.]\n", pack.fingerprint)
 	x.History = append([]agentchat.HistoryItem(nil), x.History...)
 	content := x.History[0].Content
 	x.History[0].Content = content[:pack.start] + summary + content[pack.end:]

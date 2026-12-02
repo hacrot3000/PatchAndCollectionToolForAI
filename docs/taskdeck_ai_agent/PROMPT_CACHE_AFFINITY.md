@@ -65,3 +65,16 @@ Baseline: `dd2aa4684138c0afd04ba098858caffbb9ac790b`. User-reported incident: 32
 - [ ] Live acceptance: separate warm-up, >=20 comparable successful attempts per arm for smoke test, larger sample (>=300 zero near-zero events for approximately 1% upper 95% bound) for <1% goal. Compare weighted hit, near-zero, uncached tokens, latency, errors. Goal 85–95% weighted hit and <1% near-zero is aspirational, not guaranteed.
 
 Continue from this checklist. Do not reset conversations/cache or change PATCH/COLLECT execution to improve the benchmark.
+
+
+### Batch 2 — immutable historical pack marker and routing visibility
+
+- [x] Historical first-turn projection no longer includes the changing installed schema digest or same/stale status. Retains immutable historical SHA, owner context and warning; invalid/missing current contract still fails closed (no projection), current schema authority and stale stateful rebase unchanged. This may incur a one-time prefix change on update; subsequent valid schema changes cannot independently rewrite this marker. Regression source verifies upgrade/rollback and unchanged canonical history.
+- [x] Affinity diagnostic includes actual allowlisted outgoing header names (not values). Existing cache.backend fingerprint preserved. New cache.backend_hints logs independent allowlisted response hint fingerprints, or explicitly unreported when absent/invalid. Stable gateway hint with changed upstream hint is observable; neither is proof of sticky routing, account identity or cache residency. All four existing HTTP transport paths share the helper. No new network requests or provider headers.
+- [x] Audit CurrentInstructions: owner plan, consent, revocation and recovery instructions must remain current/trusted. CLP20 per-decision advisory has exact counters as part of its tested contract; do not silently remove or demote them. A future optional trusted-suffix experiment needs a verified gateway contract and both adapter/authority regressions. No change to this contract in batch 2.
+- [ ] Batch 1 CI 46792761389 was in progress at initial review; batch 2 tests not executed locally. Verify integrated CI before rollout.
+- [ ] R2D support remains unverified: compare cache.prefix_quality with cache.backend_hints, affinity.header and cache.usage; if hints unreported, ask gateway operator for correlation. Never infer failover from missing headers. Keep existing provider settings until explicit compatibility confirmation.
+
+### Batch 2 follow-up — repair wire compatibility
+
+Batch 1 core CI 46792761389 FAILED: server TestAgentCollectionRepairBudgetChangingRequests still expected verbose repair_attempt/error_fingerprint on wire; compact boundary fix exposed this. Agentchat packages passed that job; UI separate failure: bootstrap regex flags nested update/decide names (lines 1490/1601, 1504/1608); leave UI ownership to its existing integration lane. Audit found compact repair e lost actionable action and validation.expected; now retain both in e without restoring local fingerprint or changing retry budget. Update integration assertion to parse exact current receipt, verify attempt/code/action/example/flags and canonical fingerprint; support verbose and compact. AI Debug recognizes compact i/r/a repair. New tests authored; integrated execution pending.

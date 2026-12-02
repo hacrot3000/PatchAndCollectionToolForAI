@@ -40,7 +40,19 @@ func TestAgentCLP20HistoricalPackSchemaProjection(t *testing.T) {
 		t.Fatal("canonical state mutated")
 	}
 	visible := projected.History[0].Content
-	if strings.Contains(visible, old) || !strings.Contains(visible, "(stale)") ||
+	// Even another upgrade, or a rollback to the original valid contract,
+	// cannot change the historical owner turn. Current authority is checked
+	// independently (including stateful rebase above).
+	for _, installed := range []string{old, current, `{"tool_version":"next","actions":{"read":{"required":["path"]}}}`} {
+		got := agentProjectHistoricalCollectionPack(x, installed)
+		if !reflect.DeepEqual(got.History, projected.History) {
+			t.Fatal("installed contract changed historical projection")
+		}
+	}
+	if strings.Contains(visible, collectionPackContractFingerprint(current)) {
+		t.Fatal("mutable installed digest leaked into historical owner turn")
+	}
+	if strings.Contains(visible, old) || !strings.Contains(visible, "(historical only; may be stale)") ||
 		!strings.Contains(visible, "PROJECT-SPECIFIC RULES: retain these") ||
 		!strings.Contains(visible, "Other native Patch contract document") ||
 		!strings.HasSuffix(visible, goal) {
@@ -177,7 +189,7 @@ func TestAgentCLP20RealPackSchemaUpgradeAcrossRestart(t *testing.T) {
 			content, _ := it["content"].(string)
 			if strings.Contains(content, "Original owner goal") {
 				found = true
-				if strings.Contains(content, old) || !strings.Contains(content, "(stale)") || !strings.Contains(content, "retain document PATCH_PACKAGE_GUIDE.md") {
+				if strings.Contains(content, old) || !strings.Contains(content, "(historical only; may be stale)") || !strings.Contains(content, "retain document PATCH_PACKAGE_GUIDE.md") {
 					t.Fatal("incorrect historical projection")
 				}
 			}

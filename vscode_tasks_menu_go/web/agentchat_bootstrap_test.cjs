@@ -412,6 +412,13 @@ for(const status of ['IN_PROGRESS','NEEDS_CONTINUATION','WAITING_TOOL','BLOCKED'
  find(card,n=>n.className.includes('agentchat-progress-copy')).onclick();
  assert.equal(copiedMessages.at(-1),raw,'copy retains original JSON formatting');
 }
+const manyRefsProgress=JSON.stringify({status:'NEEDS_CONTINUATION',next_action:'Recover exact references',evidence_refs:['C34','C35','C37','C39','C40','C44','C45','C47','C48','C49','C54','receipt-12']});
+const manyRefsCard=find(richProgress(manyRefsProgress),n=>n.className==='agentchat-progress-card');
+assert.ok(manyRefsCard,'overlong advisory reference list must retain progress card');
+assert.equal(manyRefsCard.getAttribute('data-status'),'NEEDS_CONTINUATION');
+assert.ok(nodeText(manyRefsCard).includes('+4 more'));
+find(manyRefsCard,n=>n.className.includes('agentchat-progress-copy')).onclick();
+assert.equal(copiedMessages.at(-1),manyRefsProgress,'all references retained in raw copy');
 for(const raw of ['{"status":"PASS"}','{"status":"BLOCKED","next_action":123}','{"status":"BLOCKED","extra":true}','{"status":"BLOCKED","checkpoint_path":"../outside"}','{bad']){
  const row=richProgress(raw);
  assert.ok(find(row,n=>n.className==='agentchat-code-block'),'invalid progress must remain raw');

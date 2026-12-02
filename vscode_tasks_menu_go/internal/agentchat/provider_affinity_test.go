@@ -76,3 +76,35 @@ func TestProviderCacheUsageJSONAndSSE(t *testing.T){
  r,e=a.result();if e!=nil||r.CacheUsage.Summary(r.InputTokens)!="Cache Read: 90 · Cache Write: unreported · Cache Hit: 90.0%"{t.Fatalf("Chat SSE usage: %+v %v",r,e)}
  if (ProviderCacheUsage{}).Summary(100)!="Cache Read: unreported · Cache Write: unreported · Cache Hit: unreported"{t.Fatal("missing cache usage treated as zero")}
 }
+
+func TestProviderCacheRoutingDiagnosticsAreBoundedAndRedacted(t *testing.T){
+ x,p:=affinityFixture(t)
+ p.CacheAffinity="both";p.CacheSessionHeader="session_id"
+ key:=ProviderAffinityKey(x,p,"model")
+ sink:=&testDiagnosticSink{}
+ ctx:=WithDiagnosticSink(context.Background(),sink)
+ endpoint,e:=p.APIURL(p.APIType);if e!=nil{t.Fatal(e)}
+ if _,e=newProviderRequest(WithProviderAffinity(ctx,p,key),endpoint,"secret-key",[]byte("{}"));e!=nil{t.Fatal(e)}
+ found:=false
+ for _,v:=range sink.events{if v.Event=="affinity.header"{
+  found=true
+  if !strings.Contains(v.SafeMessage,"headers=session_id")||strings.Contains(v.SafeMessage,key){t.Fatal(v.SafeMessage)}
+ }}
+ if !found{t.Fatal("missing affinity diagnostic")}
+ sink.events=nil
+ h:=http.Header{}
+ h.Set("X-Backend-Id","private-backend")
+ h.Set("X-Upstream-Id","private-upstream")
+ h.Set("X-Provider-Id",strings.Repeat("x",257))
+ h.Set("Authorization","private-secret")
+ recordProviderBackend(ctx,h)
+ if len(sink.events)!=2||sink.events[0].Event!="cache.backend"||sink.events[1].Event!="cache.backend_hints"{t.Fatal(sink.events)}
+ first:=sink.events[0].SafeMessage
+ previous:=sink.events[1].SafeMessage
+ if !strings.Contains(previous,"X-Backend-Id=")||!strings.Contains(previous,"X-Upstream-Id=")||strings.Contains(previous,"X-Provider-Id")||strings.Contains(previous,"private-"){t.Fatal(previous)}
+ h.Set("X-Upstream-Id","different-private-upstream")
+ sink.events=nil;recordProviderBackend(ctx,h)
+ if len(sink.events)!=2||sink.events[0].SafeMessage!=first||sink.events[1].SafeMessage==previous{t.Fatal("upstream change hidden by primary hint")}
+ sink.events=nil;recordProviderBackend(ctx,http.Header{})
+ if len(sink.events)!=1||sink.events[0].Event!="cache.backend_hints"||!strings.HasPrefix(sink.events[0].SafeMessage,"unreported"){t.Fatal(sink.events)}
+}
