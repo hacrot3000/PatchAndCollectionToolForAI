@@ -785,7 +785,7 @@ func TestGoToolEnvironmentDoesNotInheritAnotherProjectsGOROOT(t *testing.T) {
 
 func TestPatchRuntimeRootFilesFromBothSourceTransports(t *testing.T) {
 	// Explicit names prevent a shared manifest omission from making this test pass.
-	files := []string{"python_patch_entry.py", "run_python_patches.sh", "PYTHON_PATCH_TOOL_FEATURES_VI.md", "implementing.md"}
+	files := []string{"python_patch_entry.py", "run_python_patches.sh", "PYTHON_PATCH_TOOL_FEATURES_VI.md", "implementing.md", "OH_MY_PI_NOTICE.txt"}
 	checkout := t.TempDir()
 	var data bytes.Buffer
 	tw := tar.NewWriter(&data)

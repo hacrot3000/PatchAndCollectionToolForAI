@@ -622,6 +622,8 @@ var patchRuntimeRootFiles = []patchRuntimeRootFile{
 	{"run_python_patches.bat", 0o644, true},
 	{"PYTHON_PATCH_TOOL_FEATURES_VI.md", 0o644, false},
 	{"implementing.md", 0o644, false},
+	// Optional for old source revisions; present in every new closure release.
+	{"OH_MY_PI_NOTICE.txt", 0o644, true},
 }
 
 func isPatchRuntimeRootFile(name string) bool {

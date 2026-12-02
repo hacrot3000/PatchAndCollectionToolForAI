@@ -130,10 +130,50 @@ jobs:
       - name: Final integrated build and AI Pack compatibility
         working-directory: vscode_tasks_menu_go
         run: |
-          go build -buildvcs=false -trimpath -o "$RUNNER_TEMP/taskdeck-final" ./cmd/vscode_tasks_menu
+          go build -buildvcs=false -trimpath -ldflags "-X main.buildRevision=$GITHUB_SHA" -o "$RUNNER_TEMP/taskdeck-final" ./cmd/vscode_tasks_menu
+          "$RUNNER_TEMP/taskdeck-final" --version | grep -F "$GITHUB_SHA"
+          sha256sum "$RUNNER_TEMP/taskdeck-final"
           go test -count=1 ./internal/patchtool -run 'TestBuildAIPack|TestPriorityAIDocUTF8Pages'
           bash -n ../install.sh ../vscode_tasks_menu ../run_python_patches.sh
-          (cd ../_patch_lib && sha256sum -c SHA256SUMS)
+          cd ..
+          # The portable native manifest is rooted at tools/ in a release,
+          # whereas this repository has those files at its root. Validate
+          # every repo-present member; only the documented release-only HTML
+          # may be absent. Do not refresh hashes to make a failed check pass.
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path, PurePosixPath
+          root = Path.cwd()
+          lib = root / "_patch_lib"
+          index = (lib / "PACKAGE_CONTENTS.txt").read_text()
+          seen = set()
+          missing = []
+          mismatches = []
+          for row in (lib / "SHA256SUMS").read_text().splitlines():
+              if not row.strip():
+                  continue
+              digest, rel = row.split(None, 1)
+              rel = rel.strip().lstrip("*")
+              parts = PurePosixPath(rel).parts
+              assert len(digest) == 64 and all(c in "0123456789abcdef" for c in digest), row
+              assert parts and parts[0] == "tools" and ".." not in parts and rel not in seen, rel
+              assert rel in index, rel
+              seen.add(rel)
+              file = root.joinpath(*parts[1:])
+              if not file.is_file():
+                  assert rel == "tools/HUONG_DAN_PYTHON_PATCH_TOOL.html", rel
+                  missing.append(rel)
+                  continue
+              actual = hashlib.sha256(file.read_bytes()).hexdigest()
+              if actual != digest:
+                  print(f"CHECKSUM_REPAIR: {actual}  {rel}")
+                  mismatches.append(rel)
+          assert "tools/_patch_lib/docs/DATABASE_SELECT_ACTIVE_BUILDER.md" in seen
+          assert not mismatches, mismatches
+          print(f"PASS: {len(seen)-len(missing)} native source hashes; release-only absent: {missing}")
+          assert (root / "OH_MY_PI_NOTICE.txt").read_bytes() == (root / "docs/taskdeck_ai_agent/upstream/oh-my-pi/LICENSE").read_bytes()
+          assert (root / "dev/upstream/omp-reference/LICENSE").read_bytes() == (root / "OH_MY_PI_NOTICE.txt").read_bytes()
+          PY
       - name: Cross-compile Agent state filesystem guard for macOS
         working-directory: vscode_tasks_menu_go
         run: |

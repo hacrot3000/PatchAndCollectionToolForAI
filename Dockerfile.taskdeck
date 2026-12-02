@@ -27,7 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && mkdir -p /workspace /opt/taskdeck/patchtool \
     && chown taskdeck:taskdeck /workspace
 COPY --from=builder /out/taskdeck /usr/local/bin/taskdeck
-COPY python_patch_entry.py run_python_patches.sh /opt/taskdeck/patchtool/
+COPY python_patch_entry.py run_python_patches.sh PYTHON_PATCH_TOOL_FEATURES_VI.md implementing.md OH_MY_PI_NOTICE.txt /opt/taskdeck/patchtool/
 COPY _patch_lib/ /opt/taskdeck/patchtool/_patch_lib/
 COPY --chmod=0755 deploy/docker/entrypoint.sh /usr/local/bin/taskdeck-container-entrypoint
 RUN chmod 0755 /usr/local/bin/taskdeck /opt/taskdeck/patchtool/run_python_patches.sh

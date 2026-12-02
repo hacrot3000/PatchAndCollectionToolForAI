@@ -465,6 +465,7 @@ else
     cp "$SOURCE_ROOT/run_python_patches.sh" "$STAGED_RELEASE/patchtool/run_python_patches.sh"
     cp "$SOURCE_ROOT/PYTHON_PATCH_TOOL_FEATURES_VI.md" "$STAGED_RELEASE/patchtool/PYTHON_PATCH_TOOL_FEATURES_VI.md"
     cp "$SOURCE_ROOT/implementing.md" "$STAGED_RELEASE/patchtool/implementing.md"
+    [[ ! -f "$SOURCE_ROOT/OH_MY_PI_NOTICE.txt" ]] || cp "$SOURCE_ROOT/OH_MY_PI_NOTICE.txt" "$STAGED_RELEASE/patchtool/OH_MY_PI_NOTICE.txt"
     [[ ! -f "$SOURCE_ROOT/run_python_patches.ps1" ]] || cp "$SOURCE_ROOT/run_python_patches.ps1" "$STAGED_RELEASE/patchtool/run_python_patches.ps1"
     [[ ! -f "$SOURCE_ROOT/run_python_patches.bat" ]] || cp "$SOURCE_ROOT/run_python_patches.bat" "$STAGED_RELEASE/patchtool/run_python_patches.bat"
     cp -a "$SOURCE_ROOT/_patch_lib" "$STAGED_RELEASE/patchtool/_patch_lib"
