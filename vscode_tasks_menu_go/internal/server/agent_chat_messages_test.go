@@ -389,6 +389,7 @@ func TestAgentChatIdempotentRequestReplaysWithoutSecondProviderCall(t *testing.T
 	calls := 0
 	s.AgentChatCall = func(ctx context.Context, p agentchat.ProviderConfig, key string, payload []byte) (agentchat.ResponsesResult, error) {
 		calls++
+		if strings.Contains(string(payload), "user_request_id") || strings.Contains(string(payload), "req-abc") { t.Fatal("local request identity leaked into provider payload") }
 		return agentchat.ResponsesResult{ResponseID: "resp_idem", Text: "answer"}, nil
 	}
 	body := map[string]any{"message": "one question", "confirm_external": true, "expected_revision": 1, "request_id": "req-abc"}
@@ -396,6 +397,16 @@ func TestAgentChatIdempotentRequestReplaysWithoutSecondProviderCall(t *testing.T
 	if first.Code != 200 {
 		t.Fatalf("first send failed: %d %s", first.Code, first.Body)
 	}
+	// The canonical identity is exposed by the owner-scoped GET independently
+	// of the current provider attempt and the mutable history offset.
+	view := invokeAI(t, s.agentChatSessionItemAPI, http.MethodGet, "/api/agent/sessions/"+id, nil)
+	var saved struct { Session agentchat.Session `json:"session"` }
+	if view.Code != 200 || json.Unmarshal(view.Body.Bytes(), &saved) != nil || saved.Session.LastRequestKey != "req-abc" {
+		t.Fatalf("missing durable request acknowledgement: %d %s", view.Code, view.Body)
+	}
+	found := 0
+	for _, item := range saved.Session.History { if item.Type == "user" && item.UserRequestID == "req-abc" { found++ } }
+	if found != 1 { t.Fatalf("expected one request identity, got %d", found) }
 	// Same key, now-stale revision: must replay, not re-call the provider.
 	second := invokeAI(t, s.agentChatSessionItemAPI, http.MethodPost, "/api/agent/sessions/"+id+"/messages", body)
 	if second.Code != 200 || !strings.Contains(second.Body.String(), `"replay":true`) {

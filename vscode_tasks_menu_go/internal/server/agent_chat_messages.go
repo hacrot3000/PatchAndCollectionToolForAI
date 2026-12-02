@@ -506,7 +506,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "first queued message requires history reconciliation", http.StatusConflict)
 		return
 	}
-	next := agentchat.HistoryItem{Type: "user", Content: msg}
+	next := agentchat.HistoryItem{Type: "user", Content: msg, UserRequestID: requestKey}
 	if first {
 		executable, err := os.Executable()
 		if err != nil {
