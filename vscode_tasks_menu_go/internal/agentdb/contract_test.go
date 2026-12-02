@@ -41,3 +41,14 @@ func TestAgentAtomicBatchRequiresAllTableRights(t *testing.T){
  `{"profile_id":"p","database":"main","batch":[{"table":"x","mutations":[{"action":"insert","values":{"id":{"sql":"NOW()"}}}]}]}`,
  }{if _,err:=ParseExecute(bad);err==nil{t.Fatalf("accepted invalid batch: %s",bad)}}
 }
+
+func TestReviewedDeleteIntentContract(t *testing.T){
+ good:=`{"profile_id":"HaiTacLocal","database":"config_tool","table":"parent","use_reviewed_delete_effects":true,"mutations":[{"action":"delete","identity":{"id":1}}]}`
+ r,err:=ParseExecute(good);if err!=nil||!r.UseReviewedDeleteEffects{t.Fatal("valid intent",err)}
+ for _,bad:=range []string{
+  strings.Replace(good,`"delete","identity":{"id":1}`,`"insert","values":{"id":1}`,1),
+  strings.Replace(good,`"use_reviewed_delete_effects":true`,`"use_reviewed_delete_effects":true,"proof":{}`,1),
+  strings.Replace(good,`"use_reviewed_delete_effects":true`,`"use_reviewed_delete_effects":true,"graph_digest":"fake"`,1),
+  `{"profile_id":"p","database":"fixture","use_reviewed_delete_effects":true,"batch":[{"table":"parent","mutations":[{"action":"delete","identity":{"id":1}}]}]}`,
+ }{if _,err:=ParseExecute(bad);err==nil{t.Fatal("accepted unsafe reviewed intent",bad)}}
+}

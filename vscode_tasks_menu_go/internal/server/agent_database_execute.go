@@ -66,6 +66,11 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
   for _,g:=range req.Batch{if !seen[g.Table]{seen[g.Table]=true;receipt.Tables=append(receipt.Tables,g.Table)}}
  }
  dispatch:=func(proof *dbadapter.AgentDeleteEffectProof)error{
+  // Bound the exact success receipt before write egress, not after commit.
+  if proof!=nil{
+   candidate:=receipt;candidate.Status="PASS";candidate.AffectedRows=int64(len(req.Mutations));candidate.EffectGraphDigest=proof.GraphDigest;candidate.ReviewedEffects=proof.Effects
+   if len(candidate.text())>4096{receipt.Code="DB_EFFECT_RECEIPT_LIMIT";receipt.Message="Reviewed effect receipt exceeds durable limit; no write dispatched.";return nil}
+  }
   if ctx.Err()!=nil{receipt.Code="DB_CANCELLED_BEFORE_EXECUTION";return nil}
   // Private one-use adapter manager: no session ID enters browser Workbench
   // and no interactive connection or raw SQL capability is borrowed.
@@ -181,7 +186,7 @@ func agentDBApplyAdapterFailure(r *agentDBReceipt,manifest dbadapter.Manifest,op
  case "AGENT_DATABASE_METADATA_UNVERIFIED":message="Could not verify required table, constraint or column metadata."
  case "AGENT_DATABASE_INDIRECT_WRITE":message="Target participates in a trigger or foreign key; indirect writes are not enabled."
  case "AGENT_DATABASE_TRIGGER_UNSAFE":message="A trigger matching the requested operation is not a verified single-row timestamp assignment; indirect writes are not enabled."
- case "AGENT_DATABASE_FK_CASCADE":message="The requested update/delete may change other rows through a foreign-key action; indirect writes are not enabled."
+ case "AGENT_DATABASE_FK_CASCADE":message="The requested update/delete may change other rows through a foreign-key action. Only a supported single-table MySQL DELETE can request separately reviewed effects; other cascades remain refused."
  case "AGENT_DATABASE_ROW_IDENTITY":message="Complete non-null row identity is required."
  case "AGENT_DATABASE_INVALID_MUTATION":message="Mutation does not match the verified table schema or row identity."
  case "AGENT_DATABASE_INTERRUPTED","AGENT_DATABASE_MUTATION_FAILED","AGENT_DATABASE_ROW_NOT_CHANGED","AGENT_DATABASE_RESULT_INVALID","AGENT_DATABASE_COMMIT_UNKNOWN":

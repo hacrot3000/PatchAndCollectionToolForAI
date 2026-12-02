@@ -51,7 +51,13 @@ func TestAgentGuardedLiveMariaDB(t *testing.T){
  if pe:=mutate("items",dbadapter.RowMutation{Action:"update",Identity:identity,Values:map[string]interface{}{"label":"timestamp"}});pe!=nil{t.Fatalf("safe timestamp trigger: %s",pe.Code)}
  if r:=query("SELECT COUNT(*) FROM items WHERE id=9007199254740993 AND updated_at IS NOT NULL");resultCellString(r.Rows[0][0])!="1"{t.Fatal("timestamp trigger did not run")}
  query("DROP TRIGGER items_update")
- query("DELETE FROM items WHERE id=3")
+ // Reported EP00 blocker: nonmatching BEFORE UPDATE cannot execute on INSERT.
+ query("CREATE TRIGGER items_update BEFORE UPDATE ON items FOR EACH ROW INSERT INTO other VALUES (NEW.id)")
+ if pe:=mutate("items",dbadapter.RowMutation{Action:"insert",Values:map[string]interface{}{"id":4,"label":"nonmatching unsafe update"}});pe!=nil{t.Fatalf("plain INSERT with unrelated BEFORE UPDATE: %s",pe.Code)}
+ if pe:=mutate("items",dbadapter.RowMutation{Action:"update",Identity:map[string]interface{}{"id":4},Values:map[string]interface{}{"label":"unsafe update"}});pe==nil||pe.Code!="AGENT_DATABASE_TRIGGER_UNSAFE"{t.Fatalf("matching unsafe trigger accepted: %+v",pe)}
+ if r:=query("SELECT COUNT(*) FROM other");resultCellString(r.Rows[0][0])!="0"{t.Fatal("unrelated UPDATE trigger executed")}
+ query("DROP TRIGGER items_update")
+ query("DELETE FROM items WHERE id IN (3,4)")
  query("CREATE TABLE child(id BIGINT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE) ENGINE=InnoDB")
  if pe:=mutate("items",dbadapter.RowMutation{Action:"delete",Identity:identity});pe==nil||pe.Code!="AGENT_DATABASE_FK_CASCADE"{t.Fatalf("FK not denied: %+v",pe)}
  // Actual metadata discovery remains read-only; existing write guard

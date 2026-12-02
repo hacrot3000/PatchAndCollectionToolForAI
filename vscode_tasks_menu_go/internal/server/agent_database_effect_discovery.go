@@ -26,9 +26,9 @@ func agentDBProjectDeleteEffects(result dbadapter.AgentEffectDiscoveryResult,cat
  return review,nil
 }
 
-// Kept disabled until both owner decision lanes, UI and the transaction-time
-// write guard are integrated and verified. This does not gate direct writes.
-const agentDBIndirectReviewEnabled = false
+// Initial bounded single-hop MySQL DELETE effect review is enabled. Actual
+// writes still require live scoped grants and locked transaction proof.
+const agentDBIndirectReviewEnabled = true
 
 type agentDBEffectBinding struct{
  target agentdb.Target
@@ -54,7 +54,7 @@ func(s *Server) agentDBDiscoverDeleteEffectsLocked(ctx context.Context,x agentch
  verified:=false
  defer func(){if !verified{agentDatabaseGrants.RetireSourceEffects(agentDBScope(x),resolved.Target,source)}}()
  manifest:=resolved.Manifest
- if manifest.ID!=dbmysql.AdapterID||manifest.Kind!=dbmysql.AdapterKind||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||!manifest.Capabilities.AgentEffectDiscovery{return fail()}
+ if manifest.ID!=dbmysql.AdapterID||manifest.Kind!=dbmysql.AdapterKind||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||(!manifest.Capabilities.AgentEffectDiscovery||!manifest.Capabilities.AgentEffectMutation){return fail()}
  registry:=dbadapter.NewRegistry()
  if err=registry.Register(manifest);err!=nil{return fail()}
  manager,err:=dbsession.NewManager(registry,1);if err!=nil{return fail()}

@@ -65,7 +65,7 @@ func(s *Server) agentDatabasePermissionDecisionAPI(w http.ResponseWriter,r *http
   binding,e:=s.agentDBDiscoverDeleteEffectsLocked(r.Context(),x,permission)
   if e!=nil{http.Error(w,e.Error(),409);return}
   pending,e:=agentDatabaseGrants.BeginCombinedReview(scope,binding.target,callID,req.ArgumentsSHA256,x.Revision,binding.profileName,permission,binding.review)
-  if e==agentdb.ErrStale{if old,ok:=agentDatabaseGrants.Pending(scope);ok&&old.CallID==callID{
+  if e==agentdb.ErrStale{if old,ok:=agentDatabaseGrants.Pending(scope);ok{
    agentDatabaseGrants.Cancel(scope,old.ID,old.CallID)
    pending,e=agentDatabaseGrants.BeginCombinedReview(scope,binding.target,callID,req.ArgumentsSHA256,x.Revision,binding.profileName,permission,binding.review)
   }}

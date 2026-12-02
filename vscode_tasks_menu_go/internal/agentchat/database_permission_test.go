@@ -22,3 +22,14 @@ func TestDatabasePermissionRecordAndAdvertisement(t *testing.T){
   if found[agentdb.PermissionTool]!=enabled||found[agentdb.ExecuteTool]!=enabled{t.Fatal("database tools leaked or missing")}
  }
 }
+
+func TestDatabasePermissionIndirectAdvertisement(t *testing.T){
+ for _,enabled:=range []bool{false,true}{
+  config:=RequestConfig{Model:"m",Instructions:"policy",Mode:Stateless,Next:[]HistoryItem{{Type:"user",Content:"hello"}},EnableDatabaseTools:enabled}
+  raw,err:=BuildResponsesRequest(config);if err!=nil{t.Fatal(err)}
+  for _,field:=range []string{"review_delete_effects","use_reviewed_delete_effects"}{
+   if strings.Contains(string(raw),field)!=enabled{t.Fatalf("unexpected field %s enabled=%v",field,enabled)}
+  }
+  if strings.Contains(string(raw),"agent_mutate_delete_effects")||strings.Contains(string(raw),"agent_discover_delete_effects"){t.Fatal("private adapter operation leaked")}
+ }
+}

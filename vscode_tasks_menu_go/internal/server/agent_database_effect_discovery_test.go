@@ -16,3 +16,20 @@ func TestAgentDatabaseEffectProjection(t *testing.T){
  if _,e=agentDBProjectDeleteEffects(result,"fixture","other");e==nil{t.Fatal("wrong source accepted")}
  if _,e=normalizeBrowserDBOperation(dbadapter.OpAgentDiscoverDeleteEffects,json.RawMessage(`{"catalog":"fixture","source":"parent"}`));e==nil{t.Fatal("private operation exposed to Workbench")}
 }
+
+func TestAgentDatabasePrivateEffectMutationBoundary(t *testing.T){
+ for _,op:=range []dbadapter.Operation{dbadapter.OpAgentDiscoverDeleteEffects,dbadapter.OpAgentMutateDeleteEffects}{
+  if _,err:=normalizeBrowserDBOperation(op,json.RawMessage(`{}`));err==nil{t.Fatal("private operation exposed",op)}
+ }
+ for _,raw:=range []string{
+  `{"catalog":"fixture","kind":"table","name":"parent","mutations":[{"action":"delete","identity":{"id":1}}],"proof":{}}`,
+  `{"catalog":"fixture","kind":"table","name":"parent","mutations":[{"action":"delete","identity":{"id":1}}],"use_reviewed_delete_effects":true}`,
+ }{if _,err:=normalizeBrowserDBOperation(dbadapter.OpMutateRows,json.RawMessage(raw));err==nil{t.Fatal("private intent/proof exposed")}}
+ manifest:=dbadapter.Manifest{ID:"mysql-cli",Kind:"mysql",Args:[]string{"--db-adapter","mysql"}}
+ for _,tc:=range []struct{code,status string}{{"AGENT_DATABASE_EFFECT_SCOPE","REJECTED"},{"AGENT_DATABASE_EFFECT_DRIFT","REJECTED"},{"AGENT_DATABASE_ROLLED_BACK","REJECTED"},{"AGENT_DATABASE_COMMIT_UNKNOWN","UNKNOWN"}}{
+  r:=agentDBReceipt{Status:"UNKNOWN",Code:"DB_WRITE_UNCONFIRMED"}
+  agentDBApplyAdapterFailure(&r,manifest,dbadapter.OpAgentMutateDeleteEffects,&dbadapter.ProtocolError{Code:tc.code})
+  if r.Status!=tc.status||r.Code!=tc.code{t.Fatalf("wrong private receipt: %+v",r)}
+ }
+ if !agentDBIndirectReviewEnabled{t.Fatal("bounded reviewed effect gate not activated")}
+}
