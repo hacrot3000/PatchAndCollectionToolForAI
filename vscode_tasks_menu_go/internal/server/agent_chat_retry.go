@@ -329,6 +329,11 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
     }
    }
    if contextRecoveries>0{
+    if attemptStore!=nil&&len(contextRejectedPayload)>0{
+     if e:=attemptStore.RememberContextRecoveryWindow(sessionID,owner,runID,runAttempt,p,key,payload,contextRejectedPayload,replayPayload);e==nil{
+      s.recordAgentDebugEvent(owner,sessionID,"","provider_cache","context_window.accepted","","Verified forced context recovery window retained for exact append-only requests.")
+     }
+    }
     if hints,e:=s.agentChatStore();e==nil{
      if x,e:=hints.Get(sessionID,owner);e==nil&&agentLearnContextRecovery(hints,x,p,key,contextRejectedPayload,replayPayload){
       s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","context_budget.learned","","Retained a bounded durable provider/model context and output budget hint for subsequent stateless requests")

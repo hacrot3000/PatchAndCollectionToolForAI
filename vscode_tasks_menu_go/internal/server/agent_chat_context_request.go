@@ -73,6 +73,15 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 	// Token learning remains diagnostic only under full-history policy.
 	body, next, reason, err := agentBuildContextEpoch(x, model, p, c, old, true)
 	if err == nil {
+		// Reuse only a previously accepted forced recovery of this exact
+		// append-only source prefix. No new compact decision is made here.
+		if strings.HasPrefix(reason,"full_history")||reason=="append_only"||reason=="identical" {
+			if retained,ok:=store.ApplyContextRecoveryWindow(x.ID,x.Owner,x.Revision,p,credential,body);ok{
+				body=retained
+				next=nil // full-input epoch is not the actual transmitted prefix
+				reason="accepted_context_window_append"
+			}
+		}
 		if readErr != nil {
 			reason += "; prior_checkpoint_unavailable"
 		}

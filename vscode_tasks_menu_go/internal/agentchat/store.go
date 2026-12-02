@@ -1105,6 +1105,9 @@ func (s *Store) Delete(id, owner string, expectedRevision uint64) error {
 		if err := os.Remove(s.cacheEpochPath(id)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		if err := os.Remove(s.contextRecoveryWindowPath(id)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		if err := os.Remove(s.cacheObservationPath(id)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
