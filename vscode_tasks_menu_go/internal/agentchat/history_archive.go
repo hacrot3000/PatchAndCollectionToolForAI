@@ -73,7 +73,9 @@ func (s *Store) historyArchivePath(id string, sequence uint64) string {
 // classification, never evidence of owner consent. Preserve exact bytes
 // in the existing verified archive, and retain the original goal and recent
 // history.
-func redundantStandaloneContinuation(it HistoryItem) bool {
+// RedundantStandaloneContinuation identifies the complete generated scheduler
+// template for storage/compaction only. It grants no owner authorization.
+func RedundantStandaloneContinuation(it HistoryItem) bool {
  if it.Type!="user"||it.CallID!=""{return false}
  const prefix="TaskDeck user-authorized continuation of the ORIGINAL unfinished conversation, NOT a new task. The previous provider turn is "
  const middle=" (advisory only). Its proposed next step is "
@@ -120,7 +122,7 @@ func (s *Store) archiveCollectionHistory(x *Session) error {
  // unresolved tool calls or a Patch proposal/result with provenance.
  for i:=1;i<until;i++{
   item:=x.History[i]
-  if redundantStandaloneContinuation(item) {
+  if RedundantStandaloneContinuation(item) {
    removed[i]=true;archived=append(archived,item);continue
   }
   if item.Type=="function_call" && (item.Name=="taskdeck_collect_workspace" || item.Name==AIManifestToolName) && !protected[item.CallID] &&

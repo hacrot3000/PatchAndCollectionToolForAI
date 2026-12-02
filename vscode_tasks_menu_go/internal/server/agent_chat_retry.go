@@ -270,9 +270,10 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   agentRetryPublish(s.Workspace,owner,sessionID,agentRetryProgress{Mode:mode,Attempt:attempt,Remaining:remaining,Phase:"sending",SameDigestFailures:sameDigestFailures,RecoveryGeneration:generation})
   callCtx,cancel:=context.WithTimeout(ctx,agentchat.ProviderAttemptTimeout)
   if attemptStore!=nil{
-   // A reduced/reformatted retry is not the original cache projection.
+   // Only a changed input/policy envelope invalidates the derived cache
+   // checkpoint. Output-only recovery leaves the actual prefix unchanged.
    // Never mutate the immutable PREPARED payload or native history.
-   if digest!=agentchat.ProviderPayloadDigest(payload){
+   if digest!=agentchat.ProviderPayloadDigest(payload)&&!agentOnlyOutputReservationChanged(payload,replayPayload){
     if e:=attemptStore.InvalidateCacheEpochForRun(sessionID,owner,runID);e!=nil{
      s.recordAgentDebugEvent(owner,sessionID,"","provider_cache","cache.epoch.invalidate_failed","","Derived checkpoint could not be removed after request rewrite; source/policy validation still applies.")
     }
@@ -427,3 +428,18 @@ func (s *Server) agentChatRetryAPI(w http.ResponseWriter,r *http.Request,id stri
 
 // Exact local attempt identity, never an execution authorization.
 type agentCacheAttemptIdentity struct{runID string;attempt uint64}
+
+
+// Compare canonical envelope fields exactly; output-only retries do not
+// invalidate a metadata-only input checkpoint. Unknown fields fail closed
+// if they differ. This does not authorize a retry or change native history.
+func agentOnlyOutputReservationChanged(before,after []byte)bool{
+ var a,b map[string]json.RawMessage
+ if json.Unmarshal(before,&a)!=nil||json.Unmarshal(after,&b)!=nil||a==nil||b==nil{return false}
+ var old,next int
+ if json.Unmarshal(a["max_output_tokens"],&old)!=nil||json.Unmarshal(b["max_output_tokens"],&next)!=nil||old<=0||next<=0||old==next{return false}
+ delete(a,"max_output_tokens");delete(b,"max_output_tokens")
+ if len(a)!=len(b){return false}
+ for k,v:=range a{if string(v)!=string(b[k]){return false}}
+ return true
+}

@@ -322,3 +322,21 @@ func TestCompactCollectionBudgetUsesWireButKeepsCanonicalPairs(t *testing.T){
  body,e:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"m",Instructions:"trusted",Mode:agentchat.Stateless,EnableCompactCollectionTool:true,History:got,Next:[]agentchat.HistoryItem{next}})
  if e!=nil||!strings.Contains(string(body),"useful source")||strings.Contains(string(body),"unused_metadata"){t.Fatal("final compact wire lost evidence",e)}
 }
+
+func TestActualLimitCompactionPreservesAllOwnerInstructions(t *testing.T){
+ history:=[]agentchat.HistoryItem{{Type:"user",Content:"Original task"}}
+ var owner []agentchat.HistoryItem
+ for i:=0;i<20;i++{
+  it:=agentchat.HistoryItem{Type:"user",Content:fmt.Sprintf("Owner restriction %d: preserve distinct constraint",i)}
+  owner=append(owner,it)
+  history=append(history,it,agentchat.HistoryItem{Type:"assistant",Content:strings.Repeat("optional narration ",100)})
+ }
+ next:=agentchat.HistoryItem{Type:"user",Content:"Current instruction"}
+ for _,minimal:=range []bool{false,true}{
+  got,_:=Build(history,Policy{MaxInputTokens:16000,Minimal:minimal,Next:[]agentchat.HistoryItem{next}})
+  j:=0
+  for _,it:=range got{if j<len(owner)&&it==owner[j]{j++}}
+  if j!=len(owner){t.Fatal("older owner restriction dropped or reordered",minimal,j)}
+  if got[0]!=history[0]{t.Fatal("original goal lost")}
+ }
+}

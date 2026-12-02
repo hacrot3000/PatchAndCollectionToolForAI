@@ -343,3 +343,17 @@ func TestAgentContextRecoveryPreservesLifecycleEvidence(t *testing.T){
   for _,field:=range []string{"type","call_id","name","arguments","output"}{if got[field]!=want[field]{t.Fatalf("current native suffix changed: %s",field)}}
  }
 }
+
+func TestAgentOutputReservationOnlyKeepsCacheProjectionIdentity(t *testing.T){
+ original:=agentContextRecoveryFixture(t)
+ reduced,ok:=agentchat.RetryReducedOutputReservation(original)
+ if !ok||!agentOnlyOutputReservationChanged(original,reduced){t.Fatal("output-only recovery invalidates input identity")}
+ compacted,ok:=agentRetryContextPayload(original)
+ if !ok||agentOnlyOutputReservationChanged(original,compacted){t.Fatal("actual compaction kept old input identity")}
+ var req map[string]json.RawMessage
+ if json.Unmarshal(reduced,&req)!=nil{t.Fatal("invalid fixture")}
+ req["instructions"]=json.RawMessage(`"new policy"`)
+ changed,_:=json.Marshal(req)
+ if agentOnlyOutputReservationChanged(original,changed){t.Fatal("policy change hidden as output-only")}
+ if agentOnlyOutputReservationChanged(original,original)||agentOnlyOutputReservationChanged(original,[]byte("invalid")){t.Fatal("non-change or invalid request accepted")}
+}

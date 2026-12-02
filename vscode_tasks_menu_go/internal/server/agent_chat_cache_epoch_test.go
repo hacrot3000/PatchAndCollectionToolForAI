@@ -429,3 +429,25 @@ func TestAgentOrderedArchiveProjectionPreservesWirePrefix(t *testing.T){
  if _,e=agentchat.BuildChatCompletionsRequest(second);e!=nil{t.Fatal("restored chat completions rejected",e)}
  if strings.Count(string(second),"exact boundary receipt")!=1||strings.Contains(string(second),"older history items stored"){t.Fatal("duplicate receipt or obsolete archive note")}
 }
+
+func TestAgentFullHistoryTriesWithoutOptionalAdviceBeforeCompacting(t *testing.T){
+ for _,api:=range []string{"responses","chat_completions"}{
+  t.Run(api,func(t *testing.T){
+   x:=agentchat.Session{History:[]agentchat.HistoryItem{{Type:"user",Content:"Original goal"}}}
+   for i:=0;i<8;i++{x.History=append(x.History,agentchat.HistoryItem{Type:"assistant",Content:strings.Repeat("x",500<<10)})}
+   x.History=append(x.History,agentchat.HistoryItem{Type:"assistant",Content:"important decision"})
+   c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"trusted",EnableCollectionTool:true,Next:[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}}
+   c.History=x.History
+   baseline,e:=agentchat.BuildResponsesRequest(c);if e!=nil{t.Fatal(e)}
+   m,e:=agentchat.MeasureProviderPayload(api,baseline);if e!=nil{t.Fatal(e)}
+   size:=m.WireBytes;if len(baseline)>size{size=len(baseline)}
+   padding:=(4<<20)-size-128
+   if padding<1||padding>500<<10{t.Fatal("invalid boundary fixture",padding)}
+   x.History[len(x.History)-1].Content+=strings.Repeat("y",padding)
+   baseline,e=agentchat.BuildResponsesRequest(c);if e!=nil{t.Fatal(e)}
+   if _,e=agentchat.MeasureProviderPayload(api,baseline);e!=nil{t.Fatal(e)}
+   body,_,why,e:=agentBuildContextEpoch(x,agentchat.ModelConfig{MaxInputTokens:1024},agentchat.ProviderConfig{APIType:api},c,nil,true)
+   if e!=nil||!strings.Contains(why,"optional_advice_omitted")||strings.Contains(why,"compact_local_limit")||string(body)!=string(baseline){t.Fatal("optional advice triggered lossy recovery",why,e)}
+  })
+ }
+}

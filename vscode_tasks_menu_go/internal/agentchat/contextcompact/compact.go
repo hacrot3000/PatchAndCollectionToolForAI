@@ -543,18 +543,22 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
   if agentchat.CollectionTextObservation(tail,1)&&tail[0].Type=="assistant"{gs[len(gs)-1].keep=true}
  }
  stats:=Stats{CollectionBudgetTokens:ceiling*p.CollectionPercent/100,ArchivedItems:p.ArchivedItems}
- // Keep the original user goal and all unresolved model tool calls, plus
- // the latest human instructions. Older plain narration is supplementary.
+ // Real owner instructions remain mandatory even after a limit error.
+ // Do not treat a nine-turn-old scope restriction as expendable. Only
+ // the exact server-generated continuation template is optional; keep
+ // recent coordinator hints for continuity, not as owner authorization.
  firstUser:=false
  for i:=range gs{
   if gs[i].kind=="plain"&&len(gs[i].items)==1&&gs[i].items[0].Type=="user"{
-   if !firstUser{gs[i].keep=true;firstUser=true}else{gs[i].keep=false}
+   it:=gs[i].items[0]
+   gs[i].keep=!firstUser||!agentchat.RedundantStandaloneContinuation(it)
+   firstUser=true
   }
  }
- recentUsers:=0
+ recentGenerated:=0
  for i:=len(gs)-1;i>=0;i--{
-  if gs[i].kind=="plain"&&len(gs[i].items)==1&&gs[i].items[0].Type=="user"{
-   if recentUsers<8{gs[i].keep=true;recentUsers++}
+  if gs[i].kind=="plain"&&len(gs[i].items)==1&&agentchat.RedundantStandaloneContinuation(gs[i].items[0]){
+   if recentGenerated<8{gs[i].keep=true;recentGenerated++}
   }
  }
  essential:=0

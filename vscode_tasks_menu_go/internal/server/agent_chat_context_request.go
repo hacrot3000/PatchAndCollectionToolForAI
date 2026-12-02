@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -89,17 +90,26 @@ func agentBuildContextEpoch(x agentchat.Session, model agentchat.ModelConfig, p 
 	if len(hints) == 1 {
 		hint = hints[0]
 	}
-	body, next, reason, err := agentBuildContextEpochAttempt(x, model, p, c, old, enabled, true, hint)
-	if err != nil && c.Mode == agentchat.Stateless && (c.EnableCollectionTool || c.NativeCollectionContract != "") {
-		// Optional fixed advice must not make otherwise valid mandatory
-		// instructions or a current exact receipt fail the technical limit.
-		if fallback, checkpoint, why, e := agentBuildContextEpochAttempt(x, model, p, c, old, enabled, false, hint); e == nil {
-			return fallback, checkpoint, why + "; optional_advice_omitted", nil
-		}
+	body, next, reason, err := agentBuildContextEpochAttempt(x, model, p, c, old, enabled, true, false, hint)
+	if err == nil {return body,next,reason,nil}
+	limitErr:=agentLocalContextLimit(err)
+	hasAdvice:=c.Mode==agentchat.Stateless&&(c.EnableCollectionTool||c.NativeCollectionContract!="")
+	if hasAdvice {
+		// Exhaust both full-history layouts BEFORE permitting lossy recovery.
+		// Optional static advice is not a reason to remove source or decisions.
+		fallback,checkpoint,why,e:=agentBuildContextEpochAttempt(x,model,p,c,old,enabled,false,false,hint)
+		if e==nil{return fallback,checkpoint,why+"; optional_advice_omitted",nil}
+		limitErr=agentLocalContextLimit(e)
+		body,next,reason,err=fallback,checkpoint,why,e
 	}
-	return body, next, reason, err
+	if !limitErr{return body,next,reason,err}
+	// Prefer the smaller guidance envelope once the actual local limit is
+	// confirmed. Never compact because of an estimated model budget.
+	body,next,reason,err=agentBuildContextEpochAttempt(x,model,p,c,old,enabled,!hasAdvice,true,hint)
+	if err==nil&&hasAdvice{reason+="; optional_advice_omitted"}
+	return body,next,reason,err
 }
-func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelConfig, p agentchat.ProviderConfig, c agentchat.RequestConfig, old *agentchat.CacheEpoch, enabled, advice bool, hint *agentchat.CacheTokenHint) ([]byte, *agentchat.CacheEpoch, string, error) {
+func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelConfig, p agentchat.ProviderConfig, c agentchat.RequestConfig, old *agentchat.CacheEpoch, enabled, advice, allowLimitRecovery bool, hint *agentchat.CacheTokenHint) ([]byte, *agentchat.CacheEpoch, string, error) {
 	if agentchat.ProviderUsesPromptCacheKey(p) {
 		c.PromptCacheKey = agentchat.ProviderAffinityKey(x, p, c.Model)
 	}
@@ -151,7 +161,7 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	}
 	// Invalid configuration or format is not permission to discard context.
 	// Only actual local size/item errors activate this recovery path.
-	if !agentLocalContextLimit(err) {
+	if !allowLimitRecovery || !agentLocalContextLimit(err) {
 		return nil, nil, reason, fmt.Errorf("mandatory context or provider format cannot fit; exact current receipt and owner instructions retained: %w", err)
 	}
 	reason = "compact_local_limit"
@@ -180,6 +190,7 @@ func agentLocalContextLimit(err error) bool {
 	if err == nil {
 		return false
 	}
+	for errors.Unwrap(err)!=nil{err=errors.Unwrap(err)}
 	switch err.Error() {
 	case "too many history items", "AI request exceeds 4 MiB context limit", "Chat Completions request exceeds size limit", "canonical payload exceeds technical size limit":
 		return true
