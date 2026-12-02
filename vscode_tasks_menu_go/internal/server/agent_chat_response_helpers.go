@@ -171,7 +171,8 @@ func agentChatTaskPlanInstructions(x agentchat.Session) string {
 		plan := x.TaskPlan
 		done, total := agentchat.TaskPlanProgress(plan)
 		instructions += fmt.Sprintf(" TaskDeck USER-OWNED DURABLE TASK PLAN: goal=%q; state=%s; verified-or-attested milestones=%d/%d. A finished model response is NOT a completed plan. Follow outstanding acceptance criteria in order, use Collection/Patch evidence, and report honest gaps; only the user-owned plan API can mark steps done.", strings.TrimSpace(plan.Goal), plan.State, done, total)
-		if next := agentchat.TaskPlanNext(plan); next != nil {
+		next := agentchat.TaskPlanNext(plan)
+		if next != nil {
 			instructions += fmt.Sprintf(" NEXT PLANNED STEP: %s (%s). ACCEPTANCE: %s. Work on this step, and provide exact evidence IDs for the user to approve its completion.", next.ID, next.Title, next.Acceptance)
 			instructions += ` Optional: after an actual verified tool call, you may include ONE triple-backtick fenced JSON block labeled taskdeck-evidence-suggestion with exact keys step_id, kind, call_id and optional path. kind must be patch_pass or full_file_read; path is REQUIRED for full_file_read and MUST be omitted for patch_pass. Only use actual known tool call IDs, never invent them. This block is an UNTRUSTED review hint, never an approval or proof. Do not emit it while producing a standalone text-only Patch proposal.`
 		}
@@ -180,7 +181,14 @@ func agentChatTaskPlanInstructions(x agentchat.Session) string {
 			if step.Status == "done" || shown >= 8 {
 				continue
 			}
-			instructions += fmt.Sprintf(" [%s: %s, state=%s, acceptance=%s]", step.ID, step.Title, step.Status, step.Acceptance)
+			// The explicit NEXT block already contains the exact title and
+			// acceptance. Retain the ordered status row and the original
+			// eight-row boundary without echoing those potentially long strings.
+			if next != nil && step.ID == next.ID {
+				instructions += fmt.Sprintf(" [%s: see NEXT PLANNED STEP above; state=%s]", step.ID, step.Status)
+			} else {
+				instructions += fmt.Sprintf(" [%s: %s, state=%s, acceptance=%s]", step.ID, step.Title, step.Status, step.Acceptance)
+			}
 			shown++
 		}
 	}
