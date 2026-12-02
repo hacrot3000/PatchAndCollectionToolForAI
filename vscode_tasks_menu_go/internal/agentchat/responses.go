@@ -44,6 +44,8 @@ type HistoryItem struct {
 	RequestInputReported  bool   `json:"request_input_reported,omitempty"`
 	RequestOutputTokens   int    `json:"request_output_tokens,omitempty"`
 	RequestOutputEstimated bool `json:"request_output_estimated,omitempty"`
+	RequestCacheStatus string `json:"request_cache_status,omitempty"`
+	RequestCacheReadTokens int `json:"request_cache_read_tokens,omitempty"`
 }
 
 type RequestConfig struct {

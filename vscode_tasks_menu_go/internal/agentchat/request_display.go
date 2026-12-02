@@ -14,6 +14,11 @@ type RequestDisplay struct {
  RequestInputReported bool `json:"request_input_reported,omitempty"`
  RequestOutputTokens int `json:"request_output_tokens,omitempty"`
  RequestOutputEstimated bool `json:"request_output_estimated,omitempty"`
+ // Empty means old record or request not completed. "comparable" means
+ // provider-reported cache reads are included in the reported input total.
+ // "read_only" has no comparable denominator; "unreported" has no read count.
+ RequestCacheStatus string `json:"request_cache_status,omitempty"`
+ RequestCacheReadTokens int `json:"request_cache_read_tokens,omitempty"`
 }
 
 func (d RequestDisplay) WithHistoryItem(item HistoryItem) HistoryItem {
@@ -27,5 +32,7 @@ func (d RequestDisplay) WithHistoryItem(item HistoryItem) HistoryItem {
  item.RequestInputReported=d.RequestInputReported
  item.RequestOutputTokens=d.RequestOutputTokens
  item.RequestOutputEstimated=d.RequestOutputEstimated
+ item.RequestCacheStatus=d.RequestCacheStatus
+ item.RequestCacheReadTokens=d.RequestCacheReadTokens
  return item
 }

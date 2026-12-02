@@ -14,7 +14,8 @@ func TestAgentTokenUsageAccumulatesOnlyAcknowledgedRequests(t *testing.T){
  s.AgentChatCall=func(ctx context.Context,p agentchat.ProviderConfig,key string,payload []byte)(agentchat.ResponsesResult,error){
   calls++
   if calls==1{
-   return agentchat.ResponsesResult{ResponseID:"r1",Text:"answer",InputTokens:125,OutputTokens:30},nil
+   cached:=100
+   return agentchat.ResponsesResult{ResponseID:"r1",Text:"answer",InputTokens:125,OutputTokens:30,CacheUsage:agentchat.ProviderCacheUsage{ReadTokens:&cached,ComparableTotal:true}},nil
   }
   return agentchat.ResponsesResult{ResponseID:"r2",Text:"short response without usage"},nil
  }
@@ -53,6 +54,7 @@ func TestAgentTokenUsageAccumulatesOnlyAcknowledgedRequests(t *testing.T){
  if len(replies)!=2||replies[0].RequestOutputTokens!=30||replies[0].RequestOutputEstimated||
   replies[1].RequestOutputTokens<=0||!replies[1].RequestOutputEstimated{t.Fatalf("wrong durable per-response usage: %+v",replies)}
  if replies[0].RequestInputTokens!=125||!replies[0].RequestInputReported||replies[1].RequestInputTokens<=0||replies[1].RequestInputReported{t.Fatalf("wrong durable input usage: %+v",replies)}
+ if replies[0].RequestCacheStatus!="comparable"||replies[0].RequestCacheReadTokens!=100||replies[1].RequestCacheStatus!="unreported"{t.Fatalf("cache provenance not persisted: %+v",replies)}
  if uint64(replies[0].RequestOutputTokens+replies[1].RequestOutputTokens)!=z.TokenUsage.OutputTokens{t.Fatal("per-response fallback differs from cumulative usage")}
 }
 func TestAgentTokenUsageIsIdempotentAndUnknownNotCounted(t *testing.T){

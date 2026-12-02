@@ -39,5 +39,16 @@ func agentCompletedRequestDisplay(d agentchat.RequestDisplay,result agentchat.Re
   d.RequestInputReported=true
  }
  d.RequestOutputTokens,d.RequestOutputEstimated=agentResponseOutputTokens(result)
+ // Use the existing normalized provider cache usage, never estimate a hit
+ // from local history or divide a separate cache count by an unrelated total.
+ d.RequestCacheStatus="unreported"
+ d.RequestCacheReadTokens=0
+ if read:=result.CacheUsage.ReadTokens;read!=nil&&*read>=0&&*read<=1000000000{
+  d.RequestCacheStatus="read_only"
+  d.RequestCacheReadTokens=*read
+  if result.CacheUsage.ComparableTotal&&result.InputTokens>0&&*read<=result.InputTokens{
+   d.RequestCacheStatus="comparable"
+  }
+ }
  return d
 }

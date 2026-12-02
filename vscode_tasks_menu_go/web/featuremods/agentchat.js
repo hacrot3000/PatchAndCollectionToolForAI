@@ -1836,7 +1836,8 @@ function agentHistoryItemEqual(a,b){
   a?.request_effort===b?.request_effort && a?.request_context===b?.request_context &&
   a?.request_at===b?.request_at && a?.request_input_tokens===b?.request_input_tokens &&
   a?.request_input_reported===b?.request_input_reported &&
-  a?.request_output_tokens===b?.request_output_tokens && a?.request_output_estimated===b?.request_output_estimated;
+  a?.request_output_tokens===b?.request_output_tokens && a?.request_output_estimated===b?.request_output_estimated &&
+  a?.request_cache_status===b?.request_cache_status && a?.request_cache_read_tokens===b?.request_cache_read_tokens;
 }
 function agentToolIO(label,content){
  const details=agentEl('details','agentchat-io-details');
@@ -1867,6 +1868,16 @@ function agentRequestBadgeParts(item,session){
  if(Number.isSafeInteger(input)&&input>0)parts.push(agentTokenBadgePart((inputReported?'':'≈ ')+agentFormatTokenCount(input)+' input tokens',inputReported));
  const output=Number(item?.request_output_tokens||0),outputReported=item?.request_output_estimated!==true;
  if(Number.isSafeInteger(output)&&output>0)parts.push(agentTokenBadgePart((outputReported?'':'≈ ')+agentFormatTokenCount(output)+' output tokens',outputReported));
+ const cacheStatus=item?.request_cache_status;
+ const cached=Number(item?.request_cache_read_tokens??0);
+ const validRead=Number.isSafeInteger(cached)&&cached>=0;
+ if(cacheStatus==='comparable'&&validRead&&inputReported&&Number.isSafeInteger(input)&&input>0&&cached<=input){
+  parts.push({text:'Cache hit '+(100*cached/input).toFixed(1)+'%',kind:'reported',title:'Provider-reported cache read: '+agentFormatTokenCount(cached)+' / '+agentFormatTokenCount(input)+' input tokens'});
+ }else if((cacheStatus==='read_only'||cacheStatus==='comparable')&&validRead){
+  parts.push({text:'Cache hit N/A ('+agentFormatTokenCount(cached)+' cached)',title:'Provider reported cache reads without a comparable input total'});
+ }else if(cacheStatus==='unreported'){
+  parts.push({text:'Cache hit N/A',title:'Provider did not report cache read usage'});
+ }
  const time=agentRequestClock(item?.request_at);
  if(time)parts.push({text:time});
  return parts;
@@ -1879,7 +1890,7 @@ function agentRenderBadgeParts(root,parts){
  parts.forEach((part,i)=>{
   if(i)nodes.push(agentEl('span','',' · '));
   const node=agentEl('span',part.kind?'agentchat-token-'+part.kind:'',part.text);
-  if(part.kind)node.title=part.kind==='reported'?'Provider-reported usage':'TaskDeck estimate (not provider usage)';
+  if(part.title||part.kind)node.title=part.title||(part.kind==='reported'?'Provider-reported usage':'TaskDeck estimate (not provider usage)');
   nodes.push(node);
  });
  root.textContent='';

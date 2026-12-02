@@ -220,6 +220,18 @@ assert.equal(find(tokenBadgeRow,n=>n.className==='agentchat-token-reported').tex
 assert.equal(find(tokenBadgeRow,n=>n.className==='agentchat-token-estimated').textContent,'≈ 384 output tokens');
 const historicalTokenBadge=vm.runInNewContext("agentProviderBadge(agentEl('div'),historicalRequest,{})",context);
 assert.equal(find(historicalTokenBadge,n=>n.className==='agentchat-token-estimated').textContent,'≈ 68,200 input tokens');
+const cacheBadgeBase={...historicalRequest,request_input_tokens:100,request_input_reported:true,request_output_tokens:12,request_cache_status:'comparable',request_cache_read_tokens:75};
+context.cacheBadgeBase=cacheBadgeBase;
+assert.match(vm.runInNewContext("agentRequestBadgeText(cacheBadgeBase,{})",context),/Cache hit 75\.0%/);
+assert.match(vm.runInNewContext("agentRequestBadgeText({...cacheBadgeBase,request_cache_read_tokens:undefined},{})",context),/Cache hit 0\.0%/);
+assert.match(vm.runInNewContext("agentRequestBadgeText({...cacheBadgeBase,request_cache_status:'unreported'},{})",context),/Cache hit N\/A/);
+assert.match(vm.runInNewContext("agentRequestBadgeText({...cacheBadgeBase,request_cache_status:'read_only'},{})",context),/Cache hit N\/A \(75 cached\)/);
+assert.match(vm.runInNewContext("agentRequestBadgeText({...cacheBadgeBase,request_input_reported:false},{})",context),/Cache hit N\/A/);
+assert.equal(vm.runInNewContext("agentHistoryItemEqual(cacheBadgeBase,{...cacheBadgeBase,request_cache_read_tokens:0})",context),false,'cache usage changes must redraw');
+const cacheBadge=vm.runInNewContext("agentProviderBadge(agentEl('div'),cacheBadgeBase,{})",context);
+const hitNode=find(cacheBadge,n=>n.textContent==='Cache hit 75.0%');
+assert.equal(hitNode.className,'agentchat-token-reported');
+assert.match(hitNode.title,/75 \/ 100 input tokens/);
 // Composer remains a single action row, with an independent one-line footer.
 const composerParts=vm.runInNewContext('({composer,actionLine,composerButtons,agentRunSelectorMount,cancel,send,footer,status,sessionStatus,prompt})',context);
 assert.deepEqual(composerParts.actionLine.children,[composerParts.agentRunSelectorMount,composerParts.composerButtons]);
