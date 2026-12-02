@@ -2,6 +2,7 @@ package uce
 
 import (
  "os"
+ "strings"
  "testing"
  "time"
 )
@@ -29,5 +30,5 @@ func TestOMPDeliveredSnapshotAndWireIntegrity(t *testing.T){
 func TestOMPTargetedUnseenDiagnostic(t *testing.T){
  e:=&UCError{Code:CodeUnseen,Op:"Fn123",Msg:"private path/source"}
  out:=RepairDiagnostic(e)
- if out!="code=UCE_UNSEEN ref=Fn123 next=targeted native COLLECT; use newly delivered F/H/Q; no package queued by this rejection"{t.Fatal(out)}
+ if !strings.HasPrefix(out,"code=UCE_UNSEEN ref=Fn123 why=")||!strings.Contains(out,"next=native COLLECT")||!strings.Contains(out,"newly returned F/H/Q")||strings.Contains(out,"private path/source"){t.Fatal(out)}
 }

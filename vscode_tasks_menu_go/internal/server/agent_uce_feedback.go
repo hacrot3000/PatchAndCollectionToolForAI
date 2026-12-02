@@ -74,18 +74,18 @@ func agentUCERejectionFeedback(err error) string {
 	var repair string
 	switch {
 	case errors.Is(err,agentchat.ErrUCEEnvelopeSize):
-		repair="UCE_ENVELOPE_SIZE: use a smaller valid UTF-8 edit; split oversized edits."
+		repair="UCE_ENVELOPE_SIZE: empty, invalid UTF-8 or oversized arguments. Submit a nonempty valid UTF-8 e string; split oversized edits."
 	case errors.Is(err,agentchat.ErrUCEEnvelopeObject),errors.Is(err,agentchat.ErrUCEEnvelopeTrailing):
-		repair="UCE_ENVELOPE_OBJECT: send exactly one JSON object, no prose or trailing JSON."
+		repair="UCE_ENVELOPE_OBJECT: arguments are not exactly one JSON object. Send only {\"e\":\"...\"}; no prose or trailing JSON."
 	case errors.Is(err,agentchat.ErrUCEEnvelopeField):
-		repair="UCE_ENVELOPE_FIELD: use exactly one lowercase e field; remove all extra or duplicate keys."
+		repair="UCE_ENVELOPE_FIELD: missing, extra or duplicate field. Use exactly one lowercase e key; remove all other keys."
 	case errors.Is(err,agentchat.ErrUCEEnvelopeString):
-		repair="UCE_ENVELOPE_STRING: e must be a non-null JSON string containing the compact edit program."
+		repair="UCE_ENVELOPE_STRING: e is null or not a string. Encode the compact program as one JSON string with escaped newlines."
 	}
 	if repair!=""{
 		return agentRejectedPatchFeedback("UCE_INVALID",repair+" Correct only the envelope and reuse existing verified evidence. No new COLLECT needed for this error.",true)
 	}
-	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; no file was changed. Use a verified short reference or a fresh targeted COLLECT.", true)
+	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; exact validation cause unavailable. No file was changed. Inspect current UCE contract once and verify the failed operation/ref; do not blindly repeat the call or COLLECT the entire workspace. If a corrected call still fails, report the precise blocker.", true)
 }
 
 func asUCError(err error, target **uce.UCError) bool {

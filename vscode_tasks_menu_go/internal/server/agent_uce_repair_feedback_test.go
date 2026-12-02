@@ -59,3 +59,23 @@ func TestAgentUCEEnvelopeDenialGivesExactRepairWithoutSourceRecall(t *testing.T)
  _,_,_,err:=normalizeAgentCall(agentchat.FunctionCall{CallID:"bad",Name:uce.ToolName,Arguments:`{"e":"r F1:2"}`},true)
  if err==nil||!strings.Contains(agentUCERejectionFeedback(err),"UCE_SYNTAX"){t.Fatal("program diagnostics lost")}
 }
+
+func TestAgentUCERejectionExplainsReasonAndNextOnCompactWire(t *testing.T){
+ for _,tc:=range []struct{code uce.ErrorCode;msg,why,next string}{
+  {uce.CodeUnseen,"historical delivery proof missing; targeted native COLLECT required","no confirmed historical delivery proof","newly returned F/H/Q"},
+  {uce.CodeScope,"reference belongs to another owner/session/workspace","different owner, conversation or workspace","discard this ref"},
+  {uce.CodeScope,"whole-file edit needs full verified coverage","requires full verified coverage","use local r/d/s"},
+  {uce.CodeSyntax,"missing + content body; use d for deletion","missing or orphaned literal body","no new COLLECT needed"},
+  {uce.CodeConflict,"private source marker","overlap or conflict","original-snapshot ranges"},
+  {uce.CodeNoChange,"private source marker","byte-identical","do not repeat"},
+ }{
+  raw:=agentUCERejectionFeedback(&uce.UCError{Code:tc.code,Op:"Fndi",Line:2,Msg:tc.msg})
+  var canonical map[string]any
+  if json.Unmarshal([]byte(raw),&canonical)!=nil||canonical["patch_queued"]!=false||canonical["patch_executed"]!=false||canonical["reason_code"]!="UCE_INVALID"{t.Fatal(raw)}
+  msg,_:=canonical["message"].(string)
+  if !strings.Contains(msg,"why=")||!strings.Contains(msg,tc.why)||!strings.Contains(msg,"next=")||!strings.Contains(msg,tc.next)||strings.Contains(msg,"private source marker"){t.Fatal(msg)}
+  compact,ok:=agentchat.CompactUCEFeedback(raw)
+  var wire map[string]any
+  if !ok||json.Unmarshal([]byte(compact),&wire)!=nil||wire["e"]!=msg||wire["q"]!=false||wire["x"]!=false{t.Fatal("compact projection lost correction",compact)}
+ }
+}
