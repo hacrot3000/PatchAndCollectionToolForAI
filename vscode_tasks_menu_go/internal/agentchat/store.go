@@ -562,8 +562,7 @@ func validateSession(x Session) error {
 		for _, item := range x.History {
 			if item.Type!="function_call"||item.CallID!=call.CallID{continue}
 			if item.Name==uce.ToolName&&(call.Name=="taskdeck_submit_patch"||(call.Name==uce.ToolName&&call.Status!="rejected")){
-				_,canonical,e:=NormalizeUCEApprovalArguments(item.Arguments)
-				if e!=nil||call.ArgumentsSHA256!=ProviderPayloadDigest(canonical){return invalidSessionField("uce_tool_argument_binding")}
+				if !toolRecordHistorySourceMatches(call,item){return invalidSessionField("uce_tool_argument_binding")}
 				found=true;break
 			}
 			if item.Name == call.Name {

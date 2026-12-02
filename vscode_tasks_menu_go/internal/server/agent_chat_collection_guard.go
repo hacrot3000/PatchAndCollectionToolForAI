@@ -10,6 +10,7 @@ import (
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  cp "bletonfc/vscode_tasks_menu/internal/agentchat/collectionprogress"
+ "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -151,6 +152,24 @@ func legacyCollectionReplanAllowed(x agentchat.Session)bool{
  return agentchat.CollectionReplanAllowed(x)
 }
 
+// A fresh read-only continuation may follow an old, explicitly superseded
+// feedback delivery only when canonical history proves a later response.
+// Never promote historical UNKNOWN delivery to ACK or waive unknown native
+// execution, active feedback, pending approval, Stop or owner-consent gates.
+func legacyCollectionSafeEgress(x agentchat.Session)bool{
+ if x.ProviderRun==nil||x.ProviderRun.Phase!="acknowledged"||x.Archived||x.PendingUserTurn!=nil{return false}
+ for _,call:=range x.ToolCalls{
+  switch call.Status{
+  case "pending","queuing","queued","dispatching","running","unknown":return false
+  }
+  if call.FeedbackStatus=="prepared"||call.FeedbackStatus=="sending"{return false}
+  if call.Name=="taskdeck_submit_patch"||(call.Name==uce.ToolName&&call.Status!="rejected"){
+   if (!call.FeedbackSent||call.FeedbackStatus!="acknowledged")&&!agentchat.HistoricalUnconfirmedFeedback(x,call){return false}
+  }
+ }
+ return true
+}
+
 // The caller has already saved the exact current observation in the same
 // CAS as the counters. Replan can only replace the NEXT continuation's
 // instructions, never replay a previous provider or native operation.
@@ -160,13 +179,7 @@ func assessLegacyCollectionStall(ctx context.Context,x *agentchat.Session,next a
  committed:=len(x.History)>0&&x.History[len(x.History)-1]==next
  sequence:=g.Counters.LastSequence
  e:=cp.CounterEvent{Sequence:sequence,Identity:collectionEventIdentity(x,next.CallID,cp.CollectionObserved,sequence),Kind:cp.CollectionObserved,Novelty:cp.VerifiedDuplicate,NativeRead:true}
- safe:=x.ProviderRun!=nil&&x.ProviderRun.Phase=="acknowledged"&&!x.Archived&&x.PendingUserTurn==nil
- for _,call:=range x.ToolCalls{
-  switch call.Status{
-  case "pending","queuing","queued","dispatching","running","unknown":safe=false
-  }
-  if call.Name=="taskdeck_submit_patch"&&(!call.FeedbackSent||call.FeedbackStatus!="acknowledged"){safe=false}
- }
+ safe:=legacyCollectionSafeEgress(*x)
  allowed:=legacyCollectionReplanAllowed(*x)
  state,decision:=cp.AssessRecovery(g.Policy,g.Counters,e,g.Recovery,cp.RecoveryGate{
   Stopped:ctx.Err()!=nil,SafeEgress:safe,CanonicalOutputCommitted:committed,OwnerAllowsContinuation:allowed,

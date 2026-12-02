@@ -39,3 +39,15 @@ func NormalizeUCEApprovalArguments(raw string)(string,[]byte,error){
  }{"uce-edit",payload.E,true})
  return payload.E,canonical,err
 }
+
+// toolRecordHistorySourceMatches recognizes the canonical provider wire call
+// as well as its normalized native approval record. A UCE alias is valid
+// only with the same normalized argument binding required by validateSession.
+func toolRecordHistorySourceMatches(call ToolCallRecord, item HistoryItem) bool {
+ if item.Type!="function_call" || item.CallID!=call.CallID {return false}
+ if item.Name==uce.ToolName&&(call.Name=="taskdeck_submit_patch"||(call.Name==uce.ToolName&&call.Status!="rejected")){
+  _,canonical,err:=NormalizeUCEApprovalArguments(item.Arguments)
+  return err==nil&&call.ArgumentsSHA256==ProviderPayloadDigest(canonical)
+ }
+ return item.Name==call.Name
+}

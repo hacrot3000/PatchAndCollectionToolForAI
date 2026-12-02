@@ -9,11 +9,12 @@ import "strings"
 func HistoricalUnconfirmedFeedback(x Session, call ToolCallRecord) bool {
  if !call.FeedbackSent || call.FeedbackStatus!="unknown" || call.AgentRunID!="" ||
   (call.Status!="done"&&call.Status!="error"&&call.Status!="rejected") || strings.TrimSpace(call.Result)=="" {return false}
- if x.ProviderRun==nil || (x.ProviderRun.Phase!="completed"&&x.ProviderRun.Phase!="acknowledged"){return false}
+ if x.ProviderRun==nil || x.ProviderRun.CallID==call.CallID || (x.ProviderRun.Phase!="completed"&&x.ProviderRun.Phase!="acknowledged"){return false}
  source,output,resumed:=-1,-1,false
+ subsequentResponse:=false
  for i,item:=range x.History{
   if item.Type=="function_call"&&item.CallID==call.CallID {
-   if source>=0||item.Name!=call.Name||item.OriginRunID!=""{return false}
+   if source>=0||!toolRecordHistorySourceMatches(call,item)||item.OriginRunID!=""{return false}
    source=i
   }
   if item.Type=="function_call_output"&&item.CallID==call.CallID{
@@ -29,8 +30,8 @@ func HistoricalUnconfirmedFeedback(x Session, call ToolCallRecord) bool {
    if item.Type=="user"&&!strings.HasPrefix(item.Content,"TaskDeck native ")&&!strings.HasPrefix(item.Content,"TaskDeck local ")&&!strings.HasPrefix(item.Content,"TaskDeck rejected "){
     resumed=true
    }
-   if resumed&&(item.Type=="assistant"||item.Type=="function_call") {return true}
+   if resumed&&(item.Type=="assistant"||item.Type=="function_call") {subsequentResponse=true}
   }
  }
- return false
+ return subsequentResponse
 }

@@ -58,7 +58,7 @@ func patchArchiveEligible(call ToolCallRecord,history []HistoryItem)bool {
  foundCall,foundOutput:=false,false
  for _,it:=range history{
   if it.CallID!=call.CallID{continue}
-  if it.Type=="function_call"&&it.Name==call.Name{foundCall=true}
+  if toolRecordHistorySourceMatches(call,it){foundCall=true}
   if it.Type=="function_call_output"{foundOutput=true}
  }
  return foundCall&&(foundOutput||call.TextFallback)
