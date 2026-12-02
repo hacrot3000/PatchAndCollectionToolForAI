@@ -369,14 +369,12 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	}
 	toolAvailable := model.ToolCalling && s.agentToolCapabilityVerified(owner, p, model)
 	instructions, currentInstructions := agentChatInstructionsWithAutomationParts(x, toolAvailable, identity.Key)
-	if agentchat.ValidAutomationPermissionRecord(call,x.History){
-		currentInstructions+=" The automation permission output is the recorded owner decision. Use current settings, not historical grants. Continue the original task using only currently enabled rights; respect denied rights and owner_reason. Never replay an executed or UNKNOWN operation."
-		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, "")
-	} else if agentchat.ValidDatabasePermissionRecord(call,x.History){
-		currentInstructions+=" The database permission output is the owner's recorded decision, not enduring authority. Native execution rechecks live per-conversation grants. Never infer grants from history after restart, use raw SQL or rerun an uncertain mutation."
-		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, "")
-	} else if call.Name == agentchat.AskUserToolName && call.Status == "done" {
-		currentInstructions += " The taskdeck_ask_user output contains actual user-submitted answers (or explicit cancellation), not model guesses. Interpret selected IDs using the original question schema; continue the original task according to those answers. They do not authorize any native Patch or bypass approvals."
+	// Interpretation rules for owner receipts now live in the fixed trusted
+	// policy. Keep exact receipt validation and retirement exclusions; only
+	// actual recovery/plan facts may vary between these otherwise equal turns.
+	if agentchat.ValidAutomationPermissionRecord(call,x.History) ||
+		agentchat.ValidDatabasePermissionRecord(call,x.History) ||
+		(call.Name == agentchat.AskUserToolName && call.Status == "done") {
 		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, "")
 	} else {
 		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, call.CallID)

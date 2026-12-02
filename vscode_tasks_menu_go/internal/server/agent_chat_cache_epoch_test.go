@@ -252,3 +252,48 @@ func TestAgentCacheEpochTrustedSuffixScopeUsesActualWireLayout(t *testing.T){
   })
  }
 }
+
+
+// No live grant is supplied by this fixture. It exercises the serialized
+// policy and exact tool-pair boundary, not execution or owner approval.
+func TestAgentCacheOwnerFeedbackPolicyStaysStableAcrossReceiptKinds(t *testing.T){
+ for _,api:=range []string{"responses","chat_completions"}{
+  t.Run(api,func(t *testing.T){
+   x:=agentchat.Session{Owner:"local",ProjectID:"project-id",History:[]agentchat.HistoryItem{{Type:"user",Content:"Original objective"}}}
+   p:=agentchat.ProviderConfig{APIType:api}
+   m:=agentchat.ModelConfig{MaxInputTokens:65536}
+   var epoch *agentchat.CacheEpoch
+   var old []json.RawMessage
+   var policy string
+   // The toolset and live settings are deliberately held constant;
+   // genuine permission/plan changes are covered by the revocation test.
+   for i,name:=range []string{"taskdeck_ask_user","taskdeck_automation_permission","taskdeck_database_permission","taskdeck_collect_workspace"}{
+    callID:=fmt.Sprintf("cache-owner-%d",i)
+    x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",Name:name,CallID:callID,Arguments:"{}"})
+    receipt:=agentchat.HistoryItem{Type:"function_call_output",CallID:callID,Content:fmt.Sprintf("fixture exact receipt %d",i)}
+    stable,current:=agentChatInstructionsWithAutomationParts(x,true,"project")
+    if current!=""||!strings.Contains(stable,agentOwnerFeedbackInstructions){t.Fatal("owner feedback rules not in fixed trusted policy")}
+    c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:stable,CurrentInstructions:current,EnableCollectionTool:true,EnableAskUserTool:true,EnableDatabaseTools:true,Next:[]agentchat.HistoryItem{receipt}}
+    body,next,reason,e:=agentBuildContextEpoch(x,m,p,c,epoch,true)
+    if e!=nil||next==nil{t.Fatal("build",e)}
+    var wire struct{Instructions string;Input []json.RawMessage;Messages []json.RawMessage}
+    if api=="chat_completions"{
+     converted,err:=agentchat.BuildChatCompletionsRequest(body);if err!=nil{t.Fatal(err)}
+     if json.Unmarshal(converted,&wire)!=nil||len(wire.Messages)<2{t.Fatal("invalid chat")}
+     wire.Instructions=string(wire.Messages[0]);wire.Input=wire.Messages[1:]
+    }else if json.Unmarshal(body,&wire)!=nil{t.Fatal("invalid responses")}
+    if !strings.Contains(wire.Instructions,"not enduring authority"){t.Fatal("missing trusted interpretation rule")}
+    if i>0{
+     if reason!="append_only"||next.ID!=epoch.ID||wire.Instructions!=policy||len(wire.Input)<=len(old){t.Fatalf("feedback invalidated prefix: %s",reason)}
+     for j:=range old{if string(old[j])!=string(wire.Input[j]){t.Fatalf("history item %d rewritten",j)}}
+    }
+    if strings.Count(string(body),receipt.Content)!=1{t.Fatal("receipt not exact and singular")}
+    policy,old,epoch=wire.Instructions,wire.Input,next
+    x.History=append(x.History,receipt)
+   }
+   // A tool capability loss must not remove the historical receipt rule.
+   stable,_:=agentChatInstructionsWithAutomationParts(x,false,"project")
+   if !strings.Contains(stable,agentOwnerFeedbackInstructions){t.Fatal("historical owner decision rule dropped")}
+  })
+ }
+}
