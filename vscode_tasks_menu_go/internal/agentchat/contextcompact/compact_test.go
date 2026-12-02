@@ -358,3 +358,19 @@ func TestForcedCompactionRetainsOldDecisionsAndRecallForOmittedNarration(t *test
  if strings.Contains(all,strings.Repeat("historical analysis ",100)){t.Fatal("oversized narration retained")}
  if history[2]!=long{t.Fatal("canonical analysis mutated")}
 }
+
+func TestForcedCompactionPinsExactGroupsEvenMinimal(t *testing.T){
+ goal:=agentchat.HistoryItem{Type:"user",Content:"goal"}
+ decision:=agentchat.HistoryItem{Type:"assistant",Content:"old pinned decision"}
+ call:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"pin-read",Arguments:`{"c":"read a.go"}`}
+ receipt:=agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:"exact historical evidence"}
+ missing:=agentchat.BodyDigest([]byte("older unavailable text"))
+ h:=[]agentchat.HistoryItem{goal,decision,call,receipt}
+ for i:=0;i<30;i++{h=append(h,agentchat.HistoryItem{Type:"assistant",Content:fmt.Sprintf("optional %d",i)})}
+ a,b:=agentchat.BodyDigest([]byte(decision.Content)),agentchat.BodyDigest([]byte(receipt.Content))
+ p:=Policy{MaxInputTokens:4096,Minimal:true,PinnedJournalDigests:map[string]string{a:a,b:b,missing:missing},Next:[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}}
+ got,_:=Build(h,p)
+ if len(got)<4||got[0]!=goal||got[1]!=decision||got[2]!=call||got[3]!=receipt||!strings.Contains(fmt.Sprint(got),"J"+missing){t.Fatal("pin or pair lost",got)}
+ full:=FullHistory(h,p)
+ if len(full)!=len(h){t.Fatal("pin changed ordinary full history")}
+}

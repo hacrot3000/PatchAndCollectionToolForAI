@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"strings"
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
@@ -135,5 +136,17 @@ func TestParseJournalRecallByteRange(t *testing.T){
  if !ok||e!=nil||r.RefKind!=agentJournalRecallKind||r.Ref!=hash||r.End!=16384{t.Fatal("journal recall parse",r,e)}
  for _,raw:=range []string{`{"c":"recall J`+hash+` 1:16385"}`,`{"c":"recall Jbad 1:2"}`,`{"c":"recall J`+hash+` path 1:2"}`,`{"c":"recall J`+hash+` 1:2","limits":{}}`}{
   if _,ok,e:=agentParseCompactRecall(raw);!ok||e==nil{t.Fatal("invalid journal recall admitted",raw)}
+ }
+}
+
+func TestParseLocalEvidencePin(t *testing.T){
+ hash:=strings.Repeat("a",64)
+ for _,op:=range []string{"pin","unpin","pins"}{
+  cmd:=op;if op!="pins"{cmd+=" J"+hash}
+  got,ok,e:=agentParseCompactRecall(`{"c":"`+cmd+`"}`)
+  if !ok||e!=nil||got.Operation!=op||got.RefKind!=agentJournalRecallKind{t.Fatal("pin parse",got,e)}
+ }
+ for _,cmd:=range []string{"pin /tmp/a","unpin Jbad","pins extra","pin J"+hash+" 1:2"}{
+  if _,ok,e:=agentParseCompactRecall(`{"c":"`+cmd+`"}`);!ok||e==nil{t.Fatal("invalid pin accepted",cmd)}
  }
 }

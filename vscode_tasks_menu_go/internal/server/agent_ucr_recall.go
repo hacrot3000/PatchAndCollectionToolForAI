@@ -24,6 +24,7 @@ type agentUCRRecallRequest struct {
 	Collection string
 	Ref        string
 	RefKind    byte
+	Operation  string // pin/unpin/pins, local-only; empty for recall
 	Path       string
 	Start      int
 	End        int
@@ -43,9 +44,22 @@ func agentParseCompactRecall(raw string) (agentUCRRecallRequest, bool, error) {
 		return agentUCRRecallRequest{}, false, nil
 	}
 	lines := strings.Split(strings.TrimSpace(program), "\n")
-	if len(lines) == 0 || !strings.HasPrefix(strings.TrimSpace(lines[0]), "recall ") {
-		return agentUCRRecallRequest{}, false, nil
+	if len(lines)==0{return agentUCRRecallRequest{},false,nil}
+	command:=strings.Fields(lines[0])
+	if len(command)==0{return agentUCRRecallRequest{},false,nil}
+	if command[0]=="pin"||command[0]=="unpin"||command[0]=="pins"{
+		request:=agentUCRRecallRequest{RefKind:agentJournalRecallKind,Operation:command[0]}
+		if len(lines)!=1||len(args)!=1{return request,true,errors.New("pin operations require exactly one line and field c")}
+		if command[0]=="pins"{
+			if len(command)!=1{return request,true,errors.New("pins takes no arguments")}
+			return request,true,nil
+		}
+		if len(command)!=2||len(command[1])!=65||command[1][0]!='J'{return request,true,errors.New("pin/unpin requires J plus full SHA256")}
+		for _,ch:=range command[1][1:]{if !strings.ContainsRune("0123456789abcdef",ch){return request,true,errors.New("invalid journal digest")}}
+		request.Ref=command[1][1:]
+		return request,true,nil
 	}
+	if command[0]!="recall"{return agentUCRRecallRequest{},false,nil}
 	if len(lines) != 1 || len(args) != 1 {
 		return agentUCRRecallRequest{}, true, errors.New("recall requires exactly one line and field c")
 	}

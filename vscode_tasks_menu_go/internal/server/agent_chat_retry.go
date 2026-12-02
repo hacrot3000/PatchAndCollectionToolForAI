@@ -102,6 +102,9 @@ func agentRetryConstrainedOutputPayload(payload []byte,p agentchat.ProviderConfi
 // current input and its source call(s) byte-exact at the field level. Never
 // rewrite the session journal or send another native tool execution.
 func agentRetryContextPayload(payload []byte)([]byte,bool){
+ return agentRetryContextPayloadWithPins(payload,nil)
+}
+func agentRetryContextPayloadWithPins(payload []byte,pins map[string]string)([]byte,bool){
  payload,inlineErr:=agentchat.InlineTrustedCurrentSuffix(payload);if inlineErr!=nil{return nil,false}
  var req map[string]json.RawMessage
  if json.Unmarshal(payload,&req)!=nil||req==nil{return nil,false}
@@ -142,7 +145,7 @@ func agentRetryContextPayload(payload []byte)([]byte,bool){
  budget:=contextcompact.Tokens(string(payload))/2
  if budget<4096{budget=4096}
  visible,_:=contextcompact.Build(items[:cut],contextcompact.Policy{
-  MaxInputTokens:budget,CollectionPercent:5,Instructions:instructions,Next:next,
+  MaxInputTokens:budget,CollectionPercent:5,Instructions:instructions,Next:next,PinnedJournalDigests:pins,
  })
  // Reuse the canonical validator for every call/output pair. Take only its
  // input field, retaining the original tools, instructions and provider options.
@@ -358,7 +361,13 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    if contextRecoveries==0 {
     reduced,ok=agentchat.RetryReducedOutputReservation(replayPayload)
    }
-   if !ok {reduced,ok=agentRetryContextPayload(replayPayload)}
+   if !ok {
+    var pins map[string]string
+    if attemptStore!=nil{
+     if current,e:=attemptStore.Get(sessionID,owner);e==nil{pins,_=attemptStore.ReadEvidencePinDigests(sessionID,owner,current.Revision)}
+    }
+    reduced,ok=agentRetryContextPayloadWithPins(replayPayload,pins)
+   }
    if !ok{
     s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","context_budget.minimum",agentRetryFailureDetail(err),"No safely smaller stateless request remains; mandatory current input and receipt cannot be discarded. Check provider limits or use a narrower next task.")
     return result,err,trace

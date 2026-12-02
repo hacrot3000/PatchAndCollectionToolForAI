@@ -57,6 +57,9 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 		return body, err
 	}
 	old, readErr := store.ReadCacheEpoch(x.ID, x.Owner, x.Revision)
+	// Pins are a recovery selection hint only. A damaged sidecar cannot
+	// authorize dropping evidence; ordinary full input is unaffected.
+	c.PinnedJournalDigests,_=store.ReadEvidencePinDigests(x.ID,x.Owner,x.Revision)
 	// Restore verified ordered Collection and Patch archive history in a
 	// private projection. Historical ledger records classify synthetic and
 	// failed receipts only; do not reintroduce them into the active ledger.
@@ -140,6 +143,7 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	}
 	budgetInstructions += c.CurrentInstructions
 	policy := agentContextPolicy(x, model, budgetInstructions, c.Next, false)
+	policy.PinnedJournalDigests=c.PinnedJournalDigests
 	// Reproduce the same historical receipt projection that existed before
 	// archival, without making old ToolCalls visible to any execution path.
 	for _,call:=range c.HistoricalProjectionCalls {
@@ -150,6 +154,7 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	}
 	scoped := policy
 	scoped.Next = nil
+	scoped.PinnedJournalDigests=nil
 	// The final serialized epoch hashes the actual instruction envelope and
 	// tools. Do not bind it a second time to the pre-serialization budget
 	// text (which includes a mutable trusted suffix even when not inline).

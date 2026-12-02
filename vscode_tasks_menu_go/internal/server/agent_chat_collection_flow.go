@@ -255,6 +255,15 @@ func (s *Server) agentChatRunCollection(
 			x.AppendEvent("collect_request_rejected", "requesting_ai", callID, reason)
 		} else if agentCollectHasScript(nativeRequest) && !x.AutoExecuteCollection {
 			observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires the independent Auto execute COLLECT commands setting. No command ran. Call taskdeck_automation_permission for collect_execute if advertised, otherwise ask the owner to enable it or use explicitly approved manual COLLECT. Do not enable Auto apply Patch, retry before authorization changes, or bypass policy.", false)
+		} else if compactRecall!=nil&&compactRecall.Operation!="" {
+			refs,e:=store.ChangeEvidencePin(x.ID,x.Owner,x.Workspace,x.ProjectID,x.Revision,compactRecall.Operation,compactRecall.Ref)
+			if e!=nil{
+				observed=runCollectionDiagnostic("JOURNAL_PIN_UNAVAILABLE",scrubAIContext(e.Error(),180),false)
+			}else{
+				raw,_:=json.Marshal(map[string]any{"s":"PASS","pins":refs,"historical":true})
+				observed=string(raw)
+				x.AppendEvent("journal_pin_changed","requesting_ai",callID,compactRecall.Operation+"; historical metadata only")
+			}
 		} else if compactRecall != nil && compactRecall.RefKind==agentJournalRecallKind {
 			// Local journal recall is historical data, not a fresh native
 			// read, new coverage proof, UCE handle, or mutation receipt.

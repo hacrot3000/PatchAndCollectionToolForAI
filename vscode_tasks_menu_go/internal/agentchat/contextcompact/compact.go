@@ -9,6 +9,7 @@ import (
  "encoding/json"
  "fmt"
  "strings"
+ "sort"
  "unicode/utf8"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
@@ -42,6 +43,7 @@ type Policy struct {
  SyntheticPatchIDs map[string]bool
  // Exact ledger-bound historical failed PATCH receipts, not current feedback.
  AcknowledgedFailedPatchReceipts map[string]string
+ PinnedJournalDigests map[string]string
 }
 type Stats struct {
  EstimatedTotalTokens int
@@ -564,6 +566,21 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
    if recentGenerated<8{gs[i].keep=true;recentGenerated++}
   }
  }
+ // Protect complete eligible pinned groups, even in minimal recovery.
+ // Unavailable pins get only a small untrusted pointer, not a fabricated
+ // receipt. A pin never changes the ordinary FullHistory projection.
+ missingPins:=make(map[string]string,len(p.PinnedJournalDigests))
+ for hash,alias:=range p.PinnedJournalDigests{missingPins[hash]=alias}
+ for i:=range gs{
+  g:=&gs[i]
+  for hash,alias:=range missingPins{
+   if agentchat.EvidencePinPresent(g.items,hash,alias){
+    g.keep=true
+    if g.kind=="collection"{g.full=true}
+    delete(missingPins,hash)
+   }
+  }
+ }
  essential:=0
  for i:=range gs {if gs[i].keep{essential+=gs[i].tokens}}
  avail:=budget-essential
@@ -573,7 +590,7 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
  // The immediately previous completed Collection is full only when the
  // budget allows; the current Collection output in Next remains full.
  for i:=len(gs)-1;i>=0;i--{
-  if !p.Minimal&&gs[i].kind=="collection"&&gs[i].tokens<=collectionBudget{
+  if !p.Minimal&&gs[i].kind=="collection"&&!gs[i].keep&&gs[i].tokens<=collectionBudget{
    gs[i].full=true
    collectionBudget-=gs[i].tokens
    stats.RecentFullCollections++
@@ -612,7 +629,7 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
   g:=gs[i]
   switch g.kind{
   case "collection","patch","fallback":
-   if g.full{result=append(result,g.items...);continue}
+   if g.full||g.keep{result=append(result,g.items...);continue}
    if g.kind=="collection"||g.kind=="fallback"{stats.SummarizedCollections++}else{stats.SummarizedPatches++}
    catalog=append(catalog,g.summary)
   case "orphan","catalog":
@@ -656,6 +673,13 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
  }
  if p.ArchivedItems>0{
   note:=fmt.Sprintf("[TaskDeck archive checkpoint] %d older history items stored in %d durable segments. Exact evidence is NOT in this request; request scoped reads if required.",p.ArchivedItems,p.ArchivedParts)
+  result=appendBeforePending(result,agentchat.HistoryItem{Type:"assistant",Content:note},p.Next)
+ }
+ if len(missingPins)>0{
+  refs:=make([]string,0,len(missingPins))
+  for hash:=range missingPins{refs=append(refs,"J"+hash)}
+  sort.Strings(refs)
+  note:=lifecycleCatalogHeader+"Pinned historical journal references (not current proof); exact local recall available by J if retained: "+strings.Join(refs," ")
   result=appendBeforePending(result,agentchat.HistoryItem{Type:"assistant",Content:note},p.Next)
  }
  if lifecycle.Content!=""{result=appendBeforePending(result,lifecycle,p.Next)}

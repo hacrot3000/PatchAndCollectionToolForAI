@@ -66,6 +66,8 @@ type RequestConfig struct {
 	// Verified historical ledger classification only, never current grants.
 	// The server consumes this before the serializer; it is not wire data.
 	HistoricalProjectionCalls []ToolCallRecord
+	// Local verified pin digests; used only for mandatory limit recovery.
+	PinnedJournalDigests map[string]string
 	Mode                        ContextMode
 	PreviousResponseID          string
 	ConversationID              string

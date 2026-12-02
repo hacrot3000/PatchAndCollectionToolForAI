@@ -262,7 +262,13 @@ func(s *Store)ApplyContextRecoveryWindow(id,owner string,revision uint64,p Provi
   if _,ok:=makeRecoveryWindow(input[:w.SourceCount],retained,scope,w.Binding);!ok{return ErrInvalidSession}
   retained=append(retained,input[w.SourceCount:]...)
   if len(retained)>MaxArchiveProjectionItems{return ErrInvalidSession}
-  if _,ok:=recoveryHistory(retained);!ok{return ErrInvalidSession}
+  retainedHistory,ok:=recoveryHistory(retained);if !ok{return ErrInvalidSession}
+  if pins,e:=s.readEvidencePinsLocked(x);e!=nil{return e}else if len(pins)>0{
+   sourceHistory,ok:=recoveryHistory(input);if !ok{return ErrInvalidSession}
+   for _,pin:=range pins{
+    if EvidencePinPresent(sourceHistory,pin.Digest,pin.Alias)&&!EvidencePinPresent(retainedHistory,pin.Digest,pin.Alias){return ErrInvalidSession}
+   }
+  }
   req["input"],_=json.Marshal(retained)
   candidate,e=json.Marshal(req);if e!=nil{return e}
   if len(candidate)>=len(full){return ErrInvalidSession}
