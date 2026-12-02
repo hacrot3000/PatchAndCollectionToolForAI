@@ -96,6 +96,8 @@ func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testin
 			observed := make(map[string]string)
 			var payloadSizes []int
 			var reducedPayload string
+			var rejectedInput json.RawMessage
+			var rejectedOutputLimit int
 			s.AgentCollectionCall = func(_ string, _ patchtool.ProjectIdentity, raw []byte) string {
 				if strings.Contains(string(raw), `"grep"`) {
 					schemaRejections++
@@ -142,14 +144,21 @@ func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testin
 				if progressive {
 					switch providerCalls {
 					case len(requests) + 1:
+						var wire struct{Input json.RawMessage; Limit int `json:"max_output_tokens"`}
+						if json.Unmarshal(payload,&wire)!=nil||wire.Limit<=8192{t.Fatal("fixture needs reducible output reservation")}
+						rejectedInput,rejectedOutputLimit=wire.Input,wire.Limit
 						return agentchat.ResponsesResult{}, &agentchat.ProviderError{Code: "PROVIDER_HTTP_400", HTTPStatus: 400, ProviderErrorCode: "context_length_exceeded"}
 					case len(requests) + 2:
-						if len(payload) >= payloadSizes[len(requests)] {
-							t.Fatalf("explicit context rejection did not shrink wire bytes: %v", payloadSizes)
+						var wire struct{Input json.RawMessage; Limit int `json:"max_output_tokens"`}
+						if json.Unmarshal(payload,&wire)!=nil||string(wire.Input)!=string(rejectedInput)||wire.Limit>=rejectedOutputLimit{t.Fatal("first rejection did not preserve exact input while reducing output reservation")}
+						return agentchat.ResponsesResult{}, &agentchat.ProviderError{Code: "PROVIDER_HTTP_400", HTTPStatus: 400, ProviderErrorCode: "context_length_exceeded"}
+					case len(requests) + 3:
+						if len(payload) >= payloadSizes[len(requests)+1] {
+							t.Fatalf("second explicit context rejection did not shrink wire bytes: %v", payloadSizes)
 						}
 						reducedPayload = string(payload)
 						return agentchat.ResponsesResult{}, &agentchat.ProviderError{Code: "CONNECT_TIMEOUT", Stage: "provider_http", Retryable: true, Ambiguous: true}
-					case len(requests) + 3:
+					case len(requests) + 4:
 						if string(payload) != reducedPayload {
 							t.Fatal("transport retry changed payload")
 						}
@@ -178,11 +187,11 @@ func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testin
 				map[string]any{"message": "Continue original synthetic objective", "confirm_external": true, "expected_revision": x.Revision})
 			expectedCalls := 10
 			if progressive {
-				expectedCalls = 12
-				if len(payloadSizes) != expectedCalls || payloadSizes[9] <= payloadSizes[0] || payloadSizes[10] >= payloadSizes[9] || payloadSizes[11] != payloadSizes[10] {
+				expectedCalls = 13
+				if len(payloadSizes) != expectedCalls || payloadSizes[9] <= payloadSizes[0] || payloadSizes[11] >= payloadSizes[10] || payloadSizes[12] != payloadSizes[11] {
 					t.Fatalf("unexpected synthetic wire growth/recovery: %v", payloadSizes)
 				}
-				t.Logf("synthetic initial=%d late=%d reduced=%d retry=%d bytes (not production sizes)", payloadSizes[0], payloadSizes[9], payloadSizes[10], payloadSizes[11])
+				t.Logf("synthetic initial=%d late=%d output-only=%d compacted=%d retry=%d bytes (not production sizes)", payloadSizes[0], payloadSizes[9], payloadSizes[10], payloadSizes[11], payloadSizes[12])
 			}
 			if w.Code < 400 || providerCalls != expectedCalls || nativeReads != 8 || schemaRejections != 1 {
 				t.Fatalf("unexpected incident path: HTTP=%d provider=%d reads=%d schema=%d body=%s", w.Code, providerCalls, nativeReads, schemaRejections, w.Body)
