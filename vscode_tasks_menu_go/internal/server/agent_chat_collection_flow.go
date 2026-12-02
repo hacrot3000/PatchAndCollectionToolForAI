@@ -264,7 +264,7 @@ func (s *Server) agentChatRunCollection(
 			}else{
 				raw,_:=json.Marshal(map[string]any{"source":"journal_recall","status":"PASS","historical":true,"receipt_sha256":compactRecall.Ref,"start_byte":recall.Start,"end_byte":recall.End,"total_bytes":recall.Total,"partial":recall.Partial,"text":recall.Text})
 				observed=string(raw)
-				x.AppendEvent("journal_recall_observed","requesting_ai",callID,"historical receipt excerpt; no native execution")
+				x.AppendEvent("journal_recall_observed","requesting_ai",callID,"historical journal excerpt; no native execution")
 			}
 		} else if compactRecall != nil {
 			var text string

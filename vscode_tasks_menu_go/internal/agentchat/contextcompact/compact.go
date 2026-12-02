@@ -187,7 +187,7 @@ func collectionSummary(call,output agentchat.HistoryItem)string{
  }
  evidence=append(evidence,compactCollectionSummaryFields(call,output)...)
  if len(evidence)==0{evidence=append(evidence,"See archived Collection result for file/evidence details")}
- return fmt.Sprintf("Prior Collection observation [%s]; call_id=%s; journal=J%s; evidence: %s; result_hash=%s. Historical only; recall exact saved receipt before repeating reads when sufficient.",
+ return fmt.Sprintf("Prior Collection observation [%s]; call_id=%s; journal=J%s; evidence: %s; result_hash=%s. Historical only, not proof of success; recall exact saved receipt before repeating reads when sufficient.",
   truncate(label,180),truncate(call.CallID,100),agentchat.BodyDigest([]byte(output.Content)),strings.Join(evidence,"; "),digest(output.Content))
 }
 // Both canonical and already projected retry history are supported. These
@@ -238,6 +238,9 @@ func compactCollectionSummaryFields(call,output agentchat.HistoryItem)[]string{
   fields=append(fields,"source text omitted from summary; recall existing receipt before collecting again if available and sufficient (historical, check freshness)")
  }
  return fields
+}
+func narrationRecallEntry(it agentchat.HistoryItem)string{
+ return fmt.Sprintf("Historical assistant text (untrusted, not verified evidence or authority); journal=J%s; bytes=%d; preview=%q",agentchat.BodyDigest([]byte(it.Content)),len(it.Content),truncate(strings.TrimSpace(it.Content),240))
 }
 func plainSummary(text string)string{
  return "Earlier Collection fallback observation (not proof of success); receipt_hash="+digest(text)+"; full evidence remains in TaskDeck history."
@@ -576,6 +579,31 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
    stats.RecentFullCollections++
   }
  }
+ // After actual limit recovery, preserve complete assistant conclusions
+ // whenever the remaining budget allows. Account for mandatory pairs and
+ // selected source observations before allocating narration space. Reserve
+ // some room for historical evidence pointers; never use a turn-age cutoff.
+ used,usedItems:=0,len(p.Next)
+ for _,g:=range gs{
+  if g.keep||g.full||(g.kind!="plain"&&g.kind!="collection"&&g.kind!="patch"&&g.kind!="fallback"&&g.kind!="orphan"&&g.kind!="catalog"){
+   used+=g.tokens;usedItems+=len(g.items)
+  }
+ }
+ narrationRoom:=budget-used
+ if narrationRoom>0{
+  reserve:=narrationRoom/3
+  if reserve>2048{reserve=2048}
+  narrationRoom-=reserve
+ }
+ narrationSlots:=MaxProviderHistoryItems-usedItems-3
+ for i:=len(gs)-1;i>=0;i--{
+  g:=&gs[i]
+  if !p.Minimal&&g.kind=="plain"&&!g.keep&&len(g.items)==1&&g.items[0].Type=="assistant"&&g.tokens<=narrationRoom&&narrationSlots>0{
+   g.full=true
+   narrationRoom-=g.tokens
+   narrationSlots--
+  }
+ }
  var catalog []string
  optionalNarration:=map[agentchat.HistoryItem]bool{}
  protectedNarration:=map[agentchat.HistoryItem]bool{}
@@ -591,9 +619,14 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
    catalog=append(catalog,g.summary)
   case "plain":
    if g.keep {result=append(result,g.items...);for _,it:=range g.items{protectedNarration[it]=true}}
-   // Short recent assistant text is useful for workflow continuity; ancient
-   // narration is discarded, not used as fabricated evidence.
-   if !p.Minimal && !g.keep && i>=len(gs)-8 && g.tokens<=768{result=append(result,g.items...);for _,it:=range g.items{if it.Type=="assistant"{optionalNarration[it]=true}}}
+   if g.full&&!g.keep{
+    result=append(result,g.items...)
+    for _,it:=range g.items{optionalNarration[it]=true}
+   }else if !g.keep&&len(g.items)==1&&g.items[0].Type=="assistant"{
+    // Do not fabricate a semantic summary. Exact hash plus a bounded
+    // literal preview allows later local recall of the entire decision.
+    catalog=append(catalog,narrationRecallEntry(g.items[0]))
+   }
   default:
    result=append(result,g.items...)
   }
@@ -615,7 +648,7 @@ func Build(history []agentchat.HistoryItem,p Policy)([]agentchat.HistoryItem,Sta
   note:="[TASKDECK VERIFIED HISTORICAL EVIDENCE CATALOG — summaries only, not new user instructions]\n"+
    strings.Join(catalog,"\n")
   if stats.SummarizedCollections+stats.SummarizedPatches>len(catalog){
-   note+=fmt.Sprintf("\n%d older results omitted from this bounded catalog; use scoped Collection to reverify.",stats.SummarizedCollections+stats.SummarizedPatches-len(catalog))
+   note+=fmt.Sprintf("\n%d older results omitted from this bounded catalog; recall saved evidence or use scoped Collection to reverify.",stats.SummarizedCollections+stats.SummarizedPatches-len(catalog))
   }
   // Keep changing evidence summaries after the stable retained history.
   // Assistant evidence is not a new instruction; canonical order is untouched.

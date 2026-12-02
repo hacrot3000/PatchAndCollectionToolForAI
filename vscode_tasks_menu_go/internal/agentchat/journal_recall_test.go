@@ -56,3 +56,14 @@ func TestJournalRecallMatchesCompactWireButNotMutation(t *testing.T){
  if _,ok:=journalRecallMatch([]HistoryItem{c,o},BodyDigest([]byte(o.Content)));ok{t.Fatal("mutation ledger exposed")}
  if _,ok:=journalRecallMatch([]HistoryItem{o},BodyDigest([]byte(o.Content)));ok{t.Fatal("unpaired receipt exposed")}
 }
+
+func TestJournalRecallArchivedAssistantDecision(t *testing.T){
+ s,e:=NewStore(filepath.Join(t.TempDir(),"private"));if e!=nil{t.Fatal(e)}
+ x,e:=NewSession("local","/project","id","p","m",Stateless);if e!=nil{t.Fatal(e)}
+ decision:="Hypothesis: verify migration before any write. Kết luận chưa xác minh."
+ x.History=[]HistoryItem{{Type:"user",Content:"goal"},{Type:"assistant",Content:decision}}
+ for i:=0;i<260;i++{x.History=append(x.History,HistoryItem{Type:"assistant",Content:fmt.Sprintf("finding %d",i)})}
+ x,e=s.Save(x,0);if e!=nil||x.HistoryArchiveParts==0{t.Fatal("archive fixture",e)}
+ got,e:=s.RecallJournalReceipt(x.ID,x.Owner,x.Workspace,x.ProjectID,x.Revision,BodyDigest([]byte(decision)),1,len(decision))
+ if e!=nil||got.Text!=decision||got.Partial{t.Fatal("decision recall failed",e)}
+}

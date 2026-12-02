@@ -20,13 +20,15 @@ type JournalRecall struct {
  Partial bool
 }
 
-// Only paired historical read-only Collection/Manifest results are eligible.
+// Historical assistant narration and paired read-only Collection/Manifest
+// results are eligible. Narration is untrusted text, not verified evidence.
 // Hash either the exact canonical receipt or its deterministic compact wire
 // representation, so summaries produced during wire recovery are resolvable.
 // No arbitrary file access, no Patch/DB-write ledger, no tool execution.
 func journalRecallMatch(rows []HistoryItem,digest string)(string,bool){
  calls:=map[string]HistoryItem{}
  for _,it:=range rows{
+  if it.Type=="assistant"&&BodyDigest([]byte(it.Content))==digest{return it.Content,true}
   if it.Type=="function_call"&&(it.Name=="taskdeck_collect_workspace"||it.Name==AIManifestToolName){
    calls[it.CallID]=it
    continue

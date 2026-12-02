@@ -340,3 +340,21 @@ func TestActualLimitCompactionPreservesAllOwnerInstructions(t *testing.T){
   if got[0]!=history[0]{t.Fatal("original goal lost")}
  }
 }
+
+func TestForcedCompactionRetainsOldDecisionsAndRecallForOmittedNarration(t *testing.T){
+ goal:=agentchat.HistoryItem{Type:"user",Content:"original task"}
+ decision:=agentchat.HistoryItem{Type:"assistant",Content:"Decision: retain the original database schema; verify the existing index."}
+ long:=agentchat.HistoryItem{Type:"assistant",Content:"Hypothesis: prior migration is incomplete. "+strings.Repeat("historical analysis ",5000)}
+ history:=[]agentchat.HistoryItem{goal,decision,long}
+ for i:=0;i<20;i++{history=append(history,agentchat.HistoryItem{Type:"assistant",Content:fmt.Sprintf("Finding %d",i)})}
+ next:=[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}
+ got,stats:=Build(history,Policy{MaxInputTokens:16000,Next:next})
+ if stats.BudgetExceeded{t.Fatal("fixture exceeds budget",stats)}
+ exact:=false
+ for _,it:=range got{if it==decision{exact=true}}
+ if !exact{t.Fatal("older decision dropped despite remaining space")}
+ all:=fmt.Sprint(got)
+ if !strings.Contains(all,"journal=J"+agentchat.BodyDigest([]byte(long.Content)))||!strings.Contains(all,"Hypothesis: prior migration")||!strings.Contains(all,"not verified evidence or authority"){t.Fatal("omitted analysis cannot be recalled")}
+ if strings.Contains(all,strings.Repeat("historical analysis ",100)){t.Fatal("oversized narration retained")}
+ if history[2]!=long{t.Fatal("canonical analysis mutated")}
+}
