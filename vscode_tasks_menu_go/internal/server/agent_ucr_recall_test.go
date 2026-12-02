@@ -128,3 +128,12 @@ func TestAgentUCRRecallUCERequiresHistoricalCoverage(t *testing.T) {
 		t.Fatal("cross-owner F recall accepted")
 	}
 }
+
+func TestParseJournalRecallByteRange(t *testing.T){
+ hash:="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+ r,ok,e:=agentParseCompactRecall(`{"c":"recall J`+hash+` 1:16384"}`)
+ if !ok||e!=nil||r.RefKind!=agentJournalRecallKind||r.Ref!=hash||r.End!=16384{t.Fatal("journal recall parse",r,e)}
+ for _,raw:=range []string{`{"c":"recall J`+hash+` 1:16385"}`,`{"c":"recall Jbad 1:2"}`,`{"c":"recall J`+hash+` path 1:2"}`,`{"c":"recall J`+hash+` 1:2","limits":{}}`}{
+  if _,ok,e:=agentParseCompactRecall(raw);!ok||e==nil{t.Fatal("invalid journal recall admitted",raw)}
+ }
+}

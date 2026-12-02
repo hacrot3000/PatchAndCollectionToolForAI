@@ -255,6 +255,17 @@ func (s *Server) agentChatRunCollection(
 			x.AppendEvent("collect_request_rejected", "requesting_ai", callID, reason)
 		} else if agentCollectHasScript(nativeRequest) && !x.AutoExecuteCollection {
 			observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires the independent Auto execute COLLECT commands setting. No command ran. Call taskdeck_automation_permission for collect_execute if advertised, otherwise ask the owner to enable it or use explicitly approved manual COLLECT. Do not enable Auto apply Patch, retry before authorization changes, or bypass policy.", false)
+		} else if compactRecall != nil && compactRecall.RefKind==agentJournalRecallKind {
+			// Local journal recall is historical data, not a fresh native
+			// read, new coverage proof, UCE handle, or mutation receipt.
+			recall,e:=store.RecallJournalReceipt(x.ID,x.Owner,x.Workspace,x.ProjectID,x.Revision,compactRecall.Ref,compactRecall.Start,compactRecall.End)
+			if e!=nil{
+				observed=runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE","Historical journal receipt unavailable in bound scope/range. Use existing artifact recall or targeted fresh COLLECT only if necessary.",false)
+			}else{
+				raw,_:=json.Marshal(map[string]any{"source":"journal_recall","status":"PASS","historical":true,"receipt_sha256":compactRecall.Ref,"start_byte":recall.Start,"end_byte":recall.End,"total_bytes":recall.Total,"partial":recall.Partial,"text":recall.Text})
+				observed=string(raw)
+				x.AppendEvent("journal_recall_observed","requesting_ai",callID,"historical receipt excerpt; no native execution")
+			}
 		} else if compactRecall != nil {
 			var text string
 			var partial bool

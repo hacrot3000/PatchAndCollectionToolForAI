@@ -187,8 +187,8 @@ func collectionSummary(call,output agentchat.HistoryItem)string{
  }
  evidence=append(evidence,compactCollectionSummaryFields(call,output)...)
  if len(evidence)==0{evidence=append(evidence,"See archived Collection result for file/evidence details")}
- return fmt.Sprintf("Prior Collection observation [%s]; call_id=%s; evidence: %s; result_hash=%s. This catalog is not proof of success; reuse prior evidence where sufficient and re-read only specific missing details.",
-  truncate(label,180),truncate(call.CallID,100),strings.Join(evidence,"; "),digest(output.Content))
+ return fmt.Sprintf("Prior Collection observation [%s]; call_id=%s; journal=J%s; evidence: %s; result_hash=%s. Historical only; recall exact saved receipt before repeating reads when sufficient.",
+  truncate(label,180),truncate(call.CallID,100),agentchat.BodyDigest([]byte(output.Content)),strings.Join(evidence,"; "),digest(output.Content))
 }
 // Both canonical and already projected retry history are supported. These
 // fields are historical hints, not fresh receipts or permission.

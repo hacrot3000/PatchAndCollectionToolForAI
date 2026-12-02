@@ -11,11 +11,14 @@ import (
 	"strconv"
 	"strings"
 
+	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucr"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
+
+const agentJournalRecallKind byte = 'J'
 
 type agentUCRRecallRequest struct {
 	Collection string
@@ -51,7 +54,11 @@ func agentParseCompactRecall(raw string) (agentUCRRecallRequest, bool, error) {
 		return agentUCRRecallRequest{}, true, errors.New("use recall Cn path start:end or recall Fn/Hn start:end")
 	}
 	var request agentUCRRecallRequest
-	if kind, _, ok := ucm.ParseRef(fields[1]); ok && kind == ucm.RefCollection {
+	if strings.HasPrefix(fields[1],"J") {
+		if len(fields)!=3||len(fields[1])!=65{return agentUCRRecallRequest{},true,errors.New("journal recall requires J plus full SHA256 and byte range")}
+		for _,ch:=range fields[1][1:]{if !strings.ContainsRune("0123456789abcdef",ch){return agentUCRRecallRequest{},true,errors.New("invalid journal receipt digest")}}
+		request.Ref,request.RefKind=fields[1][1:],agentJournalRecallKind
+	} else if kind, _, ok := ucm.ParseRef(fields[1]); ok && kind == ucm.RefCollection {
 		if len(fields) != 4 {
 			return agentUCRRecallRequest{}, true, errors.New("collection recall requires C handle, exact path and range")
 		}
@@ -80,8 +87,10 @@ func agentParseCompactRecall(raw string) (agentUCRRecallRequest, bool, error) {
 	}
 	start, e1 := strconv.Atoi(span[0])
 	end, e2 := strconv.Atoi(span[1])
-	if e1 != nil || e2 != nil || start < 1 || end < start || end-start > 400 {
-		return agentUCRRecallRequest{}, true, errors.New("recall range must be a bounded 1-based line interval")
+	maxSpan:=400
+	if request.RefKind==agentJournalRecallKind{maxSpan=agentchat.JournalRecallMaxBytes-1}
+	if e1 != nil || e2 != nil || start < 1 || end < start || end-start > maxSpan {
+		return agentUCRRecallRequest{}, true, errors.New("recall range must be bounded and 1-based (lines for C/L/F/H, bytes for J)")
 	}
 	request.Start, request.End = start, end
 	return request, true, nil
