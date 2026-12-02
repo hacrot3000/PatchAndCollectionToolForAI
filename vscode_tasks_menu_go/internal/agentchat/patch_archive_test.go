@@ -2,6 +2,7 @@ package agentchat
 
 import (
  "errors"
+ "encoding/json"
  "fmt"
  "os"
  "path/filepath"
@@ -74,4 +75,49 @@ func TestUnresolvedPatchIntentIsNotArchived(t *testing.T){
  if err!=nil{t.Fatal(err)}
  if x.ArchivedPatchCalls!=0||len(x.ToolCalls)!=28 {t.Fatal("unconfirmed Patch intent was discarded")}
  if !strings.Contains(x.History[0].Content,"Original plan"){t.Fatal("goal removed")}
+}
+
+func TestOrderedMixedArchiveRestoresWithoutRevivingLedger(t *testing.T){
+ dir:=filepath.Join(t.TempDir(),"private")
+ store,e:=NewStore(dir);if e!=nil{t.Fatal(e)}
+ x,e:=NewSession("local","/project","id","provider","model",Stateless);if e!=nil{t.Fatal(e)}
+ x.History=[]HistoryItem{{Type:"user",Content:"Original goal"}}
+ expected:=append([]HistoryItem(nil),x.History...)
+ add:=func(name,id,body string){
+  rows:=[]HistoryItem{{Type:"function_call",Name:name,CallID:id,Arguments:"{}"},{Type:"function_call_output",CallID:id,Content:body}}
+  x.History=append(x.History,rows...);expected=append(expected,rows...)
+  if name=="taskdeck_submit_patch"{x.ToolCalls=append(x.ToolCalls,ToolCallRecord{Name:name,CallID:id,Status:"done",Result:body,FeedbackSent:true,FeedbackStatus:"acknowledged"})}
+ }
+ save:=func(){var err error;x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}}
+ for i:=0;i<12;i++{add("taskdeck_submit_patch",fmt.Sprintf("p%d",i),`{"status":"PASS"}`)}
+ for i:=0;i<130;i++{add("taskdeck_collect_workspace",fmt.Sprintf("c%d",i),"source evidence")}
+ save()
+ if x.HistoryArchiveParts==0||x.PatchArchiveParts!=0{t.Fatal("first collection archive missing")}
+ for i:=12;i<24;i++{add("taskdeck_submit_patch",fmt.Sprintf("p%d",i),`{"status":"PASS"}`)}
+ save()
+ if x.PatchArchiveParts==0{t.Fatal("patch archive missing")}
+ for i:=130;i<260;i++{add("taskdeck_collect_workspace",fmt.Sprintf("c%d",i),"more source evidence")}
+ save()
+ if x.HistoryArchiveParts<2{t.Fatal("second collection archive missing")}
+ store,e=NewStore(dir);if e!=nil{t.Fatal(e)}
+ x,e=store.Get(x.ID,x.Owner);if e!=nil{t.Fatal(e)}
+ before,_:=json.Marshal(x)
+ projected,ledger,n,why,e:=store.RestoreOrderedHistory(x)
+ got,_:=json.Marshal(projected.History);want,_:=json.Marshal(expected)
+ if e!=nil||why!="complete"||n==0||string(got)!=string(want)||projected.ArchivedPatchCalls!=0||projected.ArchivedHistoryItems!=0||len(ledger)!=int(x.ArchivedPatchCalls){t.Fatal("mixed ordered restore failed",n,why,e)}
+ live,_:=json.Marshal(x.ToolCalls);restoredLive,_:=json.Marshal(projected.ToolCalls)
+ if string(live)!=string(restoredLive){t.Fatal("archived ledger revived")}
+ fresh,e:=store.Get(x.ID,x.Owner);if e!=nil{t.Fatal(e)}
+ after,_:=json.Marshal(fresh)
+ if string(before)!=string(after){t.Fatal("canonical journal modified")}
+ // Tamper only with order metadata; old audit decoder still verifies the
+ // original ledger checksum, but projection cannot reconstruct that part.
+ path:=store.patchArchivePath(x.ID,x.PatchArchiveParts)
+ raw,e:=os.ReadFile(path);if e!=nil{t.Fatal(e)}
+ var rec patchArchiveSegment
+ if json.Unmarshal(raw,&rec)!=nil||rec.Order==nil{t.Fatal("missing patch order")}
+ rec.Order.Positions[0]++
+ raw,_=json.Marshal(rec);if e=os.WriteFile(path,raw,0600);e!=nil{t.Fatal(e)}
+ p,records,_,why,e:=store.RestoreOrderedHistory(x)
+ if e!=nil||why=="complete"||len(records)!=0||p.ArchivedPatchCalls!=x.ArchivedPatchCalls{t.Fatal("tampered patch order accepted",why,e)}
 }

@@ -63,6 +63,9 @@ type RequestConfig struct {
 	AllowProjectionHeadroom bool
 	// Server-only verified ordered archive projection. Not a journal limit.
 	AllowArchiveProjection bool
+	// Verified historical ledger classification only, never current grants.
+	// The server consumes this before the serializer; it is not wire data.
+	HistoricalProjectionCalls []ToolCallRecord
 	Mode                        ContextMode
 	PreviousResponseID          string
 	ConversationID              string

@@ -451,3 +451,32 @@ func TestAgentFullHistoryTriesWithoutOptionalAdviceBeforeCompacting(t *testing.T
   })
  }
 }
+
+func TestAgentOrderedPatchArchiveKeepsProviderPrefix(t *testing.T){
+ store,e:=agentchat.NewStore(filepath.Join(t.TempDir(),"private"));if e!=nil{t.Fatal(e)}
+ x,e:=agentchat.NewSession("local","/project","id","provider","model",agentchat.Stateless);if e!=nil{t.Fatal(e)}
+ x.History=[]agentchat.HistoryItem{{Type:"user",Content:"Original goal"}}
+ add:=func(i int){
+  id:=fmt.Sprintf("patch-%d",i)
+  status:="PASS";state:="done";if i==0{status="FAIL";state="error"}
+  body:=fmt.Sprintf(`{"status":%q,"run_id":%q}`,status,id)
+  x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_submit_patch",CallID:id,Arguments:`{"name":"change"}`},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:body})
+  x.ToolCalls=append(x.ToolCalls,agentchat.ToolCallRecord{Name:"taskdeck_submit_patch",CallID:id,Status:state,Result:body,FeedbackSent:true,FeedbackStatus:"acknowledged"})
+ }
+ for i:=0;i<23;i++{add(i)}
+ x,e=store.Save(x,0);if e!=nil{t.Fatal(e)}
+ server:=&Server{}
+ model:=agentchat.ModelConfig{MaxInputTokens:1024}
+ p:=agentchat.ProviderConfig{APIType:"responses"}
+ c:=agentchat.RequestConfig{Model:"model",Mode:agentchat.Stateless,Instructions:"trusted",EnablePatchTool:true,Next:[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}}
+ first,e:=server.agentBuildCachedContextRequest(store,x,model,p,"",c);if e!=nil{t.Fatal(e)}
+ x.History=append(x.History,c.Next...)
+ add(23)
+ x,e=store.Save(x,x.Revision);if e!=nil||x.ArchivedPatchCalls==0{t.Fatal("patch archive boundary",e)}
+ c.Next=[]agentchat.HistoryItem{{Type:"user",Content:"next step"}}
+ second,e:=server.agentBuildCachedContextRequest(store,x,model,p,"",c);if e!=nil{t.Fatal(e)}
+ var a,b struct{Instructions string;Input []json.RawMessage;Tools json.RawMessage}
+ if json.Unmarshal(first,&a)!=nil||json.Unmarshal(second,&b)!=nil||len(b.Input)!=len(a.Input)+3||a.Instructions!=b.Instructions||string(a.Tools)!=string(b.Tools){t.Fatal("restored patch projection changed envelope")}
+ for i:=range a.Input{if string(a.Input[i])!=string(b.Input[i]){t.Fatal("archival changed prefix at",i)}}
+ if strings.Contains(string(second),"completed Native Patch receipts"){t.Fatal("obsolete patch archive note")}
+}

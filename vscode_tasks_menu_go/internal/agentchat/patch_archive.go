@@ -31,6 +31,8 @@ type patchArchiveSegment struct{
  Sequence uint64 `json:"sequence"`
  SHA256 string `json:"sha256"`
  Entries []PatchArchiveEntry `json:"entries"`
+ Order *historyArchiveOrder `json:"order,omitempty"`
+ OrderSHA256 string `json:"order_sha256,omitempty"`
 }
 func (s *Store) patchArchivePath(id string,n uint64)string {
  return filepath.Join(s.dir,id+".patch."+strconv.FormatUint(n,10)+".json")
@@ -124,13 +126,19 @@ func (s *Store) archivePatchHistory(x *Session)error{
   toRemove:=map[string]bool{}
   entries:=make([]PatchArchiveEntry,0,len(indices))
   removeCall:=map[int]bool{}
+  positions:=make([]int,0,len(indices)*2)
+  prefixCount:=0
   for _,index:=range indices {
    call:=x.ToolCalls[index]
    removeCall[index]=true
    toRemove[call.CallID]=true
    h:=make([]HistoryItem,0,2)
-   for _,it:=range x.History {
-    if it.CallID==call.CallID{h=append(h,it)}
+   for pos,it:=range x.History {
+    if it.CallID==call.CallID{
+     h=append(h,it)
+     positions=append(positions,pos)
+     if pos+1>prefixCount{prefixCount=pos+1}
+    }
    }
    entries=append(entries,PatchArchiveEntry{Call:call,History:h})
   }
@@ -140,6 +148,13 @@ func (s *Store) archivePatchHistory(x *Session)error{
   seq:=x.PatchArchiveParts+1
   segment:=patchArchiveSegment{Format:"taskdeck-agent-patch-history-v1",
    SessionID:x.ID,Sequence:seq,SHA256:hex.EncodeToString(digest[:]),Entries:entries}
+  // Positions follow the flattened entry order, not the ToolCalls
+  // ledger's order in the conversation. The inverse uses exact indices.
+  retained:=make([]HistoryItem,0,prefixCount)
+  for _,it:=range x.History[:prefixCount]{if !toRemove[it.CallID]{retained=append(retained,it)}}
+  collectionParts:=x.HistoryArchiveParts
+  segment.Order=&historyArchiveOrder{PrefixCount:prefixCount,Positions:positions,RetainedSHA256:collectionHistoryOrderDigest(retained),OtherParts:&collectionParts}
+  segment.OrderSHA256=archiveOrderChecksum(segment.SessionID,segment.Sequence,segment.SHA256,segment.Order)
   encoded,err:=json.Marshal(segment)
   if err!=nil{return err}
   if len(encoded)>4<<20{return errors.New("Patch archive segment exceeds 4 MiB")}
@@ -186,7 +201,7 @@ func (s *Store) archivePatchHistory(x *Session)error{
 // already held AND the canonical session scoped to the authenticated owner.
 // It verifies precisely the same immutable receipt format as the public
 // archived history API, without re-entering the non-reentrant journal lock.
-func (s *Store) readArchivedPatchHistoryLocked(x Session,part uint64)([]PatchArchiveEntry,error){
+func (s *Store) readArchivedPatchSegmentLocked(x Session,part uint64)(*patchArchiveSegment,error){
  if !validID(x.ID)||part==0||part>x.PatchArchiveParts{return nil,ErrNotFound}
  path:=s.patchArchivePath(x.ID,part)
  fi,e:=os.Lstat(path);if e!=nil{return nil,e}
@@ -198,6 +213,12 @@ func (s *Store) readArchivedPatchHistoryLocked(x Session,part uint64)([]PatchArc
  payload,e:=json.Marshal(rec.Entries);if e!=nil{return nil,e}
  d:=sha256.Sum256(payload)
  if hex.EncodeToString(d[:])!=rec.SHA256{return nil,ErrInvalidSession}
+ return &rec,nil
+}
+
+func (s *Store) readArchivedPatchHistoryLocked(x Session,part uint64)([]PatchArchiveEntry,error){
+ rec,e:=s.readArchivedPatchSegmentLocked(x,part)
+ if e!=nil{return nil,e}
  return rec.Entries,nil
 }
 

@@ -57,14 +57,16 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 		return body, err
 	}
 	old, readErr := store.ReadCacheEpoch(x.ID, x.Owner, x.Revision)
-	// Restore only verified ordered Collection archive history in this
-	// private provider projection. Keep the live journal/permissions intact.
+	// Restore verified ordered Collection and Patch archive history in a
+	// private projection. Historical ledger records classify synthetic and
+	// failed receipts only; do not reintroduce them into the active ledger.
 	archiveReason := ""
-	if x.HistoryArchiveParts>0 {
-		projected, restored, why, restoreErr := store.RestoreOrderedCollectionHistory(x)
+	if x.HistoryArchiveParts>0||x.PatchArchiveParts>0 {
+		projected, historical, restored, why, restoreErr := store.RestoreOrderedHistory(x)
 		archiveReason = fmt.Sprintf("; archive_restore=%s; restored_items=%d",why,restored)
 		if restoreErr==nil&&restored>0 {
 			x=projected
+			c.HistoricalProjectionCalls=historical
 			c.AllowArchiveProjection=true
 		}
 	}
@@ -129,6 +131,14 @@ func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelCon
 	}
 	budgetInstructions += c.CurrentInstructions
 	policy := agentContextPolicy(x, model, budgetInstructions, c.Next, false)
+	// Reproduce the same historical receipt projection that existed before
+	// archival, without making old ToolCalls visible to any execution path.
+	for _,call:=range c.HistoricalProjectionCalls {
+		if call.TextFallback{policy.SyntheticPatchIDs[call.CallID]=true}
+		if call.Name=="taskdeck_submit_patch"&&call.Status=="error"&&call.FeedbackSent&&call.FeedbackStatus=="acknowledged"&&call.Result!=""{
+			policy.AcknowledgedFailedPatchReceipts[call.CallID]=agentchat.BodyDigest([]byte(call.Result))
+		}
+	}
 	scoped := policy
 	scoped.Next = nil
 	// The final serialized epoch hashes the actual instruction envelope and

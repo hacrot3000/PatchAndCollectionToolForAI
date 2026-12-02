@@ -46,6 +46,9 @@ type historyArchiveOrder struct {
  PrefixCount int `json:"prefix_count"`
  Positions []int `json:"positions"`
  RetainedSHA256 string `json:"retained_sha256"`
+ // Number of committed segments of the other archive kind at removal.
+ // Pointer distinguishes legacy order records from a verified zero.
+ OtherParts *uint64 `json:"other_parts,omitempty"`
 }
 
 // Bind only immutable message fields (not request display statistics).
@@ -59,7 +62,11 @@ func collectionHistoryOrderDigest(items []HistoryItem) string {
 }
 
 func collectionArchiveOrderChecksum(rec historyArchiveSegment) string {
- raw,_:=json.Marshal(struct{Session string;Sequence uint64;ItemsSHA256 string;Order *historyArchiveOrder}{rec.SessionID,rec.Sequence,rec.SHA256,rec.Order})
+ return archiveOrderChecksum(rec.SessionID,rec.Sequence,rec.SHA256,rec.Order)
+}
+
+func archiveOrderChecksum(session string,sequence uint64,payloadSHA string,order *historyArchiveOrder)string{
+ raw,_:=json.Marshal(struct{Session string;Sequence uint64;ItemsSHA256 string;Order *historyArchiveOrder}{session,sequence,payloadSHA,order})
  return BodyDigest(raw)
 }
 
@@ -165,7 +172,8 @@ func (s *Store) archiveCollectionHistory(x *Session) error {
  for i:=0;i<until;i++ {
   if removed[i]{positions=append(positions,i)}else{retainedPrefix=append(retainedPrefix,x.History[i])}
  }
- record.Order=&historyArchiveOrder{PrefixCount:until,Positions:positions,RetainedSHA256:collectionHistoryOrderDigest(retainedPrefix)}
+ patchParts:=x.PatchArchiveParts
+ record.Order=&historyArchiveOrder{PrefixCount:until,Positions:positions,RetainedSHA256:collectionHistoryOrderDigest(retainedPrefix),OtherParts:&patchParts}
  record.OrderSHA256=collectionArchiveOrderChecksum(record)
  encoded,err:=json.Marshal(record)
  if err!=nil{return err}
@@ -223,58 +231,122 @@ func (s *Store) readArchivedCollectionHistoryLocked(x Session,part uint64)([]His
  return rec.Items,nil
 }
 
-// RestoreOrderedCollectionHistory is a read-only provider projection. It
-// does not reinsert archived records into the journal or create tool rights.
-// Restore the newest contiguous verifiable suffix; stop at a legacy segment,
-// changed retained prefix (e.g. a later Patch archive), or technical bound.
-// Remaining archive counts stay explicit in the returned projection.
+// RestoreOrderedCollectionHistory retains the older read-only API for
+// callers that only need Collection history. The provider builder uses the
+// mixed-kind projection below, which also supplies historical policy records.
 func(s *Store) RestoreOrderedCollectionHistory(x Session)(Session,int,string,error){
+ result,_,restored,reason,err:=s.restoreOrderedHistory(x,false)
+ return result,restored,reason,err
+}
+
+// RestoreOrderedHistory reverses the verified cross-kind archive chain.
+// Historical Patch ledger records are returned separately for projection
+// classification only; never add them to the active execution ledger.
+func(s *Store) RestoreOrderedHistory(x Session)(Session,[]ToolCallRecord,int,string,error){
+ return s.restoreOrderedHistory(x,true)
+}
+
+func restoreArchivePrefix(history,items []HistoryItem,o *historyArchiveOrder)([]HistoryItem,string){
+ if o==nil||len(o.Positions)!=len(items)||len(items)==0||o.PrefixCount<=len(items)||o.PrefixCount>maxItems+256{return nil,"archive_order_invalid"}
+ keep:=o.PrefixCount-len(items)
+ if keep>len(history)||collectionHistoryOrderDigest(history[:keep])!=o.RetainedSHA256{return nil,"retained_prefix_changed"}
+ positions:=make(map[int]HistoryItem,len(items))
+ for i,pos:=range o.Positions{
+  if pos<0||pos>=o.PrefixCount||validHistoryItem(items[i])!=nil{return nil,"archive_order_invalid"}
+  if _,ok:=positions[pos];ok{return nil,"archive_order_invalid"}
+  positions[pos]=items[i]
+ }
+ if len(history)+len(items)>MaxArchiveProjectionItems{return nil,"archive_projection_item_limit"}
+ merged:=make([]HistoryItem,0,len(history)+len(items))
+ ki:=0
+ for i:=0;i<o.PrefixCount;i++{
+  if it,ok:=positions[i];ok{merged=append(merged,it)}else{merged=append(merged,history[ki]);ki++}
+ }
+ merged=append(merged,history[keep:]...)
+ raw,e:=json.Marshal(merged)
+ if e!=nil{return nil,"archive_order_invalid"}
+ if len(raw)>16<<20{return nil,"archive_projection_byte_limit"}
+ // Never introduce duplicated historical call/output IDs. Existing orphan
+ // repair and final wire validation still handle pending and legacy gaps.
+ calls,outputs:=map[string]bool{},map[string]bool{}
+ for _,it:=range merged{
+  if it.Type=="function_call"{
+   if calls[it.CallID]{return nil,"archive_duplicate_call"}
+   calls[it.CallID]=true
+  }else if it.Type=="function_call_output"{
+   if outputs[it.CallID]{return nil,"archive_duplicate_output"}
+   outputs[it.CallID]=true
+  }
+ }
+ return merged,"complete"
+}
+
+func(s *Store) restoreOrderedHistory(x Session,includePatch bool)(Session,[]ToolCallRecord,int,string,error){
  result:=x
+ var records []ToolCallRecord
  restored:=0
  reason:="complete"
  err:=s.withLock(func()error{
   current,e:=s.readLocked(x.ID);if e!=nil{return e}
   if current.Owner!=x.Owner||current.Workspace!=x.Workspace||current.ProjectID!=x.ProjectID||!s.matchesProject(current){return ErrNotFound}
-  if current.Revision!=x.Revision||current.HistoryArchiveParts!=x.HistoryArchiveParts||current.ArchivedHistoryItems!=x.ArchivedHistoryItems{return ErrStaleRevision}
-  // Bound local reconstruction independently of journal and final wire
-  // sizes. The final serializer still enforces its own 4 MiB hard limit.
-  const maxReconstructionBytes=16<<20
-  for part:=x.HistoryArchiveParts;part>0;part-- {
-   rec,e:=s.readArchivedCollectionSegmentLocked(current,part)
-   if e!=nil{reason="archive_unavailable";break}
-   o:=rec.Order
-   if o==nil&&rec.OrderSHA256==""{reason="legacy_order_unavailable";break}
-   if o==nil||rec.OrderSHA256!=collectionArchiveOrderChecksum(*rec)||len(o.Positions)!=len(rec.Items)||len(rec.Items)==0||o.PrefixCount<=len(rec.Items)||o.PrefixCount>maxItems+256||uint64(len(rec.Items))>result.ArchivedHistoryItems{
-    reason="archive_order_invalid";break
+  if current.Revision!=x.Revision||current.HistoryArchiveParts!=x.HistoryArchiveParts||current.ArchivedHistoryItems!=x.ArchivedHistoryItems||current.PatchArchiveParts!=x.PatchArchiveParts||current.ArchivedPatchCalls!=x.ArchivedPatchCalls{return ErrStaleRevision}
+  for result.HistoryArchiveParts>0||(includePatch&&result.PatchArchiveParts>0){
+   var c *historyArchiveSegment
+   var p *patchArchiveSegment
+   if result.HistoryArchiveParts>0{c,_=s.readArchivedCollectionSegmentLocked(current,result.HistoryArchiveParts)}
+   if includePatch&&result.PatchArchiveParts>0{p,_=s.readArchivedPatchSegmentLocked(current,result.PatchArchiveParts)}
+   cValid:=c!=nil&&c.Order!=nil&&c.OrderSHA256==collectionArchiveOrderChecksum(*c)
+   pValid:=p!=nil&&p.Order!=nil&&p.OrderSHA256==archiveOrderChecksum(p.SessionID,p.Sequence,p.SHA256,p.Order)
+   // The most recent segment must name the still-present counter of the
+   // other kind. Do not order older files by timestamps or guess a merge.
+   cLatest:=cValid&&((c.Order.OtherParts!=nil&&*c.Order.OtherParts==result.PatchArchiveParts)||(c.Order.OtherParts==nil&&result.PatchArchiveParts==0))
+   pLatest:=pValid&&p.Order.OtherParts!=nil&&*p.Order.OtherParts==result.HistoryArchiveParts
+   if cLatest&&pLatest{reason="archive_order_conflict";break}
+   if !cLatest&&!pLatest{
+    switch {
+    case (result.HistoryArchiveParts>0&&c==nil)||(includePatch&&result.PatchArchiveParts>0&&p==nil):reason="archive_unavailable"
+    case c!=nil&&c.Order==nil&&c.OrderSHA256=="":reason="legacy_order_unavailable"
+    case p!=nil&&p.Order==nil&&p.OrderSHA256=="":reason="legacy_order_unavailable"
+    default:reason="archive_cross_order_unavailable"
+    }
+    break
    }
-   keep:=o.PrefixCount-len(rec.Items)
-   if keep>len(result.History)||collectionHistoryOrderDigest(result.History[:keep])!=o.RetainedSHA256{reason="retained_prefix_changed";break}
+   if cLatest{
+    if uint64(len(c.Items))>result.ArchivedHistoryItems{reason="archive_order_invalid";break}
+    merged,why:=restoreArchivePrefix(result.History,c.Items,c.Order)
+    if merged==nil{reason=why;break}
+    result.History=merged
+    result.ArchivedHistoryItems-=uint64(len(c.Items))
+    result.HistoryArchiveParts--
+    restored+=len(c.Items)
+    continue
+   }
+   if len(p.Entries)==0||uint64(len(p.Entries))>result.ArchivedPatchCalls{reason="archive_order_invalid";break}
+   var items []HistoryItem
+   var batch []ToolCallRecord
    valid:=true
-   prev:=0
-   for i,pos:=range o.Positions {
-    if pos<=prev||pos>=o.PrefixCount||validHistoryItem(rec.Items[i])!=nil{valid=false;break}
-    prev=pos
+   for _,entry:=range p.Entries{
+    // Eligibility was verified when the private segment was written.
+    // Recheck the exact historical call binding and allowed final state.
+    if !patchArchiveEligible(entry.Call,entry.History)&&!pristineUCEProtocolDenial(entry.History,entry.Call){valid=false;break}
+    items=append(items,entry.History...)
+    batch=append(batch,entry.Call)
    }
-   if !valid{reason="archive_order_invalid";break}
-   if len(result.History)+len(rec.Items)>MaxArchiveProjectionItems{reason="archive_projection_item_limit";break}
-   merged:=make([]HistoryItem,0,len(result.History)+len(rec.Items))
-   ri,ki:=0,0
-   for i:=0;i<o.PrefixCount;i++ {
-    if ri<len(o.Positions)&&o.Positions[ri]==i{merged=append(merged,rec.Items[ri]);ri++}else{merged=append(merged,result.History[ki]);ki++}
-   }
-   merged=append(merged,result.History[keep:]...)
-   raw,e:=json.Marshal(merged)
-   if e!=nil{return e}
-   if len(raw)>maxReconstructionBytes{reason="archive_projection_byte_limit";break}
+   if !valid{reason="archive_patch_binding_invalid";break}
+   merged,why:=restoreArchivePrefix(result.History,items,p.Order)
+   if merged==nil{reason=why;break}
    result.History=merged
-   result.ArchivedHistoryItems-=uint64(len(rec.Items))
-   result.HistoryArchiveParts=part-1
-   restored+=len(rec.Items)
+   result.ArchivedPatchCalls-=uint64(len(p.Entries))
+   result.PatchArchiveParts--
+   n:=len(result.PatchArchiveSummaries)-len(p.Entries)
+   if n<=0{result.PatchArchiveSummaries=nil}else{result.PatchArchiveSummaries=result.PatchArchiveSummaries[:n]}
+   records=append(records,batch...)
+   restored+=len(items)
   }
   return nil
  })
- if err!=nil{return x,0,"archive_projection_unavailable",err}
- return result,restored,reason,nil
+ if err!=nil{return x,nil,0,"archive_projection_unavailable",err}
+ return result,records,restored,reason,nil
 }
 
 // ArchivedCollectionHistory returns historical evidence for audit without
