@@ -23,7 +23,9 @@ import (
 type providerPoolScopeKey struct{}
 type providerPoolScope struct{ key, endpoint string }
 const providerPoolLimit=32
-const providerPoolIdle=20*time.Second
+// Keep an explicitly enabled connection warm across native tool work and
+// human response gaps. A server can still close its socket sooner.
+const providerPoolIdle=4*time.Minute
 
 type providerPoolEntry struct{
  transport *http.Transport
@@ -99,8 +101,14 @@ func (p *providerConnectionPool) getForGeneration(scope,binding string,generatio
  }
  if e,ok:=p.entries[scope];ok{e.active++;e.touched=now;p.entries[scope]=e;return e.transport}
  if len(p.entries)>=providerPoolLimit{
+  // Evict only idle scopes: a slow concurrent Agent must not lose its
+  // route merely because another scope starts. If all are in flight,
+  // use a one-shot transport for this additional scope.
   oldest:=""
-  for k,e:=range p.entries{if oldest==""||e.touched.Before(p.entries[oldest].touched){oldest=k}}
+  for k,e:=range p.entries{
+   if e.active==0&&(oldest==""||e.touched.Before(p.entries[oldest].touched)){oldest=k}
+  }
+  if oldest==""{t:=makeTransport();t.DisableKeepAlives=true;return t}
   p.entries[oldest].transport.CloseIdleConnections()
   delete(p.entries,oldest)
  }
@@ -260,9 +268,11 @@ func providerAttemptClient(ctx context.Context,p ProviderConfig,key string)(*htt
   if p.CacheConnectionReuse&&key!=""&&len(key)<=8192{
    // Copy mutable config slice before binding the network policy.
    p.TrustedSharedIPs=append([]string(nil),p.TrustedSharedIPs...)
+   RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.connection_policy",SafeMessage:"scoped_http1; idle_limit=240s; fresh_dns=true"})
    return &http.Client{Transport:scopedProviderRoundTripper{p:p,scope:scope,credentialFingerprint:RunCredentialFingerprint([]byte(key)),generation:sharedProviderConnections.currentGeneration()},CheckRedirect:func(*http.Request,[]*http.Request)error{return errors.New("provider redirect refused")}},func(){}
   }
   sharedProviderConnections.remove(scope.key)
+  RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.connection_policy",SafeMessage:"one_shot; scoped_connection_reuse_disabled_or_unavailable"})
  }
  c:=newProviderClient(p)
  return c,c.CloseIdleConnections

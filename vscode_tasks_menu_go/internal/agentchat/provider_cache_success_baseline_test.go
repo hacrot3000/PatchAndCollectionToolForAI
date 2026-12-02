@@ -82,3 +82,27 @@ func TestCachePrefixQualityDistinguishesStableMissFromMissingUsage(t *testing.T)
  b.Stateful=true
  if got:=cachePrefixQuality(&a,&b,10000,"append_only",1000,ProviderCacheUsage{},true);!strings.Contains(got,"baseline_unavailable"){t.Fatal(got)}
 }
+
+
+func TestCacheObservationMissBreakdownUsesLastSuccessAndComparableUsage(t *testing.T){
+ s,x,original:=sendingAttemptFixture(t)
+ p:=ProviderConfig{ID:"provider",APIType:"responses",BaseURL:"https://gateway.example/v1",Models:[]ModelConfig{{ID:"model"}}}
+ cfg:=RequestConfig{Model:"model",Mode:Stateless,Instructions:strings.Repeat("stable policy ",500),Next:[]HistoryItem{{Type:"user",Content:"goal"}}}
+ a,e:=BuildResponsesRequest(cfg);if e!=nil{t.Fatal(e)}
+ cfg.History=cfg.Next;cfg.Next=[]HistoryItem{{Type:"user",Content:"continue"}}
+ b,e:=BuildResponsesRequest(cfg);if e!=nil{t.Fatal(e)}
+ cfg.Instructions+=" revised trusted policy"
+ c,e:=BuildResponsesRequest(cfg);if e!=nil{t.Fatal(e)}
+ if _,e=s.RecordProviderAttempt(x.ID,x.Owner,x.ProviderRun.ID,1,original,false);e!=nil{t.Fatal(e)}
+ zero,hit:=0,900
+ z:=ProviderCacheUsage{ReadTokens:&zero,ComparableTotal:true}
+ h:=ProviderCacheUsage{ReadTokens:&hit,ComparableTotal:true}
+ now:=time.Now().UTC()
+ for i,v:=range []struct{body []byte;usage ProviderCacheUsage;ok bool}{{a,z,true},{c,z,false},{b,z,true},{b,h,true},{c,z,true},{c,ProviderCacheUsage{},true}}{
+  attempt:=uint64(i+2)
+  if _,e=s.RecordProviderAttempt(x.ID,x.Owner,x.ProviderRun.ID,attempt,v.body,false);e!=nil{t.Fatal(e)}
+  _,stats,e:=s.RecordCacheObservation(x.ID,x.Owner,x.ProviderRun.ID,attempt,p,"credential",v.body,now.Add(time.Duration(i)*time.Second),1000,v.usage,v.ok);if e!=nil{t.Fatal(e)}
+  if i==5&&(!strings.Contains(stats,"stable_prefix_samples=2; stable_prefix_zero=1; stable_prefix_zero_rate=50.0%")||!strings.Contains(stats,"changed_or_short_prefix_samples=1; changed_or_short_prefix_zero=1")){t.Fatal(stats)}
+  s,e=NewStore(s.dir);if e!=nil{t.Fatal(e)}
+ }
+}

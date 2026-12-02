@@ -112,6 +112,11 @@ type cacheObservation struct{
  // Additive counters: old records have no samples for this metric.
  NearZeroSamples uint64 `json:"near_zero_samples,omitempty"`
  NearZeroHits uint64 `json:"near_zero_hits,omitempty"`
+ // Only successful comparable requests with an observable last-success prefix.
+ StablePrefixSamples uint64 `json:"stable_prefix_samples,omitempty"`
+ StablePrefixZero uint64 `json:"stable_prefix_zero,omitempty"`
+ ChangedPrefixSamples uint64 `json:"changed_prefix_samples,omitempty"`
+ ChangedPrefixZero uint64 `json:"changed_prefix_zero,omitempty"`
  ReadTokens uint64 `json:"read_tokens"`
  WriteTokens uint64 `json:"write_tokens"`
  WriteReported uint64 `json:"write_reported"`
@@ -153,7 +158,7 @@ func(s *Store)RecordCacheObservation(id,owner,runID string,attempt uint64,p Prov
    if !fi.Mode().IsRegular()||fi.Mode().Perm()&0077!=0||fi.Size()>maxCacheObservationBytes{return ErrInvalidSession}
    raw,e:=os.ReadFile(path);if e!=nil{return e}
    var old cacheObservation
-   if len(raw)<=maxCacheObservationBytes&&json.Unmarshal(raw,&old)==nil&&old.Version==2&&old.Binding==binding&&old.Scope==scope&&validCacheObservationSnapshots(old,at)&&old.Attempts<1000000000&&old.Successes<=old.Attempts&&old.Reported<=old.Successes&&old.WriteReported<=old.Successes&&len(old.TokenSamples)<=maxCacheTokenSamples&&old.Misses<=old.Reported&&old.NearZeroHits<=old.NearZeroSamples&&old.NearZeroSamples<=old.Reported&&old.ComparableRead<=old.ComparableInput&&old.ComparableInput<=1000000000000000000&&old.ReadTokens<=1000000000000000000&&old.WriteTokens<=1000000000000000000&&!old.At.After(at){cur=old}
+   if len(raw)<=maxCacheObservationBytes&&json.Unmarshal(raw,&old)==nil&&old.Version==2&&old.Binding==binding&&old.Scope==scope&&validCacheObservationSnapshots(old,at)&&old.Attempts<1000000000&&old.Successes<=old.Attempts&&old.Reported<=old.Successes&&old.WriteReported<=old.Successes&&len(old.TokenSamples)<=maxCacheTokenSamples&&old.Misses<=old.Reported&&old.NearZeroHits<=old.NearZeroSamples&&old.NearZeroSamples<=old.Reported&&old.StablePrefixSamples<=old.Reported&&old.ChangedPrefixSamples<=old.Reported-old.StablePrefixSamples&&old.StablePrefixZero<=old.StablePrefixSamples&&old.ChangedPrefixZero<=old.ChangedPrefixSamples&&old.ComparableRead<=old.ComparableInput&&old.ComparableInput<=1000000000000000000&&old.ReadTokens<=1000000000000000000&&old.WriteTokens<=1000000000000000000&&!old.At.After(at){cur=old}
   }else if !os.IsNotExist(e){return e}
   if cur.LastRunID==audit.RunID&&cur.LastAttempt>=last.Attempt{return ErrStaleRevision}
   cur.LastRunID=audit.RunID;cur.LastAttempt=last.Attempt
@@ -169,6 +174,14 @@ func(s *Store)RecordCacheObservation(id,owner,runID string,attempt uint64,p Prov
    if !cur.LastSuccessPrefix.Stateful&&!snapshot.Stateful{successInstructionBytes=commonInstructionBlockBytes(*cur.LastSuccessPrefix,snapshot)}
   }
   quality:=cachePrefixQuality(cur.LastSuccessPrefix,&snapshot,successBytes,successComparison,input,usage,success)
+  if success&&usage.ComparableTotal&&validReportedTokenCount(usage.ReadTokens)&&input>0&&input<=1000000000&&*usage.ReadTokens<=input&&cur.LastSuccessPrefix!=nil&&!cur.LastSuccessPrefix.Stateful&&!snapshot.Stateful{
+   oldBytes:=cacheSegmentBytes(*cur.LastSuccessPrefix)
+   if oldBytes>0&&successBytes>=0&&successBytes<=oldBytes&&successBytes<=cacheSegmentBytes(snapshot){
+    if successBytes>=4096&&int64(successBytes)*100>=int64(oldBytes)*95{
+     cur.StablePrefixSamples++;if *usage.ReadTokens==0{cur.StablePrefixZero++}
+    }else{cur.ChangedPrefixSamples++;if *usage.ReadTokens==0{cur.ChangedPrefixZero++}}
+   }
+  }
   cur.TokenSamples=updateCacheTokenSamples(cur.TokenSamples,cur.Prefix,snapshot,measurement.WireBytes,input,usage,success,at)
   cur.At=at;cur.Prefix=snapshot;cur.Attempts++
   if success{
@@ -193,6 +206,8 @@ func(s *Store)RecordCacheObservation(id,owner,runID string,attempt uint64,p Prov
   stats=fmt.Sprintf("scope attempts=%d; success=%d; read_reported=%d; zero_read=%d; reported_cache_read_total=%s; write_reported=%d; reported_cache_write_total=%s; comparable_weighted_hit=%s",cur.Attempts,cur.Successes,cur.Reported,cur.Misses,readTotal,cur.WriteReported,writeTotal,hit)
   nearZeroRate:="unreported";if cur.NearZeroSamples>0{nearZeroRate=fmt.Sprintf("%.1f%%",100*float64(cur.NearZeroHits)/float64(cur.NearZeroSamples))}
   stats+=fmt.Sprintf("; near_zero_samples=%d; near_zero_hits=%d; near_zero_rate=%s",cur.NearZeroSamples,cur.NearZeroHits,nearZeroRate)
+  rate:=func(n,d uint64)string{if d==0{return "unreported"};return fmt.Sprintf("%.1f%%",100*float64(n)/float64(d))}
+  stats+=fmt.Sprintf("; stable_prefix_samples=%d; stable_prefix_zero=%d; stable_prefix_zero_rate=%s; changed_or_short_prefix_samples=%d; changed_or_short_prefix_zero=%d; changed_or_short_prefix_zero_rate=%s",cur.StablePrefixSamples,cur.StablePrefixZero,rate(cur.StablePrefixZero,cur.StablePrefixSamples),cur.ChangedPrefixSamples,cur.ChangedPrefixZero,rate(cur.ChangedPrefixZero,cur.ChangedPrefixSamples))
   detail+=fmt.Sprintf("; last_success_reason=%s; last_success_gap=%s; last_success_common_segment_bytes=%d; last_success_common_items=%d; last_success_common_instruction_block_bytes=%d; token_samples=%d",successComparison,successGap,successBytes,successItems,successInstructionBytes,len(cur.TokenSamples))
   if estimate,ok:=learnedCacheEstimate(cur.TokenSamples,measurement.WireBytes,at);ok{detail+=fmt.Sprintf("; learned_input_estimate=%d",estimate)}
   detail+="; prefix_quality="+quality

@@ -19,6 +19,7 @@ func TestAgentCacheDiagnosticsRemainVisibleAfterRedactionCap(t *testing.T){
  note:=prefix+"; "+success+"; "+learning+"; prefix_quality="+quality
  if len(note)<=512{t.Fatal("fixture does not exceed redaction cap")}
  c:=cacheDiagnosticCapture{}
- recordAgentCacheObservationDiagnostics(c,note,stats+"; "+nearZero)
- for k,want:=range map[string]string{"cache.prefix_quality":quality,"cache.prefix":prefix,"cache.last_success_prefix":success,"cache.token_learning":learning,"cache.session_stats":stats,"cache.near_zero":nearZero}{if c[k]!=want{t.Fatalf("%s truncated or missing: %q",k,c[k])}}
+ breakdown:="stable_prefix_samples=50; stable_prefix_zero=10; stable_prefix_zero_rate=20.0%; changed_or_short_prefix_samples=44; changed_or_short_prefix_zero=3; changed_or_short_prefix_zero_rate=6.8%"
+ recordAgentCacheObservationDiagnostics(c,note,stats+"; "+nearZero+"; "+breakdown)
+ for k,want:=range map[string]string{"cache.prefix_quality":quality,"cache.prefix":prefix,"cache.last_success_prefix":success,"cache.token_learning":learning,"cache.session_stats":stats,"cache.near_zero":nearZero,"cache.miss_breakdown":breakdown}{if c[k]!=want{t.Fatalf("%s truncated or missing: %q",k,c[k])}}
 }

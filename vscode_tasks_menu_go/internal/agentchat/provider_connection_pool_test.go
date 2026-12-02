@@ -194,3 +194,23 @@ func TestProviderPoolInvalidationFencesOldClients(t *testing.T){
  if pool.entries["scope"].transport!=next||pool.entries["scope"].active!=1{t.Fatal("old client modified replacement")}
  pool.finish("scope",next,now,false)
 }
+
+
+func TestProviderPoolRetainsWarmRouteAcrossToolWorkAndProtectsActiveScopes(t *testing.T){
+ p:=providerConnectionPool{};defer p.clear()
+ now:=time.Now()
+ factory:=func()*http.Transport{return newPinnedPoolTransport("example.com","443",[]string{"8.8.8.8"})}
+ first:=p.get("warm","binding",now,factory)
+ p.finish("warm",first,now,false)
+ // Incident tool/human gap was ~186 seconds. Test the local transport
+ // lifetime without sleeping or contacting a real provider.
+ reused:=p.get("warm","binding",now.Add(186*time.Second),factory)
+ if reused!=first{t.Fatal("warm scoped transport unnecessarily replaced")}
+ for i:=1;i<providerPoolLimit;i++{p.get(BodyDigest([]byte{byte(i)}),"binding",now.Add(186*time.Second),factory)}
+ overflow:=p.get("overflow","binding",now.Add(187*time.Second),factory)
+ if !overflow.DisableKeepAlives||len(p.entries)!=providerPoolLimit||p.entries["warm"].transport!=first{t.Fatal("overflow evicted active route")}
+ p.finish("warm",first,now.Add(187*time.Second),false)
+ next:=p.get("overflow","binding",now.Add(188*time.Second),factory)
+ if next==overflow||next.DisableKeepAlives||len(p.entries)!=providerPoolLimit{t.Fatal("idle slot not recycled")}
+ if _,ok:=p.entries["warm"];ok{t.Fatal("idle scope not evicted")}
+}
