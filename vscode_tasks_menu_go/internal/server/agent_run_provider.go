@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
  "fmt"
+ "time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
@@ -51,9 +52,19 @@ func (r ownerAgentRunProviderResolver) Resolve(ctx context.Context, spec agentch
 			streamingVerified = getErr == nil && exists && record.Capabilities[agentchat.ProbeStreaming] == agentchat.CapabilityVerified
 		}
 	}
+	// Resolve the real conversation/project and immutable execution binding;
+	// a missing advisory cache scope must never block otherwise valid work.
+	affinity:=""
+	if inputs,e:=r.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,r.owner),spec);e==nil{
+		if journal,e:=r.server.agentChatStore();e==nil{
+			if x,e:=journal.Get(spec.ConversationID,r.owner);e==nil&&x.ProjectID==inputs.ProjectID{
+				affinity=agentchat.UnifiedProviderAffinityKey(x,spec,provider)
+			}
+		}
+	}
 	return agentchat.ResolvedProvider{
 		Config: provider, ConfigVersion: version, Credential: string(credential),
-		CredentialFingerprint: credentialFingerprint, StreamingVerified: streamingVerified,
+		CredentialFingerprint: credentialFingerprint, StreamingVerified: streamingVerified,CacheAffinityKey:affinity,
 	}, nil
 }
 
@@ -206,9 +217,27 @@ func(r ownerAgentRunProviderResolver) RememberOutputBudgetHint(ctx context.Conte
 func(r ownerAgentRunProviderResolver) ObserveProviderAttempt(spec agentchat.RunSpec,attempt int,m agentchat.ProviderPayloadMeasurement,digest string,outcome agentchat.ProviderAttemptOutcome){
  if r.server==nil||r.owner==""||attempt<=0||m.CanonicalBytes<=0{return}
  recorder,_:=r.server.startAgentDebug(r.owner,"unified_provider_attempt",spec.ConversationID,agentchat.ProviderConfig{ID:spec.ProviderID},spec.ModelID)
+ recordUnifiedAttemptBudget(recorder,spec,attempt,m,digest,outcome)
+}
+
+func recordUnifiedAttemptBudget(recorder *agentDebugRecorder,spec agentchat.RunSpec,attempt int,m agentchat.ProviderPayloadMeasurement,digest string,outcome agentchat.ProviderAttemptOutcome){
  recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{
   Level:"info",Stage:"provider_retry",Event:"payload.budget",ProviderID:spec.ProviderID,ModelID:spec.ModelID,
   RequestBytes:m.CanonicalBytes,RequestSHA256:digest,
   SafeMessage:fmt.Sprintf("run=%s attempt=%d outcome=%s canonical_bytes=%d wire_template_bytes=%d estimated_input_tokens=%d output_budget=%d instruction_bytes=%d input_bytes=%d tools_bytes=%d other_bytes=%d stateful=%t",spec.RunID,attempt,outcome,m.CanonicalBytes,m.WireBytes,m.EstimatedInputTokens,m.OutputBudget,m.InstructionsBytes,m.InputBytes,m.ToolsBytes,m.OtherBytes,m.Stateful),
  })
+}
+
+
+// Bind transport diagnostics to one trace per actual Unified attempt rather
+// than the most recent conversation trace. Do not opt into raw capture.
+func(r ownerAgentRunProviderResolver) BeginProviderAttemptCacheDiagnostics(ctx context.Context,spec agentchat.RunSpec,attempt int,m agentchat.ProviderPayloadMeasurement,meta agentchat.DiagnosticEvent,keyFingerprint string)(context.Context,func(agentchat.ProviderAttemptOutcome,agentchat.ProviderCacheUsage,int,time.Duration)){
+ if r.server==nil||r.owner==""||attempt<=0{return ctx,nil}
+ recorder,_:=r.server.startAgentDebug(r.owner,"unified_provider_attempt",spec.ConversationID,agentchat.ProviderConfig{ID:spec.ProviderID},spec.ModelID)
+ recorder.RecordProviderDiagnostic(meta)
+ if keyFingerprint!=""{recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"affinity.cache_key",SafeMessage:"prompt_cache_key present; fingerprint="+keyFingerprint})}
+ return agentchat.WithDiagnosticSink(ctx,recorder),func(outcome agentchat.ProviderAttemptOutcome,usage agentchat.ProviderCacheUsage,input int,elapsed time.Duration){
+  recordUnifiedAttemptBudget(recorder,spec,attempt,m,meta.RequestSHA256,outcome)
+  recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.sample",SafeMessage:usage.ExperimentSample(input,outcome==agentchat.AttemptResponse),Duration:elapsed})
+ }
 }

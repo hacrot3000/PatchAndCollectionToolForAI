@@ -1,7 +1,9 @@
 package server
 
 import (
+ "context"
  "encoding/json"
+ "time"
  "strings"
  "testing"
 
@@ -33,4 +35,28 @@ func TestAgentCLP20UnifiedAttemptDebugTraceIsolation(t *testing.T){
   if strings.Contains(string(raw),"private policy text")||strings.Contains(string(raw),"private objective text")||len(trace.payload.Request)!=0||len(trace.payload.Response)!=0{t.Fatal("trace leaked raw content")}
  }
  if len(d.owner("another-owner").Traces)!=0{t.Fatal("owner trace leaked")}
+}
+
+
+func TestUnifiedCacheAttemptTraceHasExactUsageAndNoRawPayload(t *testing.T){
+ s,id:=newAgentConversationFixture(t,"stateless")
+ r:=ownerAgentRunProviderResolver{server:s,owner:"local"}
+ spec:=agentchat.RunSpec{RunID:"run",ConversationID:id,ProviderID:"p",ModelID:"m"}
+ meta:=agentchat.DiagnosticEvent{Event:"request.built",Stage:"request_build",ProviderID:"p",ModelID:"m",APIType:"responses",ContextMode:"stateless",RequestBytes:100,RequestSHA256:agentchat.BodyDigest([]byte("private fixture"))}
+ m:=agentchat.ProviderPayloadMeasurement{CanonicalBytes:100,WireBytes:100}
+ ctx,finish:=r.BeginProviderAttemptCacheDiagnostics(context.Background(),spec,1,m,meta,"")
+ agentchat.RecordProviderDiagnostic(ctx,agentchat.DiagnosticEvent{Event:"cache.connection",Stage:"provider_cache",SafeMessage:"http1_connection=reused"})
+ read:=80
+ finish(agentchat.AttemptResponse,agentchat.ProviderCacheUsage{ReadTokens:&read,ComparableTotal:true},100,time.Second)
+ d:=s.debugStore();d.mu.Lock();defer d.mu.Unlock()
+ found:=0
+ for _,trace:=range d.owner("local").Traces{
+  if trace.Action!="unified_provider_attempt"{continue}
+  found++
+  events:=map[string]agentDebugEvent{}
+  for _,ev:=range trace.Events{events[ev.Event]=ev}
+  if events["cache.sample"].SafeMessage!="success=true; input=100; read=80; comparable=true"||events["cache.connection"].SafeMessage!="http1_connection=reused"||events["request.built"].APIType!="responses"||events["payload.budget"].RequestSHA256!=meta.RequestSHA256{t.Fatal("incomplete attempt trace",events)}
+  if len(trace.payload.Request)!=0||len(trace.payload.Response)!=0{t.Fatal("raw capture")}
+ }
+ if found!=1{t.Fatal("expected one attempt trace",found)}
 }

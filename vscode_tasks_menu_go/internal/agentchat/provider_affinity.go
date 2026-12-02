@@ -78,3 +78,37 @@ func PromptCacheKeyFingerprint(payload []byte)string{
  if json.Unmarshal(payload,&v)!=nil||!validAffinityKey(v.Key){return ""}
  return BodyDigest([]byte(v.Key))[:16]
 }
+
+
+// Unified cache routing is independent of Legacy and of individual run IDs.
+// Callers must first resolve the owner-bound immutable run and project.
+// The credential fingerprint separates rotated account credentials; no
+// credential, owner, conversation, or worktree identifier is sent directly.
+func UnifiedProviderAffinityKey(x Session,spec RunSpec,p ProviderConfig)string{
+ base:=ProviderAffinityKey(x,p,spec.ModelID)
+ if base==""||spec.ConversationID!=x.ID||spec.ProviderID!=p.ID||
+ spec.OwnerWorkspaceID==""||spec.ExecutionWorkspaceID==""||!validAffinityKey(spec.CredentialFingerprint){return ""}
+ model,ok:=p.FindModel(spec.ModelID)
+ if !ok||RunProviderConfigVersion(p,model)!=spec.ProviderConfigVersion{return ""}
+ raw,_:=json.Marshal([]string{"taskdeck-unified-affinity-v1",base,spec.OwnerWorkspaceID,spec.ExecutionWorkspaceID,spec.ProviderConfigVersion,spec.CredentialFingerprint})
+ return BodyDigest(raw)
+}
+
+// Add only explicitly enabled wire options. Optional cache hints may not
+// create a new input-budget rejection for an already valid Unified request.
+func unifiedCachePayload(body []byte,p ProviderConfig,m ModelConfig,key string)[]byte{
+ if !validAffinityKey(key)||(!ProviderUsesPromptCacheKey(p)&&p.PromptCacheRetention==""&&p.PromptCacheTTL==""){return body}
+ if !validPromptCacheLifetime(p.PromptCacheRetention,p.PromptCacheTTL){return body}
+ var req map[string]json.RawMessage
+ if json.Unmarshal(body,&req)!=nil||req==nil||len(req["previous_response_id"])!=0||len(req["conversation"])!=0{return body}
+ var stored bool
+ if len(req["store"])!=0&&(json.Unmarshal(req["store"],&stored)!=nil||stored){return body}
+ for _,name:=range []string{"prompt_cache_key","prompt_cache_retention","prompt_cache_options"}{if len(req[name])!=0{return body}}
+ if ProviderUsesPromptCacheKey(p){req["prompt_cache_key"],_=json.Marshal(key)}
+ if p.PromptCacheRetention!=""{req["prompt_cache_retention"],_=json.Marshal(p.PromptCacheRetention)}
+ if p.PromptCacheTTL!=""{req["prompt_cache_options"],_=json.Marshal(map[string]string{"ttl":p.PromptCacheTTL})}
+ candidate,e:=json.Marshal(req);if e!=nil{return body}
+ measured,e:=MeasureProviderPayload(p.APIType,candidate)
+ if e!=nil||(m.MaxInputTokens>0&&measured.WireBytes>m.MaxInputTokens){return body}
+ return candidate
+}

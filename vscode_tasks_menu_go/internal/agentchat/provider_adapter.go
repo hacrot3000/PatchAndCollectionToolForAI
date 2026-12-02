@@ -22,6 +22,7 @@ type ResolvedProvider struct {
 	Credential            string
 	CredentialFingerprint string
 	StreamingVerified     bool
+	CacheAffinityKey      string // trusted resolver-derived opaque scope, never persisted
 }
 
 type ProviderResolver interface {
@@ -40,6 +41,13 @@ type ProviderOutputBudgetHints interface {
 // bytes or credentials. It cannot affect provider admission, retry or ACK.
 type ProviderAttemptMeasurementObserver interface {
  ObserveProviderAttempt(RunSpec,int,ProviderPayloadMeasurement,string,ProviderAttemptOutcome)
+}
+
+// Optional per-attempt safe trace. No prompt, response body, or credential
+// is passed to this observer. Its callback observes transport usage only;
+// it grants no tool admission or delivery acknowledgement.
+type ProviderAttemptCacheDiagnostics interface {
+ BeginProviderAttemptCacheDiagnostics(context.Context,RunSpec,int,ProviderPayloadMeasurement,DiagnosticEvent,string)(context.Context,func(ProviderAttemptOutcome,ProviderCacheUsage,int,time.Duration))
 }
 
 // ProviderAttemptAdmission is an optional live owner-consent check at the
@@ -187,6 +195,7 @@ func (a ConfiguredProviderAdapter) Execute(ctx context.Context, spec RunSpec, hi
 	if err != nil {
 		return err
 	}
+	payload=unifiedCachePayload(payload,resolved.Config,model,resolved.CacheAffinityKey)
 	// Hints affect only future explicitly retry-enabled requests and only
 	// their output reservation. The verified mandatory input never changes.
 	if hints,ok:=a.Resolver.(ProviderOutputBudgetHints);ok&&(spec.RetryMode==RetryLimited||spec.RetryMode==RetryUnlimited){
@@ -308,6 +317,17 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 			cancel()
 			return ResponsesResult{},false,nil,err
 		}
+		callCtx=WithProviderAffinity(callCtx,resolved.Config,resolved.CacheAffinityKey)
+		_,streamCapable:=a.Invoker.(StreamingProviderInvoker)
+		isStreaming:=streamCapable&&resolved.Config.Stream&&resolved.StreamingVerified
+		var finishCache func(ProviderAttemptOutcome,ProviderCacheUsage,int,time.Duration)
+		if observer,ok:=a.Resolver.(ProviderAttemptCacheDiagnostics);ok&&measurementErr==nil{
+			var req struct{Reasoning struct{Effort string `json:"effort"`} `json:"reasoning"`}
+			_ = json.Unmarshal(payload,&req)
+			meta:=DiagnosticEvent{Level:"info",Stage:"request_build",Event:"request.built",ProviderID:spec.ProviderID,ModelID:spec.ModelID,APIType:resolved.Config.APIType,RequestBytes:measurement.CanonicalBytes,RequestSHA256:digest,Reasoning:req.Reasoning.Effort,ContextMode:"stateless",Streaming:isStreaming}
+			callCtx,finishCache=observer.BeginProviderAttemptCacheDiagnostics(callCtx,spec,attempt,measurement,meta,PromptCacheKeyFingerprint(payload))
+		}
+		started:=time.Now()
 		var result ResponsesResult
 		var err error
 		if streaming, ok := a.Invoker.(StreamingProviderInvoker); ok && resolved.Config.Stream && resolved.StreamingVerified {
@@ -317,7 +337,9 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 		}
 		cancel()
 		outcome := ClassifyProviderAttemptOutcome(ctx.Err(), err)
-		if observer,ok:=a.Resolver.(ProviderAttemptMeasurementObserver);ok&&measurementErr==nil{
+		if finishCache!=nil{
+			finishCache(outcome,result.CacheUsage,result.InputTokens,time.Since(started))
+		}else if observer,ok:=a.Resolver.(ProviderAttemptMeasurementObserver);ok&&measurementErr==nil{
 			observer.ObserveProviderAttempt(spec,attempt,measurement,digest,outcome)
 		}
 		if stopErr := ctx.Err(); stopErr != nil {

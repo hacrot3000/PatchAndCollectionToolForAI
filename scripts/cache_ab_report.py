@@ -27,7 +27,7 @@ def load(paths):
             if not isinstance(tid, str) or not tid:
                 warnings["missing_trace_id"] += 1
                 continue
-            if t.get("action") != "provider_request":
+            if t.get("action") not in ("provider_request", "unified_provider_attempt"):
                 continue
             row = parse(t)
             if row is None:
@@ -53,7 +53,7 @@ def parse(t):
     m = SAMPLE.fullmatch(sample.get("safe_message", ""))
     if not built or not m or not t.get("session_id") or not t.get("created_at"):
         return None
-    scope = (t.get("provider_id") or built.get("provider_id"), t.get("model_id") or built.get("model_id"), built.get("api_type"), built.get("reasoning", ""), built.get("context_mode"), built.get("streaming", False))
+    scope = (t.get("provider_id") or built.get("provider_id"), t.get("model_id") or built.get("model_id"), built.get("api_type"), built.get("reasoning", ""), built.get("context_mode"), built.get("streaming", False), "unified" if t.get("action") == "unified_provider_attempt" else "legacy")
     if not all(scope[i] for i in (0, 1, 2, 4)):
         return None
     success, inp, read, comparable = m.groups()
@@ -112,7 +112,7 @@ def compare(a,b,warmup):
         delta=None
         if left and right and left["weighted_hit_pct"] is not None and right["weighted_hit_pct"] is not None:
             delta=right["weighted_hit_pct"]-left["weighted_hit_pct"]
-        rows.append(dict(scope=dict(zip(("provider","model","api","effort","context","stream"),scope)),A=left,B=right,weighted_delta_pp=delta,
+        rows.append(dict(scope=dict(zip(("provider","model","api","effort","context","stream","pipeline"),scope)),A=left,B=right,weighted_delta_pp=delta,
             smoke_sample_ok=bool(left and right and left["comparable"]>=20 and right["comparable"]>=20)))
     return rows
 

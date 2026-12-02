@@ -121,3 +121,31 @@ func TestProviderCacheExperimentSampleExactComparable(t *testing.T){
  {ProviderCacheUsage{ReadTokens:&read,ComparableTotal:true},101,false,"success=false; input=unreported; read=unreported; comparable=false"},
  }{if got:=tc.u.ExperimentSample(tc.total,tc.success);got!=tc.want{t.Fatal(got,tc.want)}}
 }
+
+
+func TestUnifiedAffinityIsolatedAndStableAcrossRuns(t *testing.T){
+ x,p:=affinityFixture(t)
+ p.CacheAffinity="both"
+ m:=p.Models[0]
+ spec:=RunSpec{ConversationID:x.ID,ProviderID:p.ID,ModelID:m.ID,OwnerWorkspaceID:"owner-workspace",ExecutionWorkspaceID:"execution-workspace",ProviderConfigVersion:RunProviderConfigVersion(p,m),CredentialFingerprint:RunCredentialFingerprint([]byte("key")),RunID:"first",AttemptID:"a"}
+ key:=UnifiedProviderAffinityKey(x,spec,p)
+ if !validAffinityKey(key)||key==ProviderAffinityKey(x,p,m.ID){t.Fatal("invalid Unified namespace")}
+ spec.RunID="second";spec.AttemptID="b";spec.ContextSnapshotID="new-snapshot"
+ if UnifiedProviderAffinityKey(x,spec,p)!=key{t.Fatal("affinity changed across runs")}
+ for _,mutate:=range []func(*RunSpec){
+  func(s *RunSpec){s.ExecutionWorkspaceID="other"},
+  func(s *RunSpec){s.OwnerWorkspaceID="other"},
+  func(s *RunSpec){s.CredentialFingerprint=RunCredentialFingerprint([]byte("rotated"))},
+  func(s *RunSpec){s.ProviderConfigVersion="wrong"},
+ }{other:=spec;mutate(&other);if UnifiedProviderAffinityKey(x,other,p)==key{t.Fatal("scope collision")}}
+ body,e:=BuildResponsesRequest(RequestConfig{Model:m.ID,Instructions:"policy",Mode:Stateless,Next:[]HistoryItem{{Type:"user",Content:"goal"}}});if e!=nil{t.Fatal(e)}
+ got:=unifiedCachePayload(body,p,m,key)
+ if PromptCacheKeyFingerprint(got)==""||!strings.Contains(string(got),key){t.Fatal("missing optional cache key")}
+ var a,b map[string]json.RawMessage
+ if json.Unmarshal(body,&a)!=nil||json.Unmarshal(got,&b)!=nil{t.Fatal("invalid payload")}
+ for k,v:=range a{if string(v)!=string(b[k]){t.Fatal("mandatory field changed",k)}}
+ m.MaxInputTokens=len(body)
+ if string(unifiedCachePayload(body,p,m,key))!=string(body){t.Fatal("optional hint created budget overflow")}
+ p.CacheAffinity="off"
+ if string(unifiedCachePayload(body,p,m,key))!=string(body){t.Fatal("off changed request")}
+}
