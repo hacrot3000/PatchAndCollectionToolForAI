@@ -29,6 +29,10 @@ func splitTrustedWireSuffix(input []json.RawMessage)([]json.RawMessage,string,er
 func InlineTrustedCurrentSuffix(payload []byte)([]byte,error){
  var req map[string]json.RawMessage
  if json.Unmarshal(payload,&req)!=nil||req==nil{return nil,errors.New("invalid canonical request")}
+ // Older recovery metadata can omit input entirely. In that case there
+ // cannot be a suffix to inline. The actual request measurement/egress
+ // validators remain responsible for requiring a valid input.
+ if _,exists:=req["input"];!exists{return payload,nil}
  var input []json.RawMessage
  if json.Unmarshal(req["input"],&input)!=nil{return nil,errors.New("invalid canonical input")}
  history,suffix,err:=splitTrustedWireSuffix(input)

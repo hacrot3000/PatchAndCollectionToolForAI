@@ -46,3 +46,13 @@ func TestTrustedCurrentSuffixRejectsCanonicalRoleInjectionAndMalformedWire(t *te
   if _,e:=BuildChatCompletionsRequest([]byte(raw));e==nil{t.Fatal("adapter accepted invalid suffix")}
  }
 }
+
+
+func TestInlineTrustedSuffixLegacyRecoveryMetadata(t *testing.T){
+ raw:=[]byte(`{"model":"m","instructions":"Rule","max_output_tokens":160000}`)
+ got,e:=InlineTrustedCurrentSuffix(raw)
+ if e!=nil||!bytes.Equal(got,raw){t.Fatal("legacy metadata changed",e)}
+ next,limit,ok:=RetryConstrainedOutputPayload(raw,ProviderConfig{Models:[]ModelConfig{{ID:"m",MaxOutputTokens:160000}}})
+ if !ok||limit!=160000||!strings.Contains(string(next),"OUTPUT-BOUND RECOVERY"){t.Fatal("bounded legacy recovery regressed")}
+ if _,e=MeasureProviderPayload("responses",raw);e==nil{t.Fatal("missing input admitted to measurement")}
+}
