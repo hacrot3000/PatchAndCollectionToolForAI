@@ -379,12 +379,9 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	} else {
 		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, call.CallID)
 	}
-	for _, i := range indices {
-		if agentchat.PatchCorrectionRequired(x.ToolCalls[i]) {
-			currentInstructions += " " + agentPatchCorrectionInstruction
-			break
-		}
-	}
+	// Repair guidance is conditional in the fixed trusted mode-specific
+	// policy. Keep the exact feedback and existing recovery predicates;
+	// do not inject a one-turn legacy-only instruction into the prefix.
 	failureProjection := s.agentFailureContextProjection(store, x, call.CallID, "")
 	reasoning := agentProviderReasoningEffort(p, x.ReasoningEffort, model)
 	limit := agentInitialOutputBudget(model, reasoning, toolAvailable)

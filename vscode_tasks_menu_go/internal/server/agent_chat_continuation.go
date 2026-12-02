@@ -16,7 +16,27 @@ import (
 // Shared by initial failed-PATCH feedback and the exact UNKNOWN recovery.
 // The receipt is authoritative evidence; these instructions do not grant
 // native execution or waive predecessor and mutation-state checks.
-const agentPatchCorrectionInstruction = "PATCH CORRECTION REQUIRED: The preceding Patch was rejected or failed. Continue the ORIGINAL user task. Read the exact failure reason and native output; do not treat FAIL as completion. If mutation state is UNKNOWN or PARTIAL, first use targeted native read-only COLLECT to inspect the affected files and any predecessor failure evidence. Never assume the workspace is unchanged. Produce ONE fresh, corrected taskdeck_submit_patch proposal using the advertised schema: nonempty name, exactly one nonempty patch_python or patch_manifest and the other empty; use the exact project-bound text JSON envelope only if native function tools are unavailable. Python must be complete, syntactically valid, correctly escaped in JSON, preserve UTF-8, and use current verified anchors. Do not wrap Python in Markdown inside tool arguments, replay the failed package, or bypass native validation, approval or predecessor rules. If the same error recurs, narrow the Patch and change the defective construction instead of repeating it. Do not stop at a narrative about the error. Submit the corrected proposal or perform the necessary bounded COLLECT first; if genuinely blocked, return taskdeck-progress BLOCKED with the precise missing prerequisite."
+// Conditional interpretation is identical on ordinary and failed-feedback
+// turns. Do not advertise a legacy mutation format in UCE or disabled mode.
+// Actual recovery eligibility and native approval remain server decisions.
+const agentPatchCorrectionPolicy = " PATCH CORRECTION POLICY: Only when an exact current native receipt confirms a repairable invalid-arguments rejection or source/payload failure and the original owner task still requires correction, inspect the failure and continue that task. Never infer approval from failure, override an owner denial, or treat FAIL as completion. If mutation state is UNKNOWN or PARTIAL, inspect affected files and predecessor evidence with authorized targeted COLLECT first. Never assume unchanged source or replay the failed operation. Narrow a recurring error and change the defective construction. Propose one fresh correction using only the currently authorized mutation contract; otherwise inspect or report the precise blocker. Do not invent tools, bypass approval or demand a separate planning confirmation."
+
+// The fresh recovery user message has its own explicit admission predicate.
+// Keep it mode-neutral because provider/tool selection can change before Send.
+const agentPatchCorrectionInstruction = "PATCH CORRECTION REQUIRED: Continue the ORIGINAL unfinished user task using the exact acknowledged failure and current trusted correction policy. Inspect affected source first when the mutation outcome is uncertain. Use only the current authorized tool/schema, never replay the failed operation or bypass approval. If genuinely blocked, return taskdeck-progress BLOCKED with the precise missing prerequisite."
+
+func agentPatchCorrectionModePolicy(toolsEnabled bool)string{
+ switch agentMutationMode(){
+ case "uce":
+  if toolsEnabled{return " For a fresh eligible correction, use taskdeck_edit with the advertised UCE grammar, verified current references and native planning; do not emit a legacy Python PATCH."}
+  return " Without an authorized UCE mutation tool, perform only permitted inspection and report the missing capability; do not substitute legacy Python or text mutations."
+ case "legacy":
+  if toolsEnabled{return " For a fresh eligible correction, use taskdeck_submit_patch: nonempty name and exactly one nonempty patch_python or patch_manifest, the other empty. Python must be complete, correctly JSON-escaped, UTF-8 and use current verified anchors; no Markdown in arguments."}
+  return " For a fresh eligible correction, use the exact project-bound text proposal only when the current legacy contract permits it; otherwise report the missing capability. Do not invent a function call."
+ default:
+  return " Mutation is disabled. Do not propose a mutation or use a different lane to bypass that restriction."
+ }
+}
 
 // This is the no-plan companion to the user-owned Task plan coordinator.
 // The user must separately opt in from the conversation Automation menu.

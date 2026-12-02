@@ -361,3 +361,40 @@ func TestAgentCacheProjectionHeadroomPreservesArchiveNotesAndCurrentFeedback(t *
   })
  }
 }
+
+
+func TestAgentCacheCorrectionPolicyUsesCurrentMutationMode(t *testing.T){
+ for _,mode:=range []string{"uce","legacy","off"}{
+  t.Run(mode,func(t *testing.T){
+   t.Setenv("TASKDECK_EDIT_MODE",mode)
+   x:=agentchat.Session{Owner:"local",ProjectID:"p"}
+   stable,current:=agentChatInstructionsWithAutomationParts(x,true,"project")
+   if !strings.Contains(stable,agentPatchCorrectionPolicy)||strings.Contains(current,"PATCH CORRECTION"){t.Fatal("correction policy is not fixed")}
+   correction:=agentPatchCorrectionModePolicy(true)
+   switch mode{
+   case "uce":if !strings.Contains(correction,"taskdeck_edit")||strings.Contains(correction,"taskdeck_submit_patch"){t.Fatal("legacy schema in UCE correction")}
+   case "legacy":if !strings.Contains(correction,"taskdeck_submit_patch")||strings.Contains(correction,"taskdeck_edit"){t.Fatal("legacy schema lost")}
+   case "off":if !strings.Contains(correction,"Mutation is disabled"){t.Fatal("mutation denial lost")}
+   }
+   // The actual receipt remains the only failure fact; no synthetic
+   // acknowledgement, approval or correction is added to history.
+   for _,api:=range []string{"responses","chat_completions"}{
+    p:=agentchat.ProviderConfig{APIType:api}
+    m:=agentchat.ModelConfig{MaxInputTokens:65536}
+    x.History=[]agentchat.HistoryItem{{Type:"user",Content:"original goal"}}
+    c:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:stable,CurrentInstructions:current,EnableCollectionTool:true,EnableEditTool:mode=="uce",EnablePatchTool:mode=="legacy",Next:[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}}
+    first,a,_,e:=agentBuildContextEpoch(x,m,p,c,nil,true);if e!=nil||a==nil{t.Fatal(e)}
+    x.History=append(x.History,c.Next...)
+    tool:="taskdeck_edit";if mode=="legacy"{tool="taskdeck_submit_patch"}
+    x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",Name:tool,CallID:"failed",Arguments:"{}"})
+    c.Next=[]agentchat.HistoryItem{{Type:"function_call_output",CallID:"failed",Content:"exact repairable failure receipt"}}
+    second,next,why,e:=agentBuildContextEpoch(x,m,p,c,a,true)
+    if e!=nil||next==nil||next.ID!=a.ID||why!="append_only"{t.Fatal("correction receipt reset prefix",why,e)}
+    var before,after struct{Instructions string;Input []json.RawMessage}
+    if json.Unmarshal(first,&before)!=nil||json.Unmarshal(second,&after)!=nil||before.Instructions!=after.Instructions||strings.Count(string(second),"exact repairable failure receipt")!=1{t.Fatal("fixed policy or exact receipt changed")}
+    for i:=range before.Input{if string(before.Input[i])!=string(after.Input[i]){t.Fatal("prefix item changed",i)}}
+   }
+   if strings.Contains(agentPatchCorrectionInstruction,"taskdeck_submit_patch")||strings.Contains(agentPatchCorrectionInstruction,"taskdeck_edit"){t.Fatal("recovery message pinned obsolete mutation tool")}
+  })
+ }
+}
