@@ -173,3 +173,14 @@ func TestAgentDatabaseConfirmedRollbackReceipt(t *testing.T){
  agentDBApplyAdapterFailure(&r,dbadapter.Manifest{ID:"mysql-cli",Kind:"mysql",Args:[]string{"--db-adapter","mysql"}},dbadapter.OpMutateRows,&dbadapter.ProtocolError{Code:"AGENT_DATABASE_ROLLED_BACK"})
  if r.Status!="REJECTED"||!strings.Contains(r.Message,"No mutations from this request were committed")||strings.Contains(r.Message,"No mutation statement was dispatched"){t.Fatalf("wrong rollback receipt: %+v",r)}
 }
+
+func TestAgentDatabaseRollbackPreservesSafeDiagnostic(t *testing.T){
+ manifest:=dbadapter.Manifest{ID:"mysql-cli",Kind:"mysql",Args:[]string{"--db-adapter","mysql"}}
+ d:=&dbadapter.AgentMutationDiagnostic{Cause:"AGENT_DATABASE_MUTATION_FAILED",Index:31,Table:"child",Action:"insert",MySQLNumber:1452,SQLState:"23000"}
+ for _,code:=range []string{"AGENT_DATABASE_ROLLED_BACK","AGENT_DATABASE_MUTATION_FAILED"}{
+  r:=agentDBReceipt{Status:"UNKNOWN",Code:"DB_WRITE_UNCONFIRMED",Message:"inspect state"}
+  agentDBApplyAdapterFailure(&r,manifest,dbadapter.OpMutateRows,&dbadapter.ProtocolError{Code:code,Message:"secret SQL",Diagnostic:d})
+  want:="UNKNOWN";if code=="AGENT_DATABASE_ROLLED_BACK"{want="REJECTED"}
+  if r.Status!=want||r.Diagnostic==nil||!strings.Contains(r.Message,"MySQL ERROR 1452 (23000)")||!strings.Contains(r.Message,"mutation #31")||strings.Contains(r.text(),"secret SQL"){t.Fatalf("unexpected receipt: %+v",r)}
+ }
+}

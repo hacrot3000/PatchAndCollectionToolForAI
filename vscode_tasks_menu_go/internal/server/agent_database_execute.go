@@ -31,6 +31,7 @@ type agentDBReceipt struct{
  Tables []string `json:"tables,omitempty"`
  Created bool `json:"created,omitempty"`
  Message string `json:"message,omitempty"`
+ Diagnostic *dbadapter.AgentMutationDiagnostic `json:"diagnostic,omitempty"`
 }
 func(r agentDBReceipt)text()string{b,_:=json.Marshal(r);return string(b)}
 func agentDBRejected(code,msg string)string{return (agentDBReceipt{Status:"REJECTED",Code:code,Message:msg}).text()}
@@ -114,7 +115,7 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
   if e!=nil{
    var adapterErr *dbadapter.ResponseError
    if errors.As(e,&adapterErr){
-    agentDBApplyAdapterFailure(&receipt,resolved.Manifest,op,&dbadapter.ProtocolError{Code:adapterErr.Code()})
+    agentDBApplyAdapterFailure(&receipt,resolved.Manifest,op,&dbadapter.ProtocolError{Code:adapterErr.Code(),Diagnostic:adapterErr.Diagnostic()})
    }else if errors.Is(e,context.DeadlineExceeded){receipt.Code="DB_WRITE_TIMEOUT"}else if errors.Is(e,context.Canceled){receipt.Code="DB_WRITE_CANCELLED"}else{receipt.Code="DB_WRITE_TRANSPORT_UNCONFIRMED"}
    if proof!=nil&&receipt.Status=="REJECTED"&&(receipt.Code=="AGENT_DATABASE_EFFECT_DRIFT"||receipt.Code=="AGENT_DATABASE_METADATA_LOCK"){return agentdb.ErrEffectGraphDrift}
    return nil
@@ -166,6 +167,11 @@ func(s *Server) agentDBExecuteAuthorizedObservation(ctx context.Context,x agentc
 // unknown code or raw error message as definite non-execution.
 func agentDBApplyAdapterFailure(r *agentDBReceipt,manifest dbadapter.Manifest,op dbadapter.Operation,pe *dbadapter.ProtocolError){
  if pe==nil||manifest.ID!=dbmysql.AdapterID||manifest.Kind!=dbmysql.AdapterKind||len(manifest.Args)!=2||manifest.Args[0]!="--db-adapter"||manifest.Args[1]!="mysql"||(op!=dbadapter.OpMutateRows&&op!=dbadapter.OpAgentMutateDeleteEffects){return}
+ // Diagnostics refine the reason, never the transaction outcome.
+ if d:=pe.Diagnostic;d.Valid()&&(d.Cause==pe.Code||pe.Code=="AGENT_DATABASE_ROLLED_BACK"){
+  r.Diagnostic=d
+  defer func(){r.Message+=" "+d.Summary(true)+"."}()
+ }
  if pe.Code=="AGENT_DATABASE_ROLLED_BACK"{
   r.Status="REJECTED";r.Code=pe.Code
   r.Message="The private InnoDB DML transaction failed and rollback was confirmed. No mutations from this request were committed. Inspect the exact schema/rows and correct the request; do not repeat unchanged failures."

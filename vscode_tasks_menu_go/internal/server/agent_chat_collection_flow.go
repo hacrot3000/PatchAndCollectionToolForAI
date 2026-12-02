@@ -395,7 +395,9 @@ func (s *Server) agentChatRunCollection(
 			if dbReceipt.Status!=""{
 				// The receipt codes/messages are server-defined; never export
 				// the adapter's raw SQL, data or error text into AI Debug.
-				s.recordAgentDebugEvent(x.Owner,x.ID,next.CallID,"database","database.write_observed",dbReceipt.Code,"status="+agentDBReceiptStatus(observed))
+				message:="status="+agentDBReceiptStatus(observed)
+				if summary:=dbReceipt.Diagnostic.Summary(false);summary!=""{message+="; "+summary}
+				s.recordAgentDebugEvent(x.Owner,x.ID,next.CallID,"database","database.write_observed",dbReceipt.Code,message)
 			}
 			// An unknown commit must be reconciled by the owner, not continued
 			// into another potentially duplicate model write.

@@ -57,6 +57,7 @@ type Envelope struct {
 type ProtocolError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Diagnostic *AgentMutationDiagnostic `json:"diagnostic,omitempty"`
 }
 
 type CancelPayload struct {

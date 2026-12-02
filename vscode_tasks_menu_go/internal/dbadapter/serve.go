@@ -180,6 +180,9 @@ func Serve(ctx context.Context, input io.Reader, output io.Writer, handler Handl
 			var err error
 			if protocolErr != nil {
 				response, err = NewErrorResponse(request, protocolErr.Code, protocolErr.Message)
+				if err == nil && protocolErr.Diagnostic.Valid() && (request.Operation == OpMutateRows || request.Operation == OpAgentMutateDeleteEffects) {
+					response.Error.Diagnostic = protocolErr.Diagnostic
+				}
 			} else {
 				response, err = NewResponse(request, payload)
 			}

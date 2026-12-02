@@ -198,30 +198,44 @@ func(h *Handler)mutateRowsAgentGuardedWithProof(ctx context.Context,p dbadapter.
  // A confirmed rollback of this private, DML-only InnoDB transaction
  // is not an unknown write. Never use this classification after COMMIT
  // was attempted or when the rollback itself cannot be confirmed.
- abort:=func(code string)(interface{},*dbadapter.ProtocolError){
+ abort:=func(d *dbadapter.AgentMutationDiagnostic)(interface{},*dbadapter.ProtocolError){
   rollbackCtx,cancel:=context.WithTimeout(context.Background(),3*time.Second)
   defer cancel()
   if _,err:=worker.Rollback(rollbackCtx);err==nil{
    committed=true // transaction closed; defer must not try rollback again
-   return fail("AGENT_DATABASE_ROLLED_BACK")
+   _,pe:=fail("AGENT_DATABASE_ROLLED_BACK");pe.Diagnostic=d;return nil,pe
   }
-  return fail(code)
+  _,pe:=fail(d.Cause);pe.Diagnostic=d;return nil,pe
  }
  out:=dbadapter.MutateRowsResult{AgentBatch:p.AgentBatch!=nil,Results:make([]dbadapter.RowMutationResult,0,len(statements))}
  for i,statement:=range statements{
-  if ctx.Err()!=nil{return abort("AGENT_DATABASE_INTERRUPTED")}
+  diagnostic:=func(cause string, err error)*dbadapter.AgentMutationDiagnostic{return agentMySQLMutationDiagnostic(cause,i+1,statement.table,statement.action,err)}
+  if ctx.Err()!=nil{return abort(diagnostic("AGENT_DATABASE_INTERRUPTED",nil))}
   // ROW_COUNT must be collected before the worker's boundary SELECT.
   result,err:=query(ctx,statement.sql+"; SELECT ROW_COUNT() AS affected_rows",1)
-  if err!=nil{return abort("AGENT_DATABASE_MUTATION_FAILED")}
+  if err!=nil{return abort(diagnostic("AGENT_DATABASE_MUTATION_FAILED",err))}
   count,err:=agentGuardCount(result)
-  if err!=nil||count!=1{return abort("AGENT_DATABASE_ROW_NOT_CHANGED")}
+  if err!=nil||count!=1{d:=diagnostic("AGENT_DATABASE_ROW_NOT_CHANGED",nil);if err==nil{d.AffectedRows=&count};return abort(d)}
   item:=dbadapter.RowMutationResult{Index:i,Action:statement.action,AffectedRows:count}
   if out.AgentBatch{item.Table=statement.table}
   out.Results=append(out.Results,item)
  }
- if err:=dbadapter.ValidateMutateRowsResult(out);err!=nil{return abort("AGENT_DATABASE_RESULT_INVALID")}
- if _,err:=worker.Commit(ctx);err!=nil{return fail("AGENT_DATABASE_COMMIT_UNKNOWN")}
+ if err:=dbadapter.ValidateMutateRowsResult(out);err!=nil{return abort(agentMySQLMutationDiagnostic("AGENT_DATABASE_RESULT_INVALID",0,"","",nil))}
+ if _,err:=worker.Commit(ctx);err!=nil{_,pe:=fail("AGENT_DATABASE_COMMIT_UNKNOWN");pe.Diagnostic=agentMySQLMutationDiagnostic(pe.Code,0,"","",err);return nil,pe}
  committed=true
  return out,nil
 }
 
+
+// Capture the first CLI error header before rollback replaces the diagnostic.
+// Never copy the server-supplied error body (it can contain SQL and row values).
+var agentMySQLErrorHeader = regexp.MustCompile(`^ERROR ([0-9]{4,5}) \(([A-Z0-9]{5})\)(?: at line [0-9]+)?:`)
+func agentMySQLMutationDiagnostic(cause string,index int,table,action string,err error)*dbadapter.AgentMutationDiagnostic{
+ d:=&dbadapter.AgentMutationDiagnostic{Cause:cause,Index:index,Table:table,Action:action}
+ if err!=nil{
+  if m:=agentMySQLErrorHeader.FindStringSubmatch(strings.TrimSpace(err.Error()));len(m)==3{
+   d.MySQLNumber,_=strconv.Atoi(m[1]);d.SQLState=m[2]
+  }
+ }
+ return d
+}

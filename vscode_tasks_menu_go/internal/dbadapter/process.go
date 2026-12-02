@@ -24,9 +24,11 @@ const maxDiagnosticBytes = 64 << 10
 type ResponseError struct {
  code string
  message string
+ diagnostic *AgentMutationDiagnostic
 }
 func(e *ResponseError) Error() string { return e.code+": "+e.message }
 func(e *ResponseError) Code() string { return e.code }
+func(e *ResponseError) Diagnostic() *AgentMutationDiagnostic { return e.diagnostic }
 
 type responseResult struct {
 	envelope Envelope
@@ -173,7 +175,7 @@ func (p *Process) Request(ctx context.Context, operation Operation, payload inte
 			if result.envelope.Operation != request.Operation || result.envelope.SessionID != request.SessionID {
 				return Envelope{}, errors.New("database adapter error response identity mismatch")
 			}
-			return Envelope{}, &ResponseError{code:result.envelope.Error.Code,message:result.envelope.Error.Message}
+			return Envelope{}, &ResponseError{code:result.envelope.Error.Code,message:result.envelope.Error.Message,diagnostic:result.envelope.Error.Diagnostic}
 		}
 		return result.envelope, result.err
 	case <-ctx.Done():
