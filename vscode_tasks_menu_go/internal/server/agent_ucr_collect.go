@@ -34,7 +34,7 @@ func agentUCRAugmentObservation(root string, identity patchtool.ProjectIdentity,
 	if err != nil {
 		body["ucr_reference_error"], _ = json.Marshal(scrubAIContext(err.Error(), 180))
 	} else {
-		body["ucr_compact"], _ = json.Marshal(compact)
+		body["ucr_bound"], _ = json.Marshal(compact)
 	}
 	out, err := json.Marshal(body)
 	if err != nil {

@@ -175,7 +175,30 @@ func CompactWithStore(m Manifest, scope ucm.Scope, store *ucm.Store) (string, er
 func CompactBoundReceipt(m Manifest, scope ucm.Scope, store *ucm.Store, artifact, digest string) (string, error) {
 	e := m.Evidence()
 	e.ArtifactPath, e.ReceiptID = artifact, digest
-	return compactWithEvidence(m, scope, store, e)
+	if store == nil || artifact == "" {
+		return "", fmt.Errorf("exact receipt store and artifact required")
+	}
+	handles, err := store.Publish(scope, e)
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	out.WriteString(handles[0].Ref)
+	if m.ResourceIncomplete {
+		out.WriteByte('!')
+	}
+	for _, h := range handles[1:] {
+		switch h.Kind {
+		case ucm.RefDirectory:
+			fmt.Fprintf(&out, " %s=%q", h.Ref, h.Path)
+		case ucm.RefLog:
+			fmt.Fprintf(&out, " %d:%s", h.ActionIndex, h.Ref)
+			if !h.Complete {
+				out.WriteByte('!')
+			}
+		}
+	}
+	return out.String(), nil
 }
 
 func compactWithEvidence(m Manifest, scope ucm.Scope, store *ucm.Store, e ucm.Evidence) (string, error) {
