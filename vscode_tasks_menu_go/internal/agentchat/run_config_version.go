@@ -17,7 +17,7 @@ type runProviderConfigVersionInput struct {
 	CacheSessionHeader string `json:"cache_session_header,omitempty"`
 	PromptCacheRetention string `json:"prompt_cache_retention,omitempty"`
 	PromptCacheTTL string `json:"prompt_cache_ttl,omitempty"`
-	CacheConnectionReuse bool `json:"cache_connection_reuse,omitempty"`
+	CacheConnectionReuse *bool `json:"cache_connection_reuse,omitempty"`
 	CacheTrustedSuffix bool `json:"cache_trusted_suffix,omitempty"`
 }
 

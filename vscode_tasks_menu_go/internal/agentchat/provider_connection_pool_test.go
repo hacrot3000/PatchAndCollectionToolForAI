@@ -4,6 +4,7 @@ import (
  "bufio"
  "context"
  "crypto/tls"
+ "encoding/json"
  "io"
  "net"
  "net/http"
@@ -17,7 +18,8 @@ import (
 
 func TestProviderConnectionPoolPolicyAndIsolation(t *testing.T){
  x,p:=affinityFixture(t)
- p.CacheConnectionReuse=true
+ on,off:=true,false
+ p.CacheConnectionReuse=&on
  scopeKey:=ProviderAffinityKey(x,p,"model")
  endpoint,e:=p.APIURL(p.APIType);if e!=nil{t.Fatal(e)}
  scope:=providerPoolScope{scopeKey,endpoint}
@@ -26,10 +28,10 @@ func TestProviderConnectionPoolPolicyAndIsolation(t *testing.T){
  if _,ok:=client.Transport.(scopedProviderRoundTripper);!ok{t.Fatal("bound opt-in did not get scoped client")}
  client,closeClient=providerAttemptClient(context.Background(),p,"key");defer closeClient()
  if tr,ok:=client.Transport.(*http.Transport);!ok||!tr.DisableKeepAlives{t.Fatal("unbound request unexpectedly pooled")}
- p.CacheConnectionReuse=false
+ p.CacheConnectionReuse=&off
  client,closeClient=providerAttemptClient(ctx,p,"key");defer closeClient()
  if tr,ok:=client.Transport.(*http.Transport);!ok||!tr.DisableKeepAlives{t.Fatal("default request unexpectedly pooled")}
- p.CacheConnectionReuse=true
+ p.CacheConnectionReuse=&on
  p.CacheAffinity="off"
  ctx=WithProviderAffinity(context.Background(),p,scopeKey)
  client,closeClient=providerAttemptClient(ctx,p,"key");defer closeClient()
@@ -213,4 +215,45 @@ func TestProviderPoolRetainsWarmRouteAcrossToolWorkAndProtectsActiveScopes(t *te
  next:=p.get("overflow","binding",now.Add(188*time.Second),factory)
  if next==overflow||next.DisableKeepAlives||len(p.entries)!=providerPoolLimit{t.Fatal("idle slot not recycled")}
  if _,ok:=p.entries["warm"];ok{t.Fatal("idle scope not evicted")}
+}
+
+
+func TestProviderConnectionReuseR2DDefaultAndExplicitOff(t *testing.T){
+ x,p:=affinityFixture(t)
+ on,off:=true,false
+ for _,tc:=range []struct{url,affinity string;setting *bool;want bool;source string}{
+  {"https://api.r2d.dev/v1","",nil,true,"r2d_default"},
+  {"https://api.r2d.dev:443/v1","headers",nil,true,"r2d_default"},
+  {"https://api.r2d.dev/v1","", &off,false,"explicit_off"},
+  {"https://api.r2d.dev/v1","off",nil,false,"default_off"},
+  {"https://api.r2d.dev.evil.example/v1","",nil,false,"default_off"},
+  {"https://api.r2d.dev:8443/v1","",nil,false,"default_off"},
+  {"https://api.openai.com/v1","",nil,false,"default_off"},
+  {"https://gateway.example/v1","", &on,true,"explicit_on"},
+ }{
+  p.BaseURL,p.CacheAffinity,p.CacheConnectionReuse=tc.url,tc.affinity,tc.setting
+  got,source:=providerConnectionReusePolicy(p)
+  if got!=tc.want||source!=tc.source{t.Fatalf("%s: %t %s",tc.url,got,source)}
+  sink:=&testDiagnosticSink{}
+  ctx:=WithProviderAffinity(WithDiagnosticSink(context.Background(),sink),p,ProviderAffinityKey(x,p,"model"))
+  client,closeClient:=providerAttemptClient(ctx,p,"fixture")
+  _,pooled:=client.Transport.(scopedProviderRoundTripper)
+  closeClient()
+  if pooled!=tc.want||len(sink.events)!=1||!strings.Contains(sink.events[0].SafeMessage,"source="+tc.source){t.Fatal(tc.url,pooled,sink.events)}
+  // Probes and non-owner-bound requests never join an owner route.
+  client,closeClient=providerAttemptClient(context.Background(),p,"fixture")
+  _,pooled=client.Transport.(scopedProviderRoundTripper);closeClient()
+  if pooled{t.Fatal("unbound client pooled")}
+ }
+ p.BaseURL,p.CacheAffinity,p.CacheConnectionReuse="https://api.r2d.dev/v1","",nil
+ if ProviderUsesPromptCacheKey(p){t.Fatal("auto transport enabled undocumented body option")}
+ originalVersion:=RunProviderConfigVersion(p,p.Models[0])
+ raw,e:=json.Marshal(p);if e!=nil||strings.Contains(string(raw),"cache_connection_reuse"){t.Fatal("implicit default was persisted",e)}
+ var q ProviderConfig
+ if e=json.Unmarshal(raw,&q);e!=nil||q.CacheConnectionReuse!=nil||RunProviderConfigVersion(q,q.Models[0])!=originalVersion{t.Fatal("legacy omitted config did not round trip",e)}
+ p.CacheConnectionReuse=&off
+ raw,e=json.Marshal(p);if e!=nil||!strings.Contains(string(raw),`"cache_connection_reuse":false`){t.Fatal("explicit off lost",e)}
+ if e=json.Unmarshal(raw,&q);e!=nil||q.CacheConnectionReuse==nil||*q.CacheConnectionReuse{t.Fatal("off not preserved",e)}
+ if enabled,_:=providerConnectionReusePolicy(q);enabled{t.Fatal("explicit off enabled after reload")}
+ if RunProviderConfigVersion(q,q.Models[0])==originalVersion{t.Fatal("explicit config drift not pinned")}
 }

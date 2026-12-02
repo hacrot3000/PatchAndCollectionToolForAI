@@ -10,6 +10,7 @@ import (
  "net"
  "net/http"
  "net/http/httptrace"
+ "net/url"
  "sort"
  "strings"
  "sync"
@@ -17,7 +18,8 @@ import (
  "time"
 )
 
-// Connection reuse is opt-in and local only. Only trusted owner/session
+// Connection reuse is local only, opt-in except for the exact R2D HTTPS gateway.
+// Only trusted owner/session
 // attempts (WithProviderAffinity) may obtain a pool. Probes and unbound
 // requests preserve the original one-shot hardened client.
 type providerPoolScopeKey struct{}
@@ -261,18 +263,37 @@ func (r scopedProviderRoundTripper) roundTrip(req *http.Request,pool *providerCo
  return resp,nil
 }
 
+// The incident gateway already receives conversation affinity. Prefer a
+// warm connection there by default; this is a local transport decision,
+// not an assumption that upstream cache stickiness is supported. Keep
+// other endpoints opt-in and respect an explicit false.
+func providerConnectionReusePolicy(p ProviderConfig)(bool,string){
+ if p.CacheConnectionReuse!=nil{
+  if *p.CacheConnectionReuse{return true,"explicit_on"}
+  return false,"explicit_off"
+ }
+ u,err:=url.Parse(p.BaseURL)
+ if err==nil&&u.Scheme=="https"&&u.User==nil&&strings.EqualFold(u.Hostname(),"api.r2d.dev")&&(u.Port()==""||u.Port()=="443")&&p.CacheAffinity!="off"{
+  return true,"r2d_default"
+ }
+ return false,"default_off"
+}
+
 func providerAttemptClient(ctx context.Context,p ProviderConfig,key string)(*http.Client,func()){
  scope,ok:=ctx.Value(providerPoolScopeKey{}).(providerPoolScope)
  endpoint,err:=p.APIURL(p.APIType)
  if ok&&validAffinityKey(scope.key)&&err==nil&&scope.endpoint==endpoint{
-  if p.CacheConnectionReuse&&key!=""&&len(key)<=8192{
+  enabled,origin:=providerConnectionReusePolicy(p)
+  if enabled&&key!=""&&len(key)<=8192{
    // Copy mutable config slice before binding the network policy.
    p.TrustedSharedIPs=append([]string(nil),p.TrustedSharedIPs...)
-   RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.connection_policy",SafeMessage:"scoped_http1; idle_limit=240s; fresh_dns=true"})
+   if p.CacheConnectionReuse!=nil{v:=*p.CacheConnectionReuse;p.CacheConnectionReuse=&v}
+   RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.connection_policy",SafeMessage:"scoped_http1; idle_limit=240s; fresh_dns=true; source="+origin})
    return &http.Client{Transport:scopedProviderRoundTripper{p:p,scope:scope,credentialFingerprint:RunCredentialFingerprint([]byte(key)),generation:sharedProviderConnections.currentGeneration()},CheckRedirect:func(*http.Request,[]*http.Request)error{return errors.New("provider redirect refused")}},func(){}
   }
   sharedProviderConnections.remove(scope.key)
-  RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.connection_policy",SafeMessage:"one_shot; scoped_connection_reuse_disabled_or_unavailable"})
+  if enabled{origin="credential_unavailable"}
+  RecordProviderDiagnostic(ctx,DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.connection_policy",SafeMessage:"one_shot; source="+origin})
  }
  c:=newProviderClient(p)
  return c,c.CloseIdleConnections

@@ -45,7 +45,8 @@ type ProviderConfig struct {
 	CacheSessionHeader string `json:"cache_session_header,omitempty"`
 	PromptCacheRetention string `json:"prompt_cache_retention,omitempty"`
 	PromptCacheTTL string `json:"prompt_cache_ttl,omitempty"`
-	CacheConnectionReuse bool `json:"cache_connection_reuse,omitempty"`
+	// nil selects the endpoint-specific default; explicit false survives save/reload.
+	CacheConnectionReuse *bool `json:"cache_connection_reuse,omitempty"`
 	CacheTrustedSuffix bool `json:"cache_trusted_suffix,omitempty"`
 	Models []ModelConfig `json:"models"`
 }
