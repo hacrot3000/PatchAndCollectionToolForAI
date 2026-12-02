@@ -186,13 +186,32 @@ func UCEModeInstructions() string {
 // In the absence of a verified reference, stateful modes fail closed by
 // replaying local history rather than assuming the provider remembers it.
 func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
-	if c.EnableCompactCollectionTool {
-		c.History = CompactProviderHistory(c.History)
-		c.Next = CompactProviderHistory(c.Next)
+	// Project a full replay together: a pending call can be in History
+	// while its output is in Next. The output must not change when replayed.
+	// Verified stateful chains retain their existing delta-only behavior.
+	replay := !(c.Mode == PreviousResponse && c.PreviousResponseID != "") &&
+		!(c.Mode == Conversation && c.ConversationID != "")
+	project := func(items []HistoryItem) []HistoryItem {
+		if c.EnableCompactCollectionTool {
+			items = CompactProviderHistory(items)
+		}
+		if c.EnableEditTool && !c.EnablePatchTool {
+			items = compactUCEFeedbackHistory(items)
+		}
+		return items
 	}
-	if c.EnableEditTool && !c.EnablePatchTool {
-		c.History = compactUCEFeedbackHistory(c.History)
-		c.Next = compactUCEFeedbackHistory(c.Next)
+	if replay && (c.EnableCompactCollectionTool || (c.EnableEditTool && !c.EnablePatchTool)) {
+		if len(c.Next) > maxItems {
+			return nil, errors.New("too many next input items")
+		}
+		if len(c.History) > maxItems-len(c.Next) {
+			return nil, errors.New("too many history items")
+		}
+		n := len(c.History)
+		items := project(append(append([]HistoryItem(nil), c.History...), c.Next...))
+		c.History, c.Next = items[:n], items[n:]
+	} else {
+		c.History, c.Next = project(c.History), project(c.Next)
 	}
 	if strings.TrimSpace(c.Instructions) == "" {
 		return nil, errors.New("mandatory instructions required")

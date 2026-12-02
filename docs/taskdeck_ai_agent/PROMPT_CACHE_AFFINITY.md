@@ -49,3 +49,19 @@ Local baseline `3f89d068afdbdf0612c24aeb19d086217dc162c9`: [CI 45786794008](http
 5. Compare current with last successful request, not just failed retry. Changed instructions/tools/history suggests local prefix drift. Matching local prefix with changed backend suggests routing; matching prefix after long idle suggests expiration. Local common segment bytes are not actual upstream tokenizer bytes. Missing backend data cannot distinguish eviction/failover. These are diagnostic signals, not causal proof.
 6. Ask R2D to confirm accepted exact header/name format, forwarding and sticky routing, allowlisted backend response fingerprint, prompt_cache_key and lifetime capability. Only opt in after confirmation; test one config change at a time. No WebSocket enabled.
 7. Verify no lost/duplicate current receipts, stable scoped affinity and independent conversations, no checkpoint replay, restart recovery, complete diagnostic coverage and improved absolute uncached tokens/latency/near-zero rate. Historical baseline 72.6% arithmetic mean, 3/62 near-zero; aspirational 85–95% hit and <1% near-zero are targets, not guarantees. Do not claim live acceptance before real evidence.
+
+
+## Cache regression recovery — 2026-12-02 (batch 1)
+
+Baseline: `dd2aa4684138c0afd04ba098858caffbb9ac790b`. User-reported incident: 32/37 zero-read attempts, weighted hit 11.6%; old baseline 3/62 near-zero, 72.6% arithmetic mean. Not a controlled A/B. Stable local prefix and headers alone cannot establish R2D routing.
+
+- [x] Fix full replay projection across History/Next boundary. UCE, UCC diagnostic and AI Manifest outputs now use matching projection when current output becomes historical. Canonical journal and native authority unchanged; verified stateful chain behavior unchanged. Technical size limits retained.
+- [x] Add cache.prefix_quality event: previous-success and current coverage of matching complete JSON segments. Cold/stateful baseline unavailable. Explicit comparable zero read with >=95% previous coverage and >=4096 local bytes flagged as a signal, not a provider token measurement or causal proof. Missing/incomparable usage is not a miss. Separate event below redaction cap.
+- [x] Regression source for boundary stability in both API types, coverage/missing/zero distinctions, event visibility.
+- [ ] Run targeted Go tests and integrated CI; no execution claimed at authoring.
+- [ ] P0 gateway: confirm accepted/forwarded affinity header, sticky backend/account/model routing, upstream transformation, allowlisted backend response fingerprint and body key support. Use existing provider JSON cache_affinity=both only after support confirmed; no default change. A/B one variable at a time with comparable workload and isolated conversation keys. No actual R2D request made here.
+- [ ] P1 audit dynamic CurrentInstructions, historical catalog/archive placement, failed PATCH summarization. Preserve current authoritative policy, exact native evidence and pending pairs; never demote trusted guidance into an untrusted role just for cache.
+- [ ] P2 investigate guarded transport reuse; retain DNS/SSRF/redirect checks and endpoint/credential isolation. Cache retention is opt-in after capability/privacy confirmation.
+- [ ] Live acceptance: separate warm-up, >=20 comparable successful attempts per arm for smoke test, larger sample (>=300 zero near-zero events for approximately 1% upper 95% bound) for <1% goal. Compare weighted hit, near-zero, uncached tokens, latency, errors. Goal 85–95% weighted hit and <1% near-zero is aspirational, not guaranteed.
+
+Continue from this checklist. Do not reset conversations/cache or change PATCH/COLLECT execution to improve the benchmark.

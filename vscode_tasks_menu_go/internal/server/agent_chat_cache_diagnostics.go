@@ -14,6 +14,8 @@ func recordAgentCacheObservationDiagnostics(sink agentchat.DiagnosticSink,note,s
  emit:=func(event,message string){
   if message!=""{sink.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:event,SafeMessage:message})}
  }
+ note,quality,_:=strings.Cut(note,"; prefix_quality=")
+ emit("cache.prefix_quality",quality)
  prefix,success,_:=strings.Cut(note,"; last_success_reason=")
  emit("cache.prefix",prefix)
  if success!=""{

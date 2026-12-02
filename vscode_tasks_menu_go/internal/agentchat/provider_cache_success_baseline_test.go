@@ -60,3 +60,25 @@ func TestCacheObservationNearZeroUsesComparableSamplesOnly(t *testing.T){
   if i==len(usages)-1&&(!strings.Contains(stats,"near_zero_samples=4; near_zero_hits=2; near_zero_rate=50.0%")||!strings.Contains(stats,"zero_read=2")){t.Fatal(stats)}
  }
 }
+
+func TestCachePrefixQualityDistinguishesStableMissFromMissingUsage(t *testing.T) {
+ a:=cachePrefixSnapshot{Instructions:cachePrefixPart{Bytes:1000},Tools:cachePrefixPart{Bytes:1000},Input:[]cachePrefixPart{{Bytes:8000}}}
+ b:=a
+ b.Input=append(append([]cachePrefixPart(nil),a.Input...),cachePrefixPart{Bytes:10000})
+ zero,hit:=0,900
+ for _,tc:=range []struct{usage ProviderCacheUsage;success bool;common int;want string}{
+  {ProviderCacheUsage{ReadTokens:&zero,ComparableTotal:true},true,10000,"zero_read_stable_local_prefix"},
+  {ProviderCacheUsage{ReadTokens:&zero,ComparableTotal:true},true,2000,"zero_read_local_prefix_changed_or_short"},
+  {ProviderCacheUsage{},true,10000,"usage_unreported_or_incomparable"},
+  {ProviderCacheUsage{ReadTokens:&zero},true,10000,"usage_unreported_or_incomparable"},
+  {ProviderCacheUsage{ReadTokens:&hit,ComparableTotal:true},true,10000,"signal=none"},
+  {ProviderCacheUsage{ReadTokens:&zero,ComparableTotal:true},false,10000,"attempt_failed"},
+ }{
+  got:=cachePrefixQuality(&a,&b,tc.common,"append_only",1000,tc.usage,tc.success)
+  if !strings.Contains(got,tc.want){t.Fatal(got)}
+  if tc.common==10000&&!strings.Contains(got,"previous_coverage=100.00%; current_coverage=50.00%"){t.Fatal(got)}
+ }
+ if got:=cachePrefixQuality(nil,&b,0,"unreported",1000,ProviderCacheUsage{},true);!strings.Contains(got,"baseline_unavailable"){t.Fatal(got)}
+ b.Stateful=true
+ if got:=cachePrefixQuality(&a,&b,10000,"append_only",1000,ProviderCacheUsage{},true);!strings.Contains(got,"baseline_unavailable"){t.Fatal(got)}
+}

@@ -232,3 +232,38 @@ func TestCompactNativeCollectionKeepsOnlyVerifiedNativeZIPLocator(t *testing.T) 
   if (got["z"]!=nil)!=tc.want || (tc.want&&got["z"]!=tc.path) || got["e"]!="fixture artifact issue"{t.Fatal(compact)}
  }
 }
+
+func TestProviderProjectionStableAcrossHistoryNextBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want string
+		edit, compact bool
+	}{
+		{"taskdeck_collect_workspace", `{"error":{"code":"UCC_SYNTAX","message":"repair","retry_allowed":true}}`, `"r":"UCC_SYNTAX"`, false, true},
+		{AIManifestToolName, `{"status":"delivered_part","content":"exact document","fingerprint":"metadata","part":2}`, `"t":"exact document"`, false, true},
+		{"taskdeck_edit", `{"status":"FAILED","mutation_state":"UNKNOWN","reason_code":"STALE","message":"reverify"}`, `"r":"STALE"`, true, true},
+		{"taskdeck_edit", `{"status":"FAILED","mutation_state":"UNKNOWN","reason_code":"STALE","message":"reverify"}`, `"r":"STALE"`, true, false},
+	} {
+		t.Run(tc.name+fmt.Sprint(tc.compact), func(t *testing.T) {
+			h := []HistoryItem{{Type:"user", Content:"goal"}, {Type:"function_call", CallID:"c1", Name:tc.name, Arguments:`{}`}}
+			n := []HistoryItem{{Type:"function_call_output", CallID:"c1", Content:tc.raw}}
+			cfg := RequestConfig{Model:"m", Mode:Stateless, Instructions:"policy", History:h, Next:n, EnableCollectionTool:true, EnableCompactCollectionTool:tc.compact, EnableEditTool:tc.edit}
+			first, err := BuildResponsesRequest(cfg)
+			if err != nil { t.Fatal(err) }
+			cfg.History = append(append([]HistoryItem(nil), h...), n...)
+			cfg.Next = []HistoryItem{{Type:"user", Content:"continue"}}
+			second, err := BuildResponsesRequest(cfg)
+			if err != nil { t.Fatal(err) }
+			var a,b struct{ Input []json.RawMessage }
+			if json.Unmarshal(first,&a)!=nil || json.Unmarshal(second,&b)!=nil || len(a.Input)!=3 || len(b.Input)!=4 { t.Fatal("unexpected replay") }
+			if !reflect.DeepEqual(a.Input,b.Input[:3]) { t.Fatal("previously sent prefix changed") }
+			var receipt struct{Output string}
+			if json.Unmarshal(a.Input[2],&receipt)!=nil || !strings.Contains(receipt.Output,tc.want) { t.Fatal(receipt.Output) }
+			if n[0].Content!=tc.raw { t.Fatal("canonical receipt changed") }
+			for _,api:=range []string{"responses","chat_completions"} {
+				x,e:=cacheSnapshot(api,first); if e!=nil {t.Fatal(e)}
+				y,e:=cacheSnapshot(api,second); if e!=nil {t.Fatal(e)}
+				if _,_,reason:=compareCacheSnapshots(x,y);reason!="append_only" {t.Fatal(api,reason)}
+			}
+		})
+	}
+}

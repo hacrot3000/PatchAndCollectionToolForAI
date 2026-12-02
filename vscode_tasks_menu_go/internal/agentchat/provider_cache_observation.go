@@ -78,6 +78,25 @@ func compareCacheSnapshots(a,b cachePrefixSnapshot)(int,int,string){
  if n<len(a.Input){reason="history_prefix_changed"}else if n==len(b.Input){reason="identical"}
  return bytes,n,reason
 }
+// Percentages cover matching complete local JSON segments, not provider tokens.
+// Report both denominators: append-only can retain all old input and add much more.
+func cacheSegmentBytes(p cachePrefixSnapshot) int {
+ total:=p.Instructions.Bytes+p.Tools.Bytes
+ for _,part:=range p.Input {total+=part.Bytes}
+ return total
+}
+func cachePrefixQuality(previous,current *cachePrefixSnapshot, common int,reason string, input int,usage ProviderCacheUsage,success bool) string {
+ if previous==nil||current==nil||previous.Stateful||current.Stateful{return "previous_coverage=unreported; current_coverage=unreported; signal=baseline_unavailable"}
+ a,b:=cacheSegmentBytes(*previous),cacheSegmentBytes(*current)
+ if a<=0||b<=0||common<0||common>a||common>b{return "previous_coverage=unreported; current_coverage=unreported; signal=baseline_unavailable"}
+ oldPct,newPct:=100*float64(common)/float64(a),100*float64(common)/float64(b)
+ signal:="none"
+ if !success{signal="attempt_failed"}else if !usage.ComparableTotal||!validReportedTokenCount(usage.ReadTokens)||input<=0||input>1000000000||*usage.ReadTokens>input{signal="usage_unreported_or_incomparable"}else if *usage.ReadTokens==0 {
+  if oldPct>=95&&common>=4096{signal="zero_read_stable_local_prefix"}else{signal="zero_read_local_prefix_changed_or_short"}
+ }
+ return fmt.Sprintf("previous_coverage=%.2f%%; current_coverage=%.2f%%; common_segment_bytes=%d; reason=%s; signal=%s",oldPct,newPct,common,reason,signal)
+}
+
 type cacheObservation struct{
  Version int `json:"version"`
  Binding string `json:"binding"`
@@ -149,6 +168,7 @@ func(s *Store)RecordCacheObservation(id,owner,runID string,attempt uint64,p Prov
    successGap=fmt.Sprintf("%.1fs",at.Sub(*cur.LastSuccessAt).Seconds())
    if !cur.LastSuccessPrefix.Stateful&&!snapshot.Stateful{successInstructionBytes=commonInstructionBlockBytes(*cur.LastSuccessPrefix,snapshot)}
   }
+  quality:=cachePrefixQuality(cur.LastSuccessPrefix,&snapshot,successBytes,successComparison,input,usage,success)
   cur.TokenSamples=updateCacheTokenSamples(cur.TokenSamples,cur.Prefix,snapshot,measurement.WireBytes,input,usage,success,at)
   cur.At=at;cur.Prefix=snapshot;cur.Attempts++
   if success{
@@ -175,6 +195,7 @@ func(s *Store)RecordCacheObservation(id,owner,runID string,attempt uint64,p Prov
   stats+=fmt.Sprintf("; near_zero_samples=%d; near_zero_hits=%d; near_zero_rate=%s",cur.NearZeroSamples,cur.NearZeroHits,nearZeroRate)
   detail+=fmt.Sprintf("; last_success_reason=%s; last_success_gap=%s; last_success_common_segment_bytes=%d; last_success_common_items=%d; last_success_common_instruction_block_bytes=%d; token_samples=%d",successComparison,successGap,successBytes,successItems,successInstructionBytes,len(cur.TokenSamples))
   if estimate,ok:=learnedCacheEstimate(cur.TokenSamples,measurement.WireBytes,at);ok{detail+=fmt.Sprintf("; learned_input_estimate=%d",estimate)}
+  detail+="; prefix_quality="+quality
   data,e:=json.Marshal(cur);if e!=nil{return e};if len(data)>maxCacheObservationBytes{return ErrInvalidSession}
   tmp,e:=os.CreateTemp(s.dir,".agent-cache-observation-*");if e!=nil{return e}
   defer os.Remove(tmp.Name());defer tmp.Close()

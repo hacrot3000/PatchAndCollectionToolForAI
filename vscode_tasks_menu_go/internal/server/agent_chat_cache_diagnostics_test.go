@@ -15,9 +15,10 @@ func TestAgentCacheDiagnosticsRemainVisibleAfterRedactionCap(t *testing.T){
  learning:="token_samples=16; learned_input_estimate=112004"
  stats:="scope attempts=100; success=95; read_reported=94; zero_read=3; reported_cache_read_total=5000000; write_reported=0; reported_cache_write_total=unreported; comparable_weighted_hit=88.0%"
  nearZero:="near_zero_samples=94; near_zero_hits=4; near_zero_rate=4.3%"
- note:=prefix+"; "+success+"; "+learning
+ quality:="previous_coverage=100.00%; current_coverage=97.00%; common_segment_bytes=123456; reason=append_only; signal=zero_read_stable_local_prefix"
+ note:=prefix+"; "+success+"; "+learning+"; prefix_quality="+quality
  if len(note)<=512{t.Fatal("fixture does not exceed redaction cap")}
  c:=cacheDiagnosticCapture{}
  recordAgentCacheObservationDiagnostics(c,note,stats+"; "+nearZero)
- for k,want:=range map[string]string{"cache.prefix":prefix,"cache.last_success_prefix":success,"cache.token_learning":learning,"cache.session_stats":stats,"cache.near_zero":nearZero}{if c[k]!=want{t.Fatalf("%s truncated or missing: %q",k,c[k])}}
+ for k,want:=range map[string]string{"cache.prefix_quality":quality,"cache.prefix":prefix,"cache.last_success_prefix":success,"cache.token_learning":learning,"cache.session_stats":stats,"cache.near_zero":nearZero}{if c[k]!=want{t.Fatalf("%s truncated or missing: %q",k,c[k])}}
 }
