@@ -30,11 +30,14 @@ func agentUCRAugmentObservation(root string, identity patchtool.ProjectIdentity,
 	if json.Unmarshal([]byte(observed), &probe) != nil || !probe.Verified || probe.ResultZip == "" {
 		return observed
 	}
-	compact, err := agentUCRCompactFromZip(root, probe.ResultZip, identity, requestJSON)
+	compact, labels, err := agentUCRCompactFromZip(root, probe.ResultZip, identity, requestJSON)
 	if err != nil {
 		body["ucr_reference_error"], _ = json.Marshal(scrubAIContext(err.Error(), 180))
 	} else {
 		body["ucr_bound"], _ = json.Marshal(compact)
+		if len(labels) > 0 {
+			body["ucr_report_labels"], _ = json.Marshal(labels)
+		}
 	}
 	out, err := json.Marshal(body)
 	if err != nil {
@@ -43,7 +46,7 @@ func agentUCRAugmentObservation(root string, identity patchtool.ProjectIdentity,
 	return string(out)
 }
 
-func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdentity, requestJSON string) (string, error) {
+func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdentity, requestJSON string) (string, map[string]string, error) {
 	var request struct {
 		ID        string `json:"id"`
 		AIContext struct {
@@ -51,22 +54,26 @@ func agentUCRCompactFromZip(root, zipRel string, identity patchtool.ProjectIdent
 		} `json:"ai_context"`
 	}
 	if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
-		return "", errors.New("missing bound COLLECT invocation")
+		return "", nil, errors.New("missing bound COLLECT invocation")
 	}
 	b := request.AIContext.Binding
 	if err := ucp.ValidateBinding(b, identity); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if b.Owner == "" || b.OwnerWorkspace == "" || b.ExecWorkspace != root || b.InvocationID == "" || request.ID != b.InvocationID {
-		return "", errors.New("invalid bound COLLECT invocation scope")
+		return "", nil, errors.New("invalid bound COLLECT invocation scope")
 	}
-	return agentUCRReadExactZip(root, zipRel, identity, request.ID, "", func(_ *zip.Reader, m ucr.Manifest, digest string) (string, error) {
+	var labels map[string]string
+	compact, err := agentUCRReadExactZip(root, zipRel, identity, request.ID, "", func(_ *zip.Reader, m ucr.Manifest, digest string) (string, error) {
 		store, err := ucm.OpenStore(root)
 		if err != nil {
 			return "", err
 		}
-		return ucr.CompactBoundReceipt(m, agentUCMScope(root, identity, b.Owner, b.ConversationID, b.RunID), store, zipRel, digest)
+		compact, refs, err := ucr.CompactBoundReceipt(m, agentUCMScope(root, identity, b.Owner, b.ConversationID, b.RunID), store, zipRel, digest)
+		labels = refs
+		return compact, err
 	})
+	return compact, labels, err
 }
 
 // Verify and read the same open artifact; neither invocation nor digest can

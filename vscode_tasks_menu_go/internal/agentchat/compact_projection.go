@@ -35,10 +35,12 @@ func CompactProviderHistory(history []HistoryItem) []HistoryItem {
 			item.Content = compact
 			continue
 		}
+		if compact, ok := compactNativeRecallObservation(item.Content); ok {
+			item.Content = compact
+			continue
+		}
 		if calls[item.CallID] == "taskdeck_collect_workspace" {
-			if compact, ok := compactNativeRecallObservation(item.Content); ok {
-				item.Content = compact
-			} else if compact, ok := CompactCollectionDiagnostic(item.Content); ok {
+			if compact, ok := CompactCollectionDiagnostic(item.Content); ok {
 				item.Content = compact
 			}
 		} else if calls[item.CallID] == "taskdeck_edit" {
@@ -299,7 +301,7 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 		if json.Unmarshal(text, &excerpt) == nil {
 			if bound {
 				clipped := string(in["text_excerpt_truncated"]) == "true"
-				if _, compact, ok := nativeTextCompanion(excerpt, clipped, compactCollectionFileLabels(in["uce_catalog"])); ok {
+				if _, compact, ok := nativeTextCompanion(excerpt, clipped, compactCollectionLabels(in["uce_catalog"], in["ucr_report_labels"])); ok {
 					out["t"], _ = json.Marshal(compact)
 					completeText = !clipped
 				}
@@ -378,16 +380,24 @@ func CompactNativeCollectionObservation(raw string) (string, bool) {
 
 var compactCollectionFileLabel = regexp.MustCompile(`^(Fn[0-9a-z]+) (.+) (?:full lines=[0-9]+|seen=[0-9:,]+)$`)
 
-func compactCollectionFileLabels(raw json.RawMessage) map[string]string {
+func compactCollectionLabels(raw, reports json.RawMessage) map[string]string {
+	labels := map[string]string{}
+	var nativeReports map[string]string
+	if json.Unmarshal(reports, &nativeReports) == nil {
+		for path, ref := range nativeReports {
+			if strings.HasPrefix(path, "reports/") && strings.HasPrefix(ref, "L") {
+				labels[path] = ref
+			}
+		}
+	}
 	var catalog string
 	if json.Unmarshal(raw, &catalog) != nil {
-		return nil
+		return labels
 	}
 	const header = "UCE refs (immutable; delivered coverage only):\n"
 	if !strings.HasPrefix(catalog, header) {
-		return nil
+		return labels
 	}
-	labels := map[string]string{}
 	for _, row := range strings.Split(strings.TrimPrefix(catalog, header), "\n") {
 		fields := compactCollectionFileLabel.FindStringSubmatch(row)
 		if fields == nil {

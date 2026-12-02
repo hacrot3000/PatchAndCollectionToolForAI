@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from importlib.metadata import version
 
 import tiktoken
@@ -23,7 +24,7 @@ def main() -> None:
     result = subprocess.run(
         ["go", "test", "-v", "-count=1", "-run", "^TestUCPBenchmark", "./internal/agentchat", "./internal/agentchat/ucc", "./internal/agentchat/uce"],
         cwd=root,
-        env={**os.environ, "TASKDECK_UCP_TOKEN_CORPUS": "1"},
+        env={**os.environ, "TASKDECK_UCP_TOKEN_CORPUS": "1", "TASKDECK_UCP_BENCHMARK_PYTHON": sys.executable},
         check=True,
         capture_output=True,
         text=True,

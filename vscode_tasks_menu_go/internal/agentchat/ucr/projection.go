@@ -172,16 +172,17 @@ func CompactWithStore(m Manifest, scope ucm.Scope, store *ucm.Store) (string, er
 	return compactWithEvidence(m, scope, store, m.Evidence())
 }
 
-func CompactBoundReceipt(m Manifest, scope ucm.Scope, store *ucm.Store, artifact, digest string) (string, error) {
+func CompactBoundReceipt(m Manifest, scope ucm.Scope, store *ucm.Store, artifact, digest string) (string, map[string]string, error) {
 	e := m.Evidence()
 	e.ArtifactPath, e.ReceiptID = artifact, digest
 	if store == nil || artifact == "" {
-		return "", fmt.Errorf("exact receipt store and artifact required")
+		return "", nil, fmt.Errorf("exact receipt store and artifact required")
 	}
 	handles, err := store.Publish(scope, e)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	labels := map[string]string{}
 	var out strings.Builder
 	out.WriteString(handles[0].Ref)
 	if m.ResourceIncomplete {
@@ -192,13 +193,14 @@ func CompactBoundReceipt(m Manifest, scope ucm.Scope, store *ucm.Store, artifact
 		case ucm.RefDirectory:
 			fmt.Fprintf(&out, " %s=%q", h.Ref, h.Path)
 		case ucm.RefLog:
+			labels[h.ArchivePath] = h.Ref
 			fmt.Fprintf(&out, " %d:%s", h.ActionIndex, h.Ref)
 			if !h.Complete {
 				out.WriteByte('!')
 			}
 		}
 	}
-	return out.String(), nil
+	return out.String(), labels, nil
 }
 
 func compactWithEvidence(m Manifest, scope ucm.Scope, store *ucm.Store, e ucm.Evidence) (string, error) {
