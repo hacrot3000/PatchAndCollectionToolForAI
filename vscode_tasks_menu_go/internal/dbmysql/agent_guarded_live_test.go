@@ -87,4 +87,40 @@ func TestAgentGuardedLiveMariaDB(t *testing.T){
  child.Mutations[0].Values["id"]=999
  if _,pe:=batch(parent,child);pe==nil||pe.Code!="AGENT_DATABASE_ROLLED_BACK"{t.Fatalf("expected confirmed rollback: %+v",pe)}
  if r:=query("SELECT COUNT(*) FROM items WHERE id=8");resultCellString(r.Rows[0][0])!="0"{t.Fatal("partial multi-table batch committed")}
+
+ // Separate fixture exercises the private proof path, not public activation.
+ query("CREATE TABLE effect_parent(id BIGINT PRIMARY KEY) ENGINE=InnoDB")
+ query("CREATE TABLE effect_delete(id BIGINT PRIMARY KEY, parent_id BIGINT, CONSTRAINT fk_effect_delete FOREIGN KEY(parent_id) REFERENCES effect_parent(id) ON DELETE CASCADE) ENGINE=InnoDB")
+ query("CREATE TABLE effect_null(id BIGINT PRIMARY KEY, parent_id BIGINT NULL, CONSTRAINT fk_effect_null FOREIGN KEY(parent_id) REFERENCES effect_parent(id) ON DELETE SET NULL) ENGINE=InnoDB")
+ query("INSERT INTO effect_parent VALUES (1),(2),(3)")
+ query("INSERT INTO effect_delete VALUES (11,1),(12,2),(13,3)")
+ query("INSERT INTO effect_null VALUES (21,1),(22,2),(23,3)")
+ buildProof:=func()dbadapter.AgentDeleteEffectProof{
+  t.Helper()
+  result,pe:=h.Handle(ctx,adapterRequest(t,"effect-preview",dbadapter.OpAgentDiscoverDeleteEffects,dbadapter.AgentEffectDiscoveryPayload{Catalog:"taskdeck_agentdb_fixture",Source:"effect_parent"}))
+  if pe!=nil{t.Fatalf("effect preview: %s",pe.Code)}
+  r:=result.(dbadapter.AgentEffectDiscoveryResult)
+  p:=dbadapter.AgentDeleteEffectProof{Version:r.Version,Catalog:r.Catalog,Source:r.Source,GraphDigest:r.GraphDigest}
+  for _,e:=range r.Effects{p.Effects=append(p.Effects,dbadapter.AgentDeleteEffectRight{Target:e.Target,Constraint:e.Constraint,Rule:e.Rule,Operation:e.Operation})}
+  return p
+ }
+ makeDelete:=func(ids ...int)dbadapter.MutateRowsPayload{
+  p:=dbadapter.MutateRowsPayload{Catalog:"taskdeck_agentdb_fixture",Kind:"table",Name:"effect_parent",AgentGuarded:true}
+  for _,id:=range ids{p.Mutations=append(p.Mutations,dbadapter.RowMutation{Action:"delete",Identity:map[string]interface{}{"id":id}})}
+  return p
+ }
+ p:=buildProof()
+ if len(p.Effects)!=2{t.Fatal("incomplete fixture graph")}
+ if _,pe:=h.mutateRowsAgentGuarded(ctx,makeDelete(1));pe==nil||pe.Code!="AGENT_DATABASE_FK_CASCADE"{t.Fatal("ordinary mutation bypassed proof")}
+ partial:=p;partial.Effects=append([]dbadapter.AgentDeleteEffectRight(nil),p.Effects[:1]...)
+ if _,pe:=h.mutateRowsAgentGuardedWithProof(ctx,makeDelete(1),&partial);pe==nil||pe.Code!="AGENT_DATABASE_EFFECT_DRIFT"{t.Fatalf("partial proof accepted: %+v",pe)}
+ if _,pe:=h.mutateRowsAgentGuardedWithProof(ctx,makeDelete(1,999),&p);pe==nil||pe.Code!="AGENT_DATABASE_ROLLED_BACK"{t.Fatalf("cascade rollback not confirmed: %+v",pe)}
+ if r:=query("SELECT (SELECT COUNT(*) FROM effect_parent WHERE id=1),(SELECT COUNT(*) FROM effect_delete WHERE parent_id=1),(SELECT COUNT(*) FROM effect_null WHERE parent_id=1)");resultCellString(r.Rows[0][0])!="1"||resultCellString(r.Rows[0][1])!="1"||resultCellString(r.Rows[0][2])!="1"{t.Fatalf("partial cascade after rollback: %+v",r)}
+ query("ALTER TABLE effect_null ADD note VARCHAR(20)")
+ if _,pe:=h.mutateRowsAgentGuardedWithProof(ctx,makeDelete(1),&p);pe==nil||pe.Code!="AGENT_DATABASE_EFFECT_DRIFT"{t.Fatalf("stale proof accepted: %+v",pe)}
+ p=buildProof()
+ if _,pe:=h.mutateRowsAgentGuardedWithProof(ctx,makeDelete(1),&p);pe!=nil{t.Fatalf("authorized cascade: %s",pe.Code)}
+ if r:=query("SELECT (SELECT COUNT(*) FROM effect_parent WHERE id=1),(SELECT COUNT(*) FROM effect_delete WHERE id=11),(SELECT COUNT(*) FROM effect_null WHERE id=21 AND parent_id IS NULL)");resultCellString(r.Rows[0][0])!="0"||resultCellString(r.Rows[0][1])!="0"||resultCellString(r.Rows[0][2])!="1"{t.Fatalf("wrong cascade result: %+v",r)}
+ mixed:=makeDelete(2);mixed.Mutations=append(mixed.Mutations,dbadapter.RowMutation{Action:"insert",Values:map[string]interface{}{"id":9}})
+ if _,pe:=h.mutateRowsAgentGuardedWithProof(ctx,mixed,&p);pe==nil||pe.Code!="AGENT_DATABASE_EFFECT_SCOPE"{t.Fatalf("mixed write accepted: %+v",pe)}
 }

@@ -120,6 +120,12 @@ func(h *Handler)agentGuardEffects(ctx context.Context,p dbadapter.MutateRowsPayl
 // for unknown metadata visibility, non-InnoDB, and unapproved indirect
 // writes. Normal Workbench grid operations retain their old semantics.
 func(h *Handler)mutateRowsAgentGuarded(ctx context.Context,p dbadapter.MutateRowsPayload)(interface{},*dbadapter.ProtocolError){
+ return h.mutateRowsAgentGuardedWithProof(ctx,p,nil)
+}
+
+// Only a future private adapter operation may provide a proof. Existing
+// mutation JSON and the ordinary handler cannot supply one.
+func(h *Handler)mutateRowsAgentGuardedWithProof(ctx context.Context,p dbadapter.MutateRowsPayload,proof *dbadapter.AgentDeleteEffectProof)(interface{},*dbadapter.ProtocolError){
  fail:=func(code string)(interface{},*dbadapter.ProtocolError){
   return nil,&dbadapter.ProtocolError{Code:code,Message:"Agent guarded mutation refused or not confirmed; inspect exact state before another write"}
  }
@@ -127,6 +133,7 @@ func(h *Handler)mutateRowsAgentGuarded(ctx context.Context,p dbadapter.MutateRow
  normalized,err:=dbadapter.NormalizeMutateRowsPayload(p)
  if err!=nil{return fail("AGENT_DATABASE_INVALID_MUTATION")}
  p=normalized
+ if proof!=nil&&dbadapter.ValidateAgentDeleteEffectMutation(p,*proof)!=nil{return fail("AGENT_DATABASE_EFFECT_SCOPE")}
  groups:=p.AgentBatch
  if groups==nil{groups=[]dbadapter.AgentMutationGroup{{Table:p.Name,Mutations:p.Mutations}}}
  worker,err:=startMySQLTransaction(ctx,h.client,h.config);if err!=nil{return fail("AGENT_DATABASE_TRANSACTION")}
@@ -148,6 +155,16 @@ func(h *Handler)mutateRowsAgentGuarded(ctx context.Context,p dbadapter.MutateRow
   if _,err=query(ctx,"SELECT 1 FROM "+table+" LIMIT 0 FOR UPDATE",1);err!=nil{return fail("AGENT_DATABASE_METADATA_LOCK")}
   tables[g.Table]=table
  }
+ // Proof targets are locked before schema verification, never after DML.
+ // The proof is not a substitute for metadata; the complete live graph
+ // must match after these locks are held on the same worker.
+ if proof!=nil{
+  for _,e:=range proof.Effects{
+   table,err:=mysqlQualifiedIdentifier(p.Catalog,e.Target);if err!=nil{return fail("AGENT_DATABASE_EFFECT_SCOPE")}
+   if _,err=query(ctx,"SELECT 1 FROM "+table+" LIMIT 0 FOR UPDATE",1);err!=nil{return fail("AGENT_DATABASE_METADATA_LOCK")}
+  }
+  if !h.agentVerifyDeleteEffectProof(ctx,*proof,query){return fail("AGENT_DATABASE_EFFECT_DRIFT")}
+ }
  type preparedMutation struct{ table,action,sql string }
  var statements []preparedMutation
  for _,g:=range groups{
@@ -162,7 +179,11 @@ func(h *Handler)mutateRowsAgentGuarded(ctx context.Context,p dbadapter.MutateRow
   byName:=map[string]mysqlBrowseColumn{}
   for _,c:=range columns{byName[strings.ToLower(c.Name)]=c}
   single:=dbadapter.MutateRowsPayload{Catalog:p.Catalog,Kind:"table",Name:g.Table,Mutations:g.Mutations,AgentGuarded:true}
-  if code:=h.agentGuardEffects(ctx,single,byName,query);code!=""{return fail(code)}
+  if code:=h.agentGuardEffects(ctx,single,byName,query);code!=""{
+   // Only the independently verified DELETE FK subset may pass this
+   // specific rejection. Trigger and other metadata denials stay intact.
+   if proof==nil||code!="AGENT_DATABASE_FK_CASCADE"||g.Table!=proof.Source{return fail(code)}
+  }
   for _,mutation:=range g.Mutations{
    if (mutation.Action=="update"||mutation.Action=="delete")&&len(identity)==0{return fail("AGENT_DATABASE_ROW_IDENTITY")}
    for _,v:=range mutation.Identity{if v==nil{return fail("AGENT_DATABASE_ROW_IDENTITY")}}
@@ -171,6 +192,9 @@ func(h *Handler)mutateRowsAgentGuarded(ctx context.Context,p dbadapter.MutateRow
    statements=append(statements,preparedMutation{g.Table,mutation.Action,sql})
   }
  }
+ // Repeat immediately before DML after all statement compilation. Never
+ // let a newly observed graph (including zero effects) reuse old authority.
+ if proof!=nil&&!h.agentVerifyDeleteEffectProof(ctx,*proof,query){return fail("AGENT_DATABASE_EFFECT_DRIFT")}
  // A confirmed rollback of this private, DML-only InnoDB transaction
  // is not an unknown write. Never use this classification after COMMIT
  // was attempted or when the rollback itself cannot be confirmed.
