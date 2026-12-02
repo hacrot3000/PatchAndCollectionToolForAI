@@ -165,3 +165,21 @@ func TestAgentProviderSelectionCacheConfigDriftBeforeNewMessage(t *testing.T){
  if _,_,_,e=s.agentResolveSavedSelection(after);e!=nil{t.Fatal("explicit reselection did not bind cache settings",e)}
  if after.ProviderRun.ID!=x.ProviderRun.ID||after.ProviderRun.Phase!="unknown"{t.Fatal("selection reconciled UNKNOWN without evidence")}
 }
+
+// The selected provider inherits trusted policy from the prior exact wire.
+// Do not append a second identical automation policy on every switch.
+func TestAgentProviderSelectionDoesNotRepeatAutomationPolicy(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","legacy")
+ s,id,p:=agentHotSelectionFixture(t)
+ store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
+ x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+ x.History=[]agentchat.HistoryItem{{Type:"user",Content:"exact owner goal"}}
+ old,e:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"old",Mode:agentchat.Stateless,Instructions:"trusted "+agentchat.AskUserInstructions+" "+agentchat.AutomationPermissionInstructions,EnableAskUserTool:true,Next:x.History})
+ if e!=nil{t.Fatal(e)}
+ for i:=0;i<2;i++{
+  got,e:=s.agentBuildSelectionPayload(x,p,p.Models[0],"key",old,true);if e!=nil{t.Fatal(e)}
+  var req struct{Instructions string;Input []json.RawMessage}
+  if json.Unmarshal(got,&req)!=nil||strings.Count(req.Instructions,agentchat.AutomationPermissionInstructions)!=1||strings.Count(req.Instructions,agentchat.AskUserInstructions)!=1||!strings.Contains(req.Instructions,"CURRENT OWNER CONSENT")||len(req.Input)!=1||!strings.Contains(string(req.Input[0]),"exact owner goal"){t.Fatal("policy repeated or owner context changed")}
+  old=got
+ }
+}

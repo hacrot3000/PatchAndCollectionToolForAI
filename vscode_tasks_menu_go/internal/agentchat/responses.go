@@ -430,7 +430,18 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 	}
 	if c.EnableAskUserTool {
 		tools, _ := req["tools"].([]any)
-		req["tools"] = append(tools, AskUserToolSchema(), AutomationPermissionToolSchema())
+		ask, permission := AskUserToolSchema(), AutomationPermissionToolSchema()
+		// The normal server composer includes the complete policies in the
+		// trusted instruction envelope. Avoid transmitting them twice. Keep
+		// self-contained descriptions for generic/older callers and when
+		// UCE normalization has replaced the original instruction envelope.
+		if strings.Contains(c.Instructions, AskUserInstructions) {
+			ask["description"] = "Ask the owner for necessary information or a decision; not execution approval."
+		}
+		if strings.Contains(c.Instructions, AutomationPermissionInstructions) {
+			permission["description"] = "Request only missing automation rights; wait for the owner's actual decision."
+		}
+		req["tools"] = append(tools, ask, permission)
 		req["parallel_tool_calls"] = false
 	}
 	if c.EnableDatabaseTools {

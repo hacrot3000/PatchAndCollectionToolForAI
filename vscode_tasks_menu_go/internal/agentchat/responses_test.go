@@ -217,3 +217,51 @@ func TestPatchToolAdvertisesBothProposalLanes(t *testing.T){
  }
  t.Fatal("Patch tool missing")
 }
+
+// Interactive policy stays fully trusted when already composed by the
+// server. Generic callers without that policy retain the full descriptions.
+func TestAgentInteractiveToolPolicyDedupOnWire(t *testing.T) {
+ for _, mode := range []string{"legacy", "uce"} {
+  for _, policy := range []string{"none", "ask", "both"} {
+   t.Run(mode+"/"+policy,func(t *testing.T){
+    instructions:="trusted policy"
+    if mode=="uce"{instructions=UCEModeInstructions()}
+    if policy!="none"{instructions+=" "+AskUserInstructions}
+    if policy=="both"{instructions+=" "+AutomationPermissionInstructions}
+    c:=RequestConfig{Model:"fixture",Mode:Stateless,Instructions:instructions,
+     EnableAskUserTool:true,EnableEditTool:mode=="uce",EnablePatchTool:mode=="legacy",
+     History:[]HistoryItem{{Type:"user",Content:"original goal"}},
+     Next:[]HistoryItem{{Type:"user",Content:"exact current input"}}}
+    raw,e:=BuildResponsesRequest(c);if e!=nil{t.Fatal(e)}
+    var req map[string]any
+    if json.Unmarshal(raw,&req)!=nil||req["instructions"]!=instructions{t.Fatal("trusted policy changed")}
+    old:=map[string]map[string]any{AskUserToolName:AskUserToolSchema(),AutomationPermissionToolName:AutomationPermissionToolSchema()}
+    for _,item:=range req["tools"].([]any){
+     tool:=item.(map[string]any)
+     name:=tool["name"].(string)
+     schema,ok:=old[name];if !ok{continue}
+     full:=schema["description"].(string)
+     expectedShort:=strings.Contains(instructions,full)
+     if (tool["description"]!=full)!=expectedShort{t.Fatal("incorrect policy dedup",name)}
+     // Compare the entire schema except description; restore the old
+     // description to calculate the actual serialized byte difference.
+     tool["description"]=full
+     a,_:=json.Marshal(tool);b,_:=json.Marshal(schema)
+     if string(a)!=string(b){t.Fatal("argument schema changed",name)}
+     delete(old,name)
+    }
+    if len(old)!=0{t.Fatal("missing interactive tool")}
+    original,_:=json.Marshal(req)
+    saved:=len(original)-len(raw)
+    if policy=="both"&&saved<1200||policy=="none"&&saved!=0{t.Fatal("unexpected wire savings",saved)}
+    for _,api:=range []string{"responses","chat_completions"}{
+     body:=raw
+     if api=="chat_completions"{body,e=BuildChatCompletionsRequest(raw);if e!=nil{t.Fatal(e)}}
+     if strings.Count(string(body),"exact current input")!=1||!strings.Contains(string(body),"original goal"){t.Fatal("input changed",api)}
+     if strings.Count(string(body),AskUserInstructions)!=1||strings.Count(string(body),AutomationPermissionInstructions)!=1{t.Fatal("missing or repeated full policy",api)}
+    }
+    t.Logf("interactive policy %s: %d serialized bytes saved",policy,saved)
+   })
+  }
+ }
+}
