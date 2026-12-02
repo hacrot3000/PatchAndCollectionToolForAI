@@ -68,6 +68,21 @@ type agentDBResolved struct{
 }
 func(r *agentDBResolved)clear(){r.Connect.Secret=""}
 
+// Resolve exact saved name or ID in one catalog snapshot. No fuzzy matching,
+// fallback to first profile, or auto-selection by requested database.
+// Reject even name/ID collisions across different profiles.
+func agentDBResolveProfileSelector(store *dbprofile.Store,selector string)(dbprofile.Profile,error){
+ profiles,err:=store.Load();if err!=nil{return dbprofile.Profile{},errors.New("database profile store unavailable")}
+ var match dbprofile.Profile
+ for _,profile:=range profiles{
+  if profile.ID!=selector&&profile.Name!=selector{continue}
+  if match.ID!=""&&match.ID!=profile.ID{return dbprofile.Profile{},errors.New("saved database profile selector is ambiguous; choose a unique saved name or ID")}
+  match=profile
+ }
+ if match.ID==""{return dbprofile.Profile{},errors.New("saved database profile not found; use its exact saved display name or ID")}
+ return match,nil
+}
+
 // Called under agentDatabaseProfileMu.RLock. Fail closed on unknown adapter,
 // production profile, read_only, shared server, unsupported transport,
 // credentials or ambiguous catalog. Fingerprint stays in backend RAM.
@@ -77,7 +92,7 @@ func(s *Server) agentDBResolve(x agentchat.Session,profileID,database string)(ag
   return out,agentdb.ErrDenied
  }
  store,err:=s.databaseProfileStore();if err!=nil{return out,errors.New("database profile store unavailable")}
- profile,err:=store.Get(profileID);if err!=nil{return out,errors.New("saved database profile unavailable: use the exact saved profile ID, not its display name; deny and ask AI to correct the request")}
+ profile,err:=agentDBResolveProfileSelector(store,profileID);if err!=nil{return out,err}
  if profile.ReadOnly||databaseProfileProduction(profile)||profile.Transport!=dbprofile.TransportDirect{
   return out,errors.New("read-only, production and non-direct profiles are not enabled for Agent database writes")
  }

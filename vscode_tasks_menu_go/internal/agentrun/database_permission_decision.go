@@ -111,7 +111,10 @@ func guardRunDatabasePermissionContinuation(record Record,results []agentchat.Hi
   agentchat.BodyDigest([]byte(c.Arguments))!=decision.ArgumentsSHA256||
   decision.scope.ConversationID!=record.Spec.ConversationID||decision.challengeKey!=DatabasePermissionChallengeKey(record,c.CallID)||decision.grants==nil||len(results)!=1{return errDatabaseDecision}
  req,err:=agentdb.ParsePermission(c.Arguments)
- if err!=nil||req.ProfileID!=decision.target.ProfileID||req.Database!=decision.target.Database{return errDatabaseDecision}
+ if err!=nil||req.Database!=decision.target.Database{return errDatabaseDecision}
+ if len(decision.selected)>0{
+  if !decision.grants.MatchesPending(decision.scope,decision.target,decision.challenge,decision.challengeKey,req,decision.revision){return errDatabaseDecision}
+ }else if req.ProfileID!=decision.target.ProfileID{return errDatabaseDecision}
  expected,err:=databasePermissionResult(record,c,decision.selected,decision.OwnerReason)
  if err!=nil||results[0]!=expected{return errDatabaseDecision}
  return nil

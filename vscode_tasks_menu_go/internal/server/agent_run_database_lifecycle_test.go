@@ -44,8 +44,8 @@ func TestAgentDatabaseRunManagerLifecycle(t *testing.T){
  manager,e:=agentrun.NewManager(dir,1,executor);if e!=nil{t.Fatal(e)}
  defer manager.Close()
  s.agentRunManagersMu.Lock();s.agentRunManagers=map[string]*agentrun.Manager{"local":manager};s.agentRunManagersMu.Unlock()
- const permission=`{"profile_id":"db-fixture","database":"main","reason":"fixture","tables":[{"table":"items","operations":["insert","delete"]}]}`
- const insert=`{"profile_id":"db-fixture","database":"main","table":"items","mutations":[{"action":"insert","values":{"id":1,"label":"ok"}}]}`
+ const permission=`{"profile_id":"Fixture","database":"main","reason":"fixture","tables":[{"table":"items","operations":["insert","delete"]}]}`
+ const insert=`{"profile_id":"Fixture","database":"main","table":"items","mutations":[{"action":"insert","values":{"id":1,"label":"ok"}}]}`
  const del=`{"profile_id":"db-fixture","database":"main","table":"items","mutations":[{"action":"delete","identity":{"id":1}}]}`
  var requests atomic.Int32
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
@@ -104,7 +104,7 @@ func TestAgentDatabaseRunManagerLifecycle(t *testing.T){
  if requests.Load()!=4{t.Fatal("unexpected provider calls",requests.Load())}
  if code,_:=decision("decide",prepared.Challenge,selected,x.Revision);code!=409{t.Fatal("replayed decision accepted",code)}
  if got:=sql("import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('SELECT id,label FROM items').fetchall())");got!="[(1, 'ok')]"{t.Fatal("wrong database state",got)}
- if grants:=agentDatabaseGrants.List(scope);len(grants)!=1||grants[0].Operation!=agentdb.Insert{t.Fatal("wrong scope grants",grants)}
+ if grants:=agentDatabaseGrants.List(scope);len(grants)!=1||grants[0].Operation!=agentdb.Insert||grants[0].ProfileID!="db-fixture"{t.Fatal("wrong scope grants",grants)}
  other:=scope;other.ConversationID="another-conversation"
  if len(agentDatabaseGrants.List(other))!=0{t.Fatal("conversation grant leaked")}
 

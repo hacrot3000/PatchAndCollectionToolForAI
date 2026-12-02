@@ -51,8 +51,8 @@ func TestAgentDatabaseLocalLifecycle(t *testing.T){
  get:=func()agentchat.Session{t.Helper();x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)};return x}
  scope:=agentDBScope(get())
  t.Cleanup(func(){agentDatabaseGrants.Clear(scope)})
- const permission=`{"profile_id":"db-fixture","database":"main","reason":"fixture","tables":[{"table":"items","operations":["insert","delete"]},{"table":"created","operations":["create"]}]}`
- const insert=`{"profile_id":"db-fixture","database":"main","table":"items","mutations":[{"action":"insert","values":{"id":9007199254740993,"label":"ok"}}]}`
+ const permission=`{"profile_id":"Fixture","database":"main","reason":"fixture","tables":[{"table":"items","operations":["insert","delete"]},{"table":"created","operations":["create"]}]}`
+ const insert=`{"profile_id":"Fixture","database":"main","table":"items","mutations":[{"action":"insert","values":{"id":9007199254740993,"label":"ok"}}]}`
  const create=`{"profile_id":"db-fixture","database":"main","table":"created","create":{"columns":[{"name":"id","type":"integer"}],"primary_key":["id"]}}`
  calls:=0
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,body []byte)(agentchat.ResponsesResult,error){
@@ -107,6 +107,7 @@ func TestAgentDatabaseLocalLifecycle(t *testing.T){
  if code,_:=decision("decide",fresh,[]agentdb.Choice{{Table:"other",Operation:agentdb.Delete}},x.Revision);code!=400{t.Fatal("unrequested grant accepted")}
  if code,body:=decision("decide",fresh,selected,x.Revision);code!=200{t.Fatalf("decision: %d %s",code,body)}
  if calls!=4{t.Fatalf("provider calls=%d",calls)}
+ for _,grant:=range agentDatabaseGrants.List(scope){if grant.ProfileID!=profile.ID{t.Fatal("name was stored as grant identity",grant)}}
  if got:=runPython("import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('SELECT id,label FROM items').fetchall()); print(c.execute(\"SELECT count(*) FROM sqlite_master WHERE name='created'\").fetchone()[0])");got!="[(9007199254740993, 'ok')]\n1"{t.Fatalf("DB state: %s",got)}
  if code,_:=decision("decide",fresh,selected,x.Revision);code!=409{t.Fatal("approval replay accepted")}
  expectDenied:=func(session agentchat.Session,raw string){

@@ -74,3 +74,20 @@ func TestDeniedPermissionCanBeRequestedAgain(t *testing.T){
  if _,e=m.DecideAtRevision(s,target,next.ID,next.CallID,choices,8,nil);e!=nil{t.Fatal("new approval blocked",e)}
  if e=m.WithAuthorization(s,target,choices,func()error{return nil});e!=nil{t.Fatal(e)}
 }
+
+func TestResolvedNamePermissionBindsCanonicalTarget(t *testing.T){
+ m:=NewManager();scope:=Scope{"local","/workspace","project","conversation"}
+ target:=Target{"id-a","main","fingerprint-a"}
+ req:=PermissionRequest{ProfileID:"HaiTacLocal",Database:"main",Reason:"fixture",Tables:[]TablePermission{{"items",[]Operation{Insert}}}}
+ choice:=[]Choice{{"items",Insert}}
+ if _,e:=m.BeginAtRevision(scope,target,"call",req,7);e==nil{t.Fatal("unresolved name accepted")}
+ p,e:=m.BeginResolvedAtRevision(scope,target,"call",req,7,"HaiTacLocal");if e!=nil{t.Fatal(e)}
+ if !m.MatchesPending(scope,target,p.ID,"call",req,7){t.Fatal("original request not bound")}
+ changed:=req;changed.Reason="different"
+ if m.MatchesPending(scope,target,p.ID,"call",changed,7){t.Fatal("different arguments matched")}
+ other:=Target{"id-b","main","fingerprint-b"}
+ if _,e=m.DecideAtRevision(scope,other,p.ID,"call",choice,7,nil);e==nil{t.Fatal("different resolved target approved")}
+ if _,e=m.DecideAtRevision(scope,target,p.ID,"call",choice,7,nil);e!=nil{t.Fatal(e)}
+ if len(m.List(scope))!=1||m.List(scope)[0].ProfileID!=target.ProfileID{t.Fatal("canonical target not stored")}
+ if e=m.WithAuthorization(scope,other,choice,func()error{t.Fatal("alias leaked authority");return nil});e==nil{t.Fatal("other target authorized")}
+}

@@ -140,7 +140,7 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
   target,profileName=resolved.Target,resolved.Profile.Name
  }
  if req.Action=="prepare"{
-  pending,err:=agentDatabaseGrants.BeginAtRevision(scope,target,key,permission,x.Revision)
+  pending,err:=agentDatabaseGrants.BeginResolvedAtRevision(scope,target,key,permission,x.Revision,profileName)
   if err==agentdb.ErrStale{
    // Preserve concurrent live sibling review. A stopped/superseded
    // run's challenge cannot prevent a fresh review forever.
@@ -155,7 +155,7 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
     }
     if obsolete{
      agentDatabaseGrants.Cancel(scope,old.ID,old.CallID)
-     pending,err=agentDatabaseGrants.BeginAtRevision(scope,target,key,permission,x.Revision)
+     pending,err=agentDatabaseGrants.BeginResolvedAtRevision(scope,target,key,permission,x.Revision,profileName)
     }
    }
   }
