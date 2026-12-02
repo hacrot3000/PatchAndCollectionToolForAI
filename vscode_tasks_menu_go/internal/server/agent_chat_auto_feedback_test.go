@@ -426,3 +426,22 @@ func TestAgentAutoFeedbackCurrentUnknownStillBlocks(t *testing.T){
  x.ProviderRun.Phase="unknown"
  if _,ok:=agentAutoFeedbackCandidate(x);ok{t.Fatal("active provider ambiguity bypassed")}
 }
+
+
+func TestAgentFeedbackPersistenceBackoffIsScopedAndAutomaticallyExpires(t *testing.T){
+ b:=agentFeedbackPersistBackoff{}
+ now:=time.Now()
+ if !b.allowed("workspace:a",3,"call",now){t.Fatal("cold feedback blocked")}
+ b.failed("workspace:a",3,"call",now)
+ if b.allowed("workspace:a",3,"call",now.Add(3*time.Second)){t.Fatal("3-second failure loop not throttled")}
+ if !b.allowed("workspace:b",3,"call",now){t.Fatal("other conversation blocked")}
+ if !b.allowed("workspace:a",3,"call",now.Add(10*time.Second)){t.Fatal("retry did not resume")}
+ b.failed("workspace:a",3,"call",now.Add(10*time.Second))
+ if b.allowed("workspace:a",3,"call",now.Add(20*time.Second)){t.Fatal("backoff did not grow")}
+ if !b.allowed("workspace:a",4,"call",now){t.Fatal("changed revision blocked")}
+ b.failed("workspace:a",4,"call",now)
+ if !b.allowed("workspace:a",4,"new-call",now){t.Fatal("new feedback blocked")}
+ b.failed("workspace:a",4,"new-call",now)
+ b.clear("workspace:a")
+ if !b.allowed("workspace:a",4,"new-call",now){t.Fatal("successful feedback left backoff")}
+}

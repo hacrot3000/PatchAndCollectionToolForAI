@@ -215,3 +215,12 @@ Offline verification: `python -m unittest discover -s scripts -p test_cache_ab_r
 ### External acceptance queue — excluded from source progress
 
 R2D gateway forwarding/stickiness, supported cache body fields/lifetime, role serialization, actual token hit/near-zero rates and A/B latency/cost remain NOT_MEASURED. User will supply live reports later. Target 85–95% weighted hit and <1% near-zero remains a goal conditional on provider support; no guarantee. Keep experiments opt-in pending evidence. Existing unrelated UI bootstrap/attachment regression remains visible, not silently waived.
+
+
+### Incident fix — 2026-12-02, canonical UCE rejection feedback admission
+
+- User report: long HP 64 Legacy conversation stopped at malformed `taskdeck_edit`, status tool_rejected, no package queued. Redacted report retains 86 repeated AUTO_FEEDBACK_BLOCKED events, same call, every ~3s. Provider run completed before failure; no subsequent feedback egress in retained trace.
+- Root cause: agentDeliverToolResult overwrote the canonical rejection record with agentUCEProviderFeedback's compact s/r/a/q/x JSON. validateSession requires full status/reason_code/no-execution fields for rejected non-Patch calls; once-only Save rejects the mutated record. Consecutive denial repair guard also expects full canonical format. The existing serializer already projects UCE call/output pairs compactly for stateless provider requests.
+- Preserve rejected receipts byte-exact in ToolCallRecord and History; compact only at serialization (stateful delta/no edit tool may send full rejection). Do not weaken validation or execute malformed commands. Already stranded unattempted rejection remains eligible via existing manual/automatic feedback after update; no journal migration or native re-execution needed for this case.
+- Safe persistence failure classification now includes bounded code/payload size, no raw error, paths or request body. Auto feedback backs off on unchanged local once-only persistence failures (10/20/40/80 seconds, bounded process-local 256 scopes; changed revision/call bypasses; manual attempt bypasses). Never turn off grants, never retry ambiguous egress.
+- Added actual Legacy manual+auto rejection delivery regression asserting canonical full receipt before SENDING, compact wire denial and exactly-once acknowledgement; added deterministic local backoff test. Live installed-daemon recovery remains unverified.

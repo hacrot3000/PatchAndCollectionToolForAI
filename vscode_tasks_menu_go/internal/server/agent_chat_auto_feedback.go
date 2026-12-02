@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -449,6 +450,48 @@ func (s *Server) reconcileAgentSession(ctx context.Context, store *agentchat.Sto
 	}
 }
 
+// Local pre-egress storage failures are not provider retries. A persistent
+// failure must not rebuild/stage the same payload and flood Debug every 3s.
+// Keep owner grants untouched, retry automatically with bounded backoff,
+// and let explicit/manual continuation bypass this process-local throttle.
+type agentFeedbackPersistBackoffEntry struct {
+ revision uint64
+ callID string
+ failures int
+ next time.Time
+}
+type agentFeedbackPersistBackoff struct {
+ mu sync.Mutex
+ entries map[string]agentFeedbackPersistBackoffEntry
+}
+var agentFeedbackPersistFailures agentFeedbackPersistBackoff
+
+func (b *agentFeedbackPersistBackoff) allowed(key string,revision uint64,callID string,now time.Time)bool{
+ b.mu.Lock();defer b.mu.Unlock()
+ e,ok:=b.entries[key]
+ if !ok{return true}
+ if e.revision!=revision||e.callID!=callID{delete(b.entries,key);return true}
+ return !now.Before(e.next)
+}
+func (b *agentFeedbackPersistBackoff) failed(key string,revision uint64,callID string,now time.Time){
+ b.mu.Lock();defer b.mu.Unlock()
+ if b.entries==nil{b.entries=map[string]agentFeedbackPersistBackoffEntry{}}
+ e,ok:=b.entries[key]
+ if !ok&&len(b.entries)>=256{
+  oldest:=""
+  for k,v:=range b.entries{if oldest==""||v.next.Before(b.entries[oldest].next){oldest=k}}
+  delete(b.entries,oldest)
+ }
+ if e.revision!=revision||e.callID!=callID{e=agentFeedbackPersistBackoffEntry{revision:revision,callID:callID}}
+ if e.failures<4{e.failures++}
+ e.next=now.Add(10*time.Second*time.Duration(1<<(e.failures-1)))
+ b.entries[key]=e
+}
+func (b *agentFeedbackPersistBackoff) clear(key string){
+ b.mu.Lock();defer b.mu.Unlock()
+ delete(b.entries,key)
+}
+
 func (s *Server) autoFeedbackOne(ctx context.Context, store *agentchat.Store, id string) {
 	release, ok := lockAgentTurn(s.Workspace, "local", id)
 	if !ok {
@@ -468,6 +511,9 @@ func (s *Server) autoFeedbackOne(ctx context.Context, store *agentchat.Store, id
 	if s.Config.SharedServerEnabled || !agentFeedbackGrantForCall(x, x.ToolCalls[idx]) {
 		return
 	}
+	backoffKey:=agentRequestKey(s.Workspace,x.Owner,id)
+	callID:=x.ToolCalls[idx].CallID
+	if !agentFeedbackPersistFailures.allowed(backoffKey,x.Revision,callID,time.Now()){return}
 	if _, err = s.agentDeliverToolResult(ctx, store, x, idx, true); err != nil {
 		var sc agentContinueError
 		if errors.As(err, &sc) && sc.status == 429 {
@@ -476,8 +522,13 @@ func (s *Server) autoFeedbackOne(ctx context.Context, store *agentchat.Store, id
 		// Pre-egress failures need a visible reason; never claim delivery or
 		// retry native execution. Post-egress failed/unknown is already durable.
 		if errors.As(err,&sc){
-			s.recordAgentDebugEvent("local",id,x.ToolCalls[idx].CallID,"feedback","feedback.admission_blocked","AUTO_FEEDBACK_BLOCKED",sc.message)
+			if strings.HasPrefix(sc.message,agentFeedbackPersistFailurePrefix){
+				agentFeedbackPersistFailures.failed(backoffKey,x.Revision,callID,time.Now())
+			}
+			s.recordAgentDebugEvent("local",id,callID,"feedback","feedback.admission_blocked","AUTO_FEEDBACK_BLOCKED",sc.message)
 		}
+	}else{
+		agentFeedbackPersistFailures.clear(backoffKey)
 	}
 }
 

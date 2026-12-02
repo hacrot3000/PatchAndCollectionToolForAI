@@ -131,6 +131,8 @@ func (s *Server) agentChatToolContinueAPI(w http.ResponseWriter, r *http.Request
 	})
 }
 
+const agentFeedbackPersistFailurePrefix = "cannot persist once-only tool output"
+
 // agentContinueError carries an HTTP status alongside a safe message so the
 // same delivery path can serve the manual endpoint and the opt-in scheduler.
 type agentContinueError struct {
@@ -332,9 +334,18 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 			sibling.Result = s.agentPrepareUCEPostState(owner, x.ID, sibling)
 			x.ToolCalls[i].Result = sibling.Result
 		}
-		if compact := s.agentUCEProviderFeedback(owner, x.ID, sibling, x.History); compact != "" && len(compact) <= agentPatchFeedbackLimit {
-			sibling.Result = compact
-			x.ToolCalls[i].Result = compact
+		// A rejection is a canonical denial receipt. validateSession and the
+		// consecutive-denial repair guard require the complete status,
+		// reason_code, retryable_by_ai and no-execution fields. Replacing it
+		// with the provider-only s/r/a/q/x projection makes Save fail before
+		// egress and strands the same denial on every scheduler tick.
+		// BuildResponsesRequest compacts UCE call/output pairs at wire time.
+		// For a stateful delta or a tool-disabled model, send the full denial.
+		if sibling.Status != "rejected" {
+			if compact := s.agentUCEProviderFeedback(owner, x.ID, sibling, x.History); compact != "" && len(compact) <= agentPatchFeedbackLimit {
+				sibling.Result = compact
+				x.ToolCalls[i].Result = compact
+			}
 		}
 		output := strings.TrimSpace(sibling.Result)
 		if output == "" || len(output) > agentPatchFeedbackLimit {
@@ -412,7 +423,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	}
 	x, err = store.Save(x, x.Revision)
 	if err != nil {
-		return agentDeliverResult{}, agentContinueError{409, "cannot persist once-only tool output"}
+		return agentDeliverResult{}, agentContinueError{409, agentFeedbackPersistFailurePrefix + ": " + s.agentPreparedFailure(x, "feedback", payload, err)}
 	}
 	indices = indices[:0]
 	for i, stored := range x.ToolCalls {
