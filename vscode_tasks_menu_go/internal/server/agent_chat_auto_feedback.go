@@ -73,6 +73,7 @@ func agentConsecutiveDenialOutputs(history []agentchat.HistoryItem) int {
 		case "function_call_output":
 			if agentRepairableDenialOutput(item.Content) {count++;continue}
 			if _,_,ok:=agentCollectionRepairError(item.Content);ok{count++;continue}
+			if agentNonretryableNativeDenial(item.Content){count++;continue}
 			if names[item.CallID]==agentchat.AIManifestToolName&&agentManifestSuccessfulHelp(item.Content){continue}
 			return count
 		}

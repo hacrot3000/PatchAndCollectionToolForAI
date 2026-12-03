@@ -112,6 +112,7 @@ func agentRunCollectionRepairCount(history []agentchat.HistoryItem,parent string
   if item.Type!="function_call_output"{continue}
   if !calls[item.CallID]{break}
   if _,_,ok:=agentCollectionRepairError(item.Content);ok{n++;continue}
+  if agentNonretryableNativeDenial(item.Content){n++;continue}
   if agentManifestSuccessfulHelp(item.Content){continue}
   if agentRepairableDenialOutput(item.Content){n++;continue}
   break
@@ -167,6 +168,7 @@ func agentConsecutiveNativeRepairOutputs(history []agentchat.HistoryItem)int{
   if item.Type=="user"{break}
   if item.Type!="function_call_output"{continue}
   if _,_,ok:=agentCollectionRepairError(item.Content);ok{n++;continue}
+  if agentNonretryableNativeDenial(item.Content){n++;continue}
   if agentRepairableDenialOutput(item.Content){n++;continue}
   if names[item.CallID]==agentchat.AIManifestToolName&&agentManifestSuccessfulHelp(item.Content){continue}
   break
@@ -176,4 +178,19 @@ func agentConsecutiveNativeRepairOutputs(history []agentchat.HistoryItem)int{
 
 func agentRepairUCCExample(program string)string{
  body,_:=json.Marshal(map[string]string{"c":program});return string(body)
+}
+
+ // Known nonretryable native admission or historical lookup refusals.
+ // These are not a fresh native execution result or permission. Do not
+ // widen this allowlist to transport failures, UNKNOWN writes or arbitrary
+ // nested error codes.
+func agentNonretryableNativeDenialCode(code string)bool{
+ switch code{
+ case "COLLECTION_NOT_AUTHORIZED","COLLECT_EXECUTION_NOT_AUTHORIZED","AI_MANIFEST_NOT_AUTHORIZED","DB_TOOL_UNAVAILABLE","UCR_RECALL_UNAVAILABLE","UCR_JOURNAL_MODE_UNAVAILABLE","JOURNAL_PIN_UNAVAILABLE":return true
+ }
+ return false
+}
+func agentNonretryableNativeDenial(raw string)bool{
+ var d struct{Error struct{Code string;RetryAllowed *bool `json:"retry_allowed"`} `json:"error"`}
+ return json.Unmarshal([]byte(raw),&d)==nil&&d.Error.RetryAllowed!=nil&&!*d.Error.RetryAllowed&&agentNonretryableNativeDenialCode(d.Error.Code)
 }

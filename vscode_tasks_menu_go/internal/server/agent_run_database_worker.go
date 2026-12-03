@@ -89,7 +89,7 @@ func(e ownerBoundAgentRunExecutor) resolveRunDatabaseTool(ctx context.Context,ru
   if _,err:=agentdb.ParsePermission(call.Arguments);err==nil{
    // Only the dedicated owner approval route may resolve this call.
    return true,nil,"",nil
-  }else{output=agentDBRejected("DB_INVALID_ARGUMENTS",err.Error())}
+  }else{output=agentDBRejected("DB_INVALID_ARGUMENTS",scrubAIContext(err.Error(),240)+". No permission request or write was dispatched. Correct exact profile/database, tables and operations; include a nonempty reason. Use DATABASE Manifest if needed. Do not resend unchanged or bypass owner approval.")}
  }else{
   output,err=manager.ExecuteDatabaseWrite(ctx,run.Spec.RunID,run.Spec.AttemptID,run.Spec.ContextSnapshotID,call.CallID,func(active context.Context,canonical agentchat.HistoryItem)string{
    return s.agentDBExecuteAuthorizedObservation(active,x,canonical.Arguments)

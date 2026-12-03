@@ -23,3 +23,16 @@ func TestAgentToolReliabilityCountsOnlyExactVisiblePairs(t *testing.T){
  if tools["uce"].Observed!=2||tools["uce"].Rejected!=1||tools["uce"].Pass!=1||tools["recall"].Pass!=1||tools["command"].Unknown!=1||tools["collect"].Unclassified!=1||tools["manifest"]!=nil||report["unmatched_or_ambiguous"]!=2{t.Fatalf("wrong counts: %+v",report)}
  raw,_:=json.Marshal(report);if strings.Contains(string(raw),"private_source"){t.Fatal("raw content leaked")}
 }
+
+func TestAgentToolReliabilityReasonsAndPartial(t *testing.T){
+ for _,tc:=range []struct{raw,outcome,reason string}{
+  {`{"status":"PASS","partial":true}`,"INCOMPLETE",""},
+  {`{"s":"PASS","p":true}`,"INCOMPLETE",""},
+  {`{"status":"REJECTED","reason_code":"UCE_INVALID","message":"code=UCE_UNSEEN ref=private why=private"}`,"REJECTED","UCE_UNSEEN"},
+  {`{"status":"REJECTED","code":"private_secret"}`,"REJECTED",""},
+  {`{"status":"UNKNOWN","code":"AGENT_DATABASE_COMMIT_UNKNOWN"}`,"UNKNOWN","AGENT_DATABASE_COMMIT_UNKNOWN"},
+ }{
+  if got:=agentReliabilityOutcome(tc.raw);got!=tc.outcome{t.Fatal(tc.raw,got)}
+  if got:=agentReliabilityReason(tc.raw);got!=tc.reason{t.Fatal(tc.raw,got)}
+ }
+}

@@ -95,9 +95,11 @@ func pendingRunCollection(history []agentchat.HistoryItem) (agentchat.HistoryIte
 }
 
 func runCollectionDiagnostic(code, message string, retryAllowed bool) string {
-	body, _ := json.Marshal(map[string]any{"error": map[string]any{
-		"code": code, "message": message, "retry_allowed": retryAllowed,
-	}})
+	receipt:=map[string]any{"error":map[string]any{"code":code,"message":message,"retry_allowed":retryAllowed}}
+	// Only fixed nonretryable denials of native execution may assert no
+	// native operation ran. A failed pin can involve metadata; omit flags.
+	if !retryAllowed&&agentNonretryableNativeDenialCode(code)&&code!="JOURNAL_PIN_UNAVAILABLE"{receipt["status"]="REJECTED";receipt["queued"]=false;receipt["executed"]=false}
+	body,_:=json.Marshal(receipt)
 	return string(body)
 }
 
@@ -173,7 +175,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
 		store,err:=s.agentContextSnapshotStore(e.owner);if err!=nil{return nil,"",err}
 		snapshot,err:=store.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,inputs.Snapshot.SourceRefs,inputs.Snapshot.Policy);if err!=nil{return nil,"",err}
-		if repair&&repairCount>=agentCollectionRepairBudget{return []agentchat.HistoryItem{result},snapshot.ID,errors.New("manifest repair budget exhausted")}
+		if (repair||agentNonretryableNativeDenial(observed))&&repairCount>=agentCollectionRepairBudget{return []agentchat.HistoryItem{result},snapshot.ID,errors.New("manifest repair budget exhausted")}
 		return []agentchat.HistoryItem{result},snapshot.ID,nil
 	}
 	repairCount := agentRunCollectionRepairCount(run.History, run.Spec.ParentTurnID)
@@ -256,6 +258,8 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		nativeRead = false
 		observed = agentCollectionRepairFeedback(code, message, repairCount+1)
 		exhausted = repairCount >= agentCollectionRepairBudget
+	}else if agentNonretryableNativeDenial(observed){
+		exhausted=repairCount>=agentCollectionRepairBudget
 	}
 	if ctx.Err() != nil {
 		return nil, "", ctx.Err()

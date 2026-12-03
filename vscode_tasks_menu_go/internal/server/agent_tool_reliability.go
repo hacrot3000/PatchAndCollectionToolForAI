@@ -19,6 +19,7 @@ type agentToolReliabilityCount struct {
  Incomplete int `json:"incomplete"`
  Unknown int `json:"unknown"`
  Unclassified int `json:"unclassified"`
+ Reasons map[string]int `json:"reasons,omitempty"`
 }
 func agentToolReliability(history []agentchat.HistoryItem)map[string]any{
  type pair struct{call,output *agentchat.HistoryItem;bad bool}
@@ -41,6 +42,7 @@ func agentToolReliability(history []agentchat.HistoryItem)map[string]any{
   if name==""{continue}
   c:=counts[name];if c==nil{c=&agentToolReliabilityCount{};counts[name]=c}
   c.Observed++
+  if code:=agentReliabilityReason(p.output.Content);code!=""{if c.Reasons==nil{c.Reasons=map[string]int{}};c.Reasons[code]++}
   switch agentReliabilityOutcome(p.output.Content){
   case "PASS":c.Pass++
   case "REJECTED":c.Rejected++
@@ -75,11 +77,12 @@ func agentReliabilityTool(h agentchat.HistoryItem)string{
  return ""
 }
 func agentReliabilityOutcome(raw string)string{
- var v struct{Status string `json:"status"`;S string `json:"s"`;Error struct{Code string `json:"code"`} `json:"error"`}
+ var v struct{Status string `json:"status"`;S string `json:"s"`;Partial bool `json:"partial"`; P bool `json:"p"`; Error struct{Code string `json:"code"`} `json:"error"`}
  if json.Unmarshal([]byte(raw),&v)!=nil{return ""}
  status:=v.Status;if status==""{status=v.S}
  switch status{
- case "PASS","help","catalog","delivered_part":return "PASS"
+ case "PASS":if v.Partial||v.P{return "INCOMPLETE"};return "PASS"
+ case "help","catalog","delivered_part":return "PASS"
  case "REJECTED","not_found","exhausted":return "REJECTED"
  case "FAIL","FAILED","PREFLIGHT_FAIL":return "FAIL"
  case "INCOMPLETE","PARTIAL":return "INCOMPLETE"
@@ -87,5 +90,19 @@ func agentReliabilityOutcome(raw string)string{
  }
  // Generic nested error may include an uncertain execution outcome. Do
  // not classify it as a preflight rejection without an explicit status.
+ return ""
+}
+
+func agentReliabilityReason(raw string)string{
+ var v struct{Code string;Reason string `json:"reason_code"`;Message string;Error struct{Code string}}
+ if json.Unmarshal([]byte(raw),&v)!=nil{return ""}
+ code:=v.Error.Code;if code==""{code=v.Code};if code==""{code=v.Reason}
+ if code=="UCE_INVALID"{fields:=strings.Fields(v.Message);if len(fields)>0{code=strings.TrimSuffix(strings.TrimPrefix(fields[0],"code="),":")}}
+ if agentNonretryableNativeDenialCode(code){return code}
+ switch code{
+ case "COLLECT_SCHEMA_INVALID","INVALID_COLLECTION_REQUEST","COLLECTION_NO_PROGRESS","COLLECTION_IDENTITY_REJECTED","AI_MANIFEST_INVALID","AI_MANIFEST_UNAVAILABLE","NATIVE_COLLECTION_FAILED","COLLECTION_RESULT_UNAVAILABLE",
+ "UCE_INVALID","UCE_UNSEEN","UCE_REF_EXPIRED","UCE_BAD_REF","UCE_SCOPE","UCE_DRIFT","UCE_SYNTAX","UCE_UNKNOWN_OP","UCE_LIMIT","UCE_UNSUPPORTED","UCE_CONFLICT","UCE_COMMAND_DENIED","UCE_SYNTAX_REGRESSION","UCE_NO_CHANGE","UCE_BOUNDARY_ECHO","UCE_STALE_CANDIDATE","UCE_PREDECESSOR","UCE_ENVELOPE_SIZE","UCE_ENVELOPE_OBJECT","UCE_ENVELOPE_FIELD","UCE_ENVELOPE_STRING",
+ "DB_INVALID_ARGUMENTS","DB_PROFILE_UNAVAILABLE","DB_CONNECTION_FAILED","DB_PERMISSION_REQUIRED","DB_EFFECT_PERMISSION_REQUIRED","DB_WRITE_INTERRUPTED","DB_WRITE_UNCONFIRMED","AGENT_DATABASE_ROLLED_BACK","AGENT_DATABASE_COMMIT_UNKNOWN","AGENT_DATABASE_INDIRECT_WRITE","AGENT_DATABASE_FK_CASCADE","AGENT_DATABASE_TRIGGER_UNSAFE":return code
+ }
  return ""
 }

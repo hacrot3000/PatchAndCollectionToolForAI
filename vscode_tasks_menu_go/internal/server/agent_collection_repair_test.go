@@ -33,7 +33,7 @@ func TestAgentCollectionRepairBudgetChangingRequests(t *testing.T){
     var v struct{I int; R,E,H string; A,Q,X *bool; RepairAttempt int `json:"repair_attempt"`; Error struct{Code,Message,Action string; RetryAllowed *bool `json:"retry_allowed"`}; Validation struct{Example,Expected string}}
     if json.Unmarshal([]byte(item.Output),&v)!=nil{t.Fatal("invalid receipt")}
     if v.I>0 {
-     if v.I!=calls-1||v.R!="COLLECT_SCHEMA_INVALID"||v.A==nil||!*v.A||v.Q==nil||*v.Q||v.X==nil||*v.X||!strings.Contains(v.E,"Non-empty JSON array")||!strings.Contains(v.E,"Repair the original invalid field")||!strings.Contains(v.H,"known-relative-file")||strings.Contains(item.Output,"error_fingerprint"){t.Fatal("compact repair lost guidance or leaked fingerprint",item.Output)}
+     if v.I!=calls-1||v.R!="COLLECT_SCHEMA_INVALID"||v.A==nil||!*v.A||v.Q==nil||*v.Q||v.X==nil||*v.X||(!strings.Contains(v.E,"Non-empty JSON array")&&!strings.Contains(v.E,"pack requires at least one known project-relative path"))||!strings.Contains(v.E,"Repair the original invalid field")||!strings.Contains(v.H,"known-relative-file")||strings.Contains(item.Output,"error_fingerprint"){t.Fatal("compact repair lost guidance or leaked fingerprint",item.Output)}
     }else if v.RepairAttempt!=calls-1||v.Error.Code!="COLLECT_SCHEMA_INVALID"||v.Error.RetryAllowed==nil||!*v.Error.RetryAllowed||v.Validation.Example==""||v.Error.Action==""{t.Fatal("legacy repair lost guidance",item.Output)}
    }
    if found!=1{t.Fatal("current repair receipt not delivered exactly once")}
@@ -356,4 +356,23 @@ func TestAgentCompactRepairExamplesCompile(t *testing.T){
  var receipt struct{Validation struct{Example string}}
  if json.Unmarshal([]byte(raw),&receipt)!=nil{t.Fatal(raw)}
  if _,ok,err:=agentParseCompactRecall(receipt.Validation.Example);!ok||err!=nil{t.Fatal("invalid advertised recall example",err)}
+}
+
+func TestAgentNonretryableNativeDenialsShareRepairBudget(t *testing.T){
+ var h []agentchat.HistoryItem
+ for i,code:=range []string{"COLLECT_EXECUTION_NOT_AUTHORIZED","DB_TOOL_UNAVAILABLE","UCR_RECALL_UNAVAILABLE","UCR_JOURNAL_MODE_UNAVAILABLE"}{
+  id:=fmt.Sprint(i)
+  name:="taskdeck_collect_workspace";if code=="DB_TOOL_UNAVAILABLE"{name=agentchat.AIManifestToolName}
+  raw:=runCollectionDiagnostic(code,"specific correction",false)
+  if !agentNonretryableNativeDenial(raw)||!strings.Contains(raw,`"executed":false`){t.Fatal(raw)}
+  if _,_,repair:=agentCollectionRepairError(raw);repair{t.Fatal("nonretryable became repairable")}
+  compact,ok:=agentchat.CompactCollectionDiagnostic(raw);if !ok||!strings.Contains(compact,`"a":false`)||!strings.Contains(compact,`"x":false`){t.Fatal(compact)}
+  h=append(h,agentchat.HistoryItem{Type:"function_call",Name:name,CallID:id,ParentTurnID:"p"},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:raw})
+ }
+ if agentRunCollectionRepairCount(h,"p")!=4||agentConsecutiveNativeRepairOutputs(h)!=4||agentConsecutiveDenialOutputs(h)!=4{t.Fatal("denial reset repair budget")}
+ if agentRunCollectionRepairCount(h,"other")!=0{t.Fatal("cross-parent budget")}
+ unknown:=runCollectionDiagnostic("NATIVE_COLLECTION_FAILED","unknown",false)
+ if agentNonretryableNativeDenial(unknown)||strings.Contains(unknown,`"executed":false`){t.Fatal("unknown incorrectly classified")}
+ h=append(h,agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"good",ParentTurnID:"p"},agentchat.HistoryItem{Type:"function_call_output",CallID:"good",Content:`{"status":"PASS"}`})
+ if agentRunCollectionRepairCount(h,"p")!=0||agentConsecutiveNativeRepairOutputs(h)!=0{t.Fatal("valid evidence failed to reset budget")}
 }

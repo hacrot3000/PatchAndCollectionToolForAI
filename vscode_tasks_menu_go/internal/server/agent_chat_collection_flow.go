@@ -230,7 +230,7 @@ func (s *Server) agentChatRunCollection(
 			var err error
 			observed,_,manifestName,manifestRepair,err=agentManifestObservation(s.Workspace,result.Calls[0].Arguments,s.agentDatabaseToolsAvailable(*x))
 			if err!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"manifest_observation",Round:round+1,Cause:err}}
-			if manifestRepair {x.AppendEvent("ai_manifest_rejected",x.Status,callID,"repairable manifest request")} else {x.AppendEvent("ai_manifest_prepared",x.Status,callID,manifestName)}
+			if manifestRepair {x.AppendEvent("ai_manifest_rejected",x.Status,callID,"repairable manifest request")} else if agentNonretryableNativeDenial(observed){x.AppendEvent("ai_manifest_rejected",x.Status,callID,"nonretryable manifest capability denial")} else {x.AppendEvent("ai_manifest_prepared",x.Status,callID,manifestName)}
 		} else if dbWrite {
 			if databaseRounds>32 {observed=agentDBRejected("DB_ROUND_LIMIT","Database execution round limit reached; no write dispatched")} else {observed=s.agentDBExecuteObservation(ctx,*x,result.Calls[0].Arguments)}
 		} else if x.AutoCollection!=nil && !*x.AutoCollection {
@@ -258,7 +258,7 @@ func (s *Server) agentChatRunCollection(
 		} else if compactRecall!=nil&&compactRecall.Operation!="" {
 			refs,e:=store.ChangeEvidencePin(x.ID,x.Owner,x.Workspace,x.ProjectID,x.Revision,compactRecall.Operation,compactRecall.Ref)
 			if e!=nil{
-				observed=runCollectionDiagnostic("JOURNAL_PIN_UNAVAILABLE",scrubAIContext(e.Error(),180),false)
+				observed=runCollectionDiagnostic("JOURNAL_PIN_UNAVAILABLE","Historical pin request was refused or unavailable. Use pins to inspect existing state; verify the exact J digest and current conversation. Do not repeat unchanged or rerun native work.",false)
 			}else{
 				raw,_:=json.Marshal(map[string]any{"s":"PASS","pins":refs,"historical":true})
 				observed=string(raw)
@@ -371,7 +371,7 @@ func (s *Server) agentChatRunCollection(
 				code,message,ok:=agentCollectionRepairError(observed)
 				if !ok{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"manifest_diagnostic",Round:round+1,Cause:errors.New("invalid manifest repair diagnostic")}}
 				observed=agentCollectionRepairFeedback(code,message,consecutiveRepairs)
-			}
+			}else if agentNonretryableNativeDenial(observed){consecutiveRepairs++}
 			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget || manifestRounds>32
 		} else if dbWrite {
 			if agentDBReceiptStatus(observed)!="PASS"{consecutiveRepairs++}else{consecutiveRepairs=0}
@@ -381,6 +381,9 @@ func (s *Server) agentChatRunCollection(
 			observed = agentCollectionRepairFeedback(code, message, consecutiveRepairs)
 			repairExhausted = consecutiveRepairs > agentCollectionRepairBudget
 			x.AppendEvent("collect_schema_repair", "requesting_ai", callID, fmt.Sprintf("attempt=%d code=%s", consecutiveRepairs, code))
+		} else if agentNonretryableNativeDenial(observed){
+			consecutiveRepairs++
+			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget
 		} else {
 			consecutiveRepairs = 0
 			manifestRounds=0
