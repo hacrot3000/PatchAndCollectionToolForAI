@@ -85,6 +85,13 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 				reason="accepted_context_window_append"
 			}
 		}
+		// Build observations only, before PREPARED/egress. Keep distinct
+		// from confirmed provider rejection/retry attempt counters.
+		if strings.HasPrefix(reason,"compact_local_limit"){
+			s.recordAgentDebugEvent(x.Owner,x.ID,"","provider_cache","context.local_limit_projection","","Successful local-limit recovery build; not egress.")
+		}else if reason=="accepted_context_window_append"{
+			s.recordAgentDebugEvent(x.Owner,x.ID,"","provider_cache","context.accepted_window_projection","","Reused accepted window; no new compaction.")
+		}
 		if readErr != nil {
 			reason += "; prior_checkpoint_unavailable"
 		}

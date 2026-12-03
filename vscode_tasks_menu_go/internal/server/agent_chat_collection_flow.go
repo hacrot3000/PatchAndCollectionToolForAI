@@ -269,6 +269,7 @@ func (s *Server) agentChatRunCollection(
 			// read, new coverage proof, UCE handle, or mutation receipt.
 			recall,e:=store.RecallJournalReceipt(x.ID,x.Owner,x.Workspace,x.ProjectID,x.Revision,compactRecall.Ref,compactRecall.Start,compactRecall.End)
 			if e!=nil{
+				x.AppendEvent("journal_recall_failed","requesting_ai",callID,"unavailable")
 				observed=runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE","Historical journal receipt unavailable in bound scope/range. Use existing artifact recall or targeted fresh COLLECT only if necessary.",false)
 			}else{
 				raw,_:=json.Marshal(map[string]any{"source":"journal_recall","status":"PASS","historical":true,"receipt_sha256":compactRecall.Ref,"start_byte":recall.Start,"end_byte":recall.End,"total_bytes":recall.Total,"partial":recall.Partial,"text":recall.Text})
@@ -286,8 +287,10 @@ func (s *Server) agentChatRunCollection(
 				text, partial, recallErr = agentUCRRecallByHandle(s.Workspace, identity, scope, *compactRecall)
 			}
 			if recallErr != nil {
+				x.AppendEvent("artifact_recall_failed","requesting_ai",callID,"unavailable")
 				observed = agentUCRRecallFailure(*compactRecall,recallErr)
 			} else {
+				x.AppendEvent("artifact_recall_observed","requesting_ai",callID,"historical artifact")
 				encoded, _ := json.Marshal(map[string]any{
 					"source": "native_collection_recall", "status": "PASS", "path": compactRecall.Path,
 					"range":   fmt.Sprintf("%d:%d", compactRecall.Start, compactRecall.End),
@@ -358,12 +361,21 @@ func (s *Server) agentChatRunCollection(
 				}
 			}
 		}
+		requestAdvice := ""
+		if !manifest && !dbWrite && validationErr == nil && nativeRead && compactRecall==nil {
+			// Count native observations, not parser denials, pin operations
+			// or local recall. This is not a claim of verified source coverage.
+			x.AppendEvent("native_collect_observed","requesting_ai",callID,"native receipt")
+			var repeated bool
+			requestAdvice,repeated = recentReads.ObserveRepeat(nativeRequest)
+			if repeated{x.AppendEvent("collect_repeated_shape","requesting_ai",callID,"same request shape within loop")}
+		}else if !manifest&&!dbWrite&&validationErr==nil&&nativeRead{
+			requestAdvice=recentReads.Observe(nativeRequest)
+		}
+		// Keep the guard's event last: the verified-stall fence depends on
+		// the exact last event and must not be displaced by telemetry.
 		guardDecision := cp.Decision{Kind:cp.Continue}
 		if !manifest && !dbWrite {guardDecision=legacyCollectionObserved(x, callID, identity, nativeRequest, observed, nativeRead, toolAvailable)}
-		requestAdvice := ""
-		if !manifest && !dbWrite && validationErr == nil && nativeRead {
-			requestAdvice = recentReads.Observe(nativeRequest)
-		}
 		repairExhausted := false
 		if manifest {
 			if manifestRepair {

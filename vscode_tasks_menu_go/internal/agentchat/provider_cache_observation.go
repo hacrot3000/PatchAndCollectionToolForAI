@@ -281,3 +281,55 @@ func validCacheObservationSnapshots(v cacheObservation,at time.Time)bool{
  }
  return true
 }
+
+
+// ContextUsageView exports numerical diagnostics only, never raw cache
+// prefix digests, provider credentials, instructions or request content.
+// It describes the last observed provider scope, not lifetime billing.
+type ContextUsageView struct{
+ Scope string `json:"scope"`
+ ObservedAt time.Time `json:"observed_at"`
+ Attempts uint64 `json:"attempts"`
+ Successes uint64 `json:"successes"`
+ Input contextUsageCounter `json:"input"`
+ Output contextUsageCounter `json:"output"`
+ Reasoning contextUsageCounter `json:"reasoning_subset"`
+ CacheRead contextUsageCounter `json:"cache_read"`
+ CacheWrite contextUsageCounter `json:"cache_write"`
+ ComparableSamples uint64 `json:"comparable_samples"`
+ ComparableInput uint64 `json:"comparable_input"`
+ ComparableCached uint64 `json:"comparable_cached"`
+ ComparableUncached *uint64 `json:"comparable_uncached"`
+ WeightedHitPercent *float64 `json:"weighted_hit_percent"`
+ ZeroRead uint64 `json:"zero_read"`
+ StablePrefixSamples uint64 `json:"stable_prefix_samples"`
+ StablePrefixZero uint64 `json:"stable_prefix_zero"`
+ ChangedPrefixSamples uint64 `json:"changed_or_short_prefix_samples"`
+ ChangedPrefixZero uint64 `json:"changed_or_short_prefix_zero"`
+ RecoverySameInput uint64 `json:"recovery_same_input"`
+ RecoveryChangedInput uint64 `json:"recovery_changed_input"`
+}
+func(s *Store)ReadContextUsageView(id,owner string,revision uint64)(*ContextUsageView,error){
+ if !validID(id){return nil,ErrNotFound}
+ var result *ContextUsageView
+ err:=s.withLock(func()error{
+  x,e:=s.readLocked(id);if e!=nil{return e}
+  if x.Owner!=owner||!s.matchesProject(x){return ErrNotFound}
+  if x.Revision!=revision{return ErrStaleRevision}
+  path:=s.cacheObservationPath(id)
+  fi,e:=os.Lstat(path);if os.IsNotExist(e){return nil,nil};if e!=nil{return e}
+  if !fi.Mode().IsRegular()||fi.Mode().Perm()&0077!=0||fi.Size()>maxCacheObservationBytes{return ErrInvalidSession}
+  raw,e:=os.ReadFile(path);if e!=nil{return e}
+  var v cacheObservation
+  if len(raw)>maxCacheObservationBytes||json.Unmarshal(raw,&v)!=nil||v.Version!=2||v.Binding!=cacheEpochBinding(x)||!validAffinityKey(v.Scope)||v.At.IsZero()||v.Attempts>1000000000||v.Successes>v.Attempts||v.Reported>v.Successes||v.WriteReported>v.Successes||v.Misses>v.Reported||!v.UsageTotals.valid(v.Successes)||v.ReadTokens>v.Reported*1000000000||v.WriteTokens>v.WriteReported*1000000000||v.NearZeroSamples>v.Reported||v.ComparableRead>v.ComparableInput||v.ComparableInput>1000000000000000000||v.StablePrefixSamples>v.Reported||v.ChangedPrefixSamples>v.Reported-v.StablePrefixSamples||v.StablePrefixZero>v.StablePrefixSamples||v.ChangedPrefixZero>v.ChangedPrefixSamples||v.RecoverySameInput>v.Attempts||v.RecoveryChangedInput>v.Attempts-v.RecoverySameInput{return ErrInvalidSession}
+  out:=&ContextUsageView{Scope:"last observed provider scope; successful observed attempts only for token totals; not billing",ObservedAt:v.At,Attempts:v.Attempts,Successes:v.Successes,Input:v.UsageTotals.Input,Output:v.UsageTotals.Output,Reasoning:v.UsageTotals.Reasoning,CacheRead:contextUsageCounter{Samples:v.Reported,Total:v.ReadTokens},CacheWrite:contextUsageCounter{Samples:v.WriteReported,Total:v.WriteTokens},ComparableSamples:v.NearZeroSamples,ComparableInput:v.ComparableInput,ComparableCached:v.ComparableRead,ZeroRead:v.Misses,StablePrefixSamples:v.StablePrefixSamples,StablePrefixZero:v.StablePrefixZero,ChangedPrefixSamples:v.ChangedPrefixSamples,ChangedPrefixZero:v.ChangedPrefixZero,RecoverySameInput:v.RecoverySameInput,RecoveryChangedInput:v.RecoveryChangedInput}
+  if v.ComparableInput>0{
+   uncached:=v.ComparableInput-v.ComparableRead
+   pct:=100*float64(v.ComparableRead)/float64(v.ComparableInput)
+   out.ComparableUncached=&uncached;out.WeightedHitPercent=&pct
+  }
+  result=out
+  return nil
+ })
+ return result,err
+}

@@ -120,16 +120,22 @@ func newCollectionRequestAdvisories()*collectionRequestAdvisories{
 }
 const repeatedCollectionRequestAdvice=" Collection request pattern repeated (shape only, not unchanged-source proof). If the receipt suffices, narrow missing scope or change strategy; re-read if needed."
 func(a *collectionRequestAdvisories)Observe(request []byte)string{
+ advice,_:=a.ObserveRepeat(request)
+ return advice
+}
+// Repeat means matching request shape in the bounded current loop only;
+// never proof of unchanged source or permission to skip a read.
+func(a *collectionRequestAdvisories)ObserveRepeat(request []byte)(string,bool){
  digest,err:=cp.CanonicalRequestFingerprint(request)
- if err!=nil{return ""}
+ if err!=nil{return "",false}
  n:=a.counts[digest]
  if n==0{
   if len(a.order)>=64{delete(a.counts,a.order[0]);a.order=a.order[1:]}
   a.order=append(a.order,digest)
  }
  if n<3{a.counts[digest]=n+1}
- if n==2{return repeatedCollectionRequestAdvice}
- return ""
+ if n==2{return repeatedCollectionRequestAdvice,true}
+ return "",n>0
 }
 
 

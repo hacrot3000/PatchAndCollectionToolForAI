@@ -58,7 +58,7 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  }else if strings.Contains(message,"paths must be a non-empty array"){
   expected="Non-empty JSON array of project-relative strings. Native action indexes are one-based."
   example=`{"actions":[{"type":"pack","paths":["known-relative-file"]}]}`
-  if compact{expected="pack requires at least one known project-relative path; quote paths containing spaces.";example=agentRepairUCCExample("pack known-relative-file")}
+  if compact{expected+=" UCC: pack requires at least one known project-relative path; quote paths containing spaces.";example=agentRepairUCCExample("pack known-relative-file")}
  }else if strings.Contains(message,"git.operations"){
   expected="Non-empty array of objects with op, not strings. Native operation indexes are one-based."
   example=`{"actions":[{"type":"git","operations":[{"op":"status"}]}]}`

@@ -64,4 +64,8 @@ func TestContextUsageAggregateDoesNotDoubleCountOrInventUsage(t *testing.T){
  if _,e=s.RecordProviderAttempt(x.ID,x.Owner,x.ProviderRun.ID,4,reduced,false,ProviderAttemptPolicy{Mode:RetryUnlimited,RecoveryGeneration:1});e!=nil{t.Fatal(e)}
  stats=record(4,reduced,ProviderCacheUsage{},true)
  if !strings.Contains(stats,"input=100; input_samples=1")||!strings.Contains(stats,"recovery_same_input=1; recovery_changed_input=0"){t.Fatal(stats)}
+ view,e:=s.ReadContextUsageView(x.ID,x.Owner,x.Revision)
+ if e!=nil||view==nil||view.Input.Samples!=1||view.Input.Total!=100||view.Output.Total!=10||view.Reasoning.Total!=3||view.ComparableUncached==nil||*view.ComparableUncached!=20||view.RecoverySameInput!=1{t.Fatal("structured usage",view,e)}
+ if _,e=s.ReadContextUsageView(x.ID,"foreign",x.Revision);e==nil{t.Fatal("foreign usage")}
+ if _,e=s.ReadContextUsageView(x.ID,x.Owner,x.Revision+1);e==nil{t.Fatal("stale usage")}
 }
