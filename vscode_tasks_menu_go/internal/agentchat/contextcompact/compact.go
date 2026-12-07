@@ -325,14 +325,57 @@ func selectCatalog(catalog []string, room int) []string {
  for i,entry:=range catalog{if chosen[i]{selected=append(selected,entry)}}
  return selected
 }
+// Non-adjacent completed calls are legal in a stateless request (for
+// example, call A, call B, output A, output B). Preserve their overlapping
+// intervals atomically and in original order during forced recovery.
+// Never treat valid non-adjacent native feedback as an orphan. Ambiguous
+// IDs do not qualify; the final serializer still validates all pairs.
+func completedBatchIntervals(history []agentchat.HistoryItem,synthetic map[string]bool)map[int]int{
+ starts,ends:=map[string]int{},map[string]int{}
+ bad:=map[string]bool{}
+ for i,it:=range history{
+  if it.CallID==""||synthetic[it.CallID]{continue}
+  switch it.Type{
+  case "function_call":
+   if _,ok:=starts[it.CallID];ok{bad[it.CallID]=true}
+   if _,ok:=ends[it.CallID];ok{bad[it.CallID]=true}
+   starts[it.CallID]=i
+  case "function_call_output":
+   if _,ok:=ends[it.CallID];ok{bad[it.CallID]=true}
+   if _,ok:=starts[it.CallID];!ok{bad[it.CallID]=true}
+   ends[it.CallID]=i
+  }
+ }
+ intervals:=map[int]int{}
+ for id,start:=range starts{
+  if end,ok:=ends[id];ok&&!bad[id]&&end>start+1{intervals[start]=end}
+ }
+ return intervals
+}
+
 func groups(history []agentchat.HistoryItem,synthetic map[string]bool,next []agentchat.HistoryItem) []group{
  // Fresh once-only Patch/Collection feedback is delivered in Next, not yet
  // persisted in History. Preserve exactly that pending call for this request.
  awaiting:=map[string]bool{}
  for _,n:=range next {if n.Type=="function_call_output"{awaiting[n.CallID]=true}}
  out:=make([]group,0,len(history))
+ intervals:=completedBatchIntervals(history,synthetic)
  for i:=0;i<len(history);i++{
   a:=history[i]
+  if end,ok:=intervals[i];ok{
+   // Merge overlapping spans (including adjacent pairs whose call is
+   // inside the batch but whose output follows the first interval).
+   // Include intervening owner messages and pending calls verbatim.
+   for j:=i+1;j<=end;j++{if later,ok:=intervals[j];ok&&later>end{end=later}}
+   items:=make([]agentchat.HistoryItem,0,end-i+1)
+   for _,it:=range history[i:end+1]{
+    if (it.Type=="function_call"||it.Type=="function_call_output")&&synthetic[it.CallID]{continue}
+    items=append(items,it)
+   }
+   g:=group{items:items,kind:"completed_batch",keep:true}
+   g.tokens=groupTokens(items);out=append(out,g)
+   i=end;continue
+  }
   if a.Type=="function_call"&&synthetic[a.CallID]{
    if i+1<len(history)&&history[i+1].Type=="function_call_output"&&history[i+1].CallID==a.CallID{i++}
    continue

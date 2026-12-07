@@ -941,3 +941,12 @@ Unified already uses a separate owner-scoped debug trace per actual provider att
 OPEN: final CTX-P1-04 integration, Unified full optional-history recovery/pin/recall (immutable snapshots must remain authoritative), live matched task quality/cost comparison. Unified usage is bounded debug-window telemetry, not durable lifetime billing. No live benchmark claimed.
 
 Rebased onto ecb5fca1; concurrent Unified journal recall/denial recovery changes preserved. Verify the concurrent recall implementation in CTX-P1-04 rather than duplicating it.
+
+
+### CTX-P1-04 A — integrated long-context regression and interleaved receipt protection (2026-12-07)
+
+Base abd416f9. Core 47730529128 both jobs SUCCESS. During final integration audit, found a concrete mismatch: the stateless serializer permits non-adjacent completed call/output pairs, while forced compaction classified them as orphan gaps. Protect complete unambiguous overlapping historical call/output intervals as mandatory groups, preserving exact order, intervening owner instructions, pending calls and receipt bytes. Do not revive synthetic Patch IDs; final serializer still validates pairs, no invented receipts. A mandatory batch that cannot fit is not silently discarded. No ordinary FullHistory/prompt/schema/provider config change.
+
+Regression source exercises interleaved native reads and UNKNOWN mutation receipt in normal/minimal forced compaction. Integrated Legacy fixture combines >256 journal items, ordered archive reconstruction across restart, archived decision pin/recall, full first request despite low estimated model limit, actual recovery projection, exact audited context rejection and response, accepted window append after restart, current policy change invalidation and no active ledger revival. This is deterministic local source regression with synthetic transport outcomes, not live provider or native execution benchmark. Concurrent Unified journal recall has its own dispatcher integration fixture on ecb5fca1; both passed prior core CI. Unified pin/optional-history recovery remains limited by immutable snapshot policy. No local Go execution; auto CI pending. OPEN: verify integrated CI, review technical-limit edge cases and close outstanding explicitly scoped limitations; live matched workload benchmark requires user/provider observations.
+
+Rebased onto 5e0dbe79; concurrent Unified snapshot/recall reliability changes preserved, their latest revision still requires CI verification.

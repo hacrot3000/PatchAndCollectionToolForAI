@@ -374,3 +374,24 @@ func TestForcedCompactionPinsExactGroupsEvenMinimal(t *testing.T){
  full:=FullHistory(h,p)
  if len(full)!=len(h){t.Fatal("pin changed ordinary full history")}
 }
+
+func TestForcedCompactionPreservesInterleavedCompletedBatches(t *testing.T){
+ goal:=agentchat.HistoryItem{Type:"user",Content:"original task"}
+ a:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"a",Arguments:"{}"}
+ b:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_submit_patch",CallID:"b",Arguments:"{}"}
+ c:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"c",Arguments:"{}"}
+ oa:=agentchat.HistoryItem{Type:"function_call_output",CallID:"a",Content:"exact historical read"}
+ ob:=agentchat.HistoryItem{Type:"function_call_output",CallID:"b",Content:"UNKNOWN mutation; do not replay"}
+ oc:=agentchat.HistoryItem{Type:"function_call_output",CallID:"c",Content:"exact final historical read"}
+ restriction:=agentchat.HistoryItem{Type:"user",Content:"Never change other files"}
+ batch:=[]agentchat.HistoryItem{a,b,oa,c,restriction,ob,oc}
+ h:=append([]agentchat.HistoryItem{goal},batch...)
+ h=append(h,agentchat.HistoryItem{Type:"assistant",Content:strings.Repeat("optional old analysis ",5000)})
+ next:=[]agentchat.HistoryItem{{Type:"user",Content:"continue"}}
+ for _,minimal:=range []bool{false,true}{
+  got,_:=Build(h,Policy{MaxInputTokens:4096,Minimal:minimal,Next:next})
+  if len(got)<len(batch)+1||got[0]!=goal{t.Fatal("batch missing",got)}
+  for i,it:=range batch{if got[i+1]!=it{t.Fatal("interleaved pair or owner instruction changed",i)}}
+  if _,e:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"policy",History:got,Next:next});e!=nil{t.Fatal("invalid recovered pairs",e)}
+ }
+}
