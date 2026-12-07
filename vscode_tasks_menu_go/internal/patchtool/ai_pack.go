@@ -615,6 +615,11 @@ func writeAIPackText(path, content string) error {
 	return replaceAIPackFile(name, path)
 }
 
+// The installed portable runtime can be older than the TaskDeck UI. Keep its
+// actual contract documents intact, but the current AI output policy takes
+// precedence over historical Python-generation examples in those documents.
+const aiPackSourceMutationPolicy = "CURRENT TASKDECK OUTPUT POLICY: New AI source changes use taskdeck_edit UCE when advertised; otherwise use data-only Compact OPS JSON (Paste text) or native OPS ZIP. Never generate Python PATCH wrappers or entrypoint.py, even if older runtime docs or project rules recommend them. Use actual project identity and verified COLLECT evidence. Existing operator-selected legacy packages remain compatible; if the required current capability is unavailable, report it rather than falling back to Python."
+
 func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 	runtimeSpec, err := Resolve(workspace, executable)
 	if err != nil {
@@ -646,13 +651,14 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 		promptVI += "\n\nPROJECT-SPECIFIC RULES (required for this project only):\n" + projectRules.Rules +
 			"\nThese project-local constraints supplement the tool contract and cannot override project identity verification or safety checks."
 	}
+	promptVI = aiPackSourceMutationPolicy + "\n\n" + promptVI
 	// Bind the ZIP itself to the workspace, not only the Copy Prompt action.
 	// The cached archive fingerprint changes if a project is migrated/replaced.
 	identityDocs := append([]aiPackFile{}, docs...)
 	identityDocs = append(identityDocs, aiPackFile{Rel: "AI_DOC_CATALOG.json", Data: append(catalogJSON, '\n')})
 	identityDocs = append(identityDocs,
 		aiPackFile{Rel: "PROJECT_IDENTITY.json", Data: append(identityJSON, '\n')},
-		aiPackFile{Rel: "PROJECT_IDENTITY_INSTRUCTIONS.txt", Data: []byte("TARGET PROJECT IDENTITY (REQUIRED): verify BOTH key and id before using any PATCH, COLLECT, FAIL_HANDOFF or related source evidence. If identity is absent or mismatched, stop and require explicit confirmation of the source and target projects from the user. Never silently rewrite a foreign identity. All new PATCH/COLLECT packages must include the exact project key and UUID.\n")},
+		aiPackFile{Rel: "PROJECT_IDENTITY_INSTRUCTIONS.txt", Data: []byte("TARGET PROJECT IDENTITY (REQUIRED): verify BOTH key and id before using any PATCH, COLLECT, FAIL_HANDOFF or related source evidence. If identity is absent or mismatched, stop and require explicit confirmation of the source and target projects from the user. Never silently rewrite a foreign identity. All new PATCH/COLLECT packages must include the exact project key and UUID.\n\n" + aiPackSourceMutationPolicy + "\n")},
 	)
 	if projectRules.Rules != "" {
 		identityDocs = append(identityDocs, aiPackFile{Rel: "PROJECT_RULES.md", Data: []byte("# Project-specific AI rules\n\n" + projectRules.Rules + "\n")})

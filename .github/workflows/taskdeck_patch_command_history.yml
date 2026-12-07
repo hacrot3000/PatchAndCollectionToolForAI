@@ -104,4 +104,4 @@ jobs:
           node --check vscode_tasks_menu_go/web/featuremods/patchpanel.js
           cd vscode_tasks_menu_go
           go test -count=1 -run '^TestRemoteWhitelist' ./internal/patchsshpolicy
-          go test -count=1 -run 'TestProtocolItem|TestProtocolCommandJournal|TestPatchPanel' ./internal/session ./internal/server
+          go test -count=1 -run 'TestProtocolItem|TestProtocolCommandJournal|TestPatchPanel|TestPatchPaste' ./internal/session ./internal/server

@@ -1,6 +1,7 @@
 package patchtool
 
 import (
+	"io"
 	"archive/zip"
 	"encoding/json"
 	"os"
@@ -129,6 +130,9 @@ func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 	if first.Cached || first.DocCount != wantDocs || !strings.Contains(first.Prompt, "Prompt version 1") || first.ProjectIdentity.ID == "" || !strings.Contains(first.Prompt, first.ProjectIdentity.ID) || first.Fingerprint == "" || !strings.Contains(first.ProviderTextContent, "DATABASE_SELECT_ACTIVE_BUILDER.md") {
 		t.Fatalf("unexpected first AI Pack result: %+v", first)
 	}
+	if !strings.HasPrefix(first.Prompt, aiPackSourceMutationPolicy) || !strings.Contains(first.TextContent, aiPackSourceMutationPolicy) || !strings.Contains(first.ProviderTextContent, aiPackSourceMutationPolicy) {
+		t.Fatal("current data-only output policy missing from old-runtime AI Pack fixture")
+	}
 	if first.Path != "artifacts/patch_tool/ai_pack/"+aiPackZipName {
 		t.Fatalf("unexpected AI Pack path: %q", first.Path)
 	}
@@ -146,6 +150,12 @@ func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 	names := map[string]bool{}
 	for _, file := range zr.File {
 		names[file.Name] = true
+		if file.Name == "PROJECT_IDENTITY_INSTRUCTIONS.txt" {
+			r, err := file.Open(); if err != nil { t.Fatal(err) }
+			var b strings.Builder
+			_, err = io.Copy(&b, r); r.Close()
+			if err != nil || !strings.Contains(b.String(), aiPackSourceMutationPolicy) { t.Fatal("ZIP missing current output policy", err) }
+		}
 	}
 	for _, want := range aiPackRequiredDocs {
 		if !names[want] {
