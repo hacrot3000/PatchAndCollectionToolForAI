@@ -22,6 +22,7 @@ type agentDebugUnifiedRun struct{
  UpdatedAt time.Time `json:"updated_at"`
  Attempt int `json:"run_attempt"`
  Progress map[string]any `json:"collection_progress,omitempty"`
+ ToolReliability map[string]any `json:"tool_reliability,omitempty"`
  Retries []map[string]any `json:"retry_events,omitempty"`
  RetryEventsOmitted int `json:"retry_events_omitted,omitempty"`
  ProgressUnavailable bool `json:"progress_unavailable,omitempty"`
@@ -59,6 +60,7 @@ func(s *Server) agentDebugUnifiedRuns(owner string,sessions []agentchat.Session,
   // A cumulative snapshot created before Clear is not a new debug event.
   // Suppress its totals for pre-clear runs, keeping fresh retry metadata.
   if after.IsZero()||r.CreatedAt.After(after){
+   row.ToolReliability=agentToolReliabilityScoped(r.History,spec.RunID,spec.ParentTurnID)
    snap,e:=snapshots.Get(spec.ContextSnapshotID,spec.OwnerWorkspaceID,x.ID,x.ProjectID)
    if e==nil&&verifyAgentRunSnapshotBinding(spec,snap)==nil&&len(snap.History)<=len(r.History){
     prefix:=true

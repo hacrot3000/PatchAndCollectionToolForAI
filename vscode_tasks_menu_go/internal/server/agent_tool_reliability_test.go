@@ -36,3 +36,26 @@ func TestAgentToolReliabilityReasonsAndPartial(t *testing.T){
   if got:=agentReliabilityReason(tc.raw);got!=tc.reason{t.Fatal(tc.raw,got)}
  }
 }
+
+func TestAgentToolReliabilityObservedRepairWindows(t *testing.T){
+ var h []agentchat.HistoryItem
+ add:=func(id,name,args,result string){h=append(h,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:name,Arguments:args,OriginRunID:"r",ParentTurnID:"p"},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:result,OriginRunID:"r",ParentTurnID:"p"})}
+ bad:=`{"status":"REJECTED","reason_code":"UCE_INVALID","message":"code=UCE_SYNTAX private","retryable_by_ai":true,"patch_queued":false,"patch_executed":false}`
+ pass:=`{"status":"PASS"}`
+ add("before","taskdeck_edit","old",pass)
+ h=append(h,agentchat.HistoryItem{Type:"user",Content:"owner goal",ParentTurnID:"p"})
+ add("1","taskdeck_edit","same",bad)
+ add("2","taskdeck_edit","same",bad)
+ add("3","taskdeck_edit","different",pass)
+ add("4","taskdeck_edit","different",pass)
+ add("5","taskdeck_collect_workspace",`{"c":"read a.go"}`,pass)
+ add("6","taskdeck_edit","bad",bad)
+ add("7","taskdeck_collect_workspace",`{"c":"read b.go"}`,pass)
+ add("8","taskdeck_edit","changed",pass)
+ report:=agentToolReliabilityScoped(h,"r","p")
+ c:=report["tools"].(map[string]*agentToolReliabilityCount)["uce"]
+ if c.FirstObserved!=1||c.FirstPass!=0||c.RepairFollowups!=2||c.RepairPass!=1||c.RepeatedDenials!=1{t.Fatalf("unexpected repair stats: %+v",c)}
+ if c:=report["tools"].(map[string]*agentToolReliabilityCount)["collect"];c.FirstObserved!=1||c.FirstPass!=1{t.Fatal(c)}
+ if len(agentToolReliabilityScoped(h,"other","p")["tools"].(map[string]*agentToolReliabilityCount))!=0{t.Fatal("inherited run counted")}
+ if got:=agentReliabilityOutcome(`{"s":"delivered_part","p":2}`);got!="PASS"{t.Fatal("manifest part confused with partial",got)}
+}

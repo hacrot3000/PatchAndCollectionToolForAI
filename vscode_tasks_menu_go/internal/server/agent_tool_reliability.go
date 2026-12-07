@@ -20,8 +20,17 @@ type agentToolReliabilityCount struct {
  Unknown int `json:"unknown"`
  Unclassified int `json:"unclassified"`
  Reasons map[string]int `json:"reasons,omitempty"`
+ FirstObserved int `json:"first_observed_in_owner_turn"`
+ FirstPass int `json:"first_observed_pass"`
+ RepairFollowups int `json:"same_tool_repair_followups"`
+ RepairPass int `json:"same_tool_repair_followup_pass"`
+ RepeatedDenials int `json:"exact_repeated_denials"`
 }
 func agentToolReliability(history []agentchat.HistoryItem)map[string]any{
+ return agentToolReliabilityScoped(history,"","")
+}
+
+func agentToolReliabilityScoped(history []agentchat.HistoryItem,runID,parent string)map[string]any{
  type pair struct{call,output *agentchat.HistoryItem;bad bool}
  pairs:=map[string]pair{}
  for i:=range history{
@@ -38,6 +47,7 @@ func agentToolReliability(history []agentchat.HistoryItem)map[string]any{
  unmatched:=0
  for _,p:=range pairs{
   if p.bad||p.call==nil||p.output==nil{unmatched++;continue}
+  if runID!=""&&(p.call.OriginRunID!=runID||p.output.OriginRunID!=runID||p.call.ParentTurnID!=parent||p.output.ParentTurnID!=parent){continue}
   name:=agentReliabilityTool(*p.call)
   if name==""{continue}
   c:=counts[name];if c==nil{c=&agentToolReliabilityCount{};counts[name]=c}
@@ -52,7 +62,42 @@ func agentToolReliability(history []agentchat.HistoryItem)map[string]any{
   default:c.Unclassified++
   }
  }
- return map[string]any{"scope":"retained canonical call/output pairs in visible journal only; not lifetime or first-attempt rates","tools":counts,"unmatched_or_ambiguous":unmatched}
+
+ // First observed per tool after visible owner prompt; not a logical
+ // operation ID. Only immediate same-tool outcomes are repair followups.
+ type priorDenial struct{tool,args,reason string}
+ var prior priorDenial
+ seen:=map[string]bool{}
+ anchored:=false
+ for i:=range history{
+  h:=&history[i]
+  if h.Type=="user"{
+   if h.OriginRunID==""&&!strings.HasPrefix(h.Content,agentchat.NativeCollectionTextObservationPrefix)&&(runID==""||h.ParentTurnID==parent){
+    anchored=true;seen=map[string]bool{};prior=priorDenial{}
+   }else{prior=priorDenial{};anchored=false}
+   continue
+  }
+  if h.Type!="function_call_output"{continue}
+  p:=pairs[h.CallID]
+  if p.bad||p.call==nil||p.output!=h{prior=priorDenial{};anchored=false;continue}
+  if runID!=""&&(p.call.OriginRunID!=runID||h.OriginRunID!=runID||p.call.ParentTurnID!=parent||h.ParentTurnID!=parent){prior=priorDenial{};continue}
+  tool:=agentReliabilityTool(*p.call)
+  c:=counts[tool]
+  if c==nil{prior=priorDenial{};continue}
+  outcome:=agentReliabilityOutcome(h.Content)
+  if anchored&&!seen[tool]{seen[tool]=true;c.FirstObserved++;if outcome=="PASS"{c.FirstPass++}}
+  args:=agentchat.BodyDigest([]byte(p.call.Arguments))
+  reason:=agentReliabilityReason(h.Content)
+  denial:=agentReliabilityRepairable(h.Content)
+  if prior.tool==tool{
+   c.RepairFollowups++
+   if outcome=="PASS"{c.RepairPass++}
+   if denial&&reason!=""&&prior.reason==reason&&prior.args==args{c.RepeatedDenials++}
+  }
+  prior=priorDenial{}
+  if denial{prior=priorDenial{tool:tool,args:args,reason:reason}}
+ }
+ return map[string]any{"scope":"retained canonical call/output pairs; first observed per tool after visible owner prompt, not lifetime or logical-task first attempt; repair followup is immediate same-tool result after repairable preflight denial, not proven task recovery","tools":counts,"unmatched_or_ambiguous":unmatched}
 }
 func agentReliabilityTool(h agentchat.HistoryItem)string{
  switch h.Name{
@@ -62,7 +107,7 @@ func agentReliabilityTool(h agentchat.HistoryItem)string{
  case agentdb.ExecuteTool:return "database_write"
  case agentdb.PermissionTool:return "database_permission"
  case "taskdeck_collect_workspace":
-  if _,ok,_:=agentParseCompactRecall(h.Arguments);ok{return "recall"}
+  if req,ok,_:=agentParseCompactRecall(h.Arguments);ok{if req.Operation!=""{return "pin"};return "recall"}
   var args struct{C string `json:"c"`;Actions []struct{Type string `json:"type"`}}
   if json.Unmarshal([]byte(h.Arguments),&args)==nil{
    // Do not assign mixed batches to a single operation subtype.
@@ -77,12 +122,12 @@ func agentReliabilityTool(h agentchat.HistoryItem)string{
  return ""
 }
 func agentReliabilityOutcome(raw string)string{
- var v struct{Status string `json:"status"`;S string `json:"s"`;Partial bool `json:"partial"`; P bool `json:"p"`; Error struct{Code string `json:"code"`} `json:"error"`}
+ var v struct{Status string `json:"status"`;S string `json:"s"`;Partial bool `json:"partial"`; P json.RawMessage `json:"p"`; PartialEvidence bool `json:"partial_evidence_available"`; Error struct{Code string `json:"code"`} `json:"error"`}
  if json.Unmarshal([]byte(raw),&v)!=nil{return ""}
  status:=v.Status;if status==""{status=v.S}
  switch status{
- case "PASS":if v.Partial||v.P{return "INCOMPLETE"};return "PASS"
- case "help","catalog","delivered_part":return "PASS"
+ case "PASS":if v.Partial||v.PartialEvidence||string(v.P)=="true"{return "INCOMPLETE"};return "PASS"
+ case "help","catalog","delivered_part","ok","part","document","full_sync":return "PASS"
  case "REJECTED","not_found","exhausted":return "REJECTED"
  case "FAIL","FAILED","PREFLIGHT_FAIL":return "FAIL"
  case "INCOMPLETE","PARTIAL":return "INCOMPLETE"
@@ -105,4 +150,15 @@ func agentReliabilityReason(raw string)string{
  "DB_INVALID_ARGUMENTS","DB_PROFILE_UNAVAILABLE","DB_CONNECTION_FAILED","DB_PERMISSION_REQUIRED","DB_EFFECT_PERMISSION_REQUIRED","DB_WRITE_INTERRUPTED","DB_WRITE_UNCONFIRMED","AGENT_DATABASE_ROLLED_BACK","AGENT_DATABASE_COMMIT_UNKNOWN","AGENT_DATABASE_INDIRECT_WRITE","AGENT_DATABASE_FK_CASCADE","AGENT_DATABASE_TRIGGER_UNSAFE":return code
  }
  return ""
+}
+
+func agentReliabilityRepairable(raw string)bool{
+ if agentRepairableDenialOutput(raw){
+  var v struct{Queued *bool `json:"patch_queued"`;Executed *bool `json:"patch_executed"`}
+  return json.Unmarshal([]byte(raw),&v)==nil&&v.Queued!=nil&&!*v.Queued&&v.Executed!=nil&&!*v.Executed
+ }
+ var v struct{Status string;Queued,Executed *bool;Error struct{RetryAllowed bool `json:"retry_allowed"`}}
+ if json.Unmarshal([]byte(raw),&v)!=nil||v.Status!="REJECTED"||v.Queued==nil||*v.Queued||v.Executed==nil||*v.Executed||!v.Error.RetryAllowed{return false}
+ _,_,ok:=agentCollectionRepairError(raw)
+ return ok
 }
