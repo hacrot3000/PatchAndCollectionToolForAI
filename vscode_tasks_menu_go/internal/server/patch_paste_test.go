@@ -110,3 +110,22 @@ func TestPatchPasteIsPostOnly(t *testing.T) {
  s.patchPaste(res,httptest.NewRequest(http.MethodGet,"/api/patch/paste",nil))
  if res.Code!=http.StatusMethodNotAllowed{t.Fatalf("status=%d",res.Code)}
 }
+
+func TestPatchPasteCompactOPSQueuesDataOnlyWithExactGuards(t *testing.T){
+ root:=t.TempDir();server:=&Server{Workspace:root}
+ id,err:=patchtool.EnsureProjectIdentity(root);if err!=nil{t.Fatal(err)}
+ if err=os.WriteFile(filepath.Join(root,"existing.txt"),[]byte("old\n"),0600);err!=nil{t.Fatal(err)}
+ digest:=strings.Repeat("a",64)
+ text:=fmt.Sprintf(`{"project":{"key":%q,"id":%q},"files":[{"path":"existing.txt","sha256":%q,"edits":[{"old":"old","new":"new"}]},{"path":"new.py","create":"print('ế')\n"}]}`,id.Key,id.ID,digest)
+ files:=openQueuedPaste(t,root,postPatchPaste(t,server,"patch-ops","data",text))
+ if len(files)!=2||len(files["entrypoint.py"])!=0{t.Fatal("not data-only",files)}
+ var m struct{Project patchtool.ProjectIdentity;Targets []string;Preflight struct{Files []map[string]any};Recovery map[string]any}
+ if json.Unmarshal(files["PATCH_TOOL_MANIFEST.json"],&m)!=nil||m.Project!=id||len(m.Targets)!=2||m.Preflight.Files[0]["sha256"]!=digest||m.Preflight.Files[1]["exists"]!=false||m.Recovery==nil{t.Fatal("guards lost",m)}
+ var o struct{Ops []map[string]any}
+ if json.Unmarshal(files["PATCH_TOOL_OPS.json"],&o)!=nil||len(o.Ops)!=2||o.Ops[0]["mode"]!="exact"||o.Ops[1]["kind"]!="uce_write"||o.Ops[1]["content"]!="print('ế')\n"{t.Fatal("wrong OPS lowering",o)}
+ b,_:=os.ReadFile(filepath.Join(root,"existing.txt"));if string(b)!="old\n"{t.Fatal("paste mutated source")}
+ if _,err=os.Stat(filepath.Join(root,"new.py"));!os.IsNotExist(err){t.Fatal("paste created source")}
+ for _,bad:=range []string{strings.Replace(text,id.ID,"wrong",1),strings.Replace(text,digest,"bad",1),strings.Replace(text,"existing.txt","../outside",1),strings.Replace(text,"new.py","existing.txt",1),strings.Replace(text,`"new":"new"`,`"new":"old"`,1),strings.Replace(text,`"files":`,`"command":"sh","files":`,1)}{
+  if res:=postPatchPaste(t,server,"patch-ops","bad",bad);res.Code!=400{t.Fatal("unsafe input accepted",res.Code,res.Body.String())}
+ }
+}

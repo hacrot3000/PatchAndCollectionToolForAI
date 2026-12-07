@@ -4,7 +4,7 @@
 
 ## New AI source mutation policy
 
-New AI-authored source mutations must use advertised `taskdeck_edit` UCE, or data-only `PATCH_TOOL_OPS.json` + `PATCH_TOOL_MANIFEST.json` ZIP for external AI. Do not generate Python entrypoints, Python file-writing wrappers, escaped byte-string maps, or use command execution to bypass the source edit lane. Existing Python runtime and explicitly operator-selected historical packages remain compatible. Python source files that are the actual requested deliverable are allowed as literal UCE/OPS content. Text-only external AI without a supported data-only output route must report the limitation rather than emit a Python wrapper. See PATCH_PACKAGE_GUIDE.md for valid OPS examples.
+New AI-authored source mutations must use advertised `taskdeck_edit` UCE, or data-only `PATCH_TOOL_OPS.json` + `PATCH_TOOL_MANIFEST.json` ZIP for external AI. Do not generate Python entrypoints, Python file-writing wrappers, escaped byte-string maps, or use command execution to bypass the source edit lane. Existing Python runtime and explicitly operator-selected historical packages remain compatible. Python source files that are the actual requested deliverable are allowed as literal UCE/OPS content. Text-only external AI uses Compact OPS JSON through Patch Tool → Paste text → PATCH · Compact OPS, with observed source SHA256 and exact replacement spans. No Python fallback. See PATCH_PACKAGE_GUIDE.md for valid OPS examples.
 
 ## COLLECT command evidence and PATCH per-command console History
 

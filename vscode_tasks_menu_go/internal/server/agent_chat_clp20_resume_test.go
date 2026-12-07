@@ -79,7 +79,8 @@ func TestAgentCLP20ExplicitUnknownCollectionResumePreservesAuditAndAck(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	args, _ := json.Marshal(map[string]string{"name": "new patch", "patch_python": "# TASKDECK_PROJECT_KEY: " + identity.Key + "\n# TASKDECK_PROJECT_ID: " + identity.ID + "\nprint('new')\n"})
+	_ = identity // old ACK remains historical; new mutations are compact UCE.
+	args, _ := json.Marshal(map[string]string{"e": "c \"new.txt\"\n+new"})
 	s.AgentChatCall = func(_ context.Context, _ agentchat.ProviderConfig, _ string, payload []byte) (agentchat.ResponsesResult, error) {
 		calls++
 		if strings.Contains(string(payload), "old ambiguous bytes") || strings.Contains(string(payload), `"previous_response_id"`) {
@@ -108,7 +109,7 @@ func TestAgentCLP20ExplicitUnknownCollectionResumePreservesAuditAndAck(t *testin
 		if count != 1 {
 			t.Fatalf("resume receipt count %d", count)
 		}
-		return agentchat.ResponsesResult{ResponseID: "new-response", Calls: []agentchat.FunctionCall{{CallID: "new-patch", Name: "taskdeck_submit_patch", Arguments: string(args)}}}, nil
+		return agentchat.ResponsesResult{ResponseID: "new-response", Calls: []agentchat.FunctionCall{{CallID: "new-patch", Name: "taskdeck_edit", Arguments: string(args)}}}, nil
 	}
 	s.AgentCollectionCall = func(_ string, _ patchtool.ProjectIdentity, _ []byte) string {
 		t.Fatal("old native read replayed")

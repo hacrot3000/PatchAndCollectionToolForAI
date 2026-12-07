@@ -1991,7 +1991,8 @@ func TestPatchPanelTextOnlyAIWorkflowUI(t *testing.T) {
  for _,part:=range []string{
   "['paste','Paste text'",
   "const pasteDialog=document.createElement('dialog')",
-  "['patch-python','PATCH · Python source']",
+  "['patch-ops','PATCH · Compact OPS (recommended)']",
+  "['patch-python','PATCH · Legacy manual Python']",
   "['collect','COLLECT · JSON / Python JSON literal']",
   "async function queuePastedText()",
   "'/api/patch/paste'",

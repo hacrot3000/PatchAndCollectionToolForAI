@@ -684,7 +684,7 @@ function installPatchPanel(){
   const pasteTitle=document.createElement('h3');pasteTitle.textContent='Paste PATCH / COLLECTION text';
   const pasteKindLabel=document.createElement('label');pasteKindLabel.textContent='Input format';
   const pasteKind=document.createElement('select');pasteKind.setAttribute('aria-label','Paste input kind');
-  for(const [value,label] of [['patch-python','PATCH · Python source'],['collect','COLLECT · JSON / Python JSON literal']]){
+  for(const [value,label] of [['patch-ops','PATCH · Compact OPS (recommended)'],['collect','COLLECT · JSON / Python JSON literal'],['patch-python','PATCH · Legacy manual Python']]){
     const option=document.createElement('option');option.value=value;option.textContent=label;pasteKind.append(option);
   }
   const pasteNameLabel=document.createElement('label');pasteNameLabel.textContent='Short package name';
@@ -704,7 +704,9 @@ function installPatchPanel(){
   const updatePasteHelp=()=>{
     pasteHelp.textContent=pasteKind.value==='collect'
       ? "Paste one COLLECTION request JSON with project.key and project.id, or a Python COLLECT_REQUEST_JSON = r'''{...}''' literal. Python is NEVER executed for collection."
-      : 'Paste raw Python with both # TASKDECK_PROJECT_KEY: and # TASKDECK_PROJECT_ID: headers from the AI Pack. TaskDeck rejects missing/mismatched identities, generates the manifest ZIP and queues it for normal review.';
+      : pasteKind.value==='patch-ops'
+        ? 'Paste one JSON object with project:{key,id}, files:[{path,sha256,edits:[{old,new}]} or {path,create:"literal source"}]. Use observed SHA256. TaskDeck generates data-only OPS and queues it for review. No Python wrapper.'
+        : 'Legacy manual input only. Paste operator-authored Python with both identity headers. New AI patches use Compact OPS.';
   };
   updatePasteHelp();pasteKind.onchange=updatePasteHelp;
   pasteSource.oninput=()=>{pasteSubmit.disabled=!pasteSource.value.trim()||new TextEncoder().encode(pasteSource.value).length>8*1024*1024;};
@@ -811,7 +813,8 @@ function installPatchPanel(){
       const file=textual[0];
       if(file.size>8*1024*1024){app.showError(new Error('Text inputs must be under 8 MiB'));return;}
       file.text().then(text=>{
-        pasteKind.value=/\\.json$/i.test(file.name)?'collect':'patch-python';
+        let obj;try{obj=JSON.parse(text);}catch{}
+        pasteKind.value=obj&&Array.isArray(obj.files)?'patch-ops':obj&&Array.isArray(obj.actions)?'collect':/\\.json$/i.test(file.name)?'collect':'patch-python';
         pasteName.value=file.name.replace(/\\.(txt|json)$/i,'');
         pasteSource.value=text;
         updatePasteHelp();

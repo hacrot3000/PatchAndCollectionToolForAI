@@ -98,6 +98,10 @@ A package with both OPS and Python entrypoint, multiple Python entrypoints, unsa
 
 TaskDeck UCE produces a data-only OPS package with `uce_write` and `uce_remove`. Both are hash-guarded: `uce_write` requires the exact current file digest (`sha256`) and exact result digest (`new_sha256`) and refuses an unregistered destination; `uce_remove` requires the exact current digest. Both use the existing backup/rollback, preflight, diagnose mirror and mutation fence. UCE never contains a generated Python entrypoint and never falls back to one.
 
+## Compact OPS text (external AI, recommended)
+
+For text-only AI use Patch Tool → Paste text → PATCH · Compact OPS. One JSON object with `project:{key,id}` and `files:[...]`. Existing file: `{"path":"src/file.txt","sha256":"<observed 64 hex>","edits":[{"old":"unique exact old text","new":"replacement"}]}`; new file: `{"path":"src/new.txt","create":"literal source\n"}`. Optional `previous_failure:{patch_id or patch_file,action,reason}` preserves native failure lineage. Use actual paths and SHA256 from COLLECT; no guessed hash. Edits are sequential exact replacements, empty new deletes a span; existing native OPS newline semantics apply. New files use exact UTF-8 bytes and must not exist. TaskDeck creates manifest, preflight, rollback and data-only OPS ZIP. Paste only queues; native preflight and approval still apply. No commands, Python wrapper or base64. Use full data-only OPS ZIP for other supported native operations.
+
 ## Legacy clear-text PATCH (manual compatibility only)
 
 New AI requests must not use this route. The runtime retains the older explicit manual input for existing operator-authored packages.

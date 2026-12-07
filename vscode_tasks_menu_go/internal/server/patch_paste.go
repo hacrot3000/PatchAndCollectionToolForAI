@@ -296,6 +296,8 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 	slug := patchPasteSlug(request.Name)
 	var body []byte
 	switch request.Kind {
+	case "patch-ops":
+		body, err = pastedCompactOPSPackage(request.Text, identity, slug)
 	case "patch-python":
 		body, err = pastedPythonPackage(request.Text, identity, slug)
 	case "patch-manifest":
@@ -309,7 +311,7 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 			body, err = pastedCollectionPackage(data, identity, slug)
 		}
 	default:
-		http.Error(w, "paste kind must be patch-python, patch-manifest, patch-uce or collect", http.StatusBadRequest)
+		http.Error(w, "paste kind must be patch-ops, patch-python, patch-manifest, patch-uce or collect", http.StatusBadRequest)
 		return
 	}
 	if err != nil {
