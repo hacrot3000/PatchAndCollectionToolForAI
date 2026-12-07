@@ -67,3 +67,19 @@ func TestJournalRecallArchivedAssistantDecision(t *testing.T){
  got,e:=s.RecallJournalReceipt(x.ID,x.Owner,x.Workspace,x.ProjectID,x.Revision,BodyDigest([]byte(decision)),1,len(decision))
  if e!=nil||got.Text!=decision||got.Partial{t.Fatal("decision recall failed",e)}
 }
+
+func TestRecallJournalHistoryBoundSnapshotExactBytes(t *testing.T){
+ body:="aệb"
+ call:=HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"a"}
+ output:=HistoryItem{Type:"function_call_output",CallID:"a",Content:body}
+ digest:=BodyDigest([]byte(body))
+ h:=[]HistoryItem{call,output}
+ got,e:=RecallJournalHistory(h,digest,1,3)
+ if e!=nil||got.Text!="a"||got.End!=1||!got.Partial{t.Fatal(got,e)}
+ got,e=RecallJournalHistory(h,digest,2,4)
+ if e!=nil||got.Text!="ệ"||got.End!=4{t.Fatal(got,e)}
+ for _,rows:=range [][]HistoryItem{{output},{call,output,output},{call,call,output},{output,call},{ {Type:"function_call",Name:"taskdeck_database_execute",CallID:"a"},output }}{
+  if _,e=RecallJournalHistory(rows,digest,1,5);e==nil{t.Fatal("ambiguous or forbidden receipt")}
+ }
+ if _,e=RecallJournalHistory(h,digest,3,5);e==nil{t.Fatal("accepted mid-character range")}
+}

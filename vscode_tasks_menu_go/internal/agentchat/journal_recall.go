@@ -32,8 +32,17 @@ func journalRecallMatch(rows []HistoryItem,digest string)(string,bool){
 
 func journalEvidenceMatch(rows []HistoryItem,digest string)(string,string,bool){
  calls:=map[string]HistoryItem{}
+ seenCalls,seenOutputs,bad:=map[string]bool{},map[string]bool{},map[string]bool{}
+ for _,it:=range rows{
+  if it.CallID==""{continue}
+  switch it.Type{
+  case "function_call":if seenCalls[it.CallID]||seenOutputs[it.CallID]{bad[it.CallID]=true};seenCalls[it.CallID]=true
+  case "function_call_output":if seenOutputs[it.CallID]||!seenCalls[it.CallID]{bad[it.CallID]=true};seenOutputs[it.CallID]=true
+  }
+ }
  for _,it:=range rows{
   if it.Type=="assistant"&&BodyDigest([]byte(it.Content))==digest{return it.Content,digest,true}
+  if it.CallID==""||bad[it.CallID]{continue}
   if it.Type=="function_call"&&(it.Name=="taskdeck_collect_workspace"||it.Name==AIManifestToolName){
    calls[it.CallID]=it
    continue
@@ -85,14 +94,27 @@ func(s *Store)RecallJournalReceipt(id,owner,workspace,project string,revision ui
    }
   }
   if !found{return errors.New("historical receipt unavailable in bounded journal search")}
-  if !utf8.ValidString(text)||start>len(text)||!utf8.RuneStart(text[start-1]){return errors.New("receipt byte range starts outside a UTF-8 character boundary")}
-  if end>len(text){end=len(text)}
-  // Do not return a broken character or silently skip bytes. The caller
-  // receives the actual end offset and can continue at end+1.
-  for end<len(text)&&!utf8.RuneStart(text[end]){end--}
-  if end<start{return errors.New("receipt range too short for UTF-8 character")}
-  result=JournalRecall{Text:text[start-1:end],Start:start,End:end,Total:len(text),Partial:start!=1||end!=len(text)}
-  return nil
+  result,e=journalRecallExcerpt(text,start,end)
+  return e
  })
  return result,err
+}
+
+ // RecallJournalHistory reads only the caller's already verified immutable
+ // history. Authorization and snapshot binding are the caller's obligation.
+ // It does not search global stores or create an editable reference.
+func RecallJournalHistory(rows []HistoryItem,digest string,start,end int)(JournalRecall,error){
+ if !validGuardDigest(digest)||start<1||end<start||end-start>=JournalRecallMaxBytes{return JournalRecall{},ErrInvalidSession}
+ text,ok:=journalRecallMatch(rows,digest)
+ if !ok{return JournalRecall{},errors.New("historical receipt unavailable in bound snapshot")}
+ return journalRecallExcerpt(text,start,end)
+}
+
+func journalRecallExcerpt(text string,start,end int)(JournalRecall,error){
+ if !utf8.ValidString(text)||start>len(text)||!utf8.RuneStart(text[start-1]){return JournalRecall{},errors.New("receipt byte range starts outside a UTF-8 character boundary")}
+ if end>len(text){end=len(text)}
+ // Return exact bytes and actual end, never a broken UTF-8 character.
+ for end<len(text)&&!utf8.RuneStart(text[end]){end--}
+ if end<start{return JournalRecall{},errors.New("receipt range too short for UTF-8 character")}
+ return JournalRecall{Text:text[start-1:end],Start:start,End:end,Total:len(text),Partial:start!=1||end!=len(text)},nil
 }

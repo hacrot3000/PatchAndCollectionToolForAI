@@ -651,3 +651,34 @@ func TestAgentRunCollectCommandGrantMatrix(t *testing.T) {
   })
  }
 }
+
+func TestAgentRunJournalRecallFromVerifiedInput(t *testing.T){
+ s,_,_,spec:=providerToolRunFixture(t,"run-journal-recall")
+ spec,history:=enableRunAutomationFixture(t,s,spec,true,false)
+ var requests,reads atomic.Int32
+ body:="historical fixture marker"
+ s.AgentCollectionCall=func(_ string,_ patchtool.ProjectIdentity,_ []byte)string{reads.Add(1);return `{"status":"PASS","source":"native_patch_tool_collect","text_excerpt":"historical fixture marker"}`}
+ receipt:=`{"status":"PASS","source":"native_patch_tool_collect","text_excerpt":"historical fixture marker"}`
+ digest:=agentchat.BodyDigest([]byte(receipt))
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  switch requests.Add(1){
+  case 1:return agentchat.ResponsesResult{ResponseID:"r1",Calls:[]agentchat.FunctionCall{{CallID:"collect-before-recall",Name:"taskdeck_collect_workspace",Arguments:`{"actions":[{"type":"file","path":"main.go"}]}`}}},nil
+  case 2:args,_:=json.Marshal(map[string]string{"c":"recall J"+digest+" 1:512"});return agentchat.ResponsesResult{ResponseID:"r2",Calls:[]agentchat.FunctionCall{{CallID:"journal-recall",Name:"taskdeck_collect_workspace",Arguments:string(args)}}},nil
+  default:
+   if !strings.Contains(string(payload),"journal-recall")||!strings.Contains(string(payload),body){t.Error("historical receipt missing from continuation")}
+   return agentchat.ResponsesResult{ResponseID:"r3",Text:"Task complete."},nil
+  }
+ }
+ manager,err:=s.agentRunManager("local");if err!=nil{t.Fatal(err)};defer manager.Close()
+ if _,err=manager.Submit(spec,history);err!=nil{t.Fatal(err)}
+ waitForAgentRunStatus(t,manager,spec.RunID,agentrun.Completed)
+ record,_:=manager.Get(spec.RunID)
+ if reads.Load()!=1||requests.Load()!=3{t.Fatal("recall dispatched fresh read or stopped",reads.Load(),requests.Load())}
+ found:=false
+ for _,item:=range record.History{if item.Type=="function_call_output"&&item.CallID=="journal-recall"{
+  var v struct{Source string;Status string;Historical bool;Text string}
+  if json.Unmarshal([]byte(item.Content),&v)!=nil||v.Source!="journal_recall"||v.Status!="PASS"||!v.Historical||v.Text!=receipt{t.Fatal("invalid historical output",item.Content)}
+  found=true
+ }}
+ if !found{t.Fatal("journal receipt missing")}
+}

@@ -207,7 +207,11 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	} else if agentCollectHasScript(request) && !s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs) {
 		observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires independent pinned and current Auto execute COLLECT commands consent and collection.execute.approval_required scope. No command ran. Ask the owner to enable that setting and start a fresh authorized run if the snapshot or scope is missing. Manual COLLECT approval remains available. Do not enable Auto apply Patch or bypass policy.", false)
 	} else if isRecall && compactRecall.RefKind==agentJournalRecallKind {
-		observed=runCollectionDiagnostic("UCR_JOURNAL_MODE_UNAVAILABLE","Journal J recall/pin is not implemented in this Unified run path. No journal operation or native command ran. Reuse current run evidence or an existing C/L/F/H artifact handle; use targeted current COLLECT only for missing source. Do not rerun completed/UNKNOWN work.",false)
+		if compactRecall.Operation!=""{
+			observed=runCollectionDiagnostic("UCR_JOURNAL_MODE_UNAVAILABLE","Journal pin/unpin/pins are not supported in Unified runs. J recall of the bound immutable input is supported. No pin operation or native command ran. Reuse historical evidence; do not replay completed/UNKNOWN work.",false)
+		}else{
+			observed=agentRunJournalRecall(run,inputs,call,compactRecall)
+		}
 	} else if isRecall {
 		var text string
 		var partial bool
@@ -226,7 +230,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 				"partial": partial, "text": text,
 			})
 			observed = string(encoded)
-			nativeRead = true
+			// Immutable historical artifact, not a fresh native read.
 		}
 	} else {
 		// A repeated request shape is not proof that the source is unchanged.
@@ -405,4 +409,26 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 		return nil, "", err
 	}
 	return results, snapshot.ID, nil
+}
+
+ // The input snapshot was the exact provider history; the pending call is
+ // the only new request to resolve. Never search another run's live history
+ // or an unbound local session archive for a J digest.
+func agentRunJournalRecall(run agentrun.Record,inputs AgentRunInputs,call agentchat.HistoryItem,request agentUCRRecallRequest)string{
+ deny:=func(msg string)string{return runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE",msg+" No native command ran. Use an exact J digest in the bound input, existing C/L/F/H evidence, or targeted current COLLECT only for missing source; never replay completed/UNKNOWN work.",false)}
+ if request.Operation!=""||request.RefKind!=agentJournalRecallKind{return deny("Invalid journal recall operation.")}
+ if err:=verifyAgentRunSnapshotBinding(run.Spec,inputs.Snapshot);err!=nil{return deny("Immutable run input binding is unavailable.")}
+ if len(inputs.Snapshot.History)>=len(run.History){return deny("Pending call does not follow the bound input.")}
+ for i,item:=range inputs.Snapshot.History{if item!=run.History[i]||item.CallID==call.CallID{return deny("Run history differs from the immutable input.")}}
+ pending,ok:=pendingRunCollection(run.History)
+ if !ok||pending!=call||call.OriginRunID!=run.Spec.RunID||call.ProviderID!=run.Spec.ProviderID||call.ModelID!=run.Spec.ModelID||call.ParentTurnID!=run.Spec.ParentTurnID{return deny("Pending call provenance is invalid.")}
+ recall,err:=agentchat.RecallJournalHistory(inputs.Snapshot.History,request.Ref,request.Start,request.End)
+ if err!=nil{
+  switch err.Error(){
+  case "receipt byte range starts outside a UTF-8 character boundary","receipt range too short for UTF-8 character":return deny("Correct the 1-based UTF-8 byte range for this historical receipt.")
+  default:return deny("Historical receipt is unavailable in the bound snapshot or requested range.")
+  }
+ }
+ raw,_:=json.Marshal(map[string]any{"source":"journal_recall","status":"PASS","historical":true,"receipt_sha256":request.Ref,"start_byte":recall.Start,"end_byte":recall.End,"total_bytes":recall.Total,"partial":recall.Partial,"text":recall.Text})
+ return string(raw)
 }
