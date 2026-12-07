@@ -62,7 +62,7 @@ func (i *providerToolCallInvoker) recordTools(payload []byte) {
 func providerToolRunFixture(t *testing.T, runID string) (*Server, string, *providerToolCallInvoker, agentchat.RunSpec) {
 	t.Helper()
 	// This fixture explicitly exercises the retained legacy Python bridge.
-	t.Setenv("TASKDECK_EDIT_MODE","legacy")
+	historicalAgentModeFixture(t,"legacy")
 	s, sessionID := newAgentConversationFixture(t, "stateless")
 	project, err := patchtool.ReadProjectIdentity(s.Workspace)
 	if err != nil {

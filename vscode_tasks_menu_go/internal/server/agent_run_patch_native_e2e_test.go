@@ -223,7 +223,7 @@ func TestAgentRunNativePatchRoundTripExecutesOnceAcrossRestart(t *testing.T) {
 }
 
 func TestAgentRunNativeFailureCorrectionRetest(t *testing.T) {
-	t.Setenv("TASKDECK_EDIT_MODE","legacy")
+	historicalAgentModeFixture(t,"legacy")
 	s, conversation, provider := prepareRunAPIServer(t, true)
 	s.AgentRunExecutor=nil
 	provider.Models[0].ToolCalling=true

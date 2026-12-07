@@ -84,7 +84,7 @@ func newAgentConversationFixture(t *testing.T, mode string) (*Server, string) {
 	return s, view.Session.ID
 }
 func TestAgentChatMessagesPreviousResponseContextAndPersistence(t *testing.T) {
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	historicalAgentModeFixture(t,"legacy")
 	s, id := newAgentConversationFixture(t, "previous_response")
 	count := 0
 	s.AgentChatCall = func(ctx context.Context, p agentchat.ProviderConfig, key string, body []byte) (agentchat.ResponsesResult, error) {

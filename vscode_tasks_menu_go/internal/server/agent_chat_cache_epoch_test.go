@@ -372,8 +372,7 @@ func TestAgentCacheCorrectionPolicyUsesCurrentMutationMode(t *testing.T){
    if !strings.Contains(stable,agentPatchCorrectionPolicy)||strings.Contains(current,"PATCH CORRECTION"){t.Fatal("correction policy is not fixed")}
    correction:=agentPatchCorrectionModePolicy(true)
    switch mode{
-   case "uce":if !strings.Contains(correction,"taskdeck_edit")||strings.Contains(correction,"taskdeck_submit_patch"){t.Fatal("legacy schema in UCE correction")}
-   case "legacy":if !strings.Contains(correction,"taskdeck_submit_patch")||strings.Contains(correction,"taskdeck_edit"){t.Fatal("legacy schema lost")}
+   case "uce","legacy":if !strings.Contains(correction,"taskdeck_edit")||strings.Contains(correction,"taskdeck_submit_patch"){t.Fatal("legacy schema in UCE correction")}
    case "off":if !strings.Contains(correction,"Mutation is disabled"){t.Fatal("mutation denial lost")}
    }
    // The actual receipt remains the only failure fact; no synthetic

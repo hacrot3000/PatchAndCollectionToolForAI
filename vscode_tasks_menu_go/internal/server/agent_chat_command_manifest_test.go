@@ -197,7 +197,7 @@ func TestAgentExistingScriptInstructionsUseAcceptedManifest(t *testing.T) {
 	}
 }
 func TestAgentExistingScriptInstructionsDistinguishDirectShellFromNative(t *testing.T) {
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	historicalAgentModeFixture(t,"legacy")
 	for _, functions := range []bool{true, false} {
 		for _, auto := range []bool{true, false} {
 			x := agentchat.Session{ProjectID: "actual-project-id", AutoPatch: auto}

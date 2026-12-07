@@ -78,7 +78,7 @@ func TestUCPProviderPairedBenchmark(t *testing.T) {
 			if arm.compact {
 				mode = "uce"
 			}
-			t.Setenv("TASKDECK_EDIT_MODE", mode)
+			historicalAgentModeFixture(t,mode)
 			started := time.Now()
 			usage := &ucpBenchmarkUsage{api: provider.APIType}
 			ctx, cancel := context.WithTimeout(agentchat.WithDiagnosticSink(context.Background(), usage), 3*time.Minute)
@@ -301,7 +301,7 @@ func ucpRunSyntheticEditBenchmark(t *testing.T,s *Server,provider agentchat.Prov
  f:=newUCPSyntheticEdit(t,identity)
  mode:="legacy";instructions:="Use taskdeck_submit_patch with name, patch_python, empty patch_manifest. In the Python plan include exact TASKDECK_PROJECT_KEY and TASKDECK_PROJECT_ID comment headers, from pathlib import Path, from hashlib import sha256. Use one assert sha256(Path(...).read_bytes()).hexdigest() == quoted digest for each dependency in numerical order, then one assert Path(...).read_bytes() == bytes literal for each target in numerical order, then Path(...).write_bytes(bytes literal) for each target in numerical order. No other code. Project key "+identity.Key+"; project ID "+identity.ID+"."
  if compact{mode="uce";instructions=agentchat.UCEModeInstructions()+"\nUse a guard line with all 13 dependency F refs and explicit @F/r F:1/+ replacement per target."}
- t.Setenv("TASKDECK_EDIT_MODE",mode)
+ historicalAgentModeFixture(t,mode)
  instructions+="\nThis is an isolated benchmark. After an accepted synthetic result reply exactly DONE. No actual native command will be dispatched."
  cfg:=agentchat.RequestConfig{Model:model.ID,Mode:agentchat.Stateless,ReasoningEffort:model.DefaultReasoningEffort,Instructions:instructions,EnablePatchTool:!compact,EnableEditTool:compact,MaxOutputTokens:limit,Next:[]agentchat.HistoryItem{{Type:"user",Content:f.prompt}}}
  usage:=&ucpBenchmarkUsage{api:provider.APIType}

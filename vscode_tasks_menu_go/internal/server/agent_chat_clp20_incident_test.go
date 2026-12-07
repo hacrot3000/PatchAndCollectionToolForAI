@@ -18,7 +18,7 @@ import (
 // pre-seeded; no PATCH is executed by this fixture.
 func TestAgentCLP20LegacyCollectionFailurePreservesAcknowledgedPatches(t *testing.T) {
 	// This fixture asserts the exact verbose legacy wire contract, not UCP.
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	historicalAgentModeFixture(t,"legacy")
 	for _, failure := range []string{"timeout", "context_rejected", "stop", "progressive_retry_stop"} {
 		t.Run(failure, func(t *testing.T) {
 			s, id := newAgentConversationFixture(t, "stateless")

@@ -15,7 +15,7 @@ import (
 // real session. Compare same-revision consecutive final wire projections,
 // not epoch IDs or provider-specific token/cache estimates.
 func TestAgentCacheCrossRevisionWireFixture(t *testing.T){
- t.Setenv("TASKDECK_EDIT_MODE","legacy")
+ historicalAgentModeFixture(t,"legacy")
  for _,api:=range []string{"responses","chat_completions"}{
   t.Run(api,func(t *testing.T){
    p:=agentchat.ProviderConfig{APIType:api}

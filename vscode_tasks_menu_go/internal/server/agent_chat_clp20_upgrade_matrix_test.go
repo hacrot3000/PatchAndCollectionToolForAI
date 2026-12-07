@@ -17,7 +17,7 @@ import (
 
 func TestAgentCLP20ArchivedLegacyPackUnknownResumeAcrossUpgrade(t *testing.T){
 	// This fixture asserts the exact verbose legacy wire contract, not UCP.
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	historicalAgentModeFixture(t,"legacy")
  s,id:=newAgentConversationFixture(t,"previous_response")
  root:=t.TempDir()
  docs:=filepath.Join(root,"_patch_lib","docs")

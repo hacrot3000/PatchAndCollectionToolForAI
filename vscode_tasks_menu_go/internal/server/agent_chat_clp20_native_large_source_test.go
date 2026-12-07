@@ -36,7 +36,7 @@ func TestAgentCLP20NativeCompactTargeted150MiBSourceReceipt(t *testing.T){
 
 func testAgentCLP20NativeTargeted150MiBSourceReceipt(t *testing.T,compact bool){
  mode:="legacy";if compact{mode="uce"}
- t.Setenv("TASKDECK_EDIT_MODE",mode)
+ historicalAgentModeFixture(t,mode)
  s,id:=newAgentConversationFixture(t,"stateless")
  s.AgentCollectionCall=nil // real native worker, not protocol fixture
  _,testFile,_,ok:=runtime.Caller(0);if !ok{t.Fatal("cannot locate runtime")}
@@ -176,7 +176,7 @@ func TestPriorityManifestNativeCompactRangeCoverage(t *testing.T) {
 
 func testAgentCLP20NativeRangeExternalMutation(t *testing.T,compact bool) {
  mode:="legacy";if compact{mode="uce"}
- t.Setenv("TASKDECK_EDIT_MODE", mode)
+ historicalAgentModeFixture(t,mode)
  s, id := newAgentConversationFixture(t, "stateless")
  s.AgentCollectionCall = nil
  _, testFile, _, ok := runtime.Caller(0)
@@ -288,7 +288,7 @@ func testAgentCLP20NativeRangeExternalMutation(t *testing.T,compact bool) {
 // COLLECT on both sides. Wrapper success or a partial write is not acceptance.
 func TestAgentCLP20NativePatchMutationGuardMatrix(t *testing.T) {
 	// This fixture asserts the exact verbose legacy wire contract, not UCP.
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	historicalAgentModeFixture(t,"legacy")
  for _, tc := range []struct {
   name, body, decision, nativeStatus, finalSource string
   executed bool
