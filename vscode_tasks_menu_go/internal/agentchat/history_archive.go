@@ -102,6 +102,34 @@ func RedundantStandaloneContinuation(it HistoryItem) bool {
 // Referencing the segment happens in the primary session's atomic rename.
 // An interrupted pre-commit archive is unreferenced and can be overwritten
 // on a subsequent identical CAS attempt; no verified evidence is lost.
+// Select only unique completed read pairs whose two endpoints are in the
+// archivable prefix. Match over the entire history so a duplicate ID or a
+// pending output beyond the cutoff cannot strand half a pair. Positions,
+// not ledger order or adjacency, determine the serialized archive order.
+func markCompletedArchiveReads(history []HistoryItem,until int,protected map[string]bool,removed []bool){
+ calls,outputs:=map[string]int{},map[string]int{}
+ bad:=map[string]bool{}
+ for i,it:=range history{
+  if it.CallID==""{continue}
+  switch it.Type{
+  case "function_call":
+   if _,ok:=calls[it.CallID];ok{bad[it.CallID]=true}
+   if _,ok:=outputs[it.CallID];ok{bad[it.CallID]=true}
+   calls[it.CallID]=i
+  case "function_call_output":
+   if _,ok:=outputs[it.CallID];ok{bad[it.CallID]=true}
+   if _,ok:=calls[it.CallID];!ok{bad[it.CallID]=true}
+   outputs[it.CallID]=i
+  }
+ }
+ for id,start:=range calls{
+  end,ok:=outputs[id]
+  if !ok||bad[id]||protected[id]||start<1||end<=start||end>=until{continue}
+  if name:=history[start].Name;name!="taskdeck_collect_workspace"&&name!=AIManifestToolName{continue}
+  removed[start],removed[end]=true,true
+ }
+}
+
 func (s *Store) archiveCollectionHistory(x *Session) error {
  count:=len(x.History)
  // Archive only at the actual journal item/serialized-size limit.
@@ -123,37 +151,36 @@ func (s *Store) archiveCollectionHistory(x *Session) error {
  // reads normally have no tool record; never archive an exceptional one.
  protected:=make(map[string]bool,len(x.ToolCalls))
  for _,call:=range x.ToolCalls{protected[call.CallID]=true}
+ markCompletedArchiveReads(x.History,until,protected,removed)
  // Remove only completed read-only tool pairs, generated Collection fallback
  // observations, old assistant narration and redundant coordinator messages.
  // Never remove other human messages,
  // unresolved tool calls or a Patch proposal/result with provenance.
  for i:=1;i<until;i++{
   item:=x.History[i]
+  if removed[i]{continue}
   if RedundantStandaloneContinuation(item) {
-   removed[i]=true;archived=append(archived,item);continue
-  }
-  if item.Type=="function_call" && (item.Name=="taskdeck_collect_workspace" || item.Name==AIManifestToolName) && !protected[item.CallID] &&
-   i+1<until && x.History[i+1].Type=="function_call_output" &&
-   x.History[i+1].CallID==item.CallID {
-   removed[i],removed[i+1]=true,true
-   archived=append(archived,item,x.History[i+1]);i++
-   continue
+   removed[i]=true;continue
   }
   // A text request/receipt is one logical read. Do not archive the
   // assistant half at the active-window boundary and strand its output.
   if item.Type=="assistant" && CollectionTextObservation(x.History,i+1) {
    if i+1>=until{continue}
    removed[i],removed[i+1]=true,true
-   archived=append(archived,item,x.History[i+1]);i++
+   i++
    continue
   }
   if item.Type=="assistant" {
-   removed[i]=true;archived=append(archived,item);continue
+   removed[i]=true;continue
   }
   if CollectionTextObservation(x.History,i) {
-   removed[i]=true;archived=append(archived,item)
+   removed[i]=true
   }
  }
+ // Serialize marked items in original chronological order, even when
+ // multiple completed calls overlap. The existing ordered metadata
+ // restores the exact original prefix; no new archive format needed.
+ for i:=1;i<until;i++{if removed[i]{archived=append(archived,x.History[i])}}
  if len(archived)==0 {return nil}
  for _,it:=range archived{
   if err:=validHistoryItem(it);err!=nil{return fmt.Errorf("invalid archived observation: %w",err)}

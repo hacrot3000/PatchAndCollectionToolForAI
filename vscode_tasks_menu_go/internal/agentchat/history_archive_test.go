@@ -263,3 +263,42 @@ func TestOrderedCollectionArchiveRestoresExactInterleaving(t *testing.T){
  if _,n,why,e=store.RestoreOrderedCollectionHistory(x);e!=nil||n!=0||why!="legacy_order_unavailable"{t.Fatal("legacy order guessed",n,why,e)}
  if _,e=store.ArchivedCollectionHistory(x.ID,x.Owner,x.HistoryArchiveParts);e!=nil{t.Fatal("legacy audit unavailable",e)}
 }
+
+
+func TestArchiveInterleavedReadBatchesAndRestoreExactOrder(t *testing.T){
+ dir:=filepath.Join(t.TempDir(),"private")
+ store,e:=NewStore(dir);if e!=nil{t.Fatal(e)}
+ x,e:=NewSession("local","/project","id","provider","model",Stateless);if e!=nil{t.Fatal(e)}
+ x.History=[]HistoryItem{{Type:"user",Content:"Original goal"}}
+ for i:=0;i<70;i++{
+  a,b:=fmt.Sprintf("collect-%d",i),fmt.Sprintf("manifest-%d",i)
+  x.History=append(x.History,HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:a,Arguments:"{}"},HistoryItem{Type:"function_call",Name:AIManifestToolName,CallID:b,Arguments:"{}"})
+  if i==5{x.History=append(x.History,HistoryItem{Type:"user",Content:"Preserve the existing schema"})}
+  x.History=append(x.History,HistoryItem{Type:"function_call_output",CallID:a,Content:"exact result "+a},HistoryItem{Type:"function_call_output",CallID:b,Content:"exact result "+b})
+ }
+ expected,_:=json.Marshal(x.History)
+ x,e=store.Save(x,0);if e!=nil||x.HistoryArchiveParts==0||len(x.History)>maxItems{t.Fatal("interleaved history saturated journal",e)}
+ if !strings.Contains(fmt.Sprint(x.History),"Preserve the existing schema"){t.Fatal("owner instruction archived")}
+ store,e=NewStore(dir);if e!=nil{t.Fatal(e)}
+ projected,_,n,why,e:=store.RestoreOrderedHistory(x)
+ if e!=nil||n==0||why!="complete"{t.Fatal("restore failed",n,why,e)}
+ actual,_:=json.Marshal(projected.History)
+ if string(expected)!=string(actual){t.Fatal("interleaved restore altered source order")}
+ recall,e:=store.RecallJournalReceipt(x.ID,x.Owner,x.Workspace,x.ProjectID,x.Revision,BodyDigest([]byte("exact result collect-0")),1,512)
+ if e!=nil||recall.Text!="exact result collect-0"||recall.Partial{t.Fatal("archived batch receipt recall",e)}
+}
+
+func TestArchiveReadPairSelectionRejectsAmbiguousAndProtectedEndpoints(t *testing.T){
+ call:=func(id,name string)HistoryItem{return HistoryItem{Type:"function_call",CallID:id,Name:name,Arguments:"{}"}}
+ output:=func(id string)HistoryItem{return HistoryItem{Type:"function_call_output",CallID:id,Content:"receipt"}}
+ h:=[]HistoryItem{{Type:"user",Content:"goal"},
+ call("a","taskdeck_collect_workspace"),call("b",AIManifestToolName),output("a"),output("b"),
+ call("protected","taskdeck_collect_workspace"),output("protected"),
+ call("mutation","taskdeck_submit_patch"),output("mutation"),
+ call("duplicate","taskdeck_collect_workspace"),output("duplicate"),
+ call("pending","taskdeck_collect_workspace"),call("boundary","taskdeck_collect_workspace"),
+ output("duplicate"),output("boundary")}
+ removed:=make([]bool,len(h))
+ markCompletedArchiveReads(h,13,map[string]bool{"protected":true},removed)
+ for i,got:=range removed{if got!=(i>=1&&i<=4){t.Fatal("unsafe archival endpoint",i,got)}}
+}
