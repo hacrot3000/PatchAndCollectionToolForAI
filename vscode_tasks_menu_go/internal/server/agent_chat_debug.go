@@ -91,6 +91,8 @@ type agentDebugTrace struct {
 	ProviderID    string            `json:"provider_id,omitempty"`
 	ModelID       string            `json:"model_id,omitempty"`
 	Events        []agentDebugEvent `json:"events"`
+	// One immutable, validated terminal sample per Unified attempt trace.
+	UnifiedContextUsage *agentUnifiedUsageSample `json:"unified_context_usage,omitempty"`
 	payload       agentDebugPayload
 }
 type agentDebugOwner struct {

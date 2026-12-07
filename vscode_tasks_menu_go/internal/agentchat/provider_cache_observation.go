@@ -317,7 +317,7 @@ func(s *Store)ReadContextUsageView(id,owner string,revision uint64)(*ContextUsag
   if x.Owner!=owner||!s.matchesProject(x){return ErrNotFound}
   if x.Revision!=revision{return ErrStaleRevision}
   path:=s.cacheObservationPath(id)
-  fi,e:=os.Lstat(path);if os.IsNotExist(e){return nil,nil};if e!=nil{return e}
+  fi,e:=os.Lstat(path);if os.IsNotExist(e){return nil};if e!=nil{return e}
   if !fi.Mode().IsRegular()||fi.Mode().Perm()&0077!=0||fi.Size()>maxCacheObservationBytes{return ErrInvalidSession}
   raw,e:=os.ReadFile(path);if e!=nil{return e}
   var v cacheObservation

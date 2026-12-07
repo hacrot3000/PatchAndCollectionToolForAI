@@ -240,5 +240,6 @@ func(r ownerAgentRunProviderResolver) BeginProviderAttemptCacheDiagnostics(ctx c
   recordUnifiedAttemptBudget(recorder,spec,attempt,m,meta.RequestSHA256,outcome)
   if outcome==agentchat.AttemptResponse&&usage.FieldEvidence()!=""{recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.usage_fields",SafeMessage:usage.FieldEvidence()})}
   recorder.RecordProviderDiagnostic(agentchat.DiagnosticEvent{Level:"info",Stage:"provider_cache",Event:"cache.sample",SafeMessage:usage.ExperimentSample(input,outcome==agentchat.AttemptResponse),Duration:elapsed})
+  recorder.recordUnifiedContextUsage(usage,outcome==agentchat.AttemptResponse)
  }
 }

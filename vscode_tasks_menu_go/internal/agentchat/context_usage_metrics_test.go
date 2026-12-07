@@ -69,3 +69,10 @@ func TestContextUsageAggregateDoesNotDoubleCountOrInventUsage(t *testing.T){
  if _,e=s.ReadContextUsageView(x.ID,"foreign",x.Revision);e==nil{t.Fatal("foreign usage")}
  if _,e=s.ReadContextUsageView(x.ID,x.Owner,x.Revision+1);e==nil{t.Fatal("stale usage")}
 }
+
+func TestContextUsageViewMissingSidecarIsUnavailableNotFailure(t *testing.T){
+ s,x,_:=sendingAttemptFixture(t)
+ view,e:=s.ReadContextUsageView(x.ID,x.Owner,x.Revision)
+ if e!=nil||view!=nil{t.Fatal("missing observation must be unavailable",view,e)}
+ if _,e=s.ReadContextUsageView(x.ID,"foreign",x.Revision);e==nil{t.Fatal("missing sidecar bypassed owner fence")}
+}

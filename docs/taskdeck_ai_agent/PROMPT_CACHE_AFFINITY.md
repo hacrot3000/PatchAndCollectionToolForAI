@@ -513,3 +513,14 @@ Add numeric, owner/project/revision-fenced read-only last-observed provider-scop
 OPEN: Unified metrics parity, persistent local-build accounting beyond debug retention, final long-task integrated regression, live matched workload quality/cost comparison. Do not infer current quality or cache hit from these counters alone.
 
 Rebased CTX-P1-03 B onto 561489ad, preserving concurrent tool-denial recovery changes and revised schema test. Journal metrics are emitted before the collection guard's event, retaining the verified-stall fence.
+
+
+### CTX-P1-03 C — repair usage-view build and Unified terminal usage parity (2026-12-07)
+
+Base cb32918c. Core CI 47008069234 failed both jobs: provider_cache_observation.go:320 inside withLock(func() error) returned (nil,nil) for missing sidecar. Correct to single nil; outer view remains nil with nil error. Add regression for absent sidecar and owner fence.
+
+Unified already uses a separate owner-scoped debug trace per actual provider attempt. Attach one immutable bounded terminal numeric usage sample per trace via existing cache diagnostics callback, never duplicate a callback or copy raw usage/provider text. Input/output/reasoning/read/write preserve missing vs reported zero, invalid counts excluded, reasoning subset not added to output. Comparable cached/uncached and weighted hit only for a reported positive inclusive input denominator. Export separate unified_context_usage summary over retained visible traces, not combined with Legacy durable provider-scope totals. Clear/owner/session/retention boundaries unchanged. No additional sidecar, provider request, prompt/schema/config changes, admission/ACK or compaction behavior. Regression source covers duplicate callback, failed attempt, missing usage, exact zero, mixed observed attempts, pointer isolation, scope and Clear. No local Go execution; auto CI pending.
+
+OPEN: final CTX-P1-04 integration, Unified full optional-history recovery/pin/recall (immutable snapshots must remain authoritative), live matched task quality/cost comparison. Unified usage is bounded debug-window telemetry, not durable lifetime billing. No live benchmark claimed.
+
+Rebased onto ecb5fca1; concurrent Unified journal recall/denial recovery changes preserved. Verify the concurrent recall implementation in CTX-P1-04 rather than duplicating it.

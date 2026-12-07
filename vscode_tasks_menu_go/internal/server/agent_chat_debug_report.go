@@ -219,6 +219,7 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
      "tool_reliability":agentToolReliability(sess.History),
      "context_metrics":agentContextMetrics(sess,traces,marker.At),
      "context_usage":usage,"context_usage_state":usageState,
+     "unified_context_usage":agentUnifiedContextUsage(sess.ID,traces,marker.At),
      "continuation_diagnostic":continuationDiagnostic,
     })
    }
