@@ -122,12 +122,25 @@ func agentReliabilityTool(h agentchat.HistoryItem)string{
  return ""
 }
 func agentReliabilityOutcome(raw string)string{
- var v struct{Status string `json:"status"`;S string `json:"s"`;Partial bool `json:"partial"`; P json.RawMessage `json:"p"`; PartialEvidence bool `json:"partial_evidence_available"`; Error struct{Code string `json:"code"`} `json:"error"`}
+ var v struct{Status string `json:"status"`;S string `json:"s"`;Source string `json:"source"`;Partial bool `json:"partial"`; P json.RawMessage `json:"p"`; PartialEvidence bool `json:"partial_evidence_available"`; Clipped bool `json:"text_excerpt_truncated"`; X json.RawMessage `json:"x"`; Content string `json:"content"`; T json.RawMessage `json:"t"`; Catalog json.RawMessage `json:"catalog"`; C json.RawMessage `json:"c"`}
  if json.Unmarshal([]byte(raw),&v)!=nil{return ""}
  status:=v.Status;if status==""{status=v.S}
  switch status{
- case "PASS":if v.Partial||v.PartialEvidence||string(v.P)=="true"{return "INCOMPLETE"};return "PASS"
- case "help","catalog","delivered_part","ok","part","document","full_sync":return "PASS"
+ case "PASS":
+  if v.Partial||v.PartialEvidence||v.Clipped||string(v.P)=="true"{return "INCOMPLETE"}
+  // Compact x means clipping on read receipts, but execution on UCE.
+  if string(v.X)=="true"&&(v.Source=="native_patch_tool_collect"||v.Source=="native_collection_recall"||v.Source=="journal_recall"||len(v.T)>0){return "INCOMPLETE"}
+  return "PASS"
+ case "help","delivered_part","ok","part","document","full_sync":
+  var compactText string
+  _=json.Unmarshal(v.T,&compactText)
+  if v.Content!=""||compactText!=""{return "PASS"}
+  return ""
+ case "catalog":
+  var catalog []json.RawMessage
+  if json.Unmarshal(v.Catalog,&catalog)==nil&&len(catalog)>0{return "PASS"}
+  if json.Unmarshal(v.C,&catalog)==nil&&len(catalog)>0{return "PASS"}
+  return ""
  case "REJECTED","not_found","exhausted":return "REJECTED"
  case "FAIL","FAILED","PREFLIGHT_FAIL":return "FAIL"
  case "INCOMPLETE","PARTIAL":return "INCOMPLETE"
@@ -142,7 +155,7 @@ func agentReliabilityReason(raw string)string{
  var v struct{Code string;Reason string `json:"reason_code"`;Message string;Error struct{Code string}}
  if json.Unmarshal([]byte(raw),&v)!=nil{return ""}
  code:=v.Error.Code;if code==""{code=v.Code};if code==""{code=v.Reason}
- if code=="UCE_INVALID"{fields:=strings.Fields(v.Message);if len(fields)>0{code=strings.TrimSuffix(strings.TrimPrefix(fields[0],"code="),":")}}
+ if code=="UCE_INVALID"{fields:=strings.Fields(v.Message);if len(fields)>0&&(strings.HasPrefix(fields[0],"code=UCE_")||strings.HasPrefix(fields[0],"UCE_")&&strings.HasSuffix(fields[0],":")){code=strings.TrimSuffix(strings.TrimPrefix(fields[0],"code="),":")}}
  if agentNonretryableNativeDenialCode(code){return code}
  switch code{
  case "COLLECT_SCHEMA_INVALID","INVALID_COLLECTION_REQUEST","COLLECTION_NO_PROGRESS","COLLECTION_IDENTITY_REJECTED","AI_MANIFEST_INVALID","AI_MANIFEST_UNAVAILABLE","NATIVE_COLLECTION_FAILED","COLLECTION_RESULT_UNAVAILABLE",

@@ -57,5 +57,20 @@ func TestAgentToolReliabilityObservedRepairWindows(t *testing.T){
  if c.FirstObserved!=1||c.FirstPass!=0||c.RepairFollowups!=2||c.RepairPass!=1||c.RepeatedDenials!=1{t.Fatalf("unexpected repair stats: %+v",c)}
  if c:=report["tools"].(map[string]*agentToolReliabilityCount)["collect"];c.FirstObserved!=1||c.FirstPass!=1{t.Fatal(c)}
  if len(agentToolReliabilityScoped(h,"other","p")["tools"].(map[string]*agentToolReliabilityCount))!=0{t.Fatal("inherited run counted")}
- if got:=agentReliabilityOutcome(`{"s":"delivered_part","p":2}`);got!="PASS"{t.Fatal("manifest part confused with partial",got)}
+ if got:=agentReliabilityOutcome(`{"s":"delivered_part","p":2,"t":"document"}`);got!="PASS"{t.Fatal("manifest part confused with partial",got)}
+}
+
+func TestAgentReliabilityDistinguishesClippedAndManifestReceipts(t *testing.T){
+ for _,tc:=range []struct{raw,want string}{
+  {`{"status":"PASS","source":"native_patch_tool_collect","text_excerpt_truncated":true,"error":"fixture"}`,"INCOMPLETE"},
+  {`{"s":"PASS","x":true,"t":"source excerpt"}`,"INCOMPLETE"},
+  {`{"s":"PASS","x":true,"m":"CHANGED"}`,"PASS"},
+  {`{"status":"help","content":"grammar"}`,"PASS"},
+  {`{"status":"help"}`,""},
+  {`{"status":"catalog","catalog":[]}`,""},
+  {`{"status":"catalog","catalog":[{"name":"UCC"}]}`,"PASS"},
+  {`{"s":"catalog","c":[{"n":"UCC","p":1}]}`,"PASS"},
+  {`{"status":"PASS","error":"diagnostic metadata"}`,"PASS"},
+ }{if got:=agentReliabilityOutcome(tc.raw);got!=tc.want{t.Fatal(tc.raw,got,tc.want)}}
+ if got:=agentReliabilityReason(`{"reason_code":"UCE_INVALID","message":"generic safe diagnosis"}`);got!="UCE_INVALID"{t.Fatal("generic UCE reason lost",got)}
 }
