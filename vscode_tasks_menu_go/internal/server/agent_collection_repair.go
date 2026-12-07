@@ -50,7 +50,7 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   example=`{"actions":[{"type":"command","execution":"run","argv":["python3","known-existing-script.py"],"tail_lines":80}]}`
   if compact{example=agentRepairUCCExample("cmd execution=run tail_lines=80 python3 known-existing-script.py")}
  }else if strings.Contains(message,"recall ")||strings.Contains(message,"journal recall")||strings.Contains(message,"pin operations")||strings.Contains(message,"pin/unpin")||strings.Contains(message,"journal digest"){
-  expected="Recall is a separate compact c call: recall F/H/L start:end (lines), recall C path start:end, recall J<full SHA256> start:end (bytes, <=16 KiB). Quote paths with spaces. Use only existing handles; pin/unpin J and pins are separate Legacy calls; Unified supports bound-snapshot J recall only."
+  expected="Recall is a separate compact c call: recall F/H/L start:end (lines), recall C path start:end, recall J<full SHA256> start:end (bytes, <=16 KiB). Quote paths with spaces. Use only existing handles; pin/unpin J and pins are separate calls; Unified pins are run-scoped."
   example=agentRepairUCCExample("recall F1 1:40")
  }else if strings.Contains(message,"UCC_"){
   expected="UCC: one verb and operands per line; quote paths with spaces. No shell inference."

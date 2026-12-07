@@ -181,6 +181,8 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	repairCount := agentRunCollectionRepairCount(run.History, run.Spec.ParentTurnID)
 	observed := ""
 	nativeRead := false
+	var journalPins []agentchat.EvidencePinRef
+	journalPinsChanged:=false
 	ucmScope := agentUCMScope(inputs.ExecutionWorkspacePath, identity, e.owner, run.Spec.ConversationID, run.Spec.RunID)
 	compactRecall, isRecall, recallParseErr := agentParseCompactRecall(call.Arguments)
 	request, validationErr := agentNativeCollectionRequest(call.Arguments, identity, false, agentUCMPathResolver(inputs.ExecutionWorkspacePath, ucmScope), s.agentUCCurrentResolver(e.owner, run.Spec.ConversationID))
@@ -208,7 +210,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires independent pinned and current Auto execute COLLECT commands consent and collection.execute.approval_required scope. No command ran. Ask the owner to enable that setting and start a fresh authorized run if the snapshot or scope is missing. Manual COLLECT approval remains available. Do not enable Auto apply Patch or bypass policy.", false)
 	} else if isRecall && compactRecall.RefKind==agentJournalRecallKind {
 		if compactRecall.Operation!=""{
-			observed=runCollectionDiagnostic("UCR_JOURNAL_MODE_UNAVAILABLE","Journal pin/unpin/pins are not supported in Unified runs. J recall of the bound immutable input is supported. No pin operation or native command ran. Reuse historical evidence; do not replay completed/UNKNOWN work.",false)
+			observed,journalPins,journalPinsChanged=agentRunJournalPins(run,inputs,call,compactRecall)
 		}else{
 			observed=agentRunJournalRecall(run,inputs,call,compactRecall)
 		}
@@ -296,6 +298,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	if policy != nil {
 		updated := *policy
 		updated.CollectionProgress = runCollectionProgressUpdate(e.owner, run, inputs, identity, call, request, observed, nativeRead)
+		if journalPinsChanged{updated.JournalPins=journalPins}
 		policy = &updated
 	}
 	snapshot, err := store.CreateWithPolicy(run.Spec.OwnerWorkspaceID, run.Spec.ConversationID, inputs.ProjectID, history, inputs.Snapshot.SourceRefs, policy)
@@ -417,11 +420,7 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 func agentRunJournalRecall(run agentrun.Record,inputs AgentRunInputs,call agentchat.HistoryItem,request agentUCRRecallRequest)string{
  deny:=func(msg string)string{return runCollectionDiagnostic("UCR_RECALL_UNAVAILABLE",msg+" No native command ran. Use an exact J digest in the bound input, existing C/L/F/H evidence, or targeted current COLLECT only for missing source; never replay completed/UNKNOWN work.",false)}
  if request.Operation!=""||request.RefKind!=agentJournalRecallKind{return deny("Invalid journal recall operation.")}
- if err:=verifyAgentRunSnapshotBinding(run.Spec,inputs.Snapshot);err!=nil{return deny("Immutable run input binding is unavailable.")}
- if len(inputs.Snapshot.History)>=len(run.History){return deny("Pending call does not follow the bound input.")}
- for i,item:=range inputs.Snapshot.History{if item!=run.History[i]||item.CallID==call.CallID{return deny("Run history differs from the immutable input.")}}
- pending,ok:=pendingRunCollection(run.History)
- if !ok||pending!=call||call.OriginRunID!=run.Spec.RunID||call.ProviderID!=run.Spec.ProviderID||call.ModelID!=run.Spec.ModelID||call.ParentTurnID!=run.Spec.ParentTurnID{return deny("Pending call provenance is invalid.")}
+ if err:=agentRunJournalInputBinding(run,inputs,call);err!=nil{return deny(err.Error())}
  recall,err:=agentchat.RecallJournalHistory(inputs.Snapshot.History,request.Ref,request.Start,request.End)
  if err!=nil{
   switch err.Error(){
@@ -431,4 +430,39 @@ func agentRunJournalRecall(run agentrun.Record,inputs AgentRunInputs,call agentc
  }
  raw,_:=json.Marshal(map[string]any{"source":"journal_recall","status":"PASS","historical":true,"receipt_sha256":request.Ref,"start_byte":recall.Start,"end_byte":recall.End,"total_bytes":recall.Total,"partial":recall.Partial,"text":recall.Text})
  return string(raw)
+}
+
+func agentRunJournalInputBinding(run agentrun.Record,inputs AgentRunInputs,call agentchat.HistoryItem)error{
+ if err:=verifyAgentRunSnapshotBinding(run.Spec,inputs.Snapshot);err!=nil{return errors.New("Immutable run input binding is unavailable.")}
+ if len(inputs.Snapshot.History)>=len(run.History){return errors.New("Pending call does not follow the bound input.")}
+ for i,item:=range inputs.Snapshot.History{if item!=run.History[i]||item.CallID==call.CallID{return errors.New("Run history differs from the immutable input.")}}
+ pending,ok:=pendingRunCollection(run.History)
+ if !ok||pending!=call||call.OriginRunID!=run.Spec.RunID||call.ProviderID!=run.Spec.ProviderID||call.ModelID!=run.Spec.ModelID||call.ParentTurnID!=run.Spec.ParentTurnID{return errors.New("Pending call provenance is invalid.")}
+ return nil
+}
+
+// Pure transformation. Commit pins and tool output together in the new
+// immutable snapshot; no sidecar mutation or legacy session CAS is needed.
+// A later independent run is a new pin scope.
+func agentRunJournalPins(run agentrun.Record,inputs AgentRunInputs,call agentchat.HistoryItem,request agentUCRRecallRequest)(string,[]agentchat.EvidencePinRef,bool){
+ deny:=func(msg string)(string,[]agentchat.EvidencePinRef,bool){return runCollectionDiagnostic("JOURNAL_PIN_UNAVAILABLE",msg+" No native command ran. Use pins to inspect this run; correct only the exact historical reference or capacity. Never replay completed/UNKNOWN work.",false),nil,false}
+ if err:=agentRunJournalInputBinding(run,inputs,call);err!=nil{return deny(err.Error())}
+ if inputs.Snapshot.Policy==nil||inputs.Snapshot.Policy.RunBinding==nil||request.RefKind!=agentJournalRecallKind{return deny("Run pin scope unavailable.")}
+ pins:=append([]agentchat.EvidencePinRef{},inputs.Snapshot.Policy.JournalPins...)
+ at:=-1
+ for i,p:=range pins{if p.Digest=="J"+request.Ref{at=i;break}}
+ switch request.Operation{
+ case "pin":
+  if at<0{
+   if len(pins)>=agentchat.MaxEvidencePins{return deny("Pin capacity reached; unpin an unused reference first.")}
+   p,err:=agentchat.JournalPinReference(inputs.Snapshot.History,request.Ref)
+   if err!=nil{return deny(err.Error())}
+   pins=append(pins,p)
+  }
+ case "unpin":if at>=0{pins=append(pins[:at],pins[at+1:]...)}
+ case "pins":
+ default:return deny("Invalid pin operation.")
+ }
+ raw,_:=json.Marshal(map[string]any{"s":"PASS","pins":pins,"historical":true,"scope":"run"})
+ return string(raw),pins,true
 }

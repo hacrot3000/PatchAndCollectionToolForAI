@@ -118,3 +118,13 @@ func journalRecallExcerpt(text string,start,end int)(JournalRecall,error){
  if end<start{return JournalRecall{},errors.New("receipt range too short for UTF-8 character")}
  return JournalRecall{Text:text[start-1:end],Start:start,End:end,Total:len(text),Partial:start!=1||end!=len(text)},nil
 }
+
+ // JournalPinReference validates a pin against exact eligible history. Only
+ // metadata is returned; immutable input already holds the historical bytes.
+func JournalPinReference(rows []HistoryItem,digest string)(EvidencePinRef,error){
+ if !validGuardDigest(digest){return EvidencePinRef{},ErrInvalidSession}
+ text,ok:=journalRecallMatch(rows,digest)
+ if !ok{return EvidencePinRef{},errors.New("historical journal evidence unavailable")}
+ if len(text)==0||len(text)>MaxEvidencePinBytes||!utf8.ValidString(text){return EvidencePinRef{},errors.New("pin requires exact text up to 32 KiB; use existing artifact recall for larger data")}
+ return EvidencePinRef{Digest:"J"+digest,Bytes:len(text)},nil
+}

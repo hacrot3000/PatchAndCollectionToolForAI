@@ -55,6 +55,9 @@ type ContextSnapshotPolicy struct {
 	CollectionProgress json.RawMessage `json:"collection_progress,omitempty"`
  // Optional for pre-policy snapshots; absence preserves the original digest.
  CollectionGuardPolicy *CollectionGuardPolicySnapshot `json:"collection_guard_policy,omitempty"`
+ // Run-local historical retention metadata, not mutation authority. Old
+ // snapshots retain their digest because absent pins are omitted.
+ JournalPins []agentchat.EvidencePinRef `json:"journal_pins,omitempty"`
 }
 
 // CollectionGuardPolicySnapshot pins advisory thresholds, not permissions.
@@ -129,6 +132,7 @@ func (s *SnapshotStore) CreateWithPolicy(ownerWorkspaceID, conversationID, proje
 	if err := validateSnapshotPolicy(policy, ownerWorkspaceID, conversationID); err != nil {
 		return ContextSnapshot{}, err
 	}
+	if err:=validateSnapshotJournalPins(policy,history);err!=nil{return ContextSnapshot{},err}
 	payload, err := marshalSnapshotPayload(history, sourceRefs, policy)
 	if err != nil || len(payload) > maxSnapshotBytes {
 		return ContextSnapshot{}, errors.New("context snapshot exceeds size limit")
@@ -269,6 +273,7 @@ func cloneSnapshotPolicy(policy *ContextSnapshotPolicy) *ContextSnapshotPolicy {
 	}
 	copy := *policy
 	copy.CollectionProgress=append(json.RawMessage(nil),policy.CollectionProgress...)
+	copy.JournalPins=append([]agentchat.EvidencePinRef(nil),policy.JournalPins...)
  if policy.CollectionGuardPolicy!=nil{v:=*policy.CollectionGuardPolicy;copy.CollectionGuardPolicy=&v}
 	if policy.RunBinding!=nil{binding:=*policy.RunBinding;copy.RunBinding=&binding}
 	if policy.Automation.AutoCollection != nil {
@@ -298,4 +303,19 @@ func validSnapshotHistoryItem(item agentchat.HistoryItem) bool {
 	default:
 		return false
 	}
+}
+
+ // No derived snapshot may silently drop the exact historical representation
+ // while retaining its pin. Unified recovery currently preserves all input.
+func validateSnapshotJournalPins(policy *ContextSnapshotPolicy,history []agentchat.HistoryItem)error{
+ if policy==nil||len(policy.JournalPins)==0{return nil}
+ if policy.RunBinding==nil||len(policy.JournalPins)>agentchat.MaxEvidencePins{return errors.New("invalid run journal pin scope or capacity")}
+ seen:=map[string]bool{}
+ for _,pin:=range policy.JournalPins{
+  if len(pin.Digest)!=65||pin.Digest[0]!='J'||seen[pin.Digest]{return errors.New("invalid run journal pin")}
+  seen[pin.Digest]=true
+  exact,err:=agentchat.JournalPinReference(history,pin.Digest[1:])
+  if err!=nil||exact!=pin{return errors.New("run journal pin missing exact historical evidence")}
+ }
+ return nil
 }

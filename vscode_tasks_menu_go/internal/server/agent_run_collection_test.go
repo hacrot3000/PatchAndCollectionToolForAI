@@ -682,3 +682,35 @@ func TestAgentRunJournalRecallFromVerifiedInput(t *testing.T){
  }}
  if !found{t.Fatal("journal receipt missing")}
 }
+
+func TestAgentRunJournalPinsPersistInDerivedSnapshot(t *testing.T){
+ s,_,_,spec:=providerToolRunFixture(t,"run-journal-pin")
+ spec,history:=enableRunAutomationFixture(t,s,spec,true,false)
+ var requests,reads atomic.Int32
+ receipt:=`{"status":"PASS","source":"native_patch_tool_collect","text_excerpt":"pin fixture"}`
+ digest:=agentchat.BodyDigest([]byte(receipt))
+ s.AgentCollectionCall=func(_ string,_ patchtool.ProjectIdentity,_ []byte)string{reads.Add(1);return receipt}
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  n:=requests.Add(1)
+  if n==1{return agentchat.ResponsesResult{ResponseID:"p1",Calls:[]agentchat.FunctionCall{{CallID:"pin-source",Name:"taskdeck_collect_workspace",Arguments:`{"actions":[{"type":"file","path":"main.go"}]}`}}},nil}
+  var c string
+  switch n{case 2:c="pin J"+digest;case 3:c="pins";case 4:c="unpin J"+digest;case 5:c="pins";default:return agentchat.ResponsesResult{ResponseID:"p-end",Text:"Task complete."},nil}
+  args,_:=json.Marshal(map[string]string{"c":c})
+  return agentchat.ResponsesResult{ResponseID:fmt.Sprint(n),Calls:[]agentchat.FunctionCall{{CallID:fmt.Sprintf("pin-%d",n),Name:"taskdeck_collect_workspace",Arguments:string(args)}}},nil
+ }
+ manager,err:=s.agentRunManager("local");if err!=nil{t.Fatal(err)};defer manager.Close()
+ if _,err=manager.Submit(spec,history);err!=nil{t.Fatal(err)}
+ waitForAgentRunStatus(t,manager,spec.RunID,agentrun.Completed)
+ record,_:=manager.Get(spec.RunID)
+ if reads.Load()!=1||requests.Load()!=6{t.Fatal("pin unexpectedly dispatched native read",reads.Load(),requests.Load())}
+ found:=0
+ for _,it:=range record.History{
+  if it.Type!="function_call_output"||!strings.HasPrefix(it.CallID,"pin-")||it.CallID=="pin-source"{continue}
+  var v struct{S string;Pins []agentchat.EvidencePinRef;Scope string}
+  if json.Unmarshal([]byte(it.Content),&v)!=nil||v.S!="PASS"||v.Scope!="run"{t.Fatal("invalid pin output",it.Content)}
+  want:=0;if it.CallID=="pin-2"||it.CallID=="pin-3"{want=1}
+  if len(v.Pins)!=want||want==1&&v.Pins[0].Digest!="J"+digest{t.Fatal("pin state lost",it.Content)}
+  found++
+ }
+ if found!=4{t.Fatal("missing pin receipts",found)}
+}
