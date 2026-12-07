@@ -286,7 +286,7 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 			}
 			continue
 		}
-		if toolAvailable && i == 0 && len(result.Calls) == 1 && call.Name == "taskdeck_submit_patch" {
+		if toolAvailable && agentLegacyPatchToolEnabled() && i == 0 && len(result.Calls) == 1 && call.Name == "taskdeck_submit_patch" {
 			if _, err := parseAgentPatchArguments(call.Arguments); err == nil {
 				x.ToolCalls = append(x.ToolCalls, agentchat.ToolCallRecord{
 					CallID: call.CallID, Name: call.Name, Status: "pending",
@@ -317,6 +317,8 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 		reason := "unsupported_function"
 		if len(result.Calls) != 1 {
 			reason = "multiple_tool_calls"
+		} else if !agentLegacyPatchToolEnabled() && result.Calls[0].Name == "taskdeck_submit_patch" {
+			reason = "legacy_patch_disabled"
 		} else if !toolAvailable && result.Calls[0].Name == "taskdeck_submit_patch" {
 			reason = "patch_tool_unavailable"
 		} else if result.Calls[0].Name == "taskdeck_submit_patch" {
@@ -335,6 +337,8 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 			feedback := ""
 			if len(result.Calls) != 1 {
 				code = "MULTIPLE_TOOL_CALLS"
+			} else if call.Name == "taskdeck_submit_patch" && !agentLegacyPatchToolEnabled() {
+				feedback = agentLegacyPatchDisabledFeedback(toolAvailable)
 			} else if call.Name == "taskdeck_submit_patch" {
 				code = "INVALID_PATCH_ARGUMENTS"
 				feedback = agentRejectedPatchFeedback(code,
@@ -409,4 +413,11 @@ func agentCollectCommandConsentInstructions(x agentchat.Session) string {
 		return " CURRENT COLLECT COMMAND CONSENT: Auto execute COLLECT commands is ON for this conversation; native validation still applies. Auto apply Patch is independent."
 	}
 	return " CURRENT COLLECT COMMAND CONSENT: unavailable. For needed commands, call taskdeck_automation_permission if advertised for collect_execute (and collection if disabled), or ask the owner to enable the setting or explicitly approve manual COLLECT. Ask-user answers alone do not grant native execution. Do not enable Auto apply Patch for COLLECT or retry an unchanged denial."
+}
+
+ // A denied old-wire call is not a reason to generate a second Python body.
+func agentLegacyPatchDisabledFeedback(toolsAvailable bool) string {
+ message:="Legacy Patch generation is disabled in the current mode. No package queued or executed. Do not emit Python PATCH wrappers, entrypoint.py or patch_python."
+ if toolsAvailable&&agentUCEToolEnabled(){message+=" Submit one taskdeck_edit with e using existing verified F/H/Q references or c for a new file and + literal source rows. COLLECT only missing evidence."}else{message+=" No authorized mutation tool is available; report the missing capability. Do not use a text Python fallback."}
+ return agentRejectedPatchFeedback("UNSUPPORTED_TOOL",message,true)
 }

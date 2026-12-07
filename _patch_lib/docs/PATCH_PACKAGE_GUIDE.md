@@ -84,16 +84,7 @@ Patch Tool renders one step at a time, supplies an evidence-log capture wrapper,
 
 ## Package shape
 
-Preferred archive PATCH:
-
-```text
-patch_x.zip
-├── PATCH_TOOL_MANIFEST.json
-├── exactly-one Python entrypoint.py
-└── resources/...                    # optional
-```
-
-or data-only OPS:
+**New AI-generated source PATCHes MUST be data-only.** Use `taskdeck_edit` (UCE) inside Agent Chat; for external AI use this OPS ZIP. Python entrypoint packages are historical/manual compatibility only, never a new AI output route.
 
 ```text
 patch_x.zip
@@ -101,13 +92,17 @@ patch_x.zip
 └── PATCH_TOOL_OPS.json
 ```
 
+For external AI, the existing OPS runtime supports `{"ops":[{"kind":"write","file":"src/new.txt","content":"new content\n","create":true}]}` for a new file and `{"ops":[{"kind":"replace","file":"src/existing.txt","old":"exact old","new":"new","mode":"exact"}]}` for a verified unique replacement. These are illustrative only. Bind the manifest to the exact project identity, targets and preflight (exists=false for new files; exists=true and exact SHA256 for existing files), and preserve unresolved predecessor policy. No executable wrapper. Do not invent hashes or paths. UCE compiler-generated uce_write/uce_remove are reserved for verified internal UCE planning.
+
 A package with both OPS and Python entrypoint, multiple Python entrypoints, unsafe archive members, or missing root manifest is rejected **before project modification**.
 
 TaskDeck UCE produces a data-only OPS package with `uce_write` and `uce_remove`. Both are hash-guarded: `uce_write` requires the exact current file digest (`sha256`) and exact result digest (`new_sha256`) and refuses an unregistered destination; `uce_remove` requires the exact current digest. Both use the existing backup/rollback, preflight, diagnose mirror and mutation fence. UCE never contains a generated Python entrypoint and never falls back to one.
 
-## Clear-text PATCH (TaskDeck browser alternate input)
+## Legacy clear-text PATCH (manual compatibility only)
 
-An AI unable to create ZIPs may return **one standalone complete Python 3 program** and the operator can use **Patch Tool → Paste text → PATCH Python**. TaskDeck wraps this source as `entrypoint.py` in a ZIP with `PATCH_TOOL_MANIFEST.json` containing the active workspace's exact `project.key` and `project.id`. Alternatively upload the AI's `.py` file in TaskDeck; it passes through the same conversion. The request is queued first; the existing Python PATCH preflight and user selection remain in control. This is not a direct code execution API.
+New AI requests must not use this route. The runtime retains the older explicit manual input for existing operator-authored packages.
+
+For an existing operator-authored Python package only, the operator can use **Patch Tool → Paste text → PATCH Python**. TaskDeck wraps this source as `entrypoint.py` in a ZIP with `PATCH_TOOL_MANIFEST.json` containing the active workspace's exact `project.key` and `project.id`. Alternatively upload the operator's existing `.py` file in TaskDeck; it passes through the same conversion. The request is queued first; the existing Python PATCH preflight and user selection remain in control. This is not a direct code execution API.
 
 The source MUST contain `# TASKDECK_PROJECT_KEY: <actual project key>` and `# TASKDECK_PROJECT_ID: <actual project UUID>` on separate lines. Missing or mismatched identities are rejected. The generated minimal manifest deliberately cannot express extra `targets`, `preflight`, `resources`, `batch`, `validation` or `manual_execution` fields; for those use the full ZIP contract. A text-only Python PATCH must therefore fail closed on source drift by verifying exact current contents before any write, keep writes within project, avoid private Tool runtime imports or Git operations, and print actionable failure messages. No ZIP is applied merely by pasting; execution uses the ordinary queue.
 

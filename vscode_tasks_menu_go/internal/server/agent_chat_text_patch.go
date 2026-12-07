@@ -75,7 +75,7 @@ func agentHasTextPatchShape(raw string) bool {
 // and exclude it from provider-visible history. It only makes the existing
 // per-call approval UI and native execution gateway available for review.
 func appendAgentTextPatchProposal(x *agentchat.Session, result agentchat.ResponsesResult, identity patchtool.ProjectIdentity) bool {
-    if x == nil || len(result.Calls) != 0 || !agentHasTextPatchShape(result.Text) { return false }
+    if x == nil || !agentLegacyPatchToolEnabled() || len(result.Calls) != 0 || !agentHasTextPatchShape(result.Text) { return false }
     args, err := parseAgentTextPatchProposal(result.Text, identity)
     if err != nil { return false }
     rawArgs, err := json.Marshal(args)

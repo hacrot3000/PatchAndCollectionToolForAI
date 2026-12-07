@@ -226,3 +226,15 @@ func TestAgentVisibleHistoryCompactsHistoricalPatchAndCollectionWithoutMutatingC
   t.Fatalf("large history was not compacted: before=%d after=%d",before,after)
  }
 }
+
+func TestAgentUCEModeRejectsLegacyGeneratedPatch(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ identity:=patchtool.ProjectIdentity{Key:"M3",ID:"1ba64b25-0575-4f67-a6d3-cac508ef4a56"}
+ text:=agentTextOnlyHelloProposal(t,identity)
+ x:=agentchat.Session{Owner:"local"}
+ if appendAgentTextPatchProposal(&x,agentchat.ResponsesResult{Text:text,ResponseID:"text"},identity)||len(x.ToolCalls)!=0{t.Fatal("Python text fallback admitted in UCE mode")}
+ args,err:=parseAgentTextPatchProposal(text,identity);if err!=nil{t.Fatal(err)}
+ raw,_:=json.Marshal(args)
+ appendAgentProviderResult(&x,agentchat.ResponsesResult{ResponseID:"legacy",Calls:[]agentchat.FunctionCall{{CallID:"legacy-call",Name:"taskdeck_submit_patch",Arguments:string(raw)}}},true)
+ if len(x.ToolCalls)!=1||x.ToolCalls[0].Status!="rejected"||!strings.Contains(x.ToolCalls[0].Result,"taskdeck_edit")||!strings.Contains(x.ToolCalls[0].Result,"No package queued or executed"){t.Fatal("legacy call not rejected with compact correction",x.ToolCalls)}
+}

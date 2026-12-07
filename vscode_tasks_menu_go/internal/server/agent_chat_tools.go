@@ -347,6 +347,24 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 200, map[string]any{"session_id": sessionID, "status": "rejected", "revision": x.Revision, "execution_enabled": false})
 		return
 	}
+	// Old pending Python proposals remain visible for audit, but an approval
+	// must not bypass the current mutation mode. Do not rewrite an existing
+	// native/uncertain attempt into a no-execution denial.
+	if !isUCECall && !agentLegacyPatchToolEnabled() {
+		if agentPatchHasNoNativeAttempt(x.ToolCalls[idx]) {
+			x.ToolCalls[idx].Status = "rejected"
+			x.ToolCalls[idx].Result = agentLegacyPatchDisabledFeedback(agentUCEToolEnabled())
+			x.ToolCalls[idx].AutoRunOnce = false
+			x.ToolCalls[idx].SendAfterRetry = false
+			x.Status = "tool_rejected"
+			x.AppendEvent("tool_rejected", x.Status, callID, "legacy_patch_disabled")
+			if _, saveErr := store.Save(x, x.Revision); saveErr != nil { http.Error(w,"cannot persist legacy Patch denial",409); return }
+			writeJSON(w, 200, map[string]any{"session_id":sessionID,"call_id":callID,"status":"rejected","execution_enabled":false})
+			return
+		}
+		http.Error(w,"legacy Patch generation disabled; reconcile existing attempt without replay",409)
+		return
+	}
 	// UCE is validated by the native OPS compiler, never by the legacy
 	// Python/manifest package helper. Admission must bind the exact compiled
 	// package hash to this approval before any queue side effect.
