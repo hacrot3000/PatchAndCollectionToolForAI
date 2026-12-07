@@ -19,3 +19,7 @@ OPEN: audit all remaining AI Pack docs/copy prompts and legacy env selection, re
 
 ## Stale installed runtime AI Pack policy
 - Copy Prompt, full TXT, provider pack text, and ZIP identity instruction now carry the same concise current output policy even if active runtime docs are old. Preserve original docs and catalog hashes; do not silently rewrite evidence or runtime capabilities. Existing identity instructions include policy bytes in pack fingerprint (one-time pack refresh only; no provider cache mechanism change). Added assertions against old-runtime fixture and included TestPatchPaste in existing command/History CI, since previous filters only selected TestPatchPanel. Native legacy manual compatibility unchanged. Commit CI pending.
+
+## Final admission guard and observed CI (2026-12-07)
+- Fix pending approval after mode changes: legacy-to-UCE and UCE-to-off deny new dispatch using the exact pending ledger, without touching existing native/uncertain attempts. Added both migration cases to regression suite. Off-mode denial is nonretryable; legacy denial directs fresh UCE only if enabled.
+- Observed completed PASS: e16d6b3f COLLECT/PATCH command History 47746837428 (including TestPatchPaste filter and source checksums); c1bdc1f5 offline cache comparison 47746613988, failed-queue job 146389755939, PHP portal 47746613871. Core and Remote Agent Go not yet confirmed at observation. New guard tests pending push CI. Native source runtime, cache and compaction policy unchanged.

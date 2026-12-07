@@ -408,3 +408,36 @@ func TestAgentAskUserWaitsForOwnerAndContinuesExactCall(t *testing.T){
  again:=invokeAI(t,s.agentChatSessionItemAPI,"POST",answerPath,payload)
  if again.Code!=409||calls!=2{t.Fatal("duplicate answer was sent")}
 }
+
+func TestAgentPendingPatchCannotBypassCurrentMutationMode(t *testing.T) {
+ for _,mode:=range []string{"legacy_to_uce","uce_to_off"}{
+  t.Run(mode,func(t *testing.T){
+   var s *Server
+   var id,callID string
+   if mode=="legacy_to_uce"{
+    s,id,_=agentPendingCallFixture(t,true)
+    callID="call_agent_001"
+    t.Setenv("TASKDECK_EDIT_MODE","uce")
+   }else{
+    t.Setenv("TASKDECK_EDIT_MODE","uce")
+    s,id=newAgentConversationFixture(t,"stateless")
+    store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
+    x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+    callID="uce-before-off"
+    args,_:=json.Marshal(map[string]string{"e":"c \"new.go\"\n+package p"})
+    appendAgentProviderResult(&x,agentchat.ResponsesResult{ResponseID:"r",Calls:[]agentchat.FunctionCall{{CallID:callID,Name:"taskdeck_edit",Arguments:string(args)}}},true)
+    if x.Status!="waiting_tool"{t.Fatal("valid UCE not staged")}
+    if _,e=store.Save(x,x.Revision);e!=nil{t.Fatal(e)}
+    t.Setenv("TASKDECK_EDIT_MODE","off")
+   }
+   store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
+   x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+   w:=invokeAI(t,s.agentChatSessionItemAPI,"POST","/api/agent/sessions/"+id+"/tools/"+callID+"/decision",map[string]any{"action":"approve","confirm_execution":true,"expected_revision":x.Revision})
+   if w.Code!=200{t.Fatal("disabled approval failed to return definitive denial",w.Code,w.Body.String())}
+   y,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+   if y.Status!="tool_rejected"||len(y.ToolCalls)!=1||y.ToolCalls[0].Status!="rejected"||!agentPatchHasNoNativeAttempt(y.ToolCalls[0]){t.Fatal("mutation admitted after mode change",y.ToolCalls)}
+   if !strings.Contains(y.ToolCalls[0].Result,"No package queued or executed"){t.Fatal("missing no-execution diagnostic")}
+   if files,e:=os.ReadDir(filepath.Join(s.Workspace,"patchs"));e==nil&&len(files)!=0{t.Fatal("disabled mode created queue entries")}
+  })
+ }
+}
