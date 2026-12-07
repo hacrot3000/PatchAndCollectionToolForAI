@@ -393,6 +393,9 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 			return nil, "", errors.New("unsupported tool call is not bound to the active run")
 		}
 		feedback := agentRejectedUnsupportedToolFeedback(call.Name, code)
+		if len(pending)==1 && call.Name=="taskdeck_submit_patch" && !agentLegacyPatchToolEnabled(){
+			feedback=agentLegacyPatchDisabledFeedback(scopeIncludes(inputs.Binding.PermissionScope,"patch.propose")&&scopeIncludes(inputs.Binding.PermissionScope,"patch.execute.approval_required"))
+		}
 		if invalidUCEFeedback != "" && len(pending) == 1 && call.Name == uce.ToolName {
 			feedback = invalidUCEFeedback
 		}

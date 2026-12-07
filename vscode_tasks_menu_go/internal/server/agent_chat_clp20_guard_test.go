@@ -15,7 +15,7 @@ import (
 
 func TestAgentCLP20VerifiedStallPreservesReceiptAndBoundsReplan(t *testing.T){
 	// This fixture asserts the exact verbose legacy wire contract, not UCP.
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	historicalAgentModeFixture(t,"legacy")
  s,id:=newAgentConversationFixture(t,"stateless")
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
@@ -107,7 +107,7 @@ func TestAgentCLP20StallRequiresExactDuplicateAndLiveConsent(t *testing.T) {
 
 func TestAgentCLP20RenamedReadIdentityRetainsVerifiedDuplicateAndTargetsMissingScope(t *testing.T) {
 	// This fixture asserts the exact verbose legacy wire contract, not UCP.
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	historicalAgentModeFixture(t,"legacy")
  s, id := newAgentConversationFixture(t, "stateless")
  reads, calls, warnings := 0, 0, 0
  receipts := map[string]string{}

@@ -28,6 +28,7 @@ func uceModeInstructions(projectKey, projectID string) string {
 // continuations, because previous_response_id does not inherit top-level
 // instructions from the previous Responses API request.
 func agentChatInstructions(projectID string, patchToolAvailable bool, projectKey ...string) string {
+	if agentMutationMode()=="off"{return agentchat.UCCModeInstructions()+" Source mutation is disabled. Do not propose a mutation or use another lane to bypass."}
 	if agentUCEToolEnabled() && !agentLegacyPatchToolEnabled() {
 		return uceModeInstructions(agentUCEModeProjectKey(projectKey), projectID)
 	}
@@ -98,6 +99,12 @@ func agentChatInstructionsWithAutomation(x agentchat.Session, toolsEnabled bool,
 const agentOwnerFeedbackInstructions = " When TaskDeck delivers a verified taskdeck_ask_user output, interpret actual owner-submitted answers or explicit cancellation using the original question's selected IDs; continue the original task, never infer an answer or approval. A verified automation permission output records the owner's decision; respect denied rights and owner_reason, use only live settings. A verified database permission output records a decision, not enduring authority: native execution rechecks live conversation grants, including after restart. Never use raw SQL, bypass native approvals, or replay an executed or UNKNOWN operation on the basis of an answer or historical decision."
 
 func agentChatInstructionsWithAutomationParts(x agentchat.Session, toolsEnabled bool, projectKey string) (string, string) {
+	if agentMutationMode()=="off"{
+		policy:=agentChatInstructions(x.ProjectID,toolsEnabled,projectKey)
+		if !toolsEnabled{policy+=" No function tool is available; only an exact project-bound read-only Collection JSON text request is permitted."}
+		if x.AutoCollection!=nil&&!*x.AutoCollection{policy+=" Collection is disabled; request permission if advertised, never infer it."}
+		return policy+agentCollectCommandConsentInstructions(x)+agentOwnerFeedbackInstructions+agentPatchCorrectionPolicy+agentPatchCorrectionModePolicy(toolsEnabled),agentChatTaskPlanInstructions(x)
+	}
 	if agentUCEToolEnabled() && !agentLegacyPatchToolEnabled() {
 		ucePolicy := uceModeInstructions(projectKey, x.ProjectID)
 		if !toolsEnabled {
@@ -147,7 +154,7 @@ func agentChatLongTaskInstructions(x agentchat.Session) string {
 	return agentChatLongTaskBaseInstructions() + agentChatTaskPlanInstructions(x)
 }
 func agentChatLongTaskBaseInstructions() string {
-	if agentUCEToolEnabled() {
+	if !agentLegacyPatchToolEnabled() {
 		return " For unfinished multi-stage work, take the next authorized native step. TaskPlan acceptance, approvals, STOP and tool receipts are server-owned; a model completion claim is advisory only."
 	}
 	instructions := ""

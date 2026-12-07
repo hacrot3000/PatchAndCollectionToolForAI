@@ -70,7 +70,7 @@ func TestAgentCollectionProjectBoundReadOnly(t *testing.T) {
 
 func TestAgentChatLegacyCollectionFeedsPatchProposal(t *testing.T) {
 	// This fixture exercises the explicit legacy migration mode, not default UCE.
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	historicalAgentModeFixture(t,"legacy")
 	s, id := newAgentConversationFixture(t, "stateless")
 	identity, err := patchtool.ReadProjectIdentity(s.Workspace)
 	if err != nil {

@@ -10,7 +10,7 @@ import (
 )
 
 func TestAgentCacheLegacyTaskPlanAvoidsDuplicateNextStep(t *testing.T){
- t.Setenv("TASKDECK_EDIT_MODE","legacy")
+ historicalAgentModeFixture(t,"legacy")
  acceptance:=strings.Repeat("unique acceptance evidence ",20)
  plan:=&agentchat.TaskPlan{Goal:"fixture owner goal",State:"active",Steps:[]agentchat.TaskPlanStep{
   {ID:"done",Title:"finished step",Status:"done",Acceptance:"done receipt"},

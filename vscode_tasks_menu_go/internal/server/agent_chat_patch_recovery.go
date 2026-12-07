@@ -197,6 +197,10 @@ func (s *Server) agentChatPatchRecoveryAPI(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "original Patch proposal unavailable", 409)
 		return
 	}
+	if source.Name=="taskdeck_submit_patch"&&!agentLegacyPatchToolEnabled(){
+		http.Error(w,"Legacy AI Patch is retired; send the verified result and request a fresh UCE correction, or explicitly select the historical package in native Patch Tool. No replay performed.",409)
+		return
+	}
 	args, err := parseAgentPatchArguments(source.Arguments)
 	if err != nil {
 		http.Error(w, "invalid original Patch proposal", 409)

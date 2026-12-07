@@ -381,7 +381,7 @@ func TestAgentNonretryableNativeDenialsShareRepairBudget(t *testing.T){
 }
 
 func TestAgentNativeRepairExamplesUseCorrectEnvelope(t *testing.T){
- t.Setenv("TASKDECK_EDIT_MODE","legacy")
+ historicalAgentModeFixture(t,"legacy")
  if agentUCPCompactCollectEnabled(){t.Fatal("legacy fixture must disable compact mode")}
  for _,msg:=range []string{"invalid database_select AST","SSH transport/profile_name options must precede command argv"}{
   raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST",msg,1)

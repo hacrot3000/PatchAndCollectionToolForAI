@@ -10,22 +10,19 @@ import (
  "bletonfc/vscode_tasks_menu/internal/agentrun"
 )
 
-func TestDefaultMutationPromptUsesUCEAndLegacyRequiresOptIn(t *testing.T) {
-	x := agentchat.Session{Owner: "local", ProjectID: "project"}
-	t.Setenv("TASKDECK_EDIT_MODE", "")
-	defaultPrompt, _ := agentChatInstructionsWithAutomationParts(x, true, "project-key")
-	if !strings.Contains(defaultPrompt, "taskdeck_edit") || strings.Contains(defaultPrompt, "taskdeck_submit_patch") || strings.Contains(defaultPrompt, "patch_python") {
-		t.Fatalf("default mutation prompt is not UCE-only: %q", defaultPrompt)
-	}
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
-	legacyPrompt, _ := agentChatInstructionsWithAutomationParts(x, true, "project-key")
-	if !strings.Contains(legacyPrompt, "taskdeck_submit_patch") || !strings.Contains(legacyPrompt, "Python patch") || strings.Contains(legacyPrompt, "patch_python") {
-		t.Fatalf("legacy prompt must identify the tool without duplicating its field schema: %q", legacyPrompt)
-	}
-	wire, err := agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model: "m", Instructions: legacyPrompt, Mode: agentchat.Stateless, Next: []agentchat.HistoryItem{{Type: "user", Content: "test"}}, EnablePatchTool: true})
-	if err != nil || !strings.Contains(string(wire), `"patch_python"`) {
-		t.Fatalf("legacy tool schema missing patch_python: err=%v", err)
-	}
+func TestDefaultMutationPromptUsesUCEAndLegacyConfigCannotOptIn(t *testing.T) {
+ x:=agentchat.Session{Owner:"local",ProjectID:"project"}
+ for _,mode:=range []string{"","auto","uce","legacy","manual"}{
+  t.Setenv("TASKDECK_EDIT_MODE",mode)
+  if agentMutationMode()!="uce"||agentLegacyPatchToolEnabled()||!agentUCPCompactCollectEnabled(){t.Fatal("old config enabled legacy AI generation",mode)}
+  prompt,_:=agentChatInstructionsWithAutomationParts(x,true,"project-key")
+  if !strings.Contains(prompt,"taskdeck_edit")||strings.Contains(prompt,"taskdeck_submit_patch")||strings.Contains(prompt,"patch_python"){t.Fatal("not UCE-only",mode,prompt)}
+  wire,err:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"m",Instructions:prompt,Mode:agentchat.Stateless,Next:[]agentchat.HistoryItem{{Type:"user",Content:"test"}},EnablePatchTool:agentLegacyPatchToolEnabled(),EnableEditTool:agentUCEToolEnabled()})
+  if err!=nil||strings.Contains(string(wire),`"patch_python"`){t.Fatal("old wire emitted",mode,err)}
+ }
+ t.Setenv("TASKDECK_EDIT_MODE","off")
+ prompt,_:=agentChatInstructionsWithAutomationParts(x,true,"project-key")
+ if agentUCEToolEnabled()||agentLegacyPatchToolEnabled()||!agentUCPCompactCollectEnabled()||strings.Contains(prompt,"patch_python")||strings.Contains(prompt,"taskdeck_submit_patch"){t.Fatal("off leaked legacy mutation",prompt)}
 }
 
 func TestRunUCEMutationWaitsForApprovalRatherThanDenial(t *testing.T){

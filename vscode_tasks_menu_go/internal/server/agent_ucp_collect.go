@@ -10,7 +10,7 @@ import (
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
 )
 
-func agentUCPCompactCollectEnabled() bool { return agentUCEToolEnabled() }
+func agentUCPCompactCollectEnabled() bool { return !agentLegacyPatchToolEnabled() }
 
 // agentExpandCollectionToolArguments lowers compact {"c":"..."} tool calls to
 // native COLLECT JSON before the existing Python validator runs.

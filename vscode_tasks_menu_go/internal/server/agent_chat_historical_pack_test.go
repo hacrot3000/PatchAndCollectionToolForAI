@@ -15,7 +15,7 @@ import (
 
 func TestAgentCLP20HistoricalPackSchemaProjection(t *testing.T) {
 	// This fixture asserts the exact verbose legacy wire contract, not UCP.
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy")
+	historicalAgentModeFixture(t,"legacy")
 	old := `{"tool_version":"old","actions":{"grep":{"required":["query"]}}}`
 	current := `{"tool_version":"new","actions":{"search":{"required":["query"]}}}`
 	goal := "Original user goal\n\nAttachment: literal " + historicalCollectionBegin + " must remain exactly"
@@ -99,7 +99,7 @@ func TestAgentCLP20HistoricalPackSchemaProjection(t *testing.T) {
 }
 
 func TestAgentCLP20RealPackSchemaUpgradeAcrossRestart(t *testing.T) {
-	t.Setenv("TASKDECK_EDIT_MODE", "legacy") // Historical AI Pack migration is explicit opt-in after UCE cutover.
+	historicalAgentModeFixture(t,"legacy") // Historical AI Pack migration is explicit opt-in after UCE cutover.
 	s, id := newAgentConversationFixture(t, "previous_response")
 	s.AgentChatPack = nil // exercise the actual installed pack builder and renderer
 	root := t.TempDir()

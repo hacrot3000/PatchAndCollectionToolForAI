@@ -60,7 +60,7 @@ func TestAgentTextPatchOnlyExactProjectBoundJSONIsReviewable(t *testing.T) {
 }
 
 func TestAgentUnverifiedToolProbeFailureStillAcceptsTextPatch(t *testing.T) {
-    t.Setenv("TASKDECK_EDIT_MODE","legacy")
+    historicalAgentModeFixture(t,"legacy")
     s, id := agentUnverifiedToolFixture(t)
     identity, err := patchtool.ReadProjectIdentity(s.Workspace)
     if err != nil { t.Fatal(err) }
@@ -97,7 +97,7 @@ func TestAgentUnverifiedToolProbeFailureStillAcceptsTextPatch(t *testing.T) {
 }
 
 func TestAgentTextOnlyCollectionThenPatchNativeApprovalAndFeedback(t *testing.T) {
-    t.Setenv("TASKDECK_EDIT_MODE","legacy")
+    historicalAgentModeFixture(t,"legacy")
     s, id, identity := agentTextOnlyFixture(t)
     proposal := agentTextOnlyHelloProposal(t, identity)
     collectionJSON, err := json.Marshal(agentCollectionArguments{

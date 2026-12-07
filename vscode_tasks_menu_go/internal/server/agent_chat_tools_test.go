@@ -19,6 +19,7 @@ import (
 
 func agentPendingCallFixture(t *testing.T, valid bool) (*Server, string, string) {
 	t.Helper()
+	historicalAgentModeFixture(t,"legacy")
 	s, id := newAgentConversationFixture(t, "stateless")
 	identity, err := patchtool.EnsureProjectIdentity(s.Workspace)
 	if err != nil {
