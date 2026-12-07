@@ -14,6 +14,7 @@ import (
 )
 
 func TestAgentInvalidPatchAutomaticallyReportsRejectionAndAcceptsFixedProposal(t *testing.T) {
+ historicalAgentModeFixture(t,"legacy")
  s,id:=newAgentConversationFixture(t,"stateless")
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
@@ -117,6 +118,7 @@ func TestAgentManualRejectAutoFeedbackReportsUserRejectionOnce(t *testing.T){
 }
 
 func TestAgentInvalidPatchRequiresConsentForManualForwarding(t *testing.T){
+ historicalAgentModeFixture(t,"legacy")
  s,id:=newAgentConversationFixture(t,"stateless")
  requests:=0
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
@@ -149,6 +151,7 @@ func TestAgentInvalidPatchRequiresConsentForManualForwarding(t *testing.T){
 }
 
 func TestAgentDeniedShellSudoIsReportedToAIAndModelCanContinue(t *testing.T){
+ historicalAgentModeFixture(t,"legacy")
  s,id:=newAgentConversationFixture(t,"stateless")
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
@@ -271,6 +274,7 @@ func TestAgentEveryNonWhitelistedFunctionInBatchGetsSingleSafeFeedbackTurn(t *te
 }
 
 func TestAgentAutoContinueRecoversDeniedShellAfterTextCollection(t *testing.T) {
+ historicalAgentModeFixture(t,"legacy")
  s,id,identity:=agentTextOnlyFixture(t)
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}

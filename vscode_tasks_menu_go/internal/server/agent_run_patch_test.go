@@ -45,6 +45,7 @@ func (e *patchRunExecutor) Execute(ctx context.Context, _ agentchat.RunSpec, his
 func (*patchRunExecutor) Cancel(context.Context, agentchat.RunSpec) error { return nil }
 
 func TestAgentRunPatchApprovalUsesExecutionWorktreeAndContinuesAfterNativeResult(t *testing.T) {
+ historicalAgentModeFixture(t,"legacy")
 	for _, feedbackState := range []string{"fresh", "prepared", "unknown"} {
 		t.Run(feedbackState, func(t *testing.T) {
 	s, session, provider := prepareRunAPIServer(t, true)

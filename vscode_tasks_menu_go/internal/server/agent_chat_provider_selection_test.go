@@ -169,7 +169,7 @@ func TestAgentProviderSelectionCacheConfigDriftBeforeNewMessage(t *testing.T){
 // The selected provider inherits trusted policy from the prior exact wire.
 // Do not append a second identical automation policy on every switch.
 func TestAgentProviderSelectionDoesNotRepeatAutomationPolicy(t *testing.T){
- t.Setenv("TASKDECK_EDIT_MODE","legacy")
+ historicalAgentModeFixture(t,"legacy")
  s,id,p:=agentHotSelectionFixture(t)
  store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
  x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}

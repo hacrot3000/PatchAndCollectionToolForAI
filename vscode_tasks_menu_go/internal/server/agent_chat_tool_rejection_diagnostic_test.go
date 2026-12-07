@@ -10,6 +10,7 @@ import (
 )
 
 func TestAgentPatchRejectedProposalRecordsActionableReasonWithoutExecution(t *testing.T){
+ historicalAgentModeFixture(t,"legacy")
  for _,tc:=range []struct{
   name string
   calls []agentchat.FunctionCall

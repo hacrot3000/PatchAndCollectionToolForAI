@@ -78,6 +78,7 @@ func TestAgentCommandManifestRejectsUnsafeShape(t *testing.T) {
 }
 
 func TestAgentCommandManifestApprovalQueuesExactlyOnce(t *testing.T) {
+ historicalAgentModeFixture(t,"legacy")
 	s, id := newAgentConversationFixture(t, "stateless")
 	identity, err := patchtool.EnsureProjectIdentity(s.Workspace)
 	if err != nil {

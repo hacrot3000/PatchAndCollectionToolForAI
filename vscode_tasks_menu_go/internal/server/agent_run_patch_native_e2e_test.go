@@ -22,6 +22,7 @@ import (
 )
 
 func TestAgentRunNativePatchRoundTripExecutesOnceAcrossRestart(t *testing.T) {
+ historicalAgentModeFixture(t,"legacy")
 	s, conversation, provider := prepareRunAPIServer(t, true)
 	if err := os.WriteFile(filepath.Join(s.Workspace, ".gitignore"), []byte("patchs/\n"), 0600); err != nil {
 		t.Fatal(err)

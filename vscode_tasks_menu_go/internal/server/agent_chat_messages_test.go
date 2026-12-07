@@ -164,6 +164,7 @@ func TestAgentChatMessagesRequireConsentAndRevision(t *testing.T) {
 	}
 }
 func TestAgentChatToolCallsRemainNonExecuting(t *testing.T) {
+ historicalAgentModeFixture(t,"legacy")
 	s, id := newAgentConversationFixture(t, "stateless")
 	s.AgentChatCall = func(ctx context.Context, p agentchat.ProviderConfig, key string, body []byte) (agentchat.ResponsesResult, error) {
 		return agentchat.ResponsesResult{ResponseID: "resp", Calls: []agentchat.FunctionCall{{CallID: "call_1", Name: "taskdeck_submit_patch", Arguments: `{"patch_text":"dangerous operation"}`}}}, nil

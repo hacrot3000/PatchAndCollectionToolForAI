@@ -6,7 +6,6 @@ Run from the repository root; never changes the live checkout or journal.
 import argparse
 import json
 import pathlib
-import shutil
 import subprocess
 import tempfile
 
@@ -36,7 +35,15 @@ def rows_from_log(log):
 def measure(repo, sha, fixture, dest):
     git(repo, "worktree", "add", "--detach", str(dest), sha)
     try:
-        shutil.copyfile(fixture, dest / FIXTURE)
+        # Historical revisions predate the test-only mode resolver. The old
+        # environment value selects the same legacy wire policy there.
+        # Do not inject the new runtime code or change benchmark inputs.
+        source = fixture.read_text(encoding="utf-8")
+        helper = (dest / FIXTURE).with_name("agent_historical_mode_fixture_test.go")
+        if not helper.is_file():
+            source = source.replace('historicalAgentModeFixture(t,"legacy")',
+                                    't.Setenv("TASKDECK_EDIT_MODE","legacy")')
+        (dest / FIXTURE).write_text(source, encoding="utf-8")
         result = subprocess.run(["go", "test", "-count=1", "-run", "^TestAgentCacheCrossRevisionWireFixture$", "-v", "./internal/server"],
                                 cwd=dest / "vscode_tasks_menu_go", text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if result.returncode:

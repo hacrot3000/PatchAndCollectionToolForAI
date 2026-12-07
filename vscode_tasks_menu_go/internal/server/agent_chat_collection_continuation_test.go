@@ -15,6 +15,7 @@ import (
 )
 
 func TestAgentCollectionReadPHPThenProposeVietnamesePatch(t *testing.T) {
+ historicalAgentModeFixture(t,"legacy")
 	s, id := newAgentConversationFixture(t, "stateless")
 	original := "<?php echo 'Hello World';\n"
 	if err := os.WriteFile(filepath.Join(s.Workspace, "helloworld.php"), []byte(original), 0600); err != nil {
@@ -250,6 +251,7 @@ func TestAgentCollectionUnlimitedRetriesTimeoutAndHTTP499WithoutDuplicateRead(t 
 }
 
 func TestAgentCollectionContinuesWithoutRoundLimitToPatchProposal(t *testing.T){
+ historicalAgentModeFixture(t,"legacy")
  for _,tc:=range []struct{name string;pages int;patch bool;goal string}{
   {"55_useful_pages_then_pending_patch",55,true,"Implement a fix after inspecting enough source pages and propose one patch"},
   {"100_read_only_pages",100,false,"Audit this source read-only; do not modify any file"},
