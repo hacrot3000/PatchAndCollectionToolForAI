@@ -144,41 +144,51 @@ func agentRetryContextPayloadWithPins(payload []byte,pins map[string]string)([]b
  next:=items[cut:]
  budget:=contextcompact.Tokens(string(payload))/2
  if budget<4096{budget=4096}
- visible,_:=contextcompact.Build(items[:cut],contextcompact.Policy{
-  MaxInputTokens:budget,CollectionPercent:5,Instructions:instructions,Next:next,PinnedJournalDigests:pins,
- })
- // Reuse the canonical validator for every call/output pair. Take only its
- // input field, retaining the original tools, instructions and provider options.
- checked,err:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{
-  Model:model,Instructions:instructions,Mode:agentchat.Stateless,History:visible,Next:next,
- })
- if err!=nil{return nil,false}
- var validated map[string]json.RawMessage
- if json.Unmarshal(checked,&validated)!=nil{return nil,false}
- req["input"]=validated["input"]
- // Context limits may include reserved output. Reduce only for this rejected
- // request; do not change the user's persistent model configuration.
- var limit int
- if json.Unmarshal(req["max_output_tokens"],&limit)==nil&&limit>8192{
-  limit/=2
-  if limit<8192{limit=8192}
-  req["max_output_tokens"],_=json.Marshal(limit)
- }
- b,err:=json.Marshal(req)
- if err!=nil||len(b)>4<<20{return nil,false}
- // Never retry an equivalent or larger context unless output reservation
- // actually decreased. Compare the input field, not JSON formatting.
- var old map[string]json.RawMessage
- if json.Unmarshal(payload,&old)!=nil{return nil,false}
+ // Try quality-preserving recovery first. If an actual rejection
+ // still cannot produce a smaller request (including the estimate's
+ // minimum 4096 budget), exhaust output-only recovery before dropping
+ // more optional history. Minimal is a last resort, never a new trigger.
+ originalInput:=append(json.RawMessage(nil),req["input"]...)
  var oldLimit int
- _=json.Unmarshal(old["max_output_tokens"],&oldLimit)
- // A summary can be larger than a short original history. In that case
- // retain the complete original input and reduce only output reservation.
- // Do not abandon an otherwise safe structured context recovery.
- if len(req["input"])>len(old["input"]){return agentchat.RetryReducedOutputReservation(payload)}
- if limit>oldLimit{return nil,false}
- if len(req["input"])==len(old["input"])&&!(limit>0&&limit<oldLimit){return nil,false}
- return b,true
+ _=json.Unmarshal(req["max_output_tokens"],&oldLimit)
+ for _,minimal:=range []bool{false,true}{
+  visible,_:=contextcompact.Build(items[:cut],contextcompact.Policy{
+   MaxInputTokens:budget,CollectionPercent:5,Instructions:instructions,Next:next,PinnedJournalDigests:pins,Minimal:minimal,
+  })
+  // Validate every call/output pair. Keep the actual trusted envelope.
+  checked,err:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{
+   Model:model,Instructions:instructions,Mode:agentchat.Stateless,History:visible,Next:next,
+  })
+  if err!=nil{
+   if !minimal&&agentLocalContextLimit(err){continue}
+   return nil,false
+  }
+  var validated map[string]json.RawMessage
+  if json.Unmarshal(checked,&validated)!=nil{return nil,false}
+  if len(validated["input"])>=len(originalInput){
+   // Do not substitute a different, equally large input just because
+   // output reservation can shrink. Retain all original input instead.
+   if !minimal{
+    if reduced,ok:=agentchat.RetryReducedOutputReservation(payload);ok{return reduced,true}
+    continue
+   }
+   return nil,false
+  }
+  req["input"]=validated["input"]
+  if oldLimit>8192{
+   limit:=oldLimit/2
+   if limit<8192{limit=8192}
+   req["max_output_tokens"],_=json.Marshal(limit)
+  }
+  b,err:=json.Marshal(req)
+  if err!=nil{return nil,false}
+  if len(b)>4<<20{
+   if !minimal{continue}
+   return nil,false
+  }
+  return b,true
+ }
+ return nil,false
 }
 
 // agentChatProviderWithRetry runs one 600-second-scoped provider attempt at a

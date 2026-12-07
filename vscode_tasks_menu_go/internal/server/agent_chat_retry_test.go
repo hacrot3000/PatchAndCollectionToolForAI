@@ -357,3 +357,35 @@ func TestAgentOutputReservationOnlyKeepsCacheProjectionIdentity(t *testing.T){
  if agentOnlyOutputReservationChanged(original,changed){t.Fatal("policy change hidden as output-only")}
  if agentOnlyOutputReservationChanged(original,original)||agentOnlyOutputReservationChanged(original,[]byte("invalid")){t.Fatal("non-change or invalid request accepted")}
 }
+
+
+// A small input may already exceed a provider's real context limit even
+// though the compactor's 4096-token estimate floor retains all narration.
+// At the output floor, a final safe minimal projection must still be tried.
+func TestAgentContextRecoveryAtEstimateFloorPreservesMandatoryEvidence(t *testing.T){
+ goal:=agentchat.HistoryItem{Type:"user",Content:"original goal"}
+ optional:=agentchat.HistoryItem{Type:"assistant",Content:"optional historical analysis"}
+ pin:=agentchat.HistoryItem{Type:"assistant",Content:"Pinned decision: preserve existing schema."}
+ restriction:=agentchat.HistoryItem{Type:"user",Content:"Never change the schema."}
+ call:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"current",Arguments:"{}"}
+ receipt:=agentchat.HistoryItem{Type:"function_call_output",CallID:"current",Content:"exact current receipt"}
+ hash:=agentchat.BodyDigest([]byte(pin.Content))
+ pins:=map[string]string{hash:hash}
+ cfg:=agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"trusted policy",History:[]agentchat.HistoryItem{goal,optional,pin,restriction,call},Next:[]agentchat.HistoryItem{receipt},MaxOutputTokens:8192}
+ body,e:=agentchat.BuildResponsesRequest(cfg);if e!=nil{t.Fatal(e)}
+ reduced,ok:=agentRetryContextPayloadWithPins(body,pins)
+ if !ok||len(reduced)>=len(body)||strings.Contains(string(reduced),optional.Content){t.Fatal("minimal recovery not attempted")}
+ for _,value:=range []string{goal.Content,pin.Content,restriction.Content,receipt.Content,"trusted policy"}{
+  if strings.Count(string(reduced),value)!=1{t.Fatal("mandatory context lost",value)}
+ }
+ for _,api:=range []string{"responses","chat_completions"}{
+  if _,e:=agentchat.MeasureProviderPayload(api,reduced);e!=nil{t.Fatal(e)}
+ }
+ if _,ok=agentRetryContextPayloadWithPins(reduced,pins);ok{t.Fatal("no smaller safe request remains")}
+ // When an output-only reduction still fits the retry budget, prefer
+ // preserving the entire input to taking the emergency minimal path.
+ cfg.MaxOutputTokens=16384
+ body,e=agentchat.BuildResponsesRequest(cfg);if e!=nil{t.Fatal(e)}
+ reduced,ok=agentRetryContextPayloadWithPins(body,pins)
+ if !ok||!agentOnlyOutputReservationChanged(body,reduced){t.Fatal("unnecessary minimal recovery")}
+}
