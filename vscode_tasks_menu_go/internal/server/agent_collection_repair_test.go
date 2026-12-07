@@ -313,6 +313,7 @@ func TestAgentCollectionReadWhitelistRepairGuidance(t *testing.T) {
 // The compact provider receipt must include the same executable grammar example
 // as Manifest, rather than the generic read HANDOFF.md suggestion.
 func TestAgentDatabaseSelectRepairGuidance(t *testing.T) {
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
  for _,code:=range []string{"INVALID_COLLECTION_REQUEST","COLLECT_SCHEMA_INVALID"}{
   raw:=agentCollectionRepairFeedback(code,"ucc: UCC_SYNTAX line=1 invalid database_select AST",1)
   for _,want:=range []string{`"queued":false`,`"executed":false`,`"retry_allowed":true`,"DATABASE_SELECT_ACTIVE_BUILDER.md","single-line native JSON AST","db ","known_db.known_table","Do not rerun a completed command"}{if !strings.Contains(raw,want){t.Fatalf("missing %q: %s",want,raw)}}
@@ -323,6 +324,7 @@ func TestAgentDatabaseSelectRepairGuidance(t *testing.T) {
 }
 
 func TestAgentSSHRouteRepairGuidance(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
  raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX line=1 SSH transport/profile_name options must precede command argv",1)
  for _,want:=range []string{`"queued":false`,`"executed":false`,`"retry_allowed":true`,"ext JSON","transport=ssh","remote pwd","no local aliases"}{if !strings.Contains(raw,want){t.Fatalf("missing SSH repair %q: %s",want,raw)}}
 }
@@ -345,6 +347,7 @@ func TestAgentCompactRepairExamplesCompile(t *testing.T){
   "action[1]: executable outside read-only whitelist",
   "ucc: UCC_UNKNOWN line=1 unknown verb",
   "invalid compact collection field c",
+  "ucc: UCC_SYNTAX line=1 invalid read range",
  }{
   raw:=agentCollectionRepairFeedback("COLLECT_SCHEMA_INVALID",msg,1)
   var receipt struct{Validation struct{Example string;Expected string}}
@@ -375,4 +378,18 @@ func TestAgentNonretryableNativeDenialsShareRepairBudget(t *testing.T){
  if agentNonretryableNativeDenial(unknown)||strings.Contains(unknown,`"executed":false`){t.Fatal("unknown incorrectly classified")}
  h=append(h,agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"good",ParentTurnID:"p"},agentchat.HistoryItem{Type:"function_call_output",CallID:"good",Content:`{"status":"PASS"}`})
  if agentRunCollectionRepairCount(h,"p")!=0||agentConsecutiveNativeRepairOutputs(h)!=0{t.Fatal("valid evidence failed to reset budget")}
+}
+
+func TestAgentNativeRepairExamplesUseCorrectEnvelope(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","legacy")
+ if agentUCPCompactCollectEnabled(){t.Fatal("legacy fixture must disable compact mode")}
+ for _,msg:=range []string{"invalid database_select AST","SSH transport/profile_name options must precede command argv"}{
+  raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST",msg,1)
+  var receipt struct{Validation struct{Example string;Expected string};Error struct{Action string;Message string}}
+  if json.Unmarshal([]byte(raw),&receipt)!=nil{t.Fatal(raw)}
+  var env struct{Actions []map[string]any;C string}
+  if json.Unmarshal([]byte(receipt.Validation.Example),&env)!=nil||env.C!=""||len(env.Actions)!=1{t.Fatal("wrong legacy envelope",raw)}
+  if err:=ucc.ValidateNativeActions(env.Actions);err!=nil{t.Fatal(err)}
+  if strings.Contains(receipt.Error.Action,"after db in c"){t.Fatal("compact-only instruction in legacy receipt")}
+ }
 }

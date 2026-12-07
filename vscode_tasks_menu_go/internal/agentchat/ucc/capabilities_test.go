@@ -37,3 +37,15 @@ func TestSSHReadAdvertisedExampleAndRouting(t *testing.T) {
  }{if _,err:=CompileRequest(bad);err==nil{t.Fatalf("ambiguous route accepted: %s",bad)}}
  if _,err:=CompileRequest(`cmd grep -F -- "transport=ssh" local.log`);err!=nil{t.Fatalf("quoted literal rejected: %v",err)}
 }
+
+func TestRangeReadAdvertisedExampleCompiles(t *testing.T){
+ if !strings.Contains(CompactCatalog(),RangeReadExample){t.Fatal("missing exact read example")}
+ for _,raw:=range []string{RangeReadExample,`read "src/a b.go" 1:40`,"read src/a.go 1 40"}{
+  p,err:=Parse(raw);if err!=nil{t.Fatal(raw,err)}
+  if len(p.Actions)!=1||p.Actions[0]["type"]!="range"||p.Actions[0]["start_line"]!=1||p.Actions[0]["end_line"]!=40{t.Fatal("wrong range lowering",p.Actions)}
+  if _,err=CompileRequest(raw);err!=nil{t.Fatal(raw,err)}
+ }
+ for _,raw:=range []string{"read src/a.go [1:40]","read src/a.go 40:1","read src/a.go 0:40"}{
+  if _,err:=CompileRequest(raw);err==nil||!strings.Contains(err.Error(),RangeReadExample){t.Fatal("missing exact correction",raw,err)}
+ }
+}

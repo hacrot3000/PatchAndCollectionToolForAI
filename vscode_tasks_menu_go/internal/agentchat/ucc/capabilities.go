@@ -2,6 +2,10 @@ package ucc
 
 import "strings"
 
+// Exact executable example, not optional-argument notation.
+const RangeReadExample = "read src/a.go 1:40"
+const RangeReadGuidance = "Read: read path or read path start:end (1-based inclusive; no brackets); e.g. " + RangeReadExample + ". Quote paths with spaces."
+
 // DatabaseSelectExample uses the native SELECT AST verbatim; UCC only wraps it.
 // Placeholder profile/table/column names must be replaced with verified names.
 const DatabaseSelectExample = `db {"profile":"known-profile","select":[{"expr":{"column":"h.id"}}],"from":{"table":"known_db.known_table","alias":"h"},"where":{"and":[{"compare":{"left":{"column":"h.id"},"op":"=","right":{"value":123}}},{"compare":{"left":{"column":"h.kind"},"op":"=","right":{"value":"example"}}}]},"limit":1}`
@@ -24,7 +28,7 @@ type CapabilityEntry struct {
 func DefaultCapabilities() []CapabilityEntry {
 	return []CapabilityEntry{
 		{NativeType: "pack", Verbs: []string{"pack", "zip"}, Notes: "inline paths or pack/end block; dir aliases"},
-		{NativeType: "file", Verbs: []string{"read", "file"}, Notes: "optional path:start:end range"},
+		{NativeType: "file", Verbs: []string{"read", "file"}, Notes: "read path or read path start:end (no brackets)"},
 		{NativeType: "range", Verbs: []string{"read"}, Notes: "start_line/end_line"},
 		{NativeType: "search", Verbs: []string{"search", "search-r", "search_files", "content"}, Notes: "query on next line; search-r defaults to regex"},
 		{NativeType: "find", Verbs: []string{"find"}, Notes: "patterns and collect flag"},
@@ -53,5 +57,5 @@ func CompactCatalog() string {
 	for _, e := range entries {
 		parts = append(parts, e.NativeType+"="+strings.Join(e.Verbs, ","))
 	}
-	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + DatabaseSelectGuidance + " " + SSHReadGuidance
+	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
 }

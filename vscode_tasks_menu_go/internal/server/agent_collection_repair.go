@@ -35,13 +35,10 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  dbRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&strings.Contains(strings.ToLower(message),"database_select")
  sshRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&(strings.Contains(message,"SSH transport")||strings.Contains(message,"SSH profile_name")||strings.Contains(message,"local mode must not specify SSH")||strings.Contains(message,"SSH cwd")||strings.Contains(message,"profile_name must name an exact saved SSH profile"))
  if sshRepair {
-  expected=ucc.SSHReadGuidance
-  body,_:=json.Marshal(map[string]string{"c":ucc.SSHReadExample});example=string(body)
+  if compact{expected=ucc.SSHReadGuidance;example=agentRepairUCCExample(ucc.SSHReadExample)}else{expected="Native SSH read action: explicit transport=ssh, exact saved profile_name, execution=read and argv on the same action; no local aliases or shell fallback.";example=agentRepairNativeExample(ucc.SSHReadExample)}
  }else if dbRepair {
-  expected=ucc.DatabaseSelectGuidance
-  body,_:=json.Marshal(map[string]string{"c":ucc.DatabaseSelectExample})
-  example=string(body)
-  message+="; use db followed by a single-line native JSON AST in c; repair using the provided example (h in compact receipt); for missing grammar only request Manifest DATABASE_SELECT_ACTIVE_BUILDER.md. No SQL or rerun of completed work."
+  if compact{expected=ucc.DatabaseSelectGuidance;example=agentRepairUCCExample(ucc.DatabaseSelectExample);message+="; use db followed by a single-line native JSON AST in c"}else{expected="Native database_select action uses profile, select, from and optional structured where/limit, not SQL.";example=agentRepairNativeExample(ucc.DatabaseSelectExample);message+="; use one database_select action inside actions"}
+  message+="; repair using the provided example; for missing grammar only request Manifest DATABASE_SELECT_ACTIVE_BUILDER.md. No SQL or rerun of completed work."
  }else if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{
   expected="Manifest requires exact name; omit part or use a valid 1-based part. For unknown names request catalog first."
   example=`{"name":"catalog"}`
@@ -52,6 +49,8 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  }else if strings.Contains(message,"recall ")||strings.Contains(message,"journal recall")||strings.Contains(message,"pin operations")||strings.Contains(message,"pin/unpin")||strings.Contains(message,"journal digest"){
   expected="Recall is a separate compact c call: recall F/H/L start:end (lines), recall C path start:end, recall J<full SHA256> start:end (bytes, <=16 KiB). Quote paths with spaces. Use only existing handles; pin/unpin J and pins are separate calls; Unified pins are run-scoped."
   example=agentRepairUCCExample("recall F1 1:40")
+ }else if compact&&(strings.Contains(message,"invalid read range")||strings.Contains(message,"read requires path and optional separate start:end")){
+  expected=ucc.RangeReadGuidance;example=agentRepairUCCExample(ucc.RangeReadExample)
  }else if strings.Contains(message,"UCC_"){
   expected="UCC: one verb and operands per line; quote paths with spaces. No shell inference."
   example=`{"c":"read HANDOFF.md"}`
@@ -77,10 +76,12 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  if attempt>=3 {action+=" Submit only one small native action at a time."}
  if attempt>=4 {action+=" Last automatic repair opportunity: use a different valid native action (overview/find for unknown paths), or checkpoint unresolved work without claiming completion."}
  if sshRepair {
-  action="Pre-execution routing error. Repair the original read using explicit transport=ssh, exact saved profile_name and execution=read on the same action. Use ext JSON for profile names with spaces. Check remote pwd if login directory is unknown; no local aliases, absolute /home operand, fallback or permission bypass. Do not replay completed or UNKNOWN work."
+  action="Pre-execution routing error. Repair the original read using explicit transport=ssh, exact saved profile_name and execution=read on the same action. Use the exact quoted profile name in the supplied example. Check remote pwd if login directory is unknown; no local aliases, absolute /home operand, fallback or permission bypass. Do not replay completed or UNKNOWN work."
  }
+ if sshRepair&&compact{action+=" Use ext JSON for profile names with spaces."}
  if dbRepair {
-  action="Pre-execution SELECT rejection, not a database execution/test FAIL. Reuse the verified SELECT AST, serialize it as one JSON object immediately after db in c, and replace placeholder profile/table/column/value with verified values. Correct only the read query within retry budget. Do not rerun a completed command or battle; no PATCH, write permission, shell or SQL fallback. Request only missing Manifest document parts; do not repeat identical help requests."
+  shape:="serialize it as one JSON object immediately after db in c";if !compact{shape="place it in one native database_select action inside actions"}
+  action="Pre-execution SELECT rejection, not a database execution/test FAIL. Reuse the verified SELECT AST, "+shape+", and replace placeholder profile/table/column/value with verified values. Correct only the read query within retry budget. Do not rerun a completed command or battle; no PATCH, write permission, shell or SQL fallback. Request only missing Manifest document parts; do not repeat identical help requests."
   if attempt>=agentCollectionRepairBudget {action+=" Last repair opportunity; checkpoint missing evidence if no distinct valid correction remains."}
  }
  if code=="COLLECT_SCHEMA_INVALID"&&strings.Contains(message,"executable outside read-only whitelist"){
@@ -193,4 +194,14 @@ func agentNonretryableNativeDenialCode(code string)bool{
 func agentNonretryableNativeDenial(raw string)bool{
  var d struct{Error struct{Code string;RetryAllowed *bool `json:"retry_allowed"`} `json:"error"`}
  return json.Unmarshal([]byte(raw),&d)==nil&&d.Error.RetryAllowed!=nil&&!*d.Error.RetryAllowed&&agentNonretryableNativeDenialCode(d.Error.Code)
+}
+
+ // Derive legacy envelopes from the same validated compact example.
+func agentRepairNativeExample(program string)string{
+ compiled,err:=ucc.CompileRequest(program)
+ if err!=nil{return ""}
+ var req struct{Actions []json.RawMessage `json:"actions"`}
+ if json.Unmarshal(compiled,&req)!=nil||len(req.Actions)!=1{return ""}
+ body,_:=json.Marshal(req)
+ return string(body)
 }

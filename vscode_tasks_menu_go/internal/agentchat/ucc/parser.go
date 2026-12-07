@@ -152,7 +152,7 @@ func Parse(raw string) (*Program, error) {
 		case "end":
 			return nil, newError(CodeSyntax, lineNo, 0, "end without open pack block")
 		case "read", "file":
-			if len(tokens)<2 || len(tokens)>4 {return nil,newError(CodeSyntax,lineNo,0,"read requires path [start:end]; e.g. read HANDOFF.md")}
+			if len(tokens)<2 || len(tokens)>4 {return nil,newError(CodeSyntax,lineNo,0,"read requires path and optional separate start:end; e.g. "+RangeReadExample)}
 			if actionCount >= MaxActions {
 				return nil, newError(CodeLimit, lineNo, 0, "action limit exceeded")
 			}
@@ -168,11 +168,11 @@ func Parse(raw string) (*Program, error) {
 					start, e1 := strconv.Atoi(tokens[2])
 					end, e2 := strconv.Atoi(tokens[3])
 					if e1 != nil || e2 != nil || start < 1 || end < start {
-						return nil, newError(CodeSyntax, lineNo, 0, "invalid range")
+						return nil, newError(CodeSyntax, lineNo, 0, "invalid read range; "+RangeReadGuidance)
 					}
 					act = map[string]any{"type": "range", "path": p, "start_line": start, "end_line": end}
 				} else if len(tokens) != 2 {
-					return nil, newError(CodeSyntax, lineNo, 0, "read requires path")
+					return nil, newError(CodeSyntax, lineNo, 0, "invalid read range; "+RangeReadGuidance)
 				}
 			}
 			actions = append(actions, act)
