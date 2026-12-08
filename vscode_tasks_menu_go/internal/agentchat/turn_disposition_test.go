@@ -341,3 +341,60 @@ func TestTurnProgressLegacyEvidenceNotesContinue(t *testing.T){
   if _,ok:=parseDeclaredTurnProgress("\x60\x60\x60taskdeck-progress\n"+raw+"\n\x60\x60\x60");ok{t.Fatalf("accepted invalid metadata: %s",raw)}
  }
 }
+
+func TestTurnDispositionScopedCommandGuardDoesNotStopSourceWork(t *testing.T){
+ // Reproduce the owner-reported shape: read-only host adapter complete,
+ // runtime mutation remains intentionally disabled, source work remains.
+ report:="Đã nối adapter Docker chỉ đọc. Chưa mở runner áp dụng thay đổi.\n"+
+  "status và plan mặc định vẫn offline. up, down, reload, restart, stop, rollback và logs vẫn bị chặn, trả mã 3.\n"+
+  "Test vẫn NOTRUN: không gọi Docker daemon, không build.\n"+
+  "Bước tiếp theo ở mức source là chuẩn hóa các trường runtime cần đối chiếu và lưu cấu hình rollback đầy đủ theo revision. Chưa mở apply khi thiếu kiểm tra."
+ fixture:=func(text string)Session{
+  x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+   ProviderRun:&ProviderRun{Kind:"collection",Phase:"completed"},
+   History:[]HistoryItem{{Type:"assistant",Content:text}}}
+  RecordTurnDisposition(&x,text)
+  return x
+ }
+ x:=fixture(report)
+ if x.Continuation.Disposition!=TurnNeedsContinuation||!strings.Contains(x.Continuation.NextAction,"chuẩn hóa")||!StandaloneAutoContinueCandidate(x){
+  t.Fatalf("independent source action lost: %+v",x.Continuation)
+ }
+ // Previously persisted false positive must recover without a new user
+ // message, changing canonical text, or resetting scheduling counters.
+ x.Continuation.Disposition=TurnBlocked
+ x.Continuation.Reason="model_blocker_unverified"
+ x.Continuation.NoProgressTurns=2
+ x.Continuation.RepeatedTurns=1
+ effective:=EffectiveTurnContinuation(x)
+ if effective.Disposition!=TurnNeedsContinuation||effective.NoProgressTurns!=2||effective.RepeatedTurns!=1||
+  x.Continuation.Disposition!=TurnBlocked||x.History[0].Content!=report||!StandaloneAutoContinueCandidate(x){
+  t.Fatalf("stored blocker recovery failed: %+v",effective)
+ }
+ for _,tc:=range []struct{name string;mutate func(*Session)}{
+  {"opt out",func(y *Session){y.AutoContinueText=false}},
+  {"unknown egress",func(y *Session){y.ProviderRun.Phase="unknown"}},
+  {"cancelled",func(y *Session){y.Status="cancelled"}},
+  {"stale digest",func(y *Session){y.History[0].Content+=" changed"}},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   y:=x;r:=*x.ProviderRun;y.ProviderRun=&r
+   y.History=append([]HistoryItem(nil),x.History...)
+   tc.mutate(&y)
+   if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe continuation admitted")}
+  })
+ }
+ for _,text:=range []string{
+  report+"\nToàn bộ công việc bị chặn vì thiếu quyền.",
+  report+"\nKhông thể tiếp tục do thiếu phê duyệt.",
+  report+"\nĐang chờ phê duyệt từ người dùng.",
+  "Các lệnh up, down vẫn bị chặn, trả mã 3.",
+  "Bị chặn do thiếu thông tin.\nBước tiếp theo ở mức source là sửa file.",
+  report+"\n"+ "\x60\x60\x60taskdeck-progress\n"+`{"status":"BLOCKED","next_action":"Wait for approval"}`+"\n\x60\x60\x60",
+ }{
+  y:=fixture(text)
+  if y.Continuation.Disposition!=TurnBlocked||StandaloneAutoContinueCandidate(y){
+   t.Fatalf("genuine/explicit blocker admitted: %q %+v",text,y.Continuation)
+  }
+ }
+}
