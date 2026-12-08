@@ -65,6 +65,23 @@ var progressTaskLead=regexp.MustCompile(`(?i)^(?:tiếp tục|đang tiếp tục
 var progressBlocked=regexp.MustCompile(`(?i)(bị chặn|không thể tiếp tục do|đang chờ phê duyệt|blocked by|cannot proceed without|awaiting approval)`)
 var progressComplete=regexp.MustCompile(`(?i)(đã hoàn (tất|thành) toàn bộ|đã hoàn thành tất cả|all (tasks|steps|work) (are )?(done|complete)|task (is )?complete|fully completed)`)
 
+// A command guard reported as an exit-code status is not necessarily a task
+// blocker. Only recognize this narrow, separate source-work continuation
+// shape; all other blocker phrases and explicit metadata retain priority.
+var progressScopedCommandBlock=regexp.MustCompile(`(?im)(?:^|[.!?][ \t]+)[ \t]*(?:(?:các )?lệnh[ \t]+)?\x60?[a-z][a-z0-9_-]*\x60?(?:[ \t]*,[ \t]*\x60?[a-z][a-z0-9_-]*\x60?)+(?:[ \t]+và[ \t]+\x60?[a-z][a-z0-9_-]*\x60?)?[ \t]+vẫn bị chặn,[ \t]*trả mã[ \t]+[0-9]+(?:[.!?]|$)`)
+var progressSourceNext=regexp.MustCompile(`(?im)^[ \t]*(?:\*\*)?bước tiếp theo ở mức source là[ \t]+\S`)
+
+func turnReportTail(text string)string{
+ if len(text)>3500{return text[len(text)-3500:]}
+ return text
+}
+
+func scopedCommandLimitWithNextAction(tail string)bool{
+ if !progressSourceNext.MatchString(tail)||!progressScopedCommandBlock.MatchString(tail){return false}
+ remaining:=progressScopedCommandBlock.ReplaceAllString(tail,"\n")
+ return !progressBlocked.MatchString(remaining)&&!progressComplete.MatchString(remaining)
+}
+
 func validTurnDisposition(s string) bool {
  switch s {case TurnInProgress,TurnNeedsContinuation,TurnWaitingTool,TurnBlocked,TurnClaimedComplete,TurnUnknown:return true}
  return false
@@ -178,9 +195,11 @@ func AnalyzeTurnText(text string)*TurnContinuation{
  }else{
   // Conservative bilingual fallback: explicit incomplete work takes
   // precedence over a closing claim inside a progress report.
-  tail:=text
-  if len(tail)>3500{tail=tail[len(tail)-3500:]}
+  tail:=turnReportTail(text)
   switch {
+  case scopedCommandLimitWithNextAction(tail):
+   c.Disposition=TurnNeedsContinuation
+   c.Reason="next_action_in_report"
   case progressBlocked.MatchString(tail):
    c.Disposition=TurnBlocked
    c.Reason="model_blocker_unverified"
@@ -230,17 +249,22 @@ func RecordTurnDisposition(x *Session,text string){
  x.Continuation=next
 }
 
-// EffectiveTurnContinuation repairs a previously misclassified UNKNOWN
-// without mutating history or resetting trusted scheduling counters. Only
-// the exact latest canonical assistant response may supply the metadata.
-// Never reinterpret a blocker, a stopped turn or stale tool output.
+// EffectiveTurnContinuation repairs old UNKNOWN metadata and the narrowly
+// recognized command-guard false positive without rewriting history or
+// resetting trusted counters. Never reinterpret an explicit blocker,
+// a stopped turn, an ambiguous provider outcome or stale tool output.
 func EffectiveTurnContinuation(x Session)*TurnContinuation{
  old:=x.Continuation
- if old==nil||old.Disposition!=TurnUnknown||old.Reason!="unknown_model_turn"||
-  x.Status!="completed"||len(x.History)==0{return old}
+ if old==nil||x.Status!="completed"||len(x.History)==0{return old}
+ unknown:=old.Disposition==TurnUnknown&&old.Reason=="unknown_model_turn"
+ scoped:=old.Disposition==TurnBlocked&&old.Reason=="model_blocker_unverified"
+ if !unknown&&!scoped{return old}
  last:=x.History[len(x.History)-1]
  if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=old.ResponseDigest{return old}
- if _,ok:=parseDeclaredTurnProgress(last.Content);!ok{return old}
+ _,declared:=parseDeclaredTurnProgress(last.Content)
+ if unknown&&!declared{return old}
+ if scoped&&(declared||!scopedCommandLimitWithNextAction(turnReportTail(last.Content))){return old}
+ if scoped&&x.ProviderRun!=nil&&x.ProviderRun.Phase!="completed"{return old}
  RecordTurnDisposition(&x,last.Content)
  // Reclassification is not another provider turn.
  x.Continuation.RepeatedTurns=old.RepeatedTurns
