@@ -281,6 +281,9 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","payload.budget","","canonical_bytes="+strconv.Itoa(m.CanonicalBytes)+" wire_template_bytes="+strconv.Itoa(m.WireBytes)+" estimated_input_tokens="+strconv.Itoa(m.EstimatedInputTokens)+" output_budget="+strconv.Itoa(m.OutputBudget)+" instruction_bytes="+strconv.Itoa(m.InstructionsBytes)+" input_bytes="+strconv.Itoa(m.InputBytes)+" tools_bytes="+strconv.Itoa(m.ToolsBytes)+" other_bytes="+strconv.Itoa(m.OtherBytes)+" stateful="+strconv.FormatBool(m.Stateful))
   }
   agentRetryPublish(s.Workspace,owner,sessionID,agentRetryProgress{Mode:mode,Attempt:attempt,Remaining:remaining,Phase:"sending",SameDigestFailures:sameDigestFailures,RecoveryGeneration:generation})
+  if err:=s.agentLiveProviderAdmission(ctx,owner);err!=nil{
+   return agentchat.ResponsesResult{},&agentProviderPreEgressError{code:"SHARED_AGENT_ACCESS_REVOKED",cause:err},""
+  }
   callCtx,cancel:=context.WithTimeout(ctx,agentchat.ProviderAttemptTimeout)
   if attemptStore!=nil{
    // Only a changed input/policy envelope invalidates the derived cache

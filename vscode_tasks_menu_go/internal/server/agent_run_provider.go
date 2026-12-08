@@ -21,6 +21,7 @@ func (r ownerAgentRunProviderResolver) Resolve(ctx context.Context, spec agentch
 	}
 	if principal,ok:=agentrun.PrincipalOwner(ctx);ok&&principal!=r.owner {return agentchat.ResolvedProvider{},errors.New("run principal mismatch")}
 	if r.server.Config.SharedServerEnabled {
+		if err:=r.server.agentLiveProviderAdmission(ctx,r.owner);err!=nil{return agentchat.ResolvedProvider{},err}
 		if _,err:=r.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,r.owner),spec);err!=nil{return agentchat.ResolvedProvider{},err}
 	}
 	ownerWorkspace := r.server.agentOwnerWorkspace()
@@ -78,6 +79,8 @@ func (r ownerAgentRunProviderResolver) Resolve(ctx context.Context, spec agentch
 // prompt-builder snapshot. No journal lock is held over network I/O.
 func(r ownerAgentRunProviderResolver) AdmitProviderAttempt(ctx context.Context,spec agentchat.RunSpec)error{
  if err:=ctx.Err();err!=nil{return err}
+ if r.server==nil{return errors.New("provider owner unavailable")}
+ if err:=r.server.agentLiveProviderAdmission(ctx,r.owner);err!=nil{return err}
  inputs,err:=r.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,r.owner),spec)
  if err!=nil{return err}
  if inputs.Snapshot.Policy==nil{return errors.New("run policy unavailable at provider admission")}
