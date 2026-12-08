@@ -133,7 +133,7 @@ func agentScopedDenialWindow(history []agentchat.HistoryItem,callID,receipt,prov
   if agentRepairScopeDiffers(item,provider,model)||found&&agentRepairScopeDiffers(prior,provider,model){break}
   if agentRepairableDenialOutput(item.Content){
    w.Count++
-   if !found||ambiguous[item.CallID]||seen[item.CallID]||key==""{w.Unmatched++;continue}
+   if !found||ambiguous[item.CallID]||seen[item.CallID]||key==""||!agentReliabilityRepairable(item.Content){w.Unmatched++;continue}
    if agentDenialFingerprint(prior.Name,prior.Arguments,item.Content)==key{w.Repeats++}
    seen[item.CallID]=true
    continue
@@ -184,6 +184,12 @@ func agentEscalateRepairReceipt(history []agentchat.HistoryItem,callID,raw,provi
  if strings.Contains(message,"UCE_SYNTAX")||strings.Contains(message,"UCE_ENVELOPE_")||strings.Contains(message,"UCE_UNKNOWN_OP"){
   advice=" Repair escalation: isolate one smallest edit with exact current ref, range and required literal body; validate the e envelope and operation grammar before submitting. Syntax-only errors do not require new source reads. Do not repeat the same malformed operation or manifest help; report a precise blocker only if no permitted correction remains."
  }
+ if strings.Contains(message,"UCE_REF_EXPIRED")||strings.Contains(message,"UCE_UNSEEN")||strings.Contains(message,"UCE_DRIFT")||strings.Contains(message,"UCE_BAD_REF"){
+  advice=" Repair escalation: obtain one targeted fresh native COLLECT for the affected file/range and use only its verified reference. Do not replay the stale operation or reread the whole workspace."
+ }
+ if strings.Contains(message,"UCE_SCOPE"){
+  advice=" Repair escalation: verify the required ref scope and coverage. Never borrow a ref from another conversation or owner; use a current scoped ref and a smaller covered operation, or report the missing authorization."
+ }
  if strings.Contains(message,"Repair escalation:"){return raw}
  obj["message"],_=json.Marshal(message+advice)
  b,err:=json.Marshal(obj)
@@ -231,7 +237,12 @@ func agentAutoFeedbackAdmission(x agentchat.Session)(int,string){
   switch call.Status{
   case "done","error","rejected":
    if call.FeedbackStatus!=""{return 0,"feedback_already_attempted"}
-   if reason:=agentFeedbackGrantReason(x,call);reason!=""{return i,reason}
+   // Some providers require a whole batch of sibling denials together.
+   // Check every sibling, not just the first one, before any automatic send.
+   for _,j:=range agentRejectedToolCallGroup(x,i,false){
+    sibling:=x.ToolCalls[j]
+    if reason:=agentFeedbackGrantReason(x,sibling);reason!=""{return j,reason}
+   }
    return i,""
   default:
    if (call.Name==agentchat.AskUserToolName||call.Name==agentdb.PermissionTool||call.Name==agentchat.AutomationPermissionToolName)&&call.Status=="pending"{return 0,"waiting_user_answers"}
@@ -245,17 +256,16 @@ func agentAutoFeedbackDiagnostic(x agentchat.Session)map[string]any{
  idx,reason:=agentAutoFeedbackAdmission(x)
  if reason==""&&x.Owner!="local"{reason="explicit_owner_action_required"}
  out:=map[string]any{"eligible":reason=="","reason":reason,"auto_feedback":x.AutoFeedback,"persistent":x.AutoFeedbackPersistent,"automation_revision":x.AutomationRevision,"feedback_preference_revision":x.FeedbackPreferenceRevision}
- if reason=="auto_feedback_not_authorized"||strings.HasPrefix(reason,"repair_"){
-  grantState:="disabled"
-  if x.AutoFeedbackPersistent&&x.AutoFeedback{grantState="persistent"}else if x.AutoFeedback&&x.AutoFeedbackUntil!=nil{grantState="expired";if !time.Now().UTC().After(*x.AutoFeedbackUntil){grantState="bounded"}}
-  out["grant_state"]=grantState
- }
+ grantState:="disabled"
+ if x.AutoFeedbackPersistent&&x.AutoFeedback{grantState="persistent"}else if x.AutoFeedback&&x.AutoFeedbackUntil!=nil{grantState="expired";if !time.Now().UTC().After(*x.AutoFeedbackUntil){grantState="bounded"}}
+ if (grantState=="disabled"||grantState=="expired")&&idx>=0&&idx<len(x.ToolCalls)&&agentDenialAutoContinueGranted(x,x.ToolCalls[idx]){grantState="auto_continue"}
+ out["grant_state"]=grantState
  if idx>=0&&idx<len(x.ToolCalls)&&agentRepairableToolDenial(x.ToolCalls[idx])&&(reason==""||reason=="auto_feedback_not_authorized"||strings.HasPrefix(reason,"repair_")){
   w:=agentFeedbackRepairWindow(x,x.ToolCalls[idx])
   out["repair_count"]=w.Count
   out["repair_exact_repeats"]=w.Repeats
   out["repair_unmatched"]=w.Unmatched
-  out["repair_unlimited"]=x.RetryMode==agentchat.RetryUnlimited
+  out["repair_unlimited"]=x.RetryMode==agentchat.RetryUnlimited&&agentReliabilityRepairable(x.ToolCalls[idx].Result)
   out["repair_escalated"]=w.Count>=2
  }
  if x.AutoFeedbackUntil!=nil{out["grant_until"]=x.AutoFeedbackUntil}
