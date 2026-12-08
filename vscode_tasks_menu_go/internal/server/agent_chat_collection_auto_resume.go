@@ -13,7 +13,7 @@ import (
 
 func(s *Server)autoResumeRecoveredCollectionOne(ctx context.Context,store *agentchat.Store,id string)bool{
  if ctx.Err()!=nil||s.Config.SharedServerEnabled||s.agentConversationRequiresRunContinuation("local",id){return false}
- release,ok:=lockAgentTurn(s.Workspace,"local",id)
+ release,ok:=s.lockAgentTurn("local",id)
  if !ok{return false}
  x,err:=store.Get(id,"local")
  if err!=nil||x.Workspace!=s.Workspace{release();return false}
@@ -39,7 +39,7 @@ func(s *Server)autoResumeRecoveredCollectionOne(ctx context.Context,store *agent
  w:=httptest.NewRecorder()
  s.agentChatMessageForOwner(w,req,id,x.Owner)
  if w.Code!=http.StatusOK&&ctx.Err()==nil{
-  release,ok:=lockAgentTurn(s.Workspace,x.Owner,id)
+  release,ok:=s.lockAgentTurn(x.Owner,id)
   if ok{
    defer release()
    current,e:=store.Get(id,x.Owner)
@@ -88,7 +88,7 @@ func(s *Server)autoResumeUnknownCollection(ctx context.Context,store *agentchat.
  // A successful admission changes the run ID atomically. A failed
  // admission can be retried after backoff without replaying an admitted run.
  if w.Code!=http.StatusOK&&ctx.Err()==nil{
-  release,ok:=lockAgentTurn(s.Workspace,x.Owner,x.ID)
+  release,ok:=s.lockAgentTurn(x.Owner,x.ID)
   if ok{
    defer release()
    current,e:=store.Get(x.ID,x.Owner)

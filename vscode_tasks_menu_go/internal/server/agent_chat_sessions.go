@@ -466,7 +466,7 @@ func (s *Server) agentChatSessionMetadataAPI(w http.ResponseWriter, r *http.Requ
 		}})
 		return
 	}
-	release, ok := lockAgentTurn(s.Workspace, owner, id)
+	release, ok := s.lockAgentTurn(owner, id)
 	if !ok {
 		http.Error(w, "Agent session is busy", 409)
 		return
@@ -556,7 +556,7 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 	// the recovery queue with no active request cancellation handle yet.
 	// Honor Stop by revision-fencing the journal under the normal turn lock.
 	if !cancelled && x.Status=="requesting_ai" && x.ProviderRun!=nil && x.ProviderRun.Phase=="prepared" {
-		if unlock,acquired:=lockAgentTurn(s.Workspace,owner,id);acquired{
+		if unlock,acquired:=s.lockAgentTurn(owner,id);acquired{
 			fresh,e:=store.Get(id,owner)
 			if e==nil && fresh.Status=="requesting_ai" && fresh.ProviderRun!=nil && fresh.ProviderRun.Phase=="prepared"{
 				fresh.Status="cancelled"
@@ -574,7 +574,7 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 	// observation. Without a live cancellation handle, only the exact turn
 	// lease and an acknowledged local read checkpoint permit closing it.
 	if !cancelled && !agentRequestActive(s.Workspace,owner,id) {
-		if unlock,acquired:=lockAgentTurn(s.Workspace,owner,id);acquired{
+		if unlock,acquired:=s.lockAgentTurn(owner,id);acquired{
 			fresh,e:=store.Get(id,owner)
 			if e==nil && fresh.Workspace==s.Workspace && agentCancelOrphanedCollection(&fresh){
 				if saved,e:=store.Save(fresh,fresh.Revision);e==nil{
@@ -594,7 +594,7 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 		if owner!="local"||s.Config.SharedServerEnabled {
 			http.Error(w,"Native Agent Stop is local-only; use the authorized native Patch console",403);return
 		}
-		unlock,acquired:=lockAgentTurn(s.Workspace,owner,id)
+		unlock,acquired:=s.lockAgentTurn(owner,id)
 		if !acquired{http.Error(w,"Agent conversation is busy; retry Stop",409);return}
 		defer unlock()
 		fresh,e:=store.Get(id,owner)
@@ -658,7 +658,7 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 		// that could prevent the worker from persisting its final cancellation.
 		// A detached/manual registered request without a turn lock is still
 		// marked cancelled immediately for crash/reconnect recovery.
-		if unlock, acquired := lockAgentTurn(s.Workspace, owner, id); acquired {
+		if unlock, acquired := s.lockAgentTurn(owner, id); acquired {
 			if x.Status == "requesting_ai" {
 				x.Status = "cancelled"
 			}
@@ -781,7 +781,7 @@ func (s *Server) agentChatAutoFeedbackAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	owner := aiPlanOwner(r)
-	release, ok := lockAgentTurn(s.Workspace, owner, id)
+	release, ok := s.lockAgentTurn(owner, id)
 	if !ok {
 		http.Error(w, "Agent session busy", 409)
 		return

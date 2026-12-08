@@ -94,7 +94,7 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
   if ctx.Err()==nil{s.deferStandaloneAdmission(store,id,w.Code)}
   return
  }
- release,ok:=lockAgentTurn(s.Workspace,"local",id)
+ release,ok:=s.lockAgentTurn("local",id)
  if !ok{return}
  defer release()
  current,err:=store.Get(id,"local")
@@ -129,7 +129,7 @@ type standaloneContinuationContextKey struct{}
 // A scheduler admission failure may be retried only while the prior request
 // was rejected before provider egress. SENDING/UNKNOWN are never replayed.
 func (s *Server) deferStandaloneAdmission(store *agentchat.Store,id string,httpCode int){
- release,ok:=lockAgentTurn(s.Workspace,"local",id)
+ release,ok:=s.lockAgentTurn("local",id)
  if !ok{return}
  defer release()
  x,err:=store.Get(id,"local")

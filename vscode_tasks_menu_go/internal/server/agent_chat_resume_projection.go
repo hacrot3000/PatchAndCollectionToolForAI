@@ -157,7 +157,7 @@ func(s *Server)autoResumePatchFeedbackOne(ctx context.Context,store *agentchat.S
  w:=httptest.NewRecorder()
  s.agentChatMessageForOwner(w,req,id,x.Owner)
  if w.Code!=http.StatusOK&&ctx.Err()==nil{
-  release,ok:=lockAgentTurn(s.Workspace,x.Owner,id)
+  release,ok:=s.lockAgentTurn(x.Owner,id)
   if ok{
    defer release()
    current,e:=store.Get(id,x.Owner)

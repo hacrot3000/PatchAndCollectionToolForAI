@@ -67,7 +67,7 @@ func (s *Server) autoContinueTaskPlanOne(ctx context.Context,store *agentchat.St
   if ctx.Err()==nil{s.deferTaskPlanAdmission(store,id,w.Code)}
   return
  }
- release,acquired:=lockAgentTurn(s.Workspace,"local",id)
+ release,acquired:=s.lockAgentTurn("local",id)
  if !acquired{return}
  defer release()
  current,err:=store.Get(id,"local")
@@ -111,7 +111,7 @@ type planContinuationContextKey struct{}
 // them with a durable exponential delay instead of hitting the scheduler
 // every three seconds. Post-egress failures are NEVER retried from here.
 func (s *Server) deferTaskPlanAdmission(store *agentchat.Store,id string,httpCode int){
- release,ok:=lockAgentTurn(s.Workspace,"local",id)
+ release,ok:=s.lockAgentTurn("local",id)
  if !ok{return}
  defer release()
  x,err:=store.Get(id,"local")

@@ -30,13 +30,20 @@ func validateAgentTurnLockFile(f *os.File,path string)bool{
 // LOCAL directory cannot start the same turn. This is NOT a distributed
 // lease; process death drops flock but NEVER acknowledges provider egress.
 func acquireAgentTurnOSLock(workspace,id string)(func(),error){
+ return acquireAgentTurnOSLockInScope(workspace,aiWorkspaceHash(workspace),id)
+}
+
+func acquireAgentTurnOSLockInScope(workspace,scope,id string)(func(),error){
+ // Scope is constructed by the server, never by a request. Also reject
+ // path components outside the private journal directory.
+ if scope==""||filepath.Base(scope)!=scope||scope=="."||scope==".."{return nil,errAgentTurnLockUnavailable}
  if len(id)!=32{return nil,errAgentTurnLockUnavailable}
  for _,c:=range id{
   if c<'0'||c>'9'&&c<'a'||c>'f'{return nil,errAgentTurnLockUnavailable}
  }
  settings,err:=aiPrivatePath(workspace)
  if err!=nil{return nil,errAgentTurnLockUnavailable}
- dir:=filepath.Join(filepath.Dir(settings),"agent-sessions-"+aiWorkspaceHash(workspace))
+ dir:=filepath.Join(filepath.Dir(settings),"agent-sessions-"+scope)
  parent,err:=os.Lstat(dir)
  if err!=nil||!parent.IsDir()||parent.Mode().Perm()&0077!=0{
   return nil,errAgentTurnLockUnavailable

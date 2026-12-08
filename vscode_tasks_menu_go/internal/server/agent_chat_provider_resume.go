@@ -14,7 +14,7 @@ import (
 // replayed after a restart; such provider egress is ambiguous.
 func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agentchat.Store,id string) bool{
  if ctx.Err()!=nil||s.Config.SharedServerEnabled{return false}
- release,ok:=lockAgentTurn(s.Workspace,"local",id)
+ release,ok:=s.lockAgentTurn("local",id)
  if !ok{return false}
  defer release()
  x,err:=store.Get(id,"local")

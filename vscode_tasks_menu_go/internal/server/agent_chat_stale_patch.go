@@ -74,7 +74,7 @@ func agentLegacyStalePatchCanRecover(x agentchat.Session, idx int) bool {
 
 func (s *Server) recoverLegacyStalePatch(ctx context.Context, store *agentchat.Store, id string) {
 	if s.Config.SharedServerEnabled || ctx.Err() != nil { return }
-	release, ok := lockAgentTurn(s.agentOwnerWorkspace(), "local", id)
+	release, ok := s.lockAgentTurn("local", id)
 	if !ok { return }
 	defer release()
 	x, err := store.Get(id, "local")

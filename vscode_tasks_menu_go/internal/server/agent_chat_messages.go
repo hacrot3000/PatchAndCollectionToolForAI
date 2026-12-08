@@ -161,15 +161,28 @@ func agentRequestDiagnosticMetadata(payload []byte) agentchat.DiagnosticEvent {
 // Agent turns span multiple journal writes and may hold provider I/O open.
 // Store revision CAS alone cannot exclude a second daemon between those
 // writes, so each turn also takes a per-session nonblocking OS lease.
-var agentTurnLocks sync.Map // key: workspace + owner + session ID
+var agentTurnLocks sync.Map // key: workspace + project scope + owner + session ID
 func lockAgentTurn(workspace, owner, id string) (func(), bool) {
-	key := workspace + "\x00" + owner + "\x00" + id
+	return lockAgentTurnInScope(workspace, aiWorkspaceHash(workspace), owner, id)
+}
+
+// Match agentChatStore's canonical owner workspace and tenant namespace.
+func (s *Server) lockAgentTurn(owner, id string) (func(), bool) {
+	scope, err := s.agentProviderProjectScope()
+	if err != nil {
+		return nil, false
+	}
+	return lockAgentTurnInScope(s.agentOwnerWorkspace(), scope, owner, id)
+}
+
+func lockAgentTurnInScope(workspace, scope, owner, id string) (func(), bool) {
+	key := workspace + "\x00" + scope + "\x00" + owner + "\x00" + id
 	val, _ := agentTurnLocks.LoadOrStore(key, &sync.Mutex{})
 	lock := val.(*sync.Mutex)
 	if !lock.TryLock() {
 		return nil, false
 	}
-	releaseOS, err := acquireAgentTurnOSLock(workspace, id)
+	releaseOS, err := acquireAgentTurnOSLockInScope(workspace, scope, id)
 	if err != nil {
 		lock.Unlock()
 		return nil, false // fail closed; never fall back to a local-only lease
@@ -284,7 +297,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "external model data sharing consent required", 403)
 		return
 	}
-	release, ok := lockAgentTurn(s.Workspace, owner, id)
+	release, ok := s.lockAgentTurn(owner, id)
 	if !ok {
 		http.Error(w, "another model turn is running in this session", 409)
 		return

@@ -54,7 +54,7 @@ func (s *Server) agentChatToolContinueAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	owner := aiPlanOwner(r)
-	release, ok := lockAgentTurn(s.agentOwnerWorkspace(), owner, id)
+	release, ok := s.lockAgentTurn(owner, id)
 	if !ok {
 		http.Error(w, "Agent session busy", 409)
 		return

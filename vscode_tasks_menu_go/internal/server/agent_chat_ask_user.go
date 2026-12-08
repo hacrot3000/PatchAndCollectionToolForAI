@@ -25,7 +25,7 @@ func(s *Server) agentChatAnswerUserAPI(w http.ResponseWriter,r *http.Request,id,
  if d.Decode(&req)!=nil{http.Error(w,"invalid questionnaire answer",400);return}
  var extra any;if !errors.Is(d.Decode(&extra),io.EOF){http.Error(w,"exactly one answer object required",400);return}
  if !req.ConfirmExternal{http.Error(w,"explicit external-provider sharing consent required",403);return}
- release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),owner,id)
+ release,ok:=s.lockAgentTurn(owner,id)
  if !ok{http.Error(w,"Agent session busy",409);return};defer release()
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"agent journal unavailable",500);return}
  x,err:=store.Get(id,owner)

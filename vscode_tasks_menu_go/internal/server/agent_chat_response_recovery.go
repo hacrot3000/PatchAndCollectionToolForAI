@@ -161,7 +161,7 @@ func (s *Server) recoverAgentReceivedResponseOne(ctx context.Context,store *agen
  if err!=nil||x.Workspace!=s.Workspace||!agentResponseRecoveryCandidate(x){return false}
  if failure:=agentResponseRecoveryFailureFor(x);failure!=nil&&time.Now().Before(failure.NextAt){return true}
  if agentRequestActive(s.Workspace,"local",id){return true}
- release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),"local",id)
+ release,ok:=s.lockAgentTurn("local",id)
  if !ok{return true}
  defer release()
  x,err=store.Get(id,"local")

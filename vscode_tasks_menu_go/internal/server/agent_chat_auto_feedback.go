@@ -366,7 +366,7 @@ func (s *Server) autoPatchOne(ctx context.Context, store *agentchat.Store, id st
 	s.agentChatToolDecisionAPI(w,req,id,callID)
 	if w.Code!=http.StatusOK {
         // Do not repeat a refused one-shot approval every scheduler tick.
-        release,locked:=lockAgentTurn(s.Workspace,"local",id)
+        release,locked:=s.lockAgentTurn("local",id)
         if locked {
           current,e:=store.Get(id,"local")
           if e==nil {
@@ -390,7 +390,7 @@ func (s *Server) autoPatchOne(ctx context.Context, store *agentchat.Store, id st
 // Record only a stable, bounded reason while the same call is still pending.
 // A refusal must not turn a QUEUING/UNKNOWN call back into a retryable proposal.
 func (s *Server) notePendingAutoPatchBlock(store *agentchat.Store,id,callID,reason string) {
-	release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),"local",id)
+	release,ok:=s.lockAgentTurn("local",id)
 	if !ok{return}
 	defer release()
 	x,err:=store.Get(id,"local")
@@ -417,7 +417,7 @@ func (s *Server) notePendingAutoPatchBlock(store *agentchat.Store,id,callID,reas
 // Session Service while holding the same per-session lock used by approval,
 // sync and feedback. It never starts, selects, cancels or repeats a patch.
 func (s *Server) reconcileAgentSession(ctx context.Context, store *agentchat.Store, id string) {
-	release, ok := lockAgentTurn(s.Workspace, "local", id)
+	release, ok := s.lockAgentTurn("local", id)
 	if !ok {
 		return
 	}
@@ -494,7 +494,7 @@ func (b *agentFeedbackPersistBackoff) clear(key string){
 }
 
 func (s *Server) autoFeedbackOne(ctx context.Context, store *agentchat.Store, id string) {
-	release, ok := lockAgentTurn(s.Workspace, "local", id)
+	release, ok := s.lockAgentTurn("local", id)
 	if !ok {
 		return
 	}

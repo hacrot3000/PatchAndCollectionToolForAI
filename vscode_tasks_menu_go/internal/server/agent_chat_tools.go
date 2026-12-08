@@ -183,7 +183,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	owner := aiPlanOwner(r)
-	release, ok := lockAgentTurn(s.agentOwnerWorkspace(), owner, sessionID)
+	release, ok := s.lockAgentTurn(owner, sessionID)
 	if !ok {
 		http.Error(w, "Agent session is busy", 409)
 		return

@@ -90,7 +90,7 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  if err!=nil{http.Error(w,"run manager unavailable",503);return}
  run,ok:=manager.Get(runID)
  if !ok{http.Error(w,"run unavailable",404);return}
- release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),owner,run.Spec.ConversationID)
+ release,ok:=s.lockAgentTurn(owner,run.Spec.ConversationID)
  if !ok{http.Error(w,"conversation busy",409);return};defer release()
  run,ok=manager.Get(runID)
  if !ok{http.Error(w,"run unavailable",404);return}

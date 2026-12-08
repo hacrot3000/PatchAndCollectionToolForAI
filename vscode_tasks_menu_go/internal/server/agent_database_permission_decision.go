@@ -35,7 +35,7 @@ func(s *Server) agentDatabasePermissionDecisionAPI(w http.ResponseWriter,r *http
  if req.Action!="prepare"&&req.Action!="decide"{http.Error(w,"invalid decision action",400);return}
  if req.Action=="prepare"&&(req.Challenge!=""||len(req.Selected)!=0||len(req.SelectedEffects)!=0||req.EffectGraphDigest!=""||req.OwnerReason!=""){http.Error(w,"prepare cannot grant",400);return}
  if req.Action=="decide"&&!req.ConfirmExternal{http.Error(w,"explicit owner and provider consent required",403);return}
- release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),owner,id);if !ok{http.Error(w,"conversation busy",409);return};defer release()
+ release,ok:=s.lockAgentTurn(owner,id);if !ok{http.Error(w,"conversation busy",409);return};defer release()
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"conversation unavailable",500);return}
  x,err:=store.Get(id,owner)
  if err!=nil||x.Archived||x.Workspace!=s.agentOwnerWorkspace()||x.Status!="waiting_tool"||

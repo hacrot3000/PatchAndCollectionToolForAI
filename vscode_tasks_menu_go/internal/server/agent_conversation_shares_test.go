@@ -60,6 +60,15 @@ func TestAgentSharedConversationIsolationThroughAuthenticatedHTTP(t *testing.T){
   return v.Session
  }
  a,b,o:=create(h,ca),create(h,cb),create(oh,co)
+ // The canonical tenant journal directory must also be the turn lease
+ // directory. Even the same synthetic session ID in another RBAC project
+ // cannot contend with this tenant's lease.
+ releaseA,ok:=s.lockAgentTurn(a.Owner,a.ID)
+ if !ok{t.Fatal("tenant turn lease unavailable")}
+ if duplicate,ok:=s.lockAgentTurn(a.Owner,a.ID);ok{duplicate();releaseA();t.Fatal("duplicate turn admitted")}
+ releaseOther,ok:=other.lockAgentTurn(a.Owner,a.ID)
+ if !ok{releaseA();t.Fatal("other tenant contends for same session lease")}
+ releaseOther();releaseA()
  for _,tc:=range []struct{handler http.Handler;c *http.Cookie;id string}{{h,cb,a.ID},{h,ca,b.ID},{oh,co,a.ID},{h,ca,o.ID}}{
   want(call(tc.handler,tc.c,http.MethodGet,"/api/agent/sessions/"+tc.id,nil),404)
   want(call(tc.handler,tc.c,http.MethodGet,"/api/agent/shares/"+tc.id,nil),404)

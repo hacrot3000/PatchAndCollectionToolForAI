@@ -62,7 +62,7 @@ func(e ownerBoundAgentRunExecutor) resolveRunDatabaseTool(ctx context.Context,ru
  var release func()
  for{
   var ok bool
-  release,ok=lockAgentTurn(inputs.OwnerWorkspacePath,e.owner,run.Spec.ConversationID)
+  release,ok=s.lockAgentTurn(e.owner,run.Spec.ConversationID)
   if ok{break}
   select{case <-ctx.Done():return fail(ctx.Err());case <-leaseDeadline.C:return fail(errors.New("conversation busy; native database tool not started"));case <-tick.C:}
  }

@@ -126,7 +126,7 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 	inputs, err := s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx, e.owner), run.Spec)
 	if err != nil { progress.Reason = "run_binding_unavailable"; return decision, nil }
 	if inputs.Snapshot.Policy == nil { return decision, nil }
-	release, ok := lockAgentTurn(inputs.OwnerWorkspacePath, e.owner, run.Spec.ConversationID)
+	release, ok := s.lockAgentTurn(e.owner, run.Spec.ConversationID)
 	if !ok { progress.Reason = "conversation_busy_review_required"; return decision, nil }
 	defer release()
 	store, err := s.agentChatStore()

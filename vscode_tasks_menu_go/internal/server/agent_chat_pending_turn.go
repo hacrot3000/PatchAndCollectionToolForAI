@@ -98,7 +98,7 @@ func (s *Server) agentChatDispatchPendingUserTurn(owner, id string) {
 	if s == nil || strings.TrimSpace(id) == "" {
 		return
 	}
-	release, ok := lockAgentTurn(s.Workspace, owner, id)
+	release, ok := s.lockAgentTurn(owner, id)
 	if !ok {
 		return
 	}

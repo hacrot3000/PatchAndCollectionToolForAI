@@ -98,7 +98,7 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
  }
  release:=func(){}
  if r.Method==http.MethodPost{
-  unlock,ok:=lockAgentTurn(s.Workspace,owner,id)
+  unlock,ok:=s.lockAgentTurn(owner,id)
   if !ok{http.Error(w,"Agent turn busy; retry plan edit after the current request",409);return}
   release=unlock
  }

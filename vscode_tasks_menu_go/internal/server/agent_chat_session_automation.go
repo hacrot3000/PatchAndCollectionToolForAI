@@ -77,7 +77,7 @@ func (s *Server) agentChatDeleteSessionAPI(w http.ResponseWriter,r *http.Request
 	var extra any
 	if err:=dec.Decode(&extra);!errors.Is(err,io.EOF){http.Error(w,"exactly one delete request required",400);return}
 	owner:=aiPlanOwner(r)
-	release,ok:=lockAgentTurn(s.Workspace,owner,id)
+	release,ok:=s.lockAgentTurn(owner,id)
 	if !ok {http.Error(w,"conversation busy",409);return}
 	defer release()
 	store,err:=s.agentChatStore()

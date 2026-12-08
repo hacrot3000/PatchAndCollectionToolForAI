@@ -63,7 +63,7 @@ func (s *Server) acknowledgeRunPatchFeedback(ctx context.Context, owner string, 
  if err!=nil{return err}
  if err=verifyAgentRunSnapshotBinding(spec,inputs.Snapshot);err!=nil{return err}
  if !reflect.DeepEqual(history,inputs.Snapshot.History){return errors.New("run feedback input differs from immutable snapshot")}
- release,ok:=lockAgentTurn(inputs.OwnerWorkspacePath,owner,spec.ConversationID)
+ release,ok:=s.lockAgentTurn(owner,spec.ConversationID)
  if !ok{return errors.New("run feedback acknowledgement requires conversation review")}
  defer release()
  if err=ctx.Err();err!=nil{return err}

@@ -27,7 +27,7 @@ func(s *Server) agentAutomationPermissionDecisionAPI(w http.ResponseWriter,r *ht
  var extra any;if d.Decode(&extra)!=io.EOF{http.Error(w,"exactly one decision required",400);return}
  if !req.ConfirmExternal||len(req.Selected)>0&&!req.ConfirmExecution{http.Error(w,"explicit owner authorization and provider sharing consent required",403);return}
  for _,p:=range req.Selected{if p=="patch"&&!s.requireSharedActionPermission(w,r,identity.PermissionPatchRun,"agent.auto_patch_setting",id){return}}
- release,ok:=lockAgentTurn(s.agentOwnerWorkspace(),owner,id);if !ok{http.Error(w,"conversation busy",409);return};defer release()
+ release,ok:=s.lockAgentTurn(owner,id);if !ok{http.Error(w,"conversation busy",409);return};defer release()
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"session storage unavailable",500);return}
  x,err:=store.Get(id,owner)
  if err!=nil||!agentFeedbackCallIsCurrent(x,callID){http.Error(w,"permission request is no longer current",409);return}

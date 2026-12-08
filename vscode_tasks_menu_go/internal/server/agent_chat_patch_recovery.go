@@ -63,7 +63,7 @@ func (s *Server) agentChatPatchRecoveryAPI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	owner := aiPlanOwner(r)
-	release, ok := lockAgentTurn(s.agentOwnerWorkspace(), owner, sessionID)
+	release, ok := s.lockAgentTurn(owner, sessionID)
 	if !ok {
 		http.Error(w, "Agent conversation is busy", 409)
 		return

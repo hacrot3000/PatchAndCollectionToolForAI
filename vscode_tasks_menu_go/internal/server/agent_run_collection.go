@@ -146,7 +146,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 	if err != nil || identity.ID != inputs.ProjectID {
 		return nil, "", errors.New("native Collection workspace identity mismatch")
 	}
-	release, acquired := lockAgentTurn(inputs.OwnerWorkspacePath, e.owner, run.Spec.ConversationID)
+	release, acquired := s.lockAgentTurn(e.owner, run.Spec.ConversationID)
 	if !acquired {
 		return nil, "", errors.New("conversation is busy; native Collection was not started")
 	}

@@ -13,7 +13,7 @@ import (
 // authorize an automatic status transition.
 func (s *Server) autoCheckTaskPlanOne(ctx context.Context,store *agentchat.Store,id string){
  if s==nil||store==nil||ctx.Err()!=nil{return}
- release,ok:=lockAgentTurn(s.Workspace,"local",id)
+ release,ok:=s.lockAgentTurn("local",id)
  if !ok{return}
  defer release()
  x,err:=store.Get(id,"local")

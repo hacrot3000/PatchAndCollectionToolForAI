@@ -22,7 +22,7 @@ func (s *Server) agentChatSyncAPI(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	owner := aiPlanOwner(r)
-	release, ok := lockAgentTurn(s.agentOwnerWorkspace(), owner, id)
+	release, ok := s.lockAgentTurn(owner, id)
 	if !ok {
 		http.Error(w, "Agent session is busy", 409)
 		return
@@ -145,7 +145,7 @@ func (s *Server) agentReconcileOneStartupSession(ctx context.Context, store *age
 	if ctx.Err() != nil {
 		return
 	}
-	release, ok := lockAgentTurn(s.agentOwnerWorkspace(), "local", id)
+	release, ok := s.lockAgentTurn("local", id)
 	if !ok {
 		return
 	} // live worker owns it or lock unavailable: fail closed
