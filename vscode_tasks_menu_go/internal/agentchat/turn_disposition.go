@@ -340,7 +340,7 @@ func UnknownCollectionProgressRecheck(x Session)bool{
  r:=x.ProviderRun
  if c==nil||c.Disposition!=TurnUnknown||c.Reason!="unknown_model_turn"||
   r==nil||r.Kind!="collection"||r.Phase!="completed"||r.CallID==""||
-  len(x.History)<3{return false}
+  len(x.History)<3||AfterAmbiguousTurnStatusCheck(x.History){return false}
  n:=len(x.History)
  last,output,call:=x.History[n-1],x.History[n-2],x.History[n-3]
  return last.Type=="assistant"&&last.OriginRunID==""&&turnHash(last.Content)==c.ResponseDigest&&
