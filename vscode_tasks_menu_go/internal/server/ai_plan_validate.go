@@ -21,7 +21,9 @@ type aiToolCandidate struct {
 // read-only typed tool. The endpoint never executes any tool or shell.
 func (s *Server) aiPlanValidateAPI(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodPost{http.Error(w,"method not allowed",http.StatusMethodNotAllowed);return}
- cfg,e:=s.readAISettings()
+ if !s.agentSharedChatPrincipalAllowed(w,r){return}
+ owner:=aiPlanOwner(r)
+ cfg,e:=s.readAISettingsForOwner(owner)
  if e!=nil{http.Error(w,"AI settings unavailable",500);return}
  if !cfg.Enabled{http.Error(w,"AI Assistant is disabled",403);return}
  r.Body=http.MaxBytesReader(w,r.Body,1024)
@@ -31,7 +33,7 @@ func (s *Server) aiPlanValidateAPI(w http.ResponseWriter,r *http.Request){
   http.Error(w,"invalid plan validation request",400);return
  }
  aiPlanLock.Lock();defer aiPlanLock.Unlock()
- plans,e:=readAIPlans(s.Workspace);if e!=nil{http.Error(w,"AI plans unavailable",500);return}
+ plans,e:=s.readAIPlansForOwner(owner);if e!=nil{http.Error(w,"AI plans unavailable",500);return}
  for _,plan:=range plans{
   if plan.ID!=req.ID||plan.Owner!=aiPlanOwner(r){continue}
   verified,ok:=s.attestAITerminal(w,r,plan.Target.SessionID);if !ok{return}

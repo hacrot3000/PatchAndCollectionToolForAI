@@ -18,6 +18,7 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/secretstore"
+ "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
 const (
@@ -77,16 +78,32 @@ func normalizeAISettings(c aiSettings)(aiSettings,error){
  if c.MaxOutputBytes<256||c.MaxOutputBytes>aiMaxOutput{return c,errors.New("output limit must be 256-12000 bytes")}
  return c,nil
 }
-func (s *Server) readAISettings()(aiSettings,error){
- p,e:=aiPrivatePath(s.Workspace);if e!=nil{return aiSettings{},e}
+func(s *Server) aiPersonalSettingsPath(owner string)(string,error){
+ path,e:=aiPrivatePath(s.Workspace);if e!=nil{return "",e}
+ if !s.Config.SharedServerEnabled{return path,nil}
+ if !strings.HasPrefix(owner,"user:")||strings.TrimSpace(strings.TrimPrefix(owner,"user:"))==""{return "",errors.New("authenticated AI owner required")}
+ scope,e:=s.agentProviderProjectScope();if e!=nil{return "",e}
+ return filepath.Join(filepath.Dir(path),"ai-settings-"+scope+"-"+aiOwnerHash(owner)+".json"),nil
+}
+func(s *Server) aiPersonalSecretID(owner,provider string)(string,error){
+ if !s.Config.SharedServerEnabled{return aiProviderSecretID(s.Workspace,provider),nil}
+ if _,e:=s.aiPersonalSettingsPath(owner);e!=nil{return "",e}
+ if p,e:=patchtool.ReadProjectIdentity(s.agentOwnerWorkspace());e!=nil||p.ID==""{return "",errors.New("verified project identity required")}
+ scope,e:=s.agentProviderProjectScope();if e!=nil{return "",e}
+ return "ai/provider/"+scope+"/"+aiOwnerHash(owner)+"/"+provider,nil
+}
+func (s *Server) readAISettings()(aiSettings,error){return s.readAISettingsForOwner("local")}
+func (s *Server) readAISettingsForOwner(owner string)(aiSettings,error){
+ p,e:=s.aiPersonalSettingsPath(owner);if e!=nil{return aiSettings{},e}
  b,e:=os.ReadFile(p);if os.IsNotExist(e){return normalizeAISettings(aiSettings{})};if e!=nil{return aiSettings{},e}
  if len(b)>4096{return aiSettings{},errors.New("AI settings file too large")}
  var c aiSettings
  if e=json.Unmarshal(b,&c);e!=nil{return aiSettings{},e}
  return normalizeAISettings(c)
 }
-func (s *Server) saveAISettings(c aiSettings)error{
- p,e:=aiPrivatePath(s.Workspace);if e!=nil{return e}
+func (s *Server) saveAISettings(c aiSettings)error{return s.saveAISettingsForOwner("local",c)}
+func (s *Server) saveAISettingsForOwner(owner string,c aiSettings)error{
+ p,e:=s.aiPersonalSettingsPath(owner);if e!=nil{return e}
  if e=os.MkdirAll(filepath.Dir(p),0700);e!=nil{return e}
  b,e:=json.MarshalIndent(c,"","  ");if e!=nil{return e}
  tmp,e:=os.CreateTemp(filepath.Dir(p),".ai-settings-*");if e!=nil{return e}
@@ -99,7 +116,9 @@ func (s *Server) saveAISettings(c aiSettings)error{
 }
 func (s *Server) aiSettingsAPI(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodGet&&r.Method!=http.MethodPut {http.Error(w,"method not allowed",405);return}
- c,e:=s.readAISettings();if e!=nil{http.Error(w,"AI settings unavailable",500);return}
+ if !s.agentSharedChatPrincipalAllowed(w,r){return}
+ owner:=aiPlanOwner(r)
+ c,e:=s.readAISettingsForOwner(owner);if e!=nil{http.Error(w,"AI settings unavailable",500);return}
  if r.Method==http.MethodPut{
   if r.ContentLength>4096 {http.Error(w,"settings payload too large",413);return}
   var in aiSettings
@@ -111,17 +130,18 @@ func (s *Server) aiSettingsAPI(w http.ResponseWriter,r *http.Request){
   if key!=""&&in.ClearAPIKey {http.Error(w,"cannot set and clear API key together",400);return}
   c,e=normalizeAISettings(in);if e!=nil{http.Error(w,e.Error(),400);return}
   if c.Enabled&&!c.Consent {http.Error(w,"external provider consent is required",400);return}
+  if s.Config.SharedServerEnabled {if _,e=patchtool.EnsureProjectIdentity(s.agentOwnerWorkspace());e!=nil{http.Error(w,"project identity unavailable",409);return}}
+  secretID,e:=s.aiPersonalSecretID(owner,c.Provider);if e!=nil{http.Error(w,"credential scope unavailable",503);return}
   if (key!=""||in.ClearAPIKey)&&s.ConnectionSecrets==nil {http.Error(w,"encrypted credential store unavailable",503);return}
   if key!="" {
-   if e=s.ConnectionSecrets.Put(aiProviderSecretID(s.Workspace,c.Provider),[]byte(key));e!=nil{http.Error(w,"failed to store encrypted API key",500);return}
+   if e=s.ConnectionSecrets.Put(secretID,[]byte(key));e!=nil{http.Error(w,"failed to store encrypted API key",500);return}
   }else if in.ClearAPIKey {
-   if e=s.ConnectionSecrets.Delete(aiProviderSecretID(s.Workspace,c.Provider));e!=nil&&!errors.Is(e,secretstore.ErrNotFound){http.Error(w,"failed to clear AI key",500);return}
+   if e=s.ConnectionSecrets.Delete(secretID);e!=nil&&!errors.Is(e,secretstore.ErrNotFound){http.Error(w,"failed to clear AI key",500);return}
   }
-  if e=s.saveAISettings(c);e!=nil{http.Error(w,"failed to save AI settings",500);return}
+  if e=s.saveAISettingsForOwner(owner,c);e!=nil{http.Error(w,"failed to save AI settings",500);return}
  }
  if s.ConnectionSecrets!=nil {
-  _,e=s.ConnectionSecrets.Get(aiProviderSecretID(s.Workspace,c.Provider))
-  c.HasAPIKey=e==nil
+  if secretID,scopeErr:=s.aiPersonalSecretID(owner,c.Provider);scopeErr==nil{_,e=s.ConnectionSecrets.Get(secretID);c.HasAPIKey=e==nil}
  }
  c.APIKey=""
  w.Header().Set("Content-Type","application/json")
@@ -170,7 +190,9 @@ func (s *Server) reserveAIRequest(owner string,limit int)(func(),bool){
 }
 func (s *Server) aiAssistAPI(w http.ResponseWriter,r *http.Request) {
  if r.Method!=http.MethodPost {http.Error(w,"method not allowed",405);return}
- c,e:=s.readAISettings();if e!=nil{http.Error(w,"AI settings unavailable",500);return}
+ if !s.agentSharedChatPrincipalAllowed(w,r){return}
+ owner:=aiPlanOwner(r)
+ c,e:=s.readAISettingsForOwner(owner);if e!=nil{http.Error(w,"AI settings unavailable",500);return}
  if !c.Enabled||!c.Consent {http.Error(w,"AI Assistant is disabled",403);return}
  r.Body=http.MaxBytesReader(w,r.Body,aiMaxBody)
  var req aiAssistRequest
@@ -185,9 +207,10 @@ func (s *Server) aiAssistAPI(w http.ResponseWriter,r *http.Request) {
  req.Remote=target.Remote
  if c.IncludeCWD{req.CWD=target.CWD}else{req.CWD=""}
  if s.ConnectionSecrets==nil {http.Error(w,"encrypted credential store unavailable",503);return}
- key,e:=s.ConnectionSecrets.Get(aiProviderSecretID(s.Workspace,c.Provider))
+ secretID,e:=s.aiPersonalSecretID(owner,c.Provider);if e!=nil{http.Error(w,"credential scope unavailable",503);return}
+ key,e:=s.ConnectionSecrets.Get(secretID)
  if e!=nil||len(key)==0{http.Error(w,"AI API key is not configured",503);return}
- release,allowed:=s.reserveAIRequest(aiWorkspaceHash(s.Workspace)+":"+aiPlanOwner(r),c.RequestsPerHour)
+ release,allowed:=s.reserveAIRequest(secretID,c.RequestsPerHour)
  if !allowed{http.Error(w,"AI request quota exceeded or a request is already running",429);return}
  defer release()
  req.Question=aiNormalizeQuestion(req.Mode,req.Question)

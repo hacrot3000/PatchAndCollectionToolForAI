@@ -72,17 +72,17 @@ func aiPlansPath(workspace string)(string,error){
  d,e:=aiPrivatePath(workspace);if e!=nil{return "",e}
  return strings.TrimSuffix(d,".json")+"-plans.json",nil
 }
-func readAIPlans(workspace string)([]aiGuidedPlan,error){
- p,e:=aiPlansPath(workspace);if e!=nil{return nil,e}
+func readAIPlans(workspace string)([]aiGuidedPlan,error){p,e:=aiPlansPath(workspace);if e!=nil{return nil,e};return readAIPlansAt(p)}
+func readAIPlansAt(p string)([]aiGuidedPlan,error){
  b,e:=os.ReadFile(p);if os.IsNotExist(e){return []aiGuidedPlan{},nil};if e!=nil{return nil,e}
  if len(b)>aiMaxPlanJournalBytes{return nil,errors.New("AI plan journal size exceeded")}
  var plans []aiGuidedPlan
  if e=json.Unmarshal(b,&plans);e!=nil{return nil,e}
  return plans,nil
 }
-func saveAIPlans(workspace string,plans []aiGuidedPlan)error{
- p,e:=aiPlansPath(workspace);if e!=nil{return e}
- if e=os.MkdirAll(filepath.Dir(p),0700);e!=nil{return e}
+func saveAIPlans(workspace string,plans []aiGuidedPlan)error{p,e:=aiPlansPath(workspace);if e!=nil{return e};return saveAIPlansAt(p,plans)}
+func saveAIPlansAt(p string,plans []aiGuidedPlan)error{
+ if e:=os.MkdirAll(filepath.Dir(p),0700);e!=nil{return e}
  b,e:=json.Marshal(plans);if e!=nil{return e}
  if len(b)>aiMaxPlanJournalBytes{return errors.New("AI plan journal would exceed size limit")}
  tmp,e:=os.CreateTemp(filepath.Dir(p),".ai-plan-*");if e!=nil{return e}
@@ -93,13 +93,17 @@ func saveAIPlans(workspace string,plans []aiGuidedPlan)error{
  if e=tmp.Close();e!=nil{return e}
  return os.Rename(tmp.Name(),p)
 }
+func(s *Server) aiPersonalPlansPath(owner string)(string,error){p,e:=s.aiPersonalSettingsPath(owner);if e!=nil{return "",e};return strings.TrimSuffix(p,".json")+"-plans.json",nil}
+func(s *Server) readAIPlansForOwner(owner string)([]aiGuidedPlan,error){p,e:=s.aiPersonalPlansPath(owner);if e!=nil{return nil,e};return readAIPlansAt(p)}
+func(s *Server) saveAIPlansForOwner(owner string,plans []aiGuidedPlan)error{p,e:=s.aiPersonalPlansPath(owner);if e!=nil{return e};return saveAIPlansAt(p,plans)}
 func (s *Server) aiPlansAPI(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodGet&&r.Method!=http.MethodPost {http.Error(w,"method not allowed",405);return}
- cfg,e:=s.readAISettings();if e!=nil{http.Error(w,"settings unavailable",500);return}
+ if !s.agentSharedChatPrincipalAllowed(w,r){return}
+ owner:=aiPlanOwner(r)
+ cfg,e:=s.readAISettingsForOwner(owner);if e!=nil{http.Error(w,"settings unavailable",500);return}
  if !cfg.Enabled {http.Error(w,"AI Assistant is disabled",403);return}
  aiPlanLock.Lock();defer aiPlanLock.Unlock()
- plans,e:=readAIPlans(s.Workspace);if e!=nil{http.Error(w,"AI plans unavailable",500);return}
- owner:=aiPlanOwner(r)
+ plans,e:=s.readAIPlansForOwner(owner);if e!=nil{http.Error(w,"AI plans unavailable",500);return}
  if r.Method==http.MethodGet {
   filtered:=[]aiGuidedPlan{}
   for _,p:=range plans{if p.Owner==owner{filtered=append(filtered,p)}}
@@ -130,7 +134,7 @@ func (s *Server) aiPlansAPI(w http.ResponseWriter,r *http.Request){
  plan:=aiGuidedPlan{ID:hex.EncodeToString(raw),Owner:owner,Target:req.Target,Steps:req.Steps,CreatedAt:now,UpdatedAt:now,ExpiresAt:now.Add(aiPlanApprovalTTL),ExecutionEnabled:false}
  plan.Digest=aiDigestForPlan(plan)
  plans=append(plans,plan);if len(plans)>60{plans=plans[len(plans)-60:]}
- if e=saveAIPlans(s.Workspace,plans);e!=nil{http.Error(w,"failed to save AI plan",500);return}
+ if e=s.saveAIPlansForOwner(owner,plans);e!=nil{http.Error(w,"failed to save AI plan",500);return}
  w.Header().Set("Content-Type","application/json")
  w.Header().Set("Cache-Control","no-store")
  w.WriteHeader(http.StatusCreated);json.NewEncoder(w).Encode(plan)
@@ -143,7 +147,9 @@ func (s *Server) aiPlanDecisionAPI(w http.ResponseWriter,r *http.Request){
  if dec.Decode(&req)!=nil{http.Error(w,"invalid decision",400);return}
  if req.Decision!="approved"&&req.Decision!="rejected"{http.Error(w,"decision must be approved or rejected",400);return}
  aiPlanLock.Lock();defer aiPlanLock.Unlock()
- plans,e:=readAIPlans(s.Workspace);if e!=nil{http.Error(w,"plans unavailable",500);return}
+ if !s.agentSharedChatPrincipalAllowed(w,r){return}
+ owner:=aiPlanOwner(r)
+ plans,e:=s.readAIPlansForOwner(owner);if e!=nil{http.Error(w,"plans unavailable",500);return}
  for i:=range plans{
   p:=&plans[i]
   if p.ID!=req.ID||p.Owner!=aiPlanOwner(r){continue}
@@ -157,7 +163,7 @@ func (s *Server) aiPlanDecisionAPI(w http.ResponseWriter,r *http.Request){
   if req.Step<0||req.Step>=len(p.Steps){http.Error(w,"invalid step",400);return}
   if p.Steps[req.Step].Decision!="pending"{http.Error(w,"step already decided",409);return}
   p.Steps[req.Step].Decision=req.Decision;p.UpdatedAt=time.Now().UTC()
-  if e=saveAIPlans(s.Workspace,plans);e!=nil{http.Error(w,"unable to save decision",500);return}
+  if e=s.saveAIPlansForOwner(owner,plans);e!=nil{http.Error(w,"unable to save decision",500);return}
   w.Header().Set("Content-Type","application/json")
   w.Header().Set("Cache-Control","no-store")
   json.NewEncoder(w).Encode(map[string]any{"plan":p,"execution_enabled":false})

@@ -13,7 +13,8 @@ func (s *Server) aiSessionContextAPI(w http.ResponseWriter,r *http.Request){
   http.Error(w,"method not allowed",http.StatusMethodNotAllowed)
   return
  }
- cfg,err:=s.readAISettings()
+ if !s.agentSharedChatPrincipalAllowed(w,r){return}
+ cfg,err:=s.readAISettingsForOwner(aiPlanOwner(r))
  if err!=nil{http.Error(w,"AI settings unavailable",http.StatusInternalServerError);return}
  if !cfg.Enabled{http.Error(w,"AI Assistant is disabled",http.StatusForbidden);return}
  sessionID:=strings.TrimSpace(r.URL.Query().Get("session_id"))
