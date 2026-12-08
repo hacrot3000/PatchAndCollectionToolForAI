@@ -172,7 +172,9 @@ func (s *Server) agentChatRunCollection(
 				validationErr = recallErr
 				nativeRequest = []byte(result.Calls[0].Arguments)
 			} else {
-				scope := agentUCMScope(s.Workspace, identity, x.Owner, x.ID, "")
+				artifactOwner,scopeErr:=s.agentArtifactOwnerScope(x.Owner)
+    if scopeErr!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"artifact_scope_unavailable",Round:round+1,Cause:scopeErr}}
+    scope := agentUCMScope(s.Workspace, identity, artifactOwner, x.ID, "")
 				nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false, agentUCMPathResolver(s.Workspace, scope), s.agentUCCurrentResolver(x.Owner, x.ID))
 			}
 		} else if len(result.Calls) == 0 {
@@ -284,7 +286,9 @@ func (s *Server) agentChatRunCollection(
 			if compactRecall.RefKind == byte(uce.RefFile) || compactRecall.RefKind == byte(uce.RefHandle) {
 				text, partial, recallErr = s.agentUCRRecallUCE(x.Owner, x.ID, *compactRecall)
 			} else {
-				scope := agentUCMScope(s.Workspace, identity, x.Owner, x.ID, "")
+				artifactOwner,scopeErr:=s.agentArtifactOwnerScope(x.Owner)
+    if scopeErr!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"artifact_scope_unavailable",Round:round+1,Cause:scopeErr}}
+    scope := agentUCMScope(s.Workspace, identity, artifactOwner, x.ID, "")
 				text, partial, recallErr = agentUCRRecallByHandle(s.Workspace, identity, scope, *compactRecall)
 			}
 			if recallErr != nil {

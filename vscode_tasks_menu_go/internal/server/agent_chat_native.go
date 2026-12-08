@@ -394,7 +394,10 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
 	if s.Sessions != nil {
 		if meta, ok := s.Sessions.Metadata(x.Record.PatchSessionID); !ok {
 			missingSession = true
-		} else if provider, ok := s.Sessions.(session.ProtocolStateProvider); ok {
+		} else if !s.agentNativePatchEvidenceMetadataAllowed(x.Owner,x.Record.PatchSessionID,meta) {
+   // No protocol or filesystem fallback for a foreign/unknown tenant.
+   return
+  } else if provider, ok := s.Sessions.(session.ProtocolStateProvider); ok {
 			terminalSession = meta.Status == "exited" || meta.Status == "stopped"
 			if state, err := provider.ProtocolState(x.Record.PatchSessionID); err == nil {
 				// A previously selected item can finish with PASS or FAIL; a failed
@@ -410,12 +413,12 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
 			}
 		}
 	}
-	if !complete {
+	if !complete && !s.Config.SharedServerEnabled {
 		status, result, runID, complete = s.agentFinalResultFromHistory(x.Record)
 	}
 	// Live protocol excerpts have no per-file proof. Prefer same-run History
 	// only when an independently verified UCE archive and proof are available.
-	if complete && status == "done" {
+	if complete && status == "done" && !s.Config.SharedServerEnabled {
 		if identity, e := patchtool.ReadProjectIdentity(s.Workspace); e == nil {
 			if _, ok := s.readUCEPostPackage(x.Record, identity); ok {
 				candidate := x.Record

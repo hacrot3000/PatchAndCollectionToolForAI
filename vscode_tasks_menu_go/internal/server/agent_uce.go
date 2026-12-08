@@ -138,7 +138,9 @@ func (s *Server) agentUCERegistryLookupScope(owner, sessionID string) (uce.Regis
 	if err != nil {
 		return uce.RegistryScope{}, err
 	}
-	return uce.RegistryScope{Owner: owner, SessionID: sessionID, Workspace: root, ProjectKey: identity.Key, ProjectID: identity.ID, Contract: uce.ContractVersion}, nil
+	scopedOwner,err:=s.agentArtifactOwnerScope(owner)
+ if err!=nil{return uce.RegistryScope{},err}
+ return uce.RegistryScope{Owner: scopedOwner, SessionID: sessionID, Workspace: root, ProjectKey: identity.Key, ProjectID: identity.ID, Contract: uce.ContractVersion}, nil
 }
 
 func (s *Server) agentResolveUCEProposal(owner, sessionID string, proposal *uce.Proposal) (*uce.Resolution, error) {

@@ -284,7 +284,9 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
 	}
 	// Reuse the authoritative reconciliation read to describe item evidence.
 	if s.Sessions != nil && record.PatchSessionID != "" && record.Status != "unknown" {
-		if provider, ok := s.Sessions.(session.ProtocolStateProvider); ok {
+  meta,exists:=s.Sessions.Metadata(record.PatchSessionID)
+  allowed:=!s.Config.SharedServerEnabled || (exists&&s.agentNativePatchEvidenceMetadataAllowed(owner,record.PatchSessionID,meta))
+		if provider, ok := s.Sessions.(session.ProtocolStateProvider); ok && allowed {
 			if state, stErr := provider.ProtocolState(record.PatchSessionID); stErr == nil {
 				for _, item := range state.Items {
 					if item.Name != filepath.Base(record.QueuePath) || strings.ToUpper(item.Kind) != "PATCH" {
