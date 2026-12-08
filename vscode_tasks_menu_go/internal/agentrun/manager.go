@@ -361,15 +361,15 @@ func (m *Manager) ResumeQueuedWithAdmission(runID string,admission any)(Record,e
 	}
 }
 
-func (m *Manager) Retry(runID string) (Record, error) { return m.retry(runID, false,nil) }
-func (m *Manager) RetryWithAdmission(runID string,admission any)(Record,error){return m.retry(runID,false,admission)}
+func (m *Manager) Retry(runID string) (Record, error) { return m.retry(runID, false) }
+func (m *Manager) RetryWithAdmission(runID string,admission any)(Record,error){return m.retryWithAdmission(runID,false,admission)}
 
 func (m *Manager) ResumeAfterReview(runID string, confirmedNoSideEffect bool) (Record, error) {return m.ResumeAfterReviewWithAdmission(runID,confirmedNoSideEffect,nil)}
 func (m *Manager) ResumeAfterReviewWithAdmission(runID string,confirmedNoSideEffect bool,admission any)(Record,error){
 	if !confirmedNoSideEffect {
 		return Record{}, errors.New("explicit confirmation that prior side effects were inspected is required")
 	}
-	return m.retry(runID, true,admission)
+	return m.retryWithAdmission(runID, true,admission)
 }
 
 func (m *Manager) ContinueWithToolResults(runID string, results []agentchat.HistoryItem, snapshotID string) (Record, error) {
@@ -548,7 +548,8 @@ func (m *Manager) continueWithToolResultsAdmission(runID string, results []agent
 	}
 }
 
-func (m *Manager) retry(runID string, reviewed bool,admission any) (Record, error) {
+func (m *Manager) retry(runID string, reviewed bool) (Record,error){return m.retryWithAdmission(runID,reviewed,nil)}
+func (m *Manager) retryWithAdmission(runID string, reviewed bool,admission any) (Record, error) {
  if m.requireAdmission&&admission==nil{return Record{},errors.New("fresh authenticated run admission required")}
 	m.mu.Lock()
 	record, ok := m.runs[runID]

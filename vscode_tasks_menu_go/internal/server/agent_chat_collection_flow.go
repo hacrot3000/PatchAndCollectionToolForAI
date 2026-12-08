@@ -184,6 +184,7 @@ func (s *Server) agentChatRunCollection(
 		if !typed && !fallback {
 			return result, clearProviderRefs, nil
 		}
+  if err:=s.agentLiveProviderAdmission(ctx,x.Owner);err!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"live_tool_authority_revoked",Round:round+1,Cause:err}}
 		latest, settingsErr := store.Get(x.ID, x.Owner)
 		if settingsErr != nil || latest.Revision != x.Revision {
 			if settingsErr == nil {

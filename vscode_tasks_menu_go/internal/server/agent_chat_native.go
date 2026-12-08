@@ -125,6 +125,7 @@ const agentNativeRunLabelSuffix = " · AI Agent"
 // agentStartNativePatch launches the PREEXISTING /api/sessions kind=patch
 // handler, retaining native owner/permission/session identity and locks.
 func (s *Server) agentStartNativePatch(r *http.Request) (string, error) {
+ if err:=s.agentLivePatchAdmission(r.Context(),aiPlanOwner(r));err!=nil{return "",err}
 	data := []byte(`{"kind":"patch","patch_mode":"queue","patch_ui":"native"}`)
 	request, err := http.NewRequestWithContext(context.WithValue(r.Context(), agentNativeRunOriginKey{}, true), http.MethodPost, "/api/sessions", bytes.NewReader(data))
 	if err != nil {
@@ -173,9 +174,11 @@ func (s *Server) agentSelectNativeQueue(ctx context.Context, r *http.Request, se
 		if err == nil {
 			selection, promptID, index, selErr := agentExactQueueSelection(state, name, kind)
 			if selErr == nil {
+    if err:=timeout.Err();err!=nil{return "",0,err}
+    if err:=s.agentLivePatchAdmission(timeout,aiPlanOwner(r));err!=nil{return "",0,err}
 				payload, _ := json.Marshal(selection)
 				endpoint := "/api/sessions/" + sessionID + "/prompt-response"
-				request, e := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(payload))
+				request, e := http.NewRequestWithContext(timeout, http.MethodPost, endpoint, bytes.NewReader(payload))
 				if e != nil {
 					return "", 0, e
 				}

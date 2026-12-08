@@ -183,6 +183,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	owner := aiPlanOwner(r)
+ if err:=s.agentLivePatchAdmission(r.Context(),owner);err!=nil{http.Error(w,"current Patch approval authority unavailable",403);return}
 	release, ok := s.lockAgentTurn(owner, sessionID)
 	if !ok {
 		http.Error(w, "Agent session is busy", 409)
@@ -450,7 +451,8 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	}
 	var lease func()
 	err = waitAgentNativeAdmission(waitCtx, func() error {
-		var e error
+		if e:=s.agentLivePatchAdmission(waitCtx,owner);e!=nil{return e}
+ var e error
 		lease, e = agentReserveWorkspaceExecution(waitCtx, s.Workspace)
 		return e
 	})
@@ -561,6 +563,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	if err:=s.agentLivePatchAdmission(waitCtx,owner);err!=nil{http.Error(w,"Patch authority revoked before queueing; no package queued",403);return}
 	// Commit a non-retryable QUEUING marker BEFORE the file-side effect.
 	// A crash after this point is explicitly UNKNOWN; no duplicate package or
 	// execution is permitted through the same call_id.
@@ -598,6 +601,12 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		http.Error(w, "workspace changed before queue handoff; approval is stale", 409)
 		return
 	}
+	if err:=s.agentLivePatchAdmission(waitCtx,owner);err!=nil{
+  x.ToolCalls[idx].Status="rejected";x.ToolCalls[idx].Result="Patch authority revoked before native queue handoff; no package queued.";x.ToolCalls[idx].AutoRunOnce=false;x.ToolCalls[idx].SendAfterRetry=false;x.Status="tool_rejected"
+  x.AppendEvent("tool_rejected",x.Status,callID,"live_patch_authority_revoked")
+  if _,saveErr:=store.Save(x,x.Revision);saveErr!=nil{http.Error(w,"cannot persist pre-handoff refusal; inspect journal",409);return}
+  http.Error(w,"Patch authority revoked before queue handoff",403);return
+ }
 	var receipt patchUploadResult
 	var ownUCEArtifact *agentOwnUCEArtifact
 	if isUCECall {
@@ -709,7 +718,9 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	status := "queued"
 	note := "Native Patch Tool queue received the package; execution has not started."
 	if s.Sessions != nil {
-		if err := s.agentVerifyQueuedPackage(receipt); err != nil {
+  if err:=s.agentLivePatchAdmission(waitCtx,owner);err!=nil{
+   note="Patch authority revoked after queue handoff; execution not started. Package remains for manual review."
+  } else if err := s.agentVerifyQueuedPackage(receipt); err != nil {
 			x.ToolCalls[idx].Status = "unknown"
 			x.ToolCalls[idx].Result = "Queued package changed before native dispatch. No execution started."
 			x.Status = "tool_unknown"
