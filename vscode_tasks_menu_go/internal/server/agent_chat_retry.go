@@ -234,7 +234,8 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
     x.Status=="requesting_ai"&&x.ProviderRun!=nil&&x.ProviderRun.Phase=="sending"{
     attemptStore=candidate
     runID=x.ProviderRun.ID
-    affinityKey=agentchat.ProviderAffinityKey(x,p,modelFromAgentPayload(payload))
+    affinityKey,e=s.agentScopedProviderAffinity(x,p,modelFromAgentPayload(payload),key)
+    if e!=nil{return agentchat.ResponsesResult{},&agentProviderPreEgressError{code:"PROVIDER_AFFINITY_SCOPE_UNAVAILABLE",cause:e},""}
    }
   }
  }
@@ -264,13 +265,17 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
     p=*bound[0].provider;key=*bound[0].key
     payload=next;replayPayload=next
     runID=bound[0].session.ProviderRun.ID
-    affinityKey=agentchat.ProviderAffinityKey(*bound[0].session,p,modelFromAgentPayload(next))
+    affinityKey,e=s.agentScopedProviderAffinity(*bound[0].session,p,modelFromAgentPayload(next),key)
+    if e!=nil{return agentchat.ResponsesResult{},&agentProviderPreEgressError{code:"PROVIDER_AFFINITY_SCOPE_UNAVAILABLE",cause:e},""}
     parsedURL,_=url.Parse(p.BaseURL)
     headerSupported=parsedURL!=nil&&agentchat.SupportsClientRequestID(parsedURL.Hostname())
     runAttempt=0
     incompleteRecoverySent=false;contextRecoveries=0;contextRejectedPayload=nil
     lastFailedDigest="";sameDigestFailures=0
    }
+  }
+  if s.Config.SharedServerEnabled && !agentSharedAffinityPayloadMatches(replayPayload,affinityKey){
+   return agentchat.ResponsesResult{},&agentProviderPreEgressError{code:"PROVIDER_AFFINITY_SCOPE_MISMATCH",cause:errors.New("prepared cache key does not match current tenant and credential")},""
   }
   runAttempt++
   remaining:=0

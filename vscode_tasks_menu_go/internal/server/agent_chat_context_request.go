@@ -22,6 +22,11 @@ func agentBuildContextRequest(x agentchat.Session, model agentchat.ModelConfig, 
 // Checkpoints are optional derived projections, never a provider receipt,
 // PREPARED payload or execution authority. Failure falls back to rebuilding.
 func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentchat.Session, model agentchat.ModelConfig, p agentchat.ProviderConfig, credential string, c agentchat.RequestConfig) ([]byte, error) {
+	if s.Config.SharedServerEnabled && agentchat.ProviderUsesPromptCacheKey(p) {
+		key,err:=s.agentScopedProviderAffinity(x,p,c.Model,credential)
+		if err!=nil{return nil,err}
+		c.PromptCacheKey=key
+	}
 	// Full stateless replay must first compare ledger digests to canonical
 	// receipts and classify complete tool pairs. The final serializer already
 	// projects History+Next together. Early separate projection can change a
@@ -131,7 +136,7 @@ func agentBuildContextEpoch(x agentchat.Session, model agentchat.ModelConfig, p 
 	return body,next,reason,err
 }
 func agentBuildContextEpochAttempt(x agentchat.Session, model agentchat.ModelConfig, p agentchat.ProviderConfig, c agentchat.RequestConfig, old *agentchat.CacheEpoch, enabled, advice, allowLimitRecovery bool, hint *agentchat.CacheTokenHint) ([]byte, *agentchat.CacheEpoch, string, error) {
-	if agentchat.ProviderUsesPromptCacheKey(p) {
+	if agentchat.ProviderUsesPromptCacheKey(p) && c.PromptCacheKey=="" {
 		c.PromptCacheKey = agentchat.ProviderAffinityKey(x, p, c.Model)
 	}
 	c.PromptCacheRetention = p.PromptCacheRetention

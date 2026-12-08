@@ -64,6 +64,10 @@ func (r ownerAgentRunProviderResolver) Resolve(ctx context.Context, spec agentch
 		if journal,e:=r.server.agentChatStore();e==nil{
 			if x,e:=journal.Get(spec.ConversationID,r.owner);e==nil&&x.ProjectID==inputs.ProjectID{
 				affinity=agentchat.UnifiedProviderAffinityKey(x,spec,provider)
+				if r.server.Config.SharedServerEnabled {
+					scope,err:=r.server.agentProviderProjectScope();if err!=nil{return agentchat.ResolvedProvider{},err}
+					affinity=agentTenantAffinityKey(scope,affinity,spec.CredentialFingerprint)
+				}
 			}
 		}
 	}

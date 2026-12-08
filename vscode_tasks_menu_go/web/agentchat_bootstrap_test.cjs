@@ -2373,7 +2373,7 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
   TextEncoder,TextDecoder,Uint8Array,agentMaxAttachmentBytes:32*1024,agentMaxAttachmentTotal:64*1024,agentMaxAttachmentCount:4,
   agentActive:'a',agentSessions:[{id:'a'},{id:'b'}],agentAttachments:[],agentPendingAttachments:[],
   agentAttachmentDrafts:new Map(),agentRequestIDs:new Map(),agentDock:{expanded:true},agentDebugView:'chat',
-  agentApp:{taskData:{workspace:'/project'}},
+  agentApp:{taskData:{workspace:'/project'},fetchWithLease:(...args)=>ctx.fetch(...args)},
   agentSelectedChatSession:()=>ctx.agentActive,agentSessionBusy:()=>busy,agentSaveComposerDraft:()=>{},
   renderAgentAttachments:()=>renderCount++,prompt:{focus:()=>focusCount++},
   setAgentStatusNotice:()=>{},setAgentDebugView:()=>{},openAgentPanel:async()=>{throw Error('already open')},
