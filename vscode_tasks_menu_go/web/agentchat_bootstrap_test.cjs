@@ -2037,6 +2037,15 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
    assert.ok(find(uceCard,n=>n.tagName==='button'&&n.textContent==='Get the last result and send to AI'));
    const ucePending=renderManifest({...uceSession,tool_calls:[{call_id:uceItem.call_id,name:'taskdeck_submit_patch',status:'pending'}]},uceItem);
    assert.ok(find(ucePending,n=>n.tagName==='button'&&n.textContent==='Approve & run in Patch Tool'));
+   const rejectedUCE={...uceSession,status:'tool_rejected',auto_feedback:true,auto_feedback_persistent:true,
+    auto_feedback_diagnostic:{eligible:false,reason:'repair_repeated_denial',repair_count:5,repair_exact_repeats:3,repair_unlimited:true},
+    tool_calls:[{call_id:uceItem.call_id,name:'taskdeck_edit',status:'rejected',result:'{"status":"REJECTED","reason_code":"UCE_INVALID","message":"code=UCE_SYNTAX","patch_queued":false,"patch_executed":false,"retryable_by_ai":true}'}]};
+   const rejectedUCECard=renderManifest(rejectedUCE,uceItem);
+   assert.ok(nodeText(rejectedUCECard).includes('UCE compact edit · REJECTED'));
+   assert.ok(!nodeText(rejectedUCECard).includes('Unsupported tool request'));
+   assert.ok(!find(rejectedUCECard,n=>n.tagName==='button'&&n.textContent==='Approve & run in Patch Tool'));
+   assert.ok(nodeText(rejectedUCECard).includes('identical rejected operation repeated'));
+   assert.ok(nodeText(rejectedUCECard).includes('5 prior repairs, 3 identical'));
    // Token readout is scoped to the selected conversation and reports the
    // serialized provider request estimate during SENDING without claiming an
    // exact tokenizer or historical usage for pre-upgrade sessions.
