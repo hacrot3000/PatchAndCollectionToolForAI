@@ -798,6 +798,9 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 					x.ToolCalls[idx].PromptID = promptID
 					x.ToolCalls[idx].SelectedIndex = index
 					x.Status = "waiting_tool"
+                    // Dispatch already crossed the native boundary. Start the
+                    // watcher even if the subsequent journal CAS fails.
+                    s.watchSharedAgentNativePatch(r.Context(),owner,sessionID,x.ToolCalls[idx])
 					if !persistStatus() {
 						return
 					}

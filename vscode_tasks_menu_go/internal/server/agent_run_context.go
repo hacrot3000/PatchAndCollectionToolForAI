@@ -32,6 +32,7 @@ func (s *Server) agentExecutionServer(executionWorkspace string) *Server {
 		Sessions: s.Sessions, Identity: s.Identity, InternalControlToken: s.InternalControlToken,
 		ConnectionSecrets: s.ConnectionSecrets, ConnectionAudit: s.ConnectionAudit,
 		AgentChatPack: s.AgentChatPack, GitRebaseEditorCommand: s.GitRebaseEditorCommand,
+        agentRunCtx: s.agentServerContext(),
 	}
 }
 
