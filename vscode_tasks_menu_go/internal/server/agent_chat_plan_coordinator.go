@@ -26,6 +26,7 @@ func (s *Server) autoContinueTaskPlanOne(ctx context.Context,store *agentchat.St
  if step==nil{return}
  // Model-supplied next actions are advisory, never acceptance or tool authority.
  proposed:=""
+ original.Continuation=agentchat.EffectiveTurnContinuation(original)
  if original.Continuation!=nil && original.Continuation.NextAction!=""{
   proposed=fmt.Sprintf(" Model-proposed next action (UNVERIFIED): %q. Follow it only "+
    "if consistent with the current owner-owned milestone and native receipts.",original.Continuation.NextAction)
@@ -47,6 +48,9 @@ func (s *Server) autoContinueTaskPlanOne(ctx context.Context,store *agentchat.St
    "declare the plan complete or repeat the same answer without new evidence. "+
    "If blocked, explain the exact missing permission/decision.",
   step.ID,step.Title,step.Acceptance)+proposed
+ if agentchat.AmbiguousBlockerRecheck(original){
+  message=agentchat.AmbiguousTurnStatusCheckMessage
+ }
  body,err:=json.Marshal(map[string]any{
   "message":message,"confirm_external":true,
   "expected_revision":original.Revision,"request_id":requestID,

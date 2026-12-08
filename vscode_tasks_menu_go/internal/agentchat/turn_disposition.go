@@ -62,24 +62,74 @@ var repeatedPunctuation=regexp.MustCompile(`[[:punct:]]+`)
 var progressIncomplete=regexp.MustCompile(`(?i)(chưa hoàn tất|chưa hoàn thành|chưa xong|vẫn chưa|còn phải|cần kiểm tiếp|not (yet )?(finished|complete|done)|unfinished|incomplete|remaining (work|items|cases)|still (pending|working)|work remains)`)
 var progressNext=regexp.MustCompile(`(?i)(bước tiếp theo|bước kế tiếp|tiếp theo|lần tiếp|next steps?|next action|continue with|sẽ tiếp tục)`)
 var progressTaskLead=regexp.MustCompile(`(?i)^(?:tiếp tục|đang tiếp tục|continue|continuing(?: with)?)\s+[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+\s*[:：—-]`)
-var progressBlocked=regexp.MustCompile(`(?i)(bị chặn|không thể tiếp tục do|đang chờ phê duyệt|blocked by|cannot proceed without|awaiting approval)`)
+var progressBlocked=regexp.MustCompile(`(?i)(bị chặn|không thể tiếp tục do|đang chờ phê duyệt|\bblocked\b|cannot proceed without|awaiting approval)`)
 var progressComplete=regexp.MustCompile(`(?i)(đã hoàn (tất|thành) toàn bộ|đã hoàn thành tất cả|all (tasks|steps|work) (are )?(done|complete)|task (is )?complete|fully completed)`)
 
-// A command guard reported as an exit-code status is not necessarily a task
-// blocker. Only recognize this narrow, separate source-work continuation
-// shape; all other blocker phrases and explicit metadata retain priority.
-var progressScopedCommandBlock=regexp.MustCompile(`(?im)(?:^|[.!?][ \t]+)[ \t]*(?:(?:các )?lệnh[ \t]+)?\x60?[a-z][a-z0-9_-]*\x60?(?:[ \t]*,[ \t]*\x60?[a-z][a-z0-9_-]*\x60?)+(?:[ \t]+và[ \t]+\x60?[a-z][a-z0-9_-]*\x60?)?[ \t]+vẫn bị chặn,[ \t]*trả mã[ \t]+[0-9]+(?:[.!?]|$)`)
-var progressSourceNext=regexp.MustCompile(`(?im)^[ \t]*(?:\*\*)?bước tiếp theo ở mức source là[ \t]+\S`)
+// Prose is advisory. Separate reported test/capability observations from
+// the task's present disposition. Unrecognized mixed prose gets a bounded
+// status check, never a native permission or an assumed completion.
+var progressSentenceBoundary=regexp.MustCompile(`[.!?][ \t]+|\r?\n`)
+var progressEvidenceLead=regexp.MustCompile(`(?i)^(?:[-* \t]*)(?:(?:các |những )?(?:ca kiểm(?: thử)?|bài kiểm thử|kiểm thử|test(?:s| cases?)?|regression tests?|assertions?|checks?)\b|(?:PASS|FAIL)[ :])`)
+var progressEvidenceVerb=regexp.MustCompile(`(?i)(xác nhận|cho thấy|kiểm chứng|confirm(?:s|ed)?|verif(?:y|ies|ied)|show(?:s|ed)?|assert(?:s|ed)?|demonstrat(?:e|es|ed))`)
+var progressCapabilityLead=regexp.MustCompile(`(?i)^(?:[-* \t]*)(?:(?:các |những )?(?:lệnh|chức năng|thao tác|commands?|operations?|features?|capabilities?)[ \t]+|(?:\x60?[a-z][a-z0-9_-]*\x60?[ \t]*,[ \t]*)+\x60?[a-z][a-z0-9_-]*\x60?)`)
+var progressCapabilityCondition=regexp.MustCompile(`(?i)(trả mã|exit(?: code| status)?|return(?:s|ed)? (?:code|status)|khi |when |unless |by design|có chủ đích|intentionally)`)
+var progressHardBlocker=regexp.MustCompile(`(?i)(không thể tiếp tục|đang chờ phê duyệt|đang chờ (?:người dùng|bạn)|awaiting approval|cannot proceed|can't proceed|waiting for (?:your|owner|user) (?:approval|decision|input)|(?:toàn bộ|công việc|nhiệm vụ|task|entire task|whole task|I am|I'm|tôi đang|tôi)\s+(?:(?:is|are|am|đang|vẫn)\s+)*(?:bị chặn|blocked)|^(?:[-* \t]*)(?:blocked by|bị chặn (?:do|bởi)))`)
+var progressOwnerWait=regexp.MustCompile(`(?i)(?:cần|phải) (?:bạn|người dùng|chủ dự án) (?:phê duyệt|xác nhận|cung cấp|quyết định)|(?:need|require)(?:s)? (?:your|owner|user) (?:approval|decision|input|credentials)`)
 
 func turnReportTail(text string)string{
  if len(text)>3500{return text[len(text)-3500:]}
  return text
 }
 
-func scopedCommandLimitWithNextAction(tail string)bool{
- if !progressSourceNext.MatchString(tail)||!progressScopedCommandBlock.MatchString(tail){return false}
- remaining:=progressScopedCommandBlock.ReplaceAllString(tail,"\n")
- return !progressBlocked.MatchString(remaining)&&!progressComplete.MatchString(remaining)
+// Only remove a complete observation sentence. A real owner wait or
+// explicit task-wide blocker in that same sentence is never suppressed.
+func withoutReportedBlockers(tail string)string{
+ parts:=progressSentenceBoundary.Split(tail,-1)
+ for i,part:=range parts{
+  part=strings.TrimSpace(part)
+  if !progressBlocked.MatchString(part)||progressHardBlocker.MatchString(part)||progressOwnerWait.MatchString(part){continue}
+  if (progressEvidenceLead.MatchString(part)&&progressEvidenceVerb.MatchString(part))||
+   (progressCapabilityLead.MatchString(part)&&progressCapabilityCondition.MatchString(part)){
+   parts[i]=""
+  }
+ }
+ return strings.Join(parts,"\n")
+}
+
+func hasHardTurnBlocker(text string)bool{
+ for _,part:=range progressSentenceBoundary.Split(text,-1){
+  if progressHardBlocker.MatchString(strings.TrimSpace(part))||progressOwnerWait.MatchString(part){return true}
+ }
+ return false
+}
+
+// The marker is a canonical user-history item, not a model-controlled
+// counter. One ambiguous-prose status check per latest user turn; any
+// genuine new owner/continuation turn can establish a new checkpoint.
+// The existing verified-no-work brake also caps ambiguous recovery.
+const AmbiguousTurnStatusCheckPrefix="TaskDeck user-authorized ambiguous task status check for the ORIGINAL task."
+const AmbiguousTurnStatusCheckMessage=AmbiguousTurnStatusCheckPrefix+" Do not execute tools or repeat native requests in this status check. Distinguish reported test results and local capability limits from a blocker of the whole task. Review the original goal and existing evidence. Return exactly one fenced taskdeck-progress JSON block with status and next_action only: NEEDS_CONTINUATION or IN_PROGRESS with a concrete independently feasible next action; CLAIMED_COMPLETE only if the original goal is satisfied; BLOCKED with the precise missing prerequisite if no permitted work remains. Never infer new approval."
+
+func AfterAmbiguousTurnStatusCheck(history []HistoryItem)bool{
+ for i:=len(history)-1;i>=0;i--{
+  if history[i].Type=="user"{return strings.HasPrefix(history[i].Content,AmbiguousTurnStatusCheckPrefix)}
+ }
+ return false
+}
+
+func AmbiguousTurnStatusCheckAllowed(c *TurnContinuation,history []HistoryItem)bool{
+ return c!=nil&&c.Disposition==TurnUnknown&&c.Reason=="ambiguous_blocker_report"&&
+  c.NoProgressTurns<MaxContinuationNoWorkTurns&&!AfterAmbiguousTurnStatusCheck(history)
+}
+
+// Only the exact latest completed canonical assistant turn may qualify.
+// The scheduler still checks owner consent, unresolved work and egress.
+func AmbiguousBlockerRecheck(x Session)bool{
+ c:=EffectiveTurnContinuation(x)
+ if !AmbiguousTurnStatusCheckAllowed(c,x.History)||x.Status!="completed"||
+  x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||len(x.History)==0{return false}
+ last:=x.History[len(x.History)-1]
+ return last.Type=="assistant"&&last.OriginRunID==""&&turnHash(last.Content)==c.ResponseDigest
 }
 
 func validTurnDisposition(s string) bool {
@@ -196,13 +246,21 @@ func AnalyzeTurnText(text string)*TurnContinuation{
   // Conservative bilingual fallback: explicit incomplete work takes
   // precedence over a closing claim inside a progress report.
   tail:=turnReportTail(text)
+  remaining:=withoutReportedBlockers(tail)
   switch {
-  case scopedCommandLimitWithNextAction(tail):
+  case hasHardTurnBlocker(remaining):
+   c.Disposition=TurnBlocked
+   c.Reason="model_blocker_unverified"
+  case progressBlocked.MatchString(remaining):
+   c.Disposition=TurnUnknown
+   c.Reason="ambiguous_blocker_report"
+  case progressBlocked.MatchString(tail)&&boundedNextAction(remaining)!=""&&!progressComplete.MatchString(remaining):
    c.Disposition=TurnNeedsContinuation
    c.Reason="next_action_in_report"
   case progressBlocked.MatchString(tail):
-   c.Disposition=TurnBlocked
-   c.Reason="model_blocker_unverified"
+   // Reported limitation alone does not establish completion or a blocker.
+   c.Disposition=TurnUnknown
+   c.Reason="ambiguous_blocker_report"
   case progressIncomplete.MatchString(tail):
    c.Disposition=TurnNeedsContinuation
    c.Reason="incomplete_progress_report"
@@ -249,10 +307,9 @@ func RecordTurnDisposition(x *Session,text string){
  x.Continuation=next
 }
 
-// EffectiveTurnContinuation repairs old UNKNOWN metadata and the narrowly
-// recognized command-guard false positive without rewriting history or
-// resetting trusted counters. Never reinterpret an explicit blocker,
-// a stopped turn, an ambiguous provider outcome or stale tool output.
+// EffectiveTurnContinuation repairs old UNKNOWN metadata and prose-only
+// blocker false positives without rewriting history or resetting counters.
+// Explicit metadata, stopped turns, ambiguous egress and stale text remain fenced.
 func EffectiveTurnContinuation(x Session)*TurnContinuation{
  old:=x.Continuation
  if old==nil||x.Status!="completed"||len(x.History)==0{return old}
@@ -263,8 +320,11 @@ func EffectiveTurnContinuation(x Session)*TurnContinuation{
  if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=old.ResponseDigest{return old}
  _,declared:=parseDeclaredTurnProgress(last.Content)
  if unknown&&!declared{return old}
- if scoped&&(declared||!scopedCommandLimitWithNextAction(turnReportTail(last.Content))){return old}
- if scoped&&x.ProviderRun!=nil&&x.ProviderRun.Phase!="completed"{return old}
+ if scoped{
+  if declared||x.ProviderRun!=nil&&x.ProviderRun.Phase!="completed"{return old}
+  corrected:=AnalyzeTurnText(last.Content)
+  if corrected.Disposition!=TurnNeedsContinuation&&corrected.Disposition!=TurnInProgress&&corrected.Reason!="ambiguous_blocker_report"{return old}
+ }
  RecordTurnDisposition(&x,last.Content)
  // Reclassification is not another provider turn.
  x.Continuation.RepeatedTurns=old.RepeatedTurns
@@ -280,7 +340,7 @@ func UnknownCollectionProgressRecheck(x Session)bool{
  r:=x.ProviderRun
  if c==nil||c.Disposition!=TurnUnknown||c.Reason!="unknown_model_turn"||
   r==nil||r.Kind!="collection"||r.Phase!="completed"||r.CallID==""||
-  len(x.History)<3{return false}
+  len(x.History)<3||AfterAmbiguousTurnStatusCheck(x.History){return false}
  n:=len(x.History)
  last,output,call:=x.History[n-1],x.History[n-2],x.History[n-3]
  return last.Type=="assistant"&&last.OriginRunID==""&&turnHash(last.Content)==c.ResponseDigest&&
@@ -438,7 +498,7 @@ func StandaloneAutoContinueCandidate(x Session)bool{
  c:=EffectiveTurnContinuation(x)
  if !StandaloneContinuationGranted(x)||x.TaskPlan!=nil||x.Owner!="local"||x.Archived||
   x.Status!="completed"||c==nil||
-  (c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!UnknownCollectionProgressRecheck(x)&&!UnknownPatchCorrectionRecheck(x)&&!RetiredPatchBlockerRecheck(x))||
+  (c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!UnknownCollectionProgressRecheck(x)&&!UnknownPatchCorrectionRecheck(x)&&!RetiredPatchBlockerRecheck(x)&&!AmbiguousBlockerRecheck(x))||
   x.PendingUserTurn!=nil||HasUnresolvedWork(x){return false}
  // An explicit unfinished turn has no no-work limit. Status-only checks
  // are different: do not keep asking a model that has not requested continuation.

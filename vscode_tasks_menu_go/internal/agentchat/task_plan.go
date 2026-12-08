@@ -298,6 +298,10 @@ func TaskPlanAutoContinueCandidate(x Session)bool{
  if c:=EffectiveTurnContinuation(x);c!=nil{
   if c.Disposition==TurnWaitingTool{return false}
   if c.Disposition==TurnBlocked&&!RetiredPatchBlockerRecheck(x){return false}
+  if c.Disposition==TurnUnknown{
+   if c.Reason=="ambiguous_blocker_report"&&!AmbiguousBlockerRecheck(x){return false}
+   if AfterAmbiguousTurnStatusCheck(x.History){return false}
+  }
  }
  if p.NoProgressTurns>=MaxContinuationNoWorkTurns{return false}
  if p.NextRetryAt!=nil&&time.Now().UTC().Before(*p.NextRetryAt){return false}

@@ -74,7 +74,10 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
  if agentchat.RetiredPatchBlockerRecheck(original){
   message="TaskDeck user-authorized fresh recovery after a model-reported blocker and exact acknowledged native failure retirement. The old package is retired in the journal, not rolled back; use current verified predecessor evidence and inspect source before a corrective proposal. Do not require separate human planning confirmation; native planning decides. Do not replay the failed operation. If an actual owner decision is necessary, use the advertised questionnaire or report the specific verified constraint. "+agentPatchCorrectionInstruction
  }
- if c.NoProgressTurns>=2&&!agentchat.UnknownCollectionProgressRecheck(original)&&!agentchat.UnknownPatchCorrectionRecheck(original)&&!agentchat.RetiredPatchBlockerRecheck(original){
+ if agentchat.AmbiguousBlockerRecheck(original){
+  message=agentchat.AmbiguousTurnStatusCheckMessage
+ }
+ if c.NoProgressTurns>=2&&!agentchat.AmbiguousBlockerRecheck(original)&&!agentchat.UnknownCollectionProgressRecheck(original)&&!agentchat.UnknownPatchCorrectionRecheck(original)&&!agentchat.RetiredPatchBlockerRecheck(original){
   message+=" No independently verified work has been recorded in the last "+
    "two automatic turns. Prioritize a specific read-only Collection now; "+
    "if one is impossible, report the precise blocker. Do not recycle "+

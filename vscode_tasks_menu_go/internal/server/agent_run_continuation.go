@@ -16,10 +16,10 @@ import (
 // Live owner opt-out and pending legacy work always win over a pinned
 // automation grant. No provider or workspace is selected here.
 func runAutoContinueMode(x agentchat.Session, policy agentrun.AutomationSnapshot) string {
-	if x.Owner != "local" || x.Archived || agentchat.HasUnresolvedWork(x) { return "" }
+	if x.Owner != "local" || x.Archived || x.PendingUserTurn != nil || agentchat.HasUnresolvedWork(x) { return "" }
 	if x.ProviderRun != nil {
 		switch x.ProviderRun.Phase {
-		case "prepared", "sending", "unknown":
+		case "prepared", "sending", "unknown", "blocked":
 			return ""
 		}
 	}
@@ -175,6 +175,11 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 	if progress.Disposition == agentchat.TurnWaitingTool {
 		return decision,nil
 	}
+	ambiguousRecheck := agentchat.AmbiguousTurnStatusCheckAllowed(progress, run.History)
+	if progress.Disposition == agentchat.TurnUnknown {
+		if progress.Reason == "ambiguous_blocker_report" && !ambiguousRecheck { return decision,nil }
+		if agentchat.AfterAmbiguousTurnStatusCheck(run.History) { return decision,nil }
+	}
 	retiredRecheck := false
 	if progress.Disposition == agentchat.TurnBlocked {
 		// Preserve live/pinned consent and the existing TaskPlan no-progress
@@ -190,7 +195,7 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 		if step == nil { return decision,nil }
 		message = fmt.Sprintf("TaskDeck owner-authorized continuation of the ORIGINAL task plan. Next unmet milestone %q: %s. Acceptance: %s. Only real native receipts or explicit owner acceptance count. Model claims never complete the plan.",step.ID,step.Title,step.Acceptance)
 	} else {
-		if !retiredRecheck && progress.Disposition != agentchat.TurnInProgress && progress.Disposition != agentchat.TurnNeedsContinuation { return decision,nil }
+		if !retiredRecheck && !ambiguousRecheck && progress.Disposition != agentchat.TurnInProgress && progress.Disposition != agentchat.TurnNeedsContinuation { return decision,nil }
 		message = "TaskDeck owner-authorized continuation of the ORIGINAL unfinished conversation, not a new task. Verify the next feasible action and do not claim success without independent evidence."
 	}
 	if retiredRecheck {
@@ -203,6 +208,7 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 		message += " No verified new work in the last two automatic turns. Prioritize a narrow native read-only Collection or state the precise blocker."
 	}
 	message += " Never bypass native Patch approval or repeat an ambiguous request."
+	if ambiguousRecheck { message = agentchat.AmbiguousTurnStatusCheckMessage }
 	assistant := agentchat.HistoryItem{Type:"assistant",Content:text,OriginRunID:run.Spec.RunID,ProviderID:run.Spec.ProviderID,ModelID:run.Spec.ModelID,ParentTurnID:run.Spec.ParentTurnID}
 	next := agentchat.HistoryItem{Type:"user",Content:message,OriginRunID:run.Spec.RunID,ProviderID:run.Spec.ProviderID,ModelID:run.Spec.ModelID,ParentTurnID:run.Spec.ParentTurnID}
 	history := append(append([]agentchat.HistoryItem(nil),run.History...),assistant,next)

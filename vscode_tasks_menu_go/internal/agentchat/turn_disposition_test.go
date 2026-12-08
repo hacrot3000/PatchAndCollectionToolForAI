@@ -16,6 +16,7 @@ func TestTurnDispositionVietnameseAuditCheckpoint(t *testing.T){
   len(c.ResponseDigest)!=64||len(c.ProgressSignature)!=64{
   t.Fatalf("unfinished audit must be resumed, got %+v",c)
  }
+
 }
 func TestTurnDispositionStrictModelMetadata(t *testing.T){
  text:="Audit progress\n"+ "~~~" // A non-fenced imitation must not be parsed as metadata.
@@ -388,7 +389,6 @@ func TestTurnDispositionScopedCommandGuardDoesNotStopSourceWork(t *testing.T){
   report+"\nToàn bộ công việc bị chặn vì thiếu quyền.",
   report+"\nKhông thể tiếp tục do thiếu phê duyệt.",
   report+"\nĐang chờ phê duyệt từ người dùng.",
-  "Các lệnh up, down vẫn bị chặn, trả mã 3.",
   "Bị chặn do thiếu thông tin.\nBước tiếp theo ở mức source là sửa file.",
   report+"\n"+ "\x60\x60\x60taskdeck-progress\n"+`{"status":"BLOCKED","next_action":"Wait for approval"}`+"\n\x60\x60\x60",
  }{
@@ -397,4 +397,70 @@ func TestTurnDispositionScopedCommandGuardDoesNotStopSourceWork(t *testing.T){
    t.Fatalf("genuine/explicit blocker admitted: %q %+v",text,y.Continuation)
   }
  }
+}
+
+func TestTurnDispositionReportedTestsAndAmbiguousBlockers(t *testing.T){
+ report:="Đã thêm bộ điều phối P03 cho STOP và RESTART trên từng ID Logic đã có trong snapshot.\n\n"+
+  "PASS: 7/7 ca mock. Native COLLECT ghi nhận exit code 0. Các ca kiểm xác nhận lệnh bị chặn khi thiếu phê duyệt, lệch D03 hoặc drain thuộc phiên cũ; RESTART chỉ được ghi nhận thành công khi hồ sơ readiness khớp với phiên quan sát cuối cùng. Đã cập nhật tài liệu tiến độ và đọc lại.\n\n"+
+  "P03 vận hành vẫn chưa hoàn tất. Chưa có backend Docker thật nối với bộ điều phối; CLI thao tác thật vẫn trả mã 3. Không gọi daemon, chạy JVM, build hay deploy trong lượt này. Bước tiếp theo là xây dựng backend xác minh độc lập nguồn bằng chứng D03, JVM legacy, drain và readiness, đồng thời kiểm lại đúng socket và phiên container ngay trước khi gửi lệnh."
+ fixture:=func(report string)Session{
+  x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+   ProviderRun:&ProviderRun{Kind:"collection",Phase:"completed"},
+   History:[]HistoryItem{{Type:"user",Content:"Finish the original task."},{Type:"assistant",Content:report}}}
+  RecordTurnDisposition(&x,report)
+  return x
+ }
+ for _,tc:=range []struct{name,text,status string}{
+  {"actual Vietnamese test report",report,TurnNeedsContinuation},
+  {"English observation","Regression tests confirm requests are blocked by the permission guard. Remaining work: add the backend. Next step: inspect the adapter.",TurnNeedsContinuation},
+  {"conditional capability","Commands remain blocked when approval is absent. Next step: implement the independent source adapter.",TurnNeedsContinuation},
+  {"genuine blocker",report+"\nI cannot proceed without your approval.",TurnBlocked},
+  {"owner wait",report+"\nCần người dùng phê duyệt.",TurnBlocked},
+  {"explicit blocker",report+"\n\x60\x60\x60taskdeck-progress\n{\"status\":\"BLOCKED\",\"next_action\":\"Wait for owner permission\"}\n\x60\x60\x60",TurnBlocked},
+  {"unclassified report","One path is blocked; the next step is to review the original goal.",TurnUnknown},
+  {"reported limit only","Các lệnh up, down vẫn bị chặn, trả mã 3.",TurnUnknown},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   x:=fixture(tc.text)
+   if x.Continuation.Disposition!=tc.status{t.Fatalf("want %s got %+v",tc.status,x.Continuation)}
+   want:=tc.status!=TurnBlocked
+   if StandaloneAutoContinueCandidate(x)!=want{t.Fatalf("wrong eligibility %+v",x.Continuation)}
+   if tc.status==TurnUnknown&&!AmbiguousBlockerRecheck(x){t.Fatal("missing bounded clarification")}
+  })
+ }
+ x:=fixture(report)
+ x.Continuation.Disposition=TurnBlocked;x.Continuation.Reason="model_blocker_unverified"
+ x.Continuation.NoProgressTurns=2;x.Continuation.RepeatedTurns=1
+ got:=EffectiveTurnContinuation(x)
+ if got.Disposition!=TurnNeedsContinuation||got.NoProgressTurns!=2||got.RepeatedTurns!=1||!StandaloneAutoContinueCandidate(x)||x.Continuation.Disposition!=TurnBlocked{t.Fatalf("stored incident not recovered: %+v",got)}
+ ambiguous:="One path is blocked; next step: review the source."
+ y:=fixture(ambiguous)
+ y.Continuation.Disposition=TurnBlocked;y.Continuation.Reason="model_blocker_unverified"
+ if !AmbiguousBlockerRecheck(y)||!StandaloneAutoContinueCandidate(y){t.Fatal("old ambiguous blocker not recovered")}
+ plan,err:=NewTaskPlan("Finish original task",[]TaskPlanStep{{ID:"backend",Title:"Backend",Acceptance:"Verified source"}})
+ if err!=nil{t.Fatal(err)}
+ plan.AutoContinue=true
+ p:=y;p.TaskPlan=plan;p.AutoContinueText=false
+ if !TaskPlanAutoContinueCandidate(p){t.Fatal("plan did not admit bounded clarification")}
+ for _,mutate:=range []func(*Session){
+  func(z *Session){z.AutoContinueText=false},
+  func(z *Session){z.Status="cancelled"},
+  func(z *Session){z.ProviderRun.Phase="unknown"},
+  func(z *Session){z.ProviderRun.Phase="blocked"},
+  func(z *Session){z.History[len(z.History)-1].Content+=" stale"},
+  func(z *Session){z.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns},
+  func(z *Session){z.ToolCalls=[]ToolCallRecord{{CallID:"pending-feedback",Status:"done",FeedbackStatus:"unknown"}}},
+ }{
+  z:=y;r:=*y.ProviderRun;z.ProviderRun=&r;d:=*y.Continuation;z.Continuation=&d;z.History=append([]HistoryItem(nil),y.History...)
+  mutate(&z)
+  if StandaloneAutoContinueCandidate(z){t.Fatal("unsafe clarification admitted")}
+ }
+ y.History=append(y.History,HistoryItem{Type:"user",Content:AmbiguousTurnStatusCheckMessage},HistoryItem{Type:"assistant",Content:ambiguous})
+ RecordTurnDisposition(&y,ambiguous)
+ if AmbiguousBlockerRecheck(y)||StandaloneAutoContinueCandidate(y){t.Fatal("clarification rearmed without another task turn")}
+ p.History=y.History;p.Continuation=y.Continuation
+ if TaskPlanAutoContinueCandidate(p){t.Fatal("plan repeated unresolved clarification")}
+ answer:="\x60\x60\x60taskdeck-progress\n{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect the adapter\"}\n\x60\x60\x60"
+ y.History=append(y.History,HistoryItem{Type:"assistant",Content:answer});RecordTurnDisposition(&y,answer)
+ if !StandaloneAutoContinueCandidate(y){t.Fatal("concrete next action lost after clarification")}
 }
