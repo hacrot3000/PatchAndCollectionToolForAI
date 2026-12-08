@@ -66,10 +66,14 @@ func beginAgentLivePreview(workspace, owner, id, requestID string, streaming boo
 }
 
 func agentLivePreviewForSession(workspace string, x agentchat.Session) *agentLivePreview {
+ return agentLivePreviewForSessionInScope(workspace,workspace,x)
+}
+
+func agentLivePreviewForSessionInScope(workspace,scope string,x agentchat.Session)*agentLivePreview{
  if x.Workspace!=workspace || x.Status!="requesting_ai" || x.Archived {return nil}
  agentLivePreviewMu.Lock()
  defer agentLivePreviewMu.Unlock()
- p:=agentLivePreviews[agentRetryKey(workspace,x.Owner,x.ID)]
+ p:=agentLivePreviews[agentRetryKey(scope,x.Owner,x.ID)]
  if p==nil {return nil}
  copy:=*p
  return &copy

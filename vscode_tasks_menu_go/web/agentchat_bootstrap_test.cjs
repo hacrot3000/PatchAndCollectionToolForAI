@@ -2696,7 +2696,7 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  // not clear their draft maps. Use production helper slices in a fresh VM.
  const draftStorage=new Map();
  const draftSession={id:'reload-draft',owner:'owner-a',workspace:'/workspace/a',project_id:'project-a',history:[]};
- const draftContext={draftSession,TextEncoder,TextDecoder,Map,JSON,Array,String,Object,Boolean,Number,
+ const draftContext={draftSession,agentApp:{sharedMode:false},TextEncoder,TextDecoder,Map,JSON,Array,String,Object,Boolean,Number,
   agentActive:null,agentDrafts:new Map(),agentAttachmentDrafts:new Map(),agentRequestIDs:new Map(),
   agentComposerDraftScopes:new Map(),agentPendingDraftSends:new Map(),agentAttachments:[],
   agentMaxAttachmentBytes:32*1024,agentMaxAttachmentTotal:64*1024,agentMaxAttachmentCount:4,agentMessageTextLimit:16*1024,
@@ -2749,5 +2749,12 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  run("agentForgetComposerDraft(draftSession.id)");
  assert.equal(draftStorage.has(key),false);
  reload();
- console.log('PASS: tab-scoped draft reload, owner/project isolation and exact request ACK without egress');
+ draftContext.agentApp.sharedMode=true;
+ run("agentRestoreComposerDraft(draftSession);agentDrafts.set(draftSession.id,'shared private draft');agentSaveComposerDraft(draftSession.id)");
+ assert.equal(run("agentComposerDraftKey(draftSession)"),'');
+ assert.equal(draftStorage.size,0,'shared drafts must not enter browser storage');
+ reload();
+ run("agentRestoreComposerDraft(draftSession)");
+ assert.equal(run("agentDrafts.has(draftSession.id)"),false,'shared draft must remain memory-only');
+ console.log('PASS: tab-scoped local draft reload, shared memory-only draft and exact request ACK without egress');
 }

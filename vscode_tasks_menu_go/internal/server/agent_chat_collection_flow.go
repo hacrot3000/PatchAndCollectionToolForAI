@@ -324,7 +324,7 @@ func (s *Server) agentChatRunCollection(
 			if nativeErr == nil {
 				fresh, grantErr := store.Get(x.ID, x.Owner)
 				granted := grantErr == nil && !fresh.Archived && fresh.AutoExecuteCollection && (fresh.AutoCollection == nil || *fresh.AutoCollection) && fresh.ProjectID == identity.ID
-				observed, nativeErr = s.agentRunNativeCollection(agentCollectScriptContext(agentNativeWaitContext(ctx, s.Workspace, x.Owner, x.ID), granted), x.Owner, nativeRequest, identity, x.ID)
+				observed, nativeErr = s.agentRunNativeCollection(agentCollectScriptContext(agentNativeWaitContext(ctx, s.agentRuntimeNamespace(s.Workspace), x.Owner, x.ID), granted), x.Owner, nativeRequest, identity, x.ID)
 			}
 			nativeRead = nativeErr == nil
 			if nativeErr != nil {

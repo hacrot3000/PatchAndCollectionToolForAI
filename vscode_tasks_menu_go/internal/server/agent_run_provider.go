@@ -114,7 +114,7 @@ func (i serverAgentRunProviderInvoker) InvokeStream(ctx context.Context, provide
 		return i.server.AgentChatCall(ioCtx, provider, credential, payload)
 	}
 	if i.server!=nil&&i.owner!=""&&i.runID!="" {
-		observe,finish:=beginUCERunPreview(i.server.agentOwnerWorkspace(),i.owner,i.runID,ioCtx)
+		observe,finish:=beginUCERunPreview(i.server.agentRuntimeNamespace(i.server.agentOwnerWorkspace()),i.owner,i.runID,ioCtx)
 		defer finish()
 		next:=onEvent
 		onEvent=func(e agentchat.StreamEvent)error{

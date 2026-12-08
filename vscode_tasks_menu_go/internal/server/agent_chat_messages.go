@@ -61,7 +61,7 @@ func (s *Server) agentChatObservedCall(ctx context.Context, owner, action, sessi
 	var onEvent func(agentchat.StreamEvent) error
 	if action == "provider_request" && owner != "" && sessionID != "" {
 		var finish func()
-		onEvent, finish = beginAgentLivePreview(s.Workspace, owner, sessionID, traceID, streaming && s.AgentChatCall == nil, startedAt)
+		onEvent, finish = beginAgentLivePreview(s.agentRuntimeNamespace(s.Workspace), owner, sessionID, traceID, streaming && s.AgentChatCall == nil, startedAt)
 		defer finish()
 	}
 	permissions := agentMessageIOPermissions()
@@ -744,7 +744,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	defer stopHeartbeat()
 	// Keep cancellation registered through every read-only Collection round.
 	// Unregister only when this turn actually finishes or fails.
-	releaseRequest := registerAgentRequest(agentRequestKey(s.Workspace, owner, id), cancel)
+	releaseRequest := registerAgentRequest(agentRequestKey(s.agentRuntimeNamespace(s.Workspace), owner, id), cancel)
 	defer releaseRequest()
 	activeKey := string(secret)
 	result, callErr, traceID, switched := s.agentChatBoundCall(ctx, &session, &p, &model, &activeKey, &patchToolAvailable, payload)

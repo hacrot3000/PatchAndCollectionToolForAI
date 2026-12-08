@@ -512,7 +512,7 @@ func (s *Server) autoFeedbackOne(ctx context.Context, store *agentchat.Store, id
 	if s.Config.SharedServerEnabled || !agentFeedbackGrantForCall(x, x.ToolCalls[idx]) {
 		return
 	}
-	backoffKey:=agentRequestKey(s.Workspace,x.Owner,id)
+	backoffKey:=agentRequestKey(s.agentRuntimeNamespace(s.Workspace),x.Owner,id)
 	callID:=x.ToolCalls[idx].CallID
 	if !agentFeedbackPersistFailures.allowed(backoffKey,x.Revision,callID,time.Now()){return}
 	if _, err = s.agentDeliverToolResult(ctx, store, x, idx, true); err != nil {

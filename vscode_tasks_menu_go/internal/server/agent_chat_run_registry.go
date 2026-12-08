@@ -37,11 +37,12 @@ func agentRequestKey(workspace, owner, id string) string {
 // It returns a release function that must be called when the turn ends.
 func registerAgentRequest(key string, cancel context.CancelFunc) func() {
 	agentRequests.mu.Lock()
-	agentRequests.entries[key] = &agentRequestEntry{cancel: cancel}
+	entry := &agentRequestEntry{cancel: cancel}
+	agentRequests.entries[key] = entry
 	agentRequests.mu.Unlock()
 	return func() {
 		agentRequests.mu.Lock()
-		delete(agentRequests.entries, key)
+		if agentRequests.entries[key] == entry { delete(agentRequests.entries, key) }
 		agentRequests.mu.Unlock()
 	}
 }

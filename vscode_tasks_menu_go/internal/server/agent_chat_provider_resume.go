@@ -96,7 +96,7 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
  defer cancel()
  stopHeartbeat:=startAgentProviderHeartbeat(turnCtx,store,"local",id)
  defer stopHeartbeat()
- unregister:=registerAgentRequest(agentRequestKey(s.Workspace,"local",id),cancel)
+ unregister:=registerAgentRequest(agentRequestKey(s.agentRuntimeNamespace(s.Workspace),"local",id),cancel)
  defer unregister()
  activeKey:=string(secret)
  patchToolAvailable:=model.ToolCalling&&s.agentToolCapabilityVerified("local",p,model)

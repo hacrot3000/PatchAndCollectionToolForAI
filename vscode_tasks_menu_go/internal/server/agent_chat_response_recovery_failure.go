@@ -23,8 +23,14 @@ var agentResponseRecoveryFailures=struct{
 }{entries:make(map[string]agentResponseRecoveryFailure)}
 
 func agentResponseRecoveryFailureFor(x agentchat.Session)*agentResponseRecoveryFailure{
+ return agentResponseRecoveryFailureInScope(x.Workspace,x)
+}
+func (s *Server) agentResponseRecoveryFailureFor(x agentchat.Session)*agentResponseRecoveryFailure{
+ return agentResponseRecoveryFailureInScope(s.agentRuntimeNamespace(x.Workspace),x)
+}
+func agentResponseRecoveryFailureInScope(scope string,x agentchat.Session)*agentResponseRecoveryFailure{
  if x.Status!="requesting_ai"||x.ProviderRun==nil{return nil}
- key:=agentRequestKey(x.Workspace,x.Owner,x.ID)
+ key:=agentRequestKey(scope,x.Owner,x.ID)
  agentResponseRecoveryFailures.Lock()
  defer agentResponseRecoveryFailures.Unlock()
  v,ok:=agentResponseRecoveryFailures.entries[key]
@@ -33,8 +39,14 @@ func agentResponseRecoveryFailureFor(x agentchat.Session)*agentResponseRecoveryF
 }
 
 func agentRememberResponseRecoveryFailure(x agentchat.Session,err error){
+ agentRememberResponseRecoveryFailureInScope(x.Workspace,x,err)
+}
+func (s *Server) agentRememberResponseRecoveryFailure(x agentchat.Session,err error){
+ agentRememberResponseRecoveryFailureInScope(s.agentRuntimeNamespace(x.Workspace),x,err)
+}
+func agentRememberResponseRecoveryFailureInScope(scope string,x agentchat.Session,err error){
  if x.ProviderRun==nil||err==nil{return}
- key:=agentRequestKey(x.Workspace,x.Owner,x.ID)
+ key:=agentRequestKey(scope,x.Owner,x.ID)
  agentResponseRecoveryFailures.Lock()
  defer agentResponseRecoveryFailures.Unlock()
  entries:=agentResponseRecoveryFailures.entries

@@ -240,7 +240,8 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
  }
  parsedURL,_:=url.Parse(p.BaseURL)
  headerSupported:=parsedURL!=nil&&agentchat.SupportsClientRequestID(parsedURL.Hostname())
- defer agentRetryPublish(s.Workspace,owner,sessionID,agentRetryProgress{Phase:"idle"})
+ runtimeScope:=s.agentRuntimeNamespace(s.Workspace)
+ defer agentRetryPublish(runtimeScope,owner,sessionID,agentRetryProgress{Phase:"idle"})
  var runAttempt uint64
  for attempt:=1; ;attempt++{
   if err:=ctx.Err();err!=nil{return agentchat.ResponsesResult{},err,""}
@@ -280,7 +281,7 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   if m,e:=agentchat.MeasureProviderPayload(p.APIType,replayPayload);e==nil{
    s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","payload.budget","","canonical_bytes="+strconv.Itoa(m.CanonicalBytes)+" wire_template_bytes="+strconv.Itoa(m.WireBytes)+" estimated_input_tokens="+strconv.Itoa(m.EstimatedInputTokens)+" output_budget="+strconv.Itoa(m.OutputBudget)+" instruction_bytes="+strconv.Itoa(m.InstructionsBytes)+" input_bytes="+strconv.Itoa(m.InputBytes)+" tools_bytes="+strconv.Itoa(m.ToolsBytes)+" other_bytes="+strconv.Itoa(m.OtherBytes)+" stateful="+strconv.FormatBool(m.Stateful))
   }
-  agentRetryPublish(s.Workspace,owner,sessionID,agentRetryProgress{Mode:mode,Attempt:attempt,Remaining:remaining,Phase:"sending",SameDigestFailures:sameDigestFailures,RecoveryGeneration:generation})
+  agentRetryPublish(runtimeScope,owner,sessionID,agentRetryProgress{Mode:mode,Attempt:attempt,Remaining:remaining,Phase:"sending",SameDigestFailures:sameDigestFailures,RecoveryGeneration:generation})
   if err:=s.agentLiveProviderAdmission(ctx,owner);err!=nil{
    return agentchat.ResponsesResult{},&agentProviderPreEgressError{code:"SHARED_AGENT_ACCESS_REVOKED",cause:err},""
   }
@@ -418,7 +419,7 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","output_budget.recovery","","Retrying one bounded response with output budget "+strconv.Itoa(nextLimit)+" and concise completion guidance; no incomplete tool result was executed")
   }
   next:=time.Now().UTC().Add(agentRetryDelay)
-  agentRetryPublish(s.Workspace,owner,sessionID,agentRetryProgress{
+  agentRetryPublish(runtimeScope,owner,sessionID,agentRetryProgress{
    Mode:mode,Attempt:attempt,Remaining:remaining,Phase:"waiting",
    NextAt:&next,LastCode:agentRetryCode(err),SameDigestFailures:sameDigestFailures,Outcome:outcome,RecoveryGeneration:generation,
   })

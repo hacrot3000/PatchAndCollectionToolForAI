@@ -377,10 +377,10 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 	// The API currently exposes a transcript only to its authenticated owner.
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"session": item, "execution_enabled": false,
-		"retry_runtime": agentRetrySnapshot(s.Workspace,aiPlanOwner(r),id),
-		"live_preview": agentLivePreviewForSession(s.Workspace, item),
-		"native_work_wait":agentNativeWaitSnapshot(s.Workspace,item.Owner,id),
-		"response_recovery_failure":agentResponseRecoveryFailureFor(item),
+		"retry_runtime": agentRetrySnapshot(s.agentRuntimeNamespace(s.Workspace),aiPlanOwner(r),id),
+		"live_preview": agentLivePreviewForSessionInScope(s.Workspace,s.agentRuntimeNamespace(s.Workspace),item),
+		"native_work_wait":agentNativeWaitSnapshot(s.agentRuntimeNamespace(s.Workspace),item.Owner,id),
+		"response_recovery_failure":s.agentResponseRecoveryFailureFor(item),
 		"provider_review": review,
 		"collection_resume_eligible": resumeEligible,
 		"receipt_resend":resendTarget,
@@ -550,7 +550,7 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "workspace mismatch", 403)
 		return
 	}
-	cancelled := cancelAgentRequest(s.Workspace, owner, id)
+	cancelled := cancelAgentRequest(s.agentRuntimeNamespace(s.Workspace), owner, id)
 	recoveredCollection := false
 	// A PREPARED request has not crossed the network and may be waiting in
 	// the recovery queue with no active request cancellation handle yet.
@@ -573,7 +573,7 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 	// A worker may exit after native COLLECT but fail to commit the
 	// observation. Without a live cancellation handle, only the exact turn
 	// lease and an acknowledged local read checkpoint permit closing it.
-	if !cancelled && !agentRequestActive(s.Workspace,owner,id) {
+	if !cancelled && !agentRequestActive(s.agentRuntimeNamespace(s.Workspace),owner,id) {
 		if unlock,acquired:=s.lockAgentTurn(owner,id);acquired{
 			fresh,e:=store.Get(id,owner)
 			if e==nil && fresh.Workspace==s.Workspace && agentCancelOrphanedCollection(&fresh){

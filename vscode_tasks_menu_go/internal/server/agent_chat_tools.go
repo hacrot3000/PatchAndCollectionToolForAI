@@ -426,9 +426,9 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	// so two Agent approvals cannot mutate the same worktree concurrently.
 	// Wait before any QUEUING marker or ZIP publication. Revalidate the
 	// original approval and current owner settings when the slot is free.
-	waitCtx, cancelWait := context.WithCancel(agentNativeWaitContext(r.Context(), s.Workspace, owner, sessionID))
+	waitCtx, cancelWait := context.WithCancel(agentNativeWaitContext(r.Context(), s.agentRuntimeNamespace(s.Workspace), owner, sessionID))
 	defer cancelWait()
-	unregisterWait := registerAgentRequest(agentRequestKey(s.Workspace, owner, sessionID), cancelWait)
+	unregisterWait := registerAgentRequest(agentRequestKey(s.agentRuntimeNamespace(s.Workspace), owner, sessionID), cancelWait)
 	defer unregisterWait()
 	r = r.WithContext(waitCtx)
 	cancelAdmission := func() {

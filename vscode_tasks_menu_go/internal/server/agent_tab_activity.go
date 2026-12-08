@@ -171,7 +171,7 @@ func(s *Server) agentTabActivitySnapshot(owner string,sessions []agentchat.Sessi
    automatic=agentchat.StandaloneAutoContinueCandidate(candidate)||agentchat.TaskPlanAutoContinueCandidate(candidate)
    if !automatic{_,automatic=agentAutoFeedbackCandidate(x)}
   }
-  state:=agentTabLegacyState(x,agentNativeWaitSnapshot(s.Workspace,owner,x.ID),automatic)
+  state:=agentTabLegacyState(x,agentNativeWaitSnapshot(s.agentRuntimeNamespace(s.Workspace),owner,x.ID),automatic)
   row:=agentTabActivity{ID:x.ID,State:agentTabMerge(x,state,records)}
   if row.State=="input"{row.InputKind,row.EventKey=agentTabOwnerInput(x,records)}
   out=append(out,row)

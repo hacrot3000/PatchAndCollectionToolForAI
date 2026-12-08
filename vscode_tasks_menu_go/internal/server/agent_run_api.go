@@ -117,7 +117,7 @@ func (s *Server) agentRunAPIWithCreationPolicy(w http.ResponseWriter,r *http.Req
 		previews:=map[string]any{}
 		for _,record:=range records{
 			if string(record.Status)!="running"{continue}
-			if v:=uceRunPreviewViews(s.agentOwnerWorkspace(),owner,record.Spec.RunID);len(v)>0{previews[record.Spec.RunID]=v}
+			if v:=uceRunPreviewViews(s.agentRuntimeNamespace(s.agentOwnerWorkspace()),owner,record.Spec.RunID);len(v)>0{previews[record.Spec.RunID]=v}
 		}
 		databaseEnabled := agentRunDatabaseToolsEnabled && owner == "local" && !s.Config.SharedServerEnabled && s.DBAdapters != nil
 		writeJSON(w, http.StatusOK, map[string]any{"runs": records, "max_concurrent": agentrun.MaxConcurrentRuns,"uce_previews":previews,"database_tools_enabled":databaseEnabled,"database_review_bindings":agentRunDBReviewBindings(records,databaseEnabled)})
