@@ -14,6 +14,24 @@ import (
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
+// Unlimited denial repair only extends an already authorized run. It does
+// not create a provider grant or override an unresolved legacy operation.
+func agentRunUnlimitedRepairGranted(x agentchat.Session,p agentrun.AutomationSnapshot,retry agentchat.RetryMode,now time.Time)bool{
+ if retry!=agentchat.RetryUnlimited||x.RetryMode!=agentchat.RetryUnlimited||
+  x.Owner!="local"||x.Archived||x.Status=="cancelled"||x.PendingUserTurn!=nil||agentchat.HasUnresolvedWork(x){return false}
+ if x.ProviderRun!=nil{
+  switch x.ProviderRun.Phase{case "prepared","sending","unknown","blocked":return false}
+ }
+ for _,call:=range x.ToolCalls{
+  if (call.Status=="done"||call.Status=="error"||call.Status=="rejected")&&
+   (!call.FeedbackSent||call.FeedbackStatus!="acknowledged"){return false}
+ }
+ if runAutoContinueMode(x,p)!=""{return true}
+ return p.AutoFeedback&&x.AutoFeedback&&
+  (p.AutoFeedbackPersistent||p.AutoFeedbackUntil!=nil&&!now.After(*p.AutoFeedbackUntil))&&
+  (x.AutoFeedbackPersistent||x.AutoFeedbackUntil!=nil&&!now.After(*x.AutoFeedbackUntil))
+}
+
 // A run's original provider binding is not the legacy Session.ProviderID.
 // Fail closed when the durable run ledger is unavailable. This fence
 // separates the legacy scheduler from provider-bound run continuation.
@@ -379,10 +397,8 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 	unlimited := false
 	if run.Spec.RetryMode==agentchat.RetryUnlimited && !s.Config.SharedServerEnabled && e.owner=="local" {
 		if journal,storeErr:=s.agentChatStore();storeErr==nil{
-			if x,getErr:=journal.Get(run.Spec.ConversationID,e.owner);getErr==nil&&x.ProjectID==inputs.ProjectID&&!x.Archived&&x.PendingUserTurn==nil&&x.RetryMode==agentchat.RetryUnlimited{
-				p:=inputs.Snapshot.Policy.Automation
-				feedback:=p.AutoFeedback&&x.AutoFeedback&&(p.AutoFeedbackPersistent||p.AutoFeedbackUntil!=nil&&!time.Now().UTC().After(*p.AutoFeedbackUntil))&&(x.AutoFeedbackPersistent||x.AutoFeedbackUntil!=nil&&!time.Now().UTC().After(*x.AutoFeedbackUntil))
-				unlimited=feedback||runAutoContinueMode(x,p)!=""
+			if x,getErr:=journal.Get(run.Spec.ConversationID,e.owner);getErr==nil&&x.ProjectID==inputs.ProjectID{
+				unlimited=agentRunUnlimitedRepairGranted(x,inputs.Snapshot.Policy.Automation,run.Spec.RetryMode,time.Now().UTC())
 			}
 		}
 	}
