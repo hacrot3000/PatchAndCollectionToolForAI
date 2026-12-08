@@ -117,7 +117,7 @@ func (s *Server) agentChatToolContinueAPI(w http.ResponseWriter, r *http.Request
 		http.Error(w, "tool result not pending", 409)
 		return
 	}
-	res, err := s.agentDeliverToolResult(s.agentServerContext(), store, x, idx, true)
+	res, err := s.agentDeliverToolResult(s.agentServerContextForRequest(r.Context()), store, x, idx, true)
 	if err != nil {
 		writeAgentContinueError(w, err)
 		return

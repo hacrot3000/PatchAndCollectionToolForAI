@@ -122,7 +122,9 @@ func (s *Server) sharedAuth(next http.Handler) http.Handler {
 			return
 		}
 		if !checkSharedBrowserBinding(w,r,session){return}
-		r = r.WithContext(context.WithValue(r.Context(), sharedPrincipalContextKey{}, principal))
+		requestCtx:=context.WithValue(r.Context(), sharedPrincipalContextKey{}, principal)
+		requestCtx=context.WithValue(requestCtx,agentBrowserSessionContextKey{},agentBrowserSessionBinding{session.ID,session.ProjectID,session.UserID})
+		r = r.WithContext(requestCtx)
 		if r.URL.Path == "/api/auth/me" {
 			s.sharedCurrentUser(w, r)
 			return

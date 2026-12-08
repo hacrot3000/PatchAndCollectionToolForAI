@@ -160,7 +160,7 @@ func (s *Server) agentChatPatchRecoveryAPI(w http.ResponseWriter, r *http.Reques
 			http.Error(w, "conversation cannot deliver this result in its current state", 409)
 			return
 		}
-		result, err := s.agentDeliverToolResult(s.agentServerContext(), store, x, idx, true)
+		result, err := s.agentDeliverToolResult(s.agentServerContextForRequest(r.Context()), store, x, idx, true)
 		if err != nil {
 			writeAgentContinueError(w, err)
 			return

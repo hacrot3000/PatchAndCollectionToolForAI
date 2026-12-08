@@ -742,7 +742,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	// turn has a bounded multi-call budget, while each provider call has its
 	// OWN 60-second deadline. Reusing one 60-second deadline across all rounds
 	// previously caused COLLECTION_CONTINUATION_FAILED after a slow first call.
-	turnCtx := s.agentServerContext()
+	turnCtx := s.agentServerContextForRequest(r.Context())
 	ctx, cancel := agentRetryTurnContext(turnCtx, session.RetryMode)
 	defer cancel()
 	stopHeartbeat := startAgentProviderHeartbeat(ctx, store, owner, id)

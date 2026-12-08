@@ -17,3 +17,14 @@ func (s *Server) agentServerContext() context.Context {
 	}
 	return ctx
 }
+
+// Preserve the verified login identity, not the cookie or request lifetime.
+// Closing a browser tab must not cancel a submitted turn; revoking that
+// specific login session does. Other browser sessions are independent.
+func(s *Server) agentServerContextForRequest(request context.Context) context.Context {
+ ctx:=s.agentServerContext()
+ if binding,ok:=request.Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding);ok{
+  ctx=context.WithValue(ctx,agentBrowserSessionContextKey{},binding)
+ }
+ return ctx
+}
