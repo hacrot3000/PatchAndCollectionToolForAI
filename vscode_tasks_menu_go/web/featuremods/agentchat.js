@@ -2873,14 +2873,19 @@ function openAgentTab(id){
 // the server; a browser reload must never grant or revoke it.
 function agentSelectionKey(){
  const workspace=String(agentApp.taskData?.workspace||'').trim()||'default';
- return 'vscode-tasks-menu:agent-chat-selection:v1:'+workspace;
+ if(!agentApp.sharedMode)return 'vscode-tasks-menu:agent-chat-selection:v1:'+workspace;
+ const user=agentApp.currentUser;
+ if(!user?.user_id||!user?.project_id)return '';
+ return 'vscode-tasks-menu:agent-chat-selection:v2:'+JSON.stringify([workspace,user.project_id,user.user_id]);
 }
 function saveAgentSelection(){
- try{localStorage.setItem(agentSelectionKey(),JSON.stringify({active:agentActive,tabs:agentTabs}));}catch{}
+ const key=agentSelectionKey();if(!key)return;
+ try{localStorage.setItem(key,JSON.stringify({active:agentActive,tabs:agentTabs}));}catch{}
 }
 function restoreAgentSelection(){
  let saved=null;
- try{saved=JSON.parse(localStorage.getItem(agentSelectionKey())||'null');}catch{}
+ const key=agentSelectionKey();if(!key)return null;
+ try{saved=JSON.parse(localStorage.getItem(key)||'null');}catch{}
  if(!saved||typeof saved!=='object')return null;
  const available=new Set(agentSessions.map(s=>s.id));
  const tabs=Array.isArray(saved.tabs)?saved.tabs.filter(id=>typeof id==='string'&&available.has(id)):[];
@@ -4726,10 +4731,16 @@ async function loadAgentState(options={}){
 }
 // Browser-only layout preference. The key must not change when the async
 // workspace bootstrap finishes or when the user switches projects.
-function agentDockKey(){return 'vscode-tasks-menu:agent-chat-dock:v2';}
+function agentDockKey(){
+ if(!agentApp.sharedMode)return 'vscode-tasks-menu:agent-chat-dock:v2';
+ const user=agentApp.currentUser;
+ if(!user?.user_id||!user?.project_id)return '';
+ return 'vscode-tasks-menu:agent-chat-dock:v3:'+JSON.stringify([agentApp.taskData?.workspace||'',user.project_id,user.user_id]);
+}
 function saveAgentDock(){
  agentDock.preferenceLoaded=true;
- try{localStorage.setItem(agentDockKey(),JSON.stringify({position:agentDock.position,autoHide:agentDock.autoHide,expanded:agentDock.expanded,rightWidth:agentDock.rightWidth,bottomHeight:agentDock.bottomHeight}));}catch{}
+ const key=agentDockKey();if(!key)return;
+ try{localStorage.setItem(key,JSON.stringify({position:agentDock.position,autoHide:agentDock.autoHide,expanded:agentDock.expanded,rightWidth:agentDock.rightWidth,bottomHeight:agentDock.bottomHeight}));}catch{}
 }
 function restoreAgentDock(){
  const read=key=>{

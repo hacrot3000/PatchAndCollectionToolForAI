@@ -19,6 +19,10 @@ func (r ownerAgentRunProviderResolver) Resolve(ctx context.Context, spec agentch
 	if r.server == nil || r.owner == "" {
 		return agentchat.ResolvedProvider{}, errors.New("provider owner is unavailable")
 	}
+	if principal,ok:=agentrun.PrincipalOwner(ctx);ok&&principal!=r.owner {return agentchat.ResolvedProvider{},errors.New("run principal mismatch")}
+	if r.server.Config.SharedServerEnabled {
+		if _,err:=r.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,r.owner),spec);err!=nil{return agentchat.ResolvedProvider{},err}
+	}
 	ownerWorkspace := r.server.agentOwnerWorkspace()
 	ownerWorkspaceID, err := agentrun.WorkspaceID(ownerWorkspace)
 	if err != nil || ownerWorkspaceID != spec.OwnerWorkspaceID {
@@ -36,7 +40,7 @@ func (r ownerAgentRunProviderResolver) Resolve(ctx context.Context, spec agentch
 	if r.server.ConnectionSecrets == nil {
 		return agentchat.ResolvedProvider{}, agentchat.ErrProviderKeyUnavailable
 	}
-	credential, err := r.server.ConnectionSecrets.Get(agentProviderSecretID(ownerWorkspace, r.owner, provider.ID))
+	credential, err := r.server.agentProviderGetKey(r.owner, provider.ID)
 	if err != nil || len(credential) == 0 {
 		return agentchat.ResolvedProvider{}, agentchat.ErrProviderKeyUnavailable
 	}

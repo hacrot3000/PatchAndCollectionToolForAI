@@ -40,6 +40,7 @@ func (s *Server) agentChatStore() (*agentchat.Store, error) {
 // agentChatSessionsAPI implements only create/list in this milestone. A
 // session is NOT an authorization to execute tools or contact an AI endpoint.
 func (s *Server) agentChatSessionsAPI(w http.ResponseWriter, r *http.Request) {
+	if !s.agentSharedChatPrincipalAllowed(w,r) { return }
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -135,6 +136,7 @@ func (s *Server) agentChatSessionsAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		if s.Config.SharedServerEnabled { http.Error(w,"Configure your own Agent provider in this project first",400); return }
 		if modelID != "" {
 			http.Error(w, "provider_id required when model_id is set", 400)
 			return
@@ -217,6 +219,7 @@ func (s *Server) agentChatSessionsAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request) {
+	if !s.agentSharedChatPrincipalAllowed(w,r) { return }
 	path := strings.TrimPrefix(r.URL.Path, "/api/agent/sessions/")
 	segments := strings.Split(path, "/")
 	if len(segments) == 2 && segments[0] != "" && segments[1] == "messages" {

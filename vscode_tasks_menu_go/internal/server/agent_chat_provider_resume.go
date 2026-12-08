@@ -48,7 +48,7 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
   fail("provider_config_changed");return true
  }
  if s.ConnectionSecrets==nil{fail("credentials_unavailable");return true}
- secret,err:=s.ConnectionSecrets.Get(agentProviderSecretID(s.Workspace,"local",p.ID))
+ secret,err:=s.agentProviderGetKey("local", p.ID)
  if err!=nil||len(secret)==0{fail("credentials_unavailable");return true}
  // Legacy records without a binding remain compatible; bound turns must not
  // be replayed under a changed credential or provider/model configuration.

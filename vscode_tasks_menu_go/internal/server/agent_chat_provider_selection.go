@@ -104,7 +104,7 @@ func (s *Server) agentLoadSelectedProvider(owner, providerID, modelID, effort st
 	if s.ConnectionSecrets == nil {
 		return p, m, nil, errors.New("credential store unavailable")
 	}
-	key, e := s.ConnectionSecrets.Get(agentProviderSecretID(s.Workspace, owner, p.ID))
+	key, e := s.agentProviderGetKey(owner, p.ID)
 	if e != nil || len(key) == 0 {
 		return p, m, nil, errors.New("selected credential unavailable")
 	}

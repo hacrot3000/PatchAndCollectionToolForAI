@@ -156,7 +156,7 @@ func (s *Server) agentContextSnapshotAPI(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "provider credential store is unavailable", 503)
 			return
 		}
-		credential, err := s.ConnectionSecrets.Get(agentProviderSecretID(s.agentOwnerWorkspace(), owner, provider.ID))
+		credential, err := s.agentProviderGetKey(owner, provider.ID)
 		if err != nil || len(credential) == 0 {
 			http.Error(w, "provider credential is not configured", 409)
 			return

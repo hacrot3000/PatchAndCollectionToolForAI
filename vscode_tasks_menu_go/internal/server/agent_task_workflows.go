@@ -185,7 +185,7 @@ func (s *Server) agentTaskManifestRunsAPI(w http.ResponseWriter, r *http.Request
 		http.Error(w, "provider credential store unavailable", 503)
 		return
 	}
-	credential, credentialErr := s.ConnectionSecrets.Get(agentProviderSecretID(s.agentOwnerWorkspace(), owner, provider.ID))
+	credential, credentialErr := s.agentProviderGetKey(owner, provider.ID)
 	if credentialErr != nil || len(credential) == 0 {
 		http.Error(w, "provider credential is not configured", 409)
 		return

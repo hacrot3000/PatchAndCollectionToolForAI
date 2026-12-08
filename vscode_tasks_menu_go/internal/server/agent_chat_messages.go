@@ -188,6 +188,7 @@ func lockAgentTurn(workspace, owner, id string) (func(), bool) {
 // failed provider request leaves a recoverable FAILED session; it never
 // silently replays the pending request or executes a tool.
 func (s *Server) agentChatMessageAPI(w http.ResponseWriter, r *http.Request, id string) {
+	if !s.agentSharedChatPrincipalAllowed(w,r) { return }
 	s.agentChatMessageForOwner(w, r, id, aiPlanOwner(r))
 }
 
@@ -444,7 +445,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 			http.Error(w, "encrypted credential store unavailable", 503)
 			return
 		}
-		secret, secretErr := s.ConnectionSecrets.Get(agentProviderSecretID(s.Workspace, owner, p.ID))
+		secret, secretErr := s.agentProviderGetKey(owner, p.ID)
 		if secretErr != nil || len(secret) == 0 {
 			http.Error(w, "Agent provider API key unavailable", 503)
 			return
@@ -474,7 +475,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "encrypted credential store unavailable", 503)
 		return
 	}
-	secret, err := s.ConnectionSecrets.Get(agentProviderSecretID(s.Workspace, owner, p.ID))
+	secret, err := s.agentProviderGetKey(owner, p.ID)
 	if err != nil || len(secret) == 0 {
 		http.Error(w, "Agent provider API key unavailable", 503)
 		return

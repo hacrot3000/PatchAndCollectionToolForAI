@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -105,6 +106,7 @@ func TestAgentChatProviderSharedServerPermissions(t *testing.T) {
 func TestAgentChatProviderTrustedSharedIPsRequireProjectAdmin(t *testing.T) {
 	s := newAIServerForTest(t)
 	s.Config.SharedServerEnabled = true
+	projectID := seedAgentSharedProject(t,s,"test-provider-project")
 	p := agentProviderFixture()
 	p.TrustedSharedIPs = []string{"100.64.0.19"}
 	body, err := json.Marshal(map[string]any{"provider": p})
@@ -119,7 +121,7 @@ func TestAgentChatProviderTrustedSharedIPsRequireProjectAdmin(t *testing.T) {
 		{"settings writer", false, http.StatusForbidden}, {"project admin", true, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			principal := identity.Principal{UserID: identity.ID("owner"), Permissions: map[string]bool{identity.PermissionSettingsWrite: true, identity.PermissionProjectAdmin: tc.admin}}
+			principal := identity.Principal{UserID: identity.ID("owner"), ProjectID: projectID, Permissions: map[string]bool{identity.PermissionSettingsWrite: true, identity.PermissionProjectAdmin: tc.admin}}
 			r := httptest.NewRequest(http.MethodPut, "/api/agent/providers", bytes.NewReader(body))
 			r.Header.Set("Content-Type", "application/json")
 			r = r.WithContext(context.WithValue(r.Context(), sharedPrincipalContextKey{}, principal))

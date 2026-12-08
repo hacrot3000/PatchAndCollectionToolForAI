@@ -290,7 +290,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	if s.ConnectionSecrets == nil {
 		return agentDeliverResult{}, agentContinueError{503, "secret store unavailable"}
 	}
-	secret, err := s.ConnectionSecrets.Get(agentProviderSecretID(s.Workspace, owner, p.ID))
+	secret, err := s.agentProviderGetKey(owner, p.ID)
 	if err != nil || len(secret) == 0 {
 		return agentDeliverResult{}, agentContinueError{503, "provider credential unavailable"}
 	}

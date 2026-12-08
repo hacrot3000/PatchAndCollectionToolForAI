@@ -15,6 +15,7 @@ import (
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/identity"
+	"bletonfc/vscode_tasks_menu/internal/patchtool"
 	"bletonfc/vscode_tasks_menu/internal/secretstore"
 )
 
@@ -26,7 +27,9 @@ func (s *Server) agentChatProviders() (*agentchat.ProviderStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return agentchat.NewProviderStore(filepath.Join(filepath.Dir(privateFile), "agent-providers-"+aiWorkspaceHash(ownerWorkspace)))
+	scope, err := s.agentProviderProjectScope()
+	if err != nil { return nil, err }
+	return agentchat.NewProviderStore(filepath.Join(filepath.Dir(privateFile), "agent-providers-"+scope))
 }
 func agentProviderSecretID(workspace, owner, providerID string) string {
 	h := sha256.Sum256([]byte(owner))
@@ -41,7 +44,9 @@ func (s *Server) agentChatCapabilities() (*agentchat.CapabilityStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return agentchat.NewCapabilityStore(filepath.Join(filepath.Dir(privateFile), "agent-providers-"+aiWorkspaceHash(ownerWorkspace)))
+	scope, err := s.agentProviderProjectScope()
+	if err != nil { return nil, err }
+	return agentchat.NewCapabilityStore(filepath.Join(filepath.Dir(privateFile), "agent-providers-"+scope))
 }
 
 // agentModelCapabilityFingerprint is exposed so request building and probes
@@ -140,13 +145,14 @@ type agentProviderView struct {
 func (s *Server) agentProviderView(owner string, p agentchat.ProviderConfig) agentProviderView {
 	view := agentProviderView{ProviderConfig: p}
 	if s.ConnectionSecrets != nil {
-		key, err := s.ConnectionSecrets.Get(agentProviderSecretID(s.agentOwnerWorkspace(), owner, p.ID))
+		key, err := s.agentProviderGetKey(owner, p.ID)
 		view.HasAPIKey = err == nil && len(key) > 0
 	}
 	return view
 }
 
 func (s *Server) agentChatProvidersAPI(w http.ResponseWriter, r *http.Request) {
+	if !s.agentProviderPrincipalAllowed(w,r) { return }
 	if r.Method != http.MethodGet && r.Method != http.MethodPut && r.Method != http.MethodDelete {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -206,12 +212,19 @@ func (s *Server) agentChatProvidersAPI(w http.ResponseWriter, r *http.Request) {
 	if len(req.Provider.TrustedSharedIPs) > 0 && !s.requireSharedActionPermission(w, r, identity.PermissionProjectAdmin, "agent.provider.trusted_shared_ips", req.Provider.ID) {
 		return
 	}
+	// First explicit configuration may initialize the native project identity.
+	// Reads never create it or copy credentials from an unbound namespace.
+	if s.Config.SharedServerEnabled {
+		if _, err = patchtool.EnsureProjectIdentity(s.agentOwnerWorkspace()); err != nil { http.Error(w,"project identity unavailable",409); return }
+		store, err = s.agentChatProviders()
+		if err != nil { http.Error(w,"provider scope unavailable",503); return }
+	}
 	if req.APIKey != "" {
 		if s.ConnectionSecrets == nil {
 			http.Error(w, "encrypted secret store unavailable", 503)
 			return
 		}
-		if err = s.ConnectionSecrets.Put(agentProviderSecretID(s.agentOwnerWorkspace(), owner, req.Provider.ID), []byte(req.APIKey)); err != nil {
+		if err = s.agentProviderPutKey(owner, req.Provider.ID, []byte(req.APIKey)); err != nil {
 			http.Error(w, "unable to store encrypted provider key", 500)
 			return
 		}
@@ -228,6 +241,7 @@ func (s *Server) agentChatProvidersAPI(w http.ResponseWriter, r *http.Request) {
 // Test Connection is user-triggered only. This intentionally tests text
 // Responses compatibility, not future tool calling/streaming/stateful support.
 func (s *Server) agentChatProviderTestAPI(w http.ResponseWriter, r *http.Request) {
+	if !s.agentProviderPrincipalAllowed(w,r) { return }
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", 405)
 		return
@@ -272,7 +286,7 @@ func (s *Server) agentChatProviderTestAPI(w http.ResponseWriter, r *http.Request
 		http.Error(w, "secret store unavailable", 503)
 		return
 	}
-	secret, err := s.ConnectionSecrets.Get(agentProviderSecretID(s.agentOwnerWorkspace(), owner, p.ID))
+	secret, err := s.agentProviderGetKey(owner, p.ID)
 	if err != nil || len(secret) == 0 {
 		http.Error(w, "provider API key not configured", 503)
 		return
@@ -347,7 +361,7 @@ func (s *Server) agentChatProviderDeleteAPI(w http.ResponseWriter, r *http.Reque
 			http.Error(w, "encrypted secret store unavailable", 503)
 			return
 		}
-		err := s.ConnectionSecrets.Delete(agentProviderSecretID(s.agentOwnerWorkspace(), owner, req.ProviderID))
+		err := s.agentProviderDeleteKey(owner, req.ProviderID)
 		if err != nil {
 			http.Error(w, "cannot delete local provider credential", 500)
 			return
@@ -377,6 +391,7 @@ func (s *Server) agentChatProviderDeleteAPI(w http.ResponseWriter, r *http.Reque
 // timeout, transport error or 429 is INCONCLUSIVE, never "unsupported", and
 // no probe sends project context or dispatches a real tool.
 func (s *Server) agentChatProviderProbeAPI(w http.ResponseWriter, r *http.Request) {
+	if !s.agentProviderPrincipalAllowed(w,r) { return }
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", 405)
 		return
@@ -441,7 +456,7 @@ func (s *Server) agentChatProviderProbeAPI(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "secret store unavailable", 503)
 		return
 	}
-	secret, err := s.ConnectionSecrets.Get(agentProviderSecretID(s.agentOwnerWorkspace(), owner, p.ID))
+	secret, err := s.agentProviderGetKey(owner, p.ID)
 	if err != nil || len(secret) == 0 {
 		http.Error(w, "provider API key not configured", 503)
 		return
