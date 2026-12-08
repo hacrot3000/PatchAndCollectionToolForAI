@@ -26,7 +26,8 @@ func (s *Server) agentContextGroupStore(owner string) (*agentrun.ContextGroupSto
 	if err != nil {
 		return nil, "", "", err
 	}
-	dir := filepath.Join(filepath.Dir(privatePath), "agent-context-groups-"+aiWorkspaceHash(s.agentOwnerWorkspace())+"-"+aiOwnerHash(owner))
+	scope,err:=s.agentProviderProjectScope();if err!=nil{return nil,"","",err}
+	dir := filepath.Join(filepath.Dir(privatePath), "agent-context-groups-"+scope+"-"+aiOwnerHash(owner))
 	store, err := agentrun.NewContextGroupStore(dir)
 	return store, ownerWorkspaceID, identity.ID, err
 }

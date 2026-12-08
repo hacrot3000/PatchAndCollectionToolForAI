@@ -148,7 +148,11 @@ func (d *agentDebugStore) owner(owner string) *agentDebugOwner {
 	}
 	return o
 }
+func(s *Server) agentDebugOwnerKey(owner string)(string,error){return s.agentRunManagerKey(owner)}
+
 func (s *Server) startAgentDebug(owner, action, sessionID string, p agentchat.ProviderConfig, modelID string) (*agentDebugRecorder, string) {
+	key,err:=s.agentDebugOwnerKey(owner);if err!=nil{return &agentDebugRecorder{},""}
+	owner=key
 	store := s.debugStore()
 	id := randomAgentTraceID()
 	now := time.Now().UTC()
@@ -163,6 +167,7 @@ func (s *Server) startAgentDebug(owner, action, sessionID string, p agentchat.Pr
 	return recorder, id
 }
 func (s *Server) recordAgentDebugEvent(owner, sessionID, callID, stage, event, code, message string) {
+	key,err:=s.agentDebugOwnerKey(owner);if err!=nil{return};owner=key
 	store := s.debugStore()
 	store.mu.Lock()
 	defer store.mu.Unlock()
@@ -326,7 +331,9 @@ func safeHeaderValue(v string) string {
 }
 func (s *Server) agentChatDebugStateAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !s.agentSharedChatPrincipalAllowed(w,r){return}
 	owner := aiPlanOwner(r)
+	debugOwner,scopeErr:=s.agentDebugOwnerKey(owner);if scopeErr!=nil{http.Error(w,"debug scope unavailable",503);return}
 	store := s.debugStore()
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet {
@@ -334,7 +341,7 @@ func (s *Server) agentChatDebugStateAPI(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		store.mu.Lock()
-		o := store.owner(owner)
+		o := store.owner(debugOwner)
 		store.pruneLocked(o, time.Now())
 		state := o.State
 		rawBytes := 0
@@ -373,7 +380,7 @@ func (s *Server) agentChatDebugStateAPI(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	store.mu.Lock()
-	o := store.owner(owner)
+	o := store.owner(debugOwner)
 	// Preserve the legacy POST contract while keeping privacy-safe diagnostic
 	// metadata capture permanently enabled. Raw payloads remain opt-in.
 	o.State.Enabled = true
@@ -388,7 +395,7 @@ func (s *Server) agentChatDebugStateAPI(w http.ResponseWriter, r *http.Request) 
 	state := o.State
 	store.mu.Unlock()
 	if req.Enabled && req.RawConsent && !state.RawUntil.IsZero() {
-		scheduleAgentRawExpiry(store, owner, state.RawUntil)
+		scheduleAgentRawExpiry(store, debugOwner, state.RawUntil)
 	}
 	writeJSON(w, 200, map[string]any{"enabled": state.Enabled, "raw_active": time.Now().Before(state.RawUntil), "raw_until": state.RawUntil})
 }
@@ -401,7 +408,9 @@ func (s *Server) agentChatDebugTracesAPI(w http.ResponseWriter, r *http.Request)
 	if !s.requireSharedActionPermission(w, r, "settings.read", "agent.debug.read", "agent_debug") {
 		return
 	}
+	if !s.agentSharedChatPrincipalAllowed(w,r){return}
 	owner := aiPlanOwner(r)
+	debugOwner,scopeErr:=s.agentDebugOwnerKey(owner);if scopeErr!=nil{http.Error(w,"debug scope unavailable",503);return}
 	store := s.debugStore()
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit < 1 || limit > 64 {
@@ -409,7 +418,7 @@ func (s *Server) agentChatDebugTracesAPI(w http.ResponseWriter, r *http.Request)
 	}
 	since := r.URL.Query().Get("since")
 	store.mu.Lock()
-	o := store.owner(owner)
+	o := store.owner(debugOwner)
 	store.pruneLocked(o, time.Now())
 	traces := make([]*agentDebugTrace, 0, limit)
 	start := 0
@@ -440,7 +449,9 @@ func (s *Server) agentChatDebugTraceAPI(w http.ResponseWriter, r *http.Request) 
 	if !s.requireSharedActionPermission(w, r, "settings.read", "agent.debug.read", "agent_debug") {
 		return
 	}
+	if !s.agentSharedChatPrincipalAllowed(w,r){return}
 	owner := aiPlanOwner(r)
+	debugOwner,scopeErr:=s.agentDebugOwnerKey(owner);if scopeErr!=nil{http.Error(w,"debug scope unavailable",503);return}
 	id := strings.TrimPrefix(r.URL.Path, "/api/agent/debug/traces/")
 	id = strings.TrimSuffix(id, "/payload")
 	if id == "" || strings.Contains(id, "/") {
@@ -450,7 +461,7 @@ func (s *Server) agentChatDebugTraceAPI(w http.ResponseWriter, r *http.Request) 
 	store := s.debugStore()
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	o := store.owner(owner)
+	o := store.owner(debugOwner)
 	store.pruneLocked(o, time.Now())
 	for _, t := range o.Traces {
 		if t.ID == id {
@@ -517,7 +528,9 @@ func (s *Server) agentChatDebugClearAPI(w http.ResponseWriter, r *http.Request) 
 	if !s.requireSharedActionPermission(w, r, "settings.write", "agent.debug.clear", "agent_debug") {
 		return
 	}
+	if !s.agentSharedChatPrincipalAllowed(w,r){return}
 	owner := aiPlanOwner(r)
+	debugOwner,scopeErr:=s.agentDebugOwnerKey(owner);if scopeErr!=nil{http.Error(w,"debug scope unavailable",503);return}
 	journal, err := s.agentChatStore()
 	if err != nil {
 		http.Error(w,"Agent journal unavailable for safe debug reset",500)
@@ -544,7 +557,7 @@ func (s *Server) agentChatDebugClearAPI(w http.ResponseWriter, r *http.Request) 
 		http.Error(w,"Could not persist AI Debug clear watermark",500)
 		return
 	}
-	o := store.owner(owner)
+	o := store.owner(debugOwner)
 	// Traces created during the concurrent provider run AFTER the reset
 	// point must remain visible; old traces and optional raw payload go.
 	kept := make([]*agentDebugTrace,0,len(o.Traces))

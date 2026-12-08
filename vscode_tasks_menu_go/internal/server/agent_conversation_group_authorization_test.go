@@ -21,6 +21,7 @@ import (
 type agentGroupFixture struct {
 	server   *Server
 	project  patchtool.ProjectIdentity
+	identityProject identity.ID
 	registry *agentrun.ConversationRegistry
 	ownerID  string
 	convs    map[string][]agentchat.Session
@@ -31,6 +32,7 @@ func newAgentGroupFixture(t *testing.T) *agentGroupFixture {
 	t.Helper()
 	s := newAIServerForTest(t)
 	s.Config.SharedServerEnabled = true
+	identityProject:=seedAgentSharedProject(t,s,"agent-group-fixture")
 	if err := os.MkdirAll(s.Workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +44,7 @@ func newAgentGroupFixture(t *testing.T) *agentGroupFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := &agentGroupFixture{server: s, project: project, convs: map[string][]agentchat.Session{}, groups: map[string]agentrun.ConversationGroup{}}
+	fixture := &agentGroupFixture{server: s, project: project, identityProject:identityProject, convs: map[string][]agentchat.Session{}, groups: map[string]agentrun.ConversationGroup{}}
 	fixture.registry, err = s.agentConversationRegistry()
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +105,7 @@ func (f *agentGroupFixture) call(t *testing.T, owner, method, path string, paylo
 	}
 	principal := identity.Principal{
 		UserID:      identity.ID(strings.TrimPrefix(owner, "user:")),
-		ProjectID:   identity.ID(f.project.ID),
+		ProjectID:   f.identityProject,
 		Permissions: allowed,
 	}
 	request = request.WithContext(context.WithValue(request.Context(), sharedPrincipalContextKey{}, principal))
@@ -118,7 +120,7 @@ func (f *agentGroupFixture) listGroups(t *testing.T, owner string, permissions .
 	request := httptest.NewRequest(http.MethodGet, "/api/agent/conversation-groups", nil)
 	principal := identity.Principal{
 		UserID:      identity.ID(strings.TrimPrefix(owner, "user:")),
-		ProjectID:   identity.ID(f.project.ID),
+		ProjectID:   f.identityProject,
 		Permissions: map[string]bool{identity.PermissionSettingsRead: true},
 	}
 	request = request.WithContext(context.WithValue(request.Context(), sharedPrincipalContextKey{}, principal))
@@ -413,7 +415,7 @@ func TestCreatingConversationCannotJoinInaccessibleGroup(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	principal := identity.Principal{
 		UserID:      identity.ID("bob"),
-		ProjectID:   identity.ID(fixture.project.ID),
+		ProjectID:   fixture.identityProject,
 		Permissions: map[string]bool{identity.PermissionSettingsRead: true, identity.PermissionSettingsWrite: true},
 	}
 	request = request.WithContext(context.WithValue(request.Context(), sharedPrincipalContextKey{}, principal))

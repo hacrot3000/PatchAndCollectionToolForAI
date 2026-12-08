@@ -21,7 +21,9 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
   http.Error(w,"method not allowed",http.StatusMethodNotAllowed);return
  }
  if !s.requireSharedActionPermission(w,r,"settings.read","agent.debug.read","agent_debug") {return}
+ if !s.agentSharedChatPrincipalAllowed(w,r){return}
  owner:=aiPlanOwner(r)
+ debugOwner,scopeErr:=s.agentDebugOwnerKey(owner);if scopeErr!=nil{http.Error(w,"debug scope unavailable",503);return}
  marker,resetErr:=s.readAgentDebugClearMarker(owner)
  if resetErr!=nil {
   http.Error(w,"AI Debug reset marker unavailable",500)
@@ -42,7 +44,7 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
  }
  store:=s.debugStore()
  store.mu.Lock()
- o:=store.owner(owner)
+ o:=store.owner(debugOwner)
  store.pruneLocked(o,time.Now())
  traces:=make([]agentDebugTrace,0,len(o.Traces))
  for _,entry:=range o.Traces {

@@ -28,8 +28,8 @@ func (s *Server) agentDebugClearMarkerPath(owner string) (string,error) {
  private,err:=aiPrivatePath(s.Workspace)
  if err!=nil{return "",err}
  ownerDigest:=sha256.Sum256([]byte(owner))
- filename:=fmt.Sprintf("agent-debug-reset-%s-%x.json",
-  aiWorkspaceHash(s.Workspace),ownerDigest[:12])
+ scope,err:=s.agentProviderProjectScope();if err!=nil{return "",err}
+ filename:=fmt.Sprintf("agent-debug-reset-%s-%x.json",scope,ownerDigest[:12])
  return filepath.Join(filepath.Dir(private),filename),nil
 }
 func (s *Server) readAgentDebugClearMarker(owner string) (agentDebugClearMarker,error){

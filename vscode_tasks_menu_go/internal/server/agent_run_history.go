@@ -139,8 +139,9 @@ func (s *Server) agentRunRecords(owner string) ([]agentrun.Record,error) {
 	if s == nil {
 		return nil, nil
 	}
+	key,err:=s.agentRunManagerKey(owner);if err!=nil{return nil,err}
 	s.agentRunManagersMu.Lock()
-	manager := s.agentRunManagers[owner]
+	manager := s.agentRunManagers[key]
 	s.agentRunManagersMu.Unlock()
 	var records []agentrun.Record
 	if manager != nil {

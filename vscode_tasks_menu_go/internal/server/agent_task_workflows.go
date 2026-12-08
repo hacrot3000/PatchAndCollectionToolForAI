@@ -47,7 +47,8 @@ func (s *Server) agentWorkflowStore(owner string) (*agentrun.PlanStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(filepath.Dir(privatePath), "agent-workflows-"+aiWorkspaceHash(s.Workspace)+"-"+aiOwnerHash(owner))
+	scope,err:=s.agentProviderProjectScope();if err!=nil{return nil,err}
+	dir := filepath.Join(filepath.Dir(privatePath), "agent-workflows-"+scope+"-"+aiOwnerHash(owner))
 	return agentrun.NewPlanStore(dir)
 }
 
@@ -486,7 +487,8 @@ func (c *taskWorkflowCoordinator) startTask(state agentrun.TaskState, task taskm
 	if err != nil {
 		return err
 	}
-	workflowRoot := filepath.Join(filepath.Dir(privatePath), "agent-workflow-worktrees-"+aiWorkspaceHash(c.server.Workspace)+"-"+aiOwnerHash(c.owner), c.record.ID)
+	scope,err:=c.server.agentProviderProjectScope();if err!=nil{return err}
+	workflowRoot := filepath.Join(filepath.Dir(privatePath), "agent-workflow-worktrees-"+scope+"-"+aiOwnerHash(c.owner), c.record.ID)
 	if err := os.MkdirAll(workflowRoot, 0700); err != nil {
 		return err
 	}

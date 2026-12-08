@@ -21,7 +21,8 @@ func (s *Server) agentContextSnapshotStore(owner string) (*agentrun.SnapshotStor
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(filepath.Dir(privatePath), "agent-context-snapshots-"+aiWorkspaceHash(s.Workspace)+"-"+aiOwnerHash(owner))
+	scope,err:=s.agentProviderProjectScope();if err!=nil{return nil,err}
+	dir := filepath.Join(filepath.Dir(privatePath), "agent-context-snapshots-"+scope+"-"+aiOwnerHash(owner))
 	return agentrun.NewSnapshotStore(dir)
 }
 

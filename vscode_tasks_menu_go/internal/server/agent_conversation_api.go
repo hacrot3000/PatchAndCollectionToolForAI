@@ -19,7 +19,8 @@ func (s *Server) agentConversationRegistry() (*agentrun.ConversationRegistry, er
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(filepath.Dir(privatePath), "agent-conversations-"+aiWorkspaceHash(s.agentOwnerWorkspace())+"-"+aiOwnerHash("shared"))
+	scope,err:=s.agentProviderProjectScope();if err!=nil{return nil,err}
+	dir := filepath.Join(filepath.Dir(privatePath), "agent-conversations-"+scope+"-"+aiOwnerHash("shared"))
 	return agentrun.NewConversationRegistry(filepath.Join(dir, "conversations.json"))
 }
 
@@ -33,12 +34,12 @@ func (s *Server) agentCoordinationHub(owner string) (*agentrun.CoordinationHub, 
 	if err != nil {
 		return nil, err
 	}
-	workspaceHash := aiWorkspaceHash(ownerWorkspace)
+	workspaceHash,err := s.agentProviderProjectScope();if err!=nil{return nil,err}
 	legacyPath := filepath.Join(filepath.Dir(privatePath), "agent-coordination-"+workspaceHash, "coordination.json")
 	dir := filepath.Join(filepath.Dir(privatePath), "agent-coordination-"+workspaceHash+"-"+aiOwnerHash(owner))
 	hubPath := filepath.Join(dir, "coordination.json")
-	if err := s.migrateLegacyCoordinationJournal(legacyPath, hubPath, owner); err != nil {
-		return nil, err
+	if !s.Config.SharedServerEnabled {
+		if err := s.migrateLegacyCoordinationJournal(legacyPath, hubPath, owner); err != nil {return nil,err}
 	}
 	return agentrun.NewCoordinationHub(hubPath, owner, project.ID)
 }

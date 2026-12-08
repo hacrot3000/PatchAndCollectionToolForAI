@@ -28,7 +28,8 @@ func (s *Server) agentChatStore() (*agentchat.Store, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	store,err:=agentchat.NewProjectStore(filepath.Join(filepath.Dir(privateFile), "agent-sessions-"+aiWorkspaceHash(ownerWorkspace)), ownerWorkspace, identity.ID)
+	scope,err:=s.agentProviderProjectScope();if err!=nil{return nil,err}
+	store,err:=agentchat.NewProjectStore(filepath.Join(filepath.Dir(privateFile), "agent-sessions-"+scope), ownerWorkspace, identity.ID)
  if err!=nil{return nil,err}
  // Recover abandoned immutable plan segments once per private directory on
  // daemon startup. A failed audit blocks use; never prune from a partial

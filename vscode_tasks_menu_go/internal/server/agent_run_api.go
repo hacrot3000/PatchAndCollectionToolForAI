@@ -42,17 +42,26 @@ func (s *Server) agentRunJournalDir(owner string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ownerHash := aiWorkspaceHash(ownerWorkspace) + "-" + aiOwnerHash(owner)
+	scope, err := s.agentProviderProjectScope()
+	if err != nil { return "",err }
+	ownerHash := scope + "-" + aiOwnerHash(owner)
 	return filepath.Join(filepath.Dir(privatePath), "agent-runs-"+ownerHash), nil
 }
 
+func (s *Server) agentRunManagerKey(owner string)(string,error){
+	if !s.Config.SharedServerEnabled{return owner,nil}
+	scope,err:=s.agentProviderProjectScope();if err!=nil{return "",err}
+	return scope+":"+owner,nil
+}
+
 func (s *Server) agentRunManager(owner string) (*agentrun.Manager, error) {
+	key, err := s.agentRunManagerKey(owner);if err!=nil{return nil,err}
 	s.agentRunManagersMu.Lock()
 	defer s.agentRunManagersMu.Unlock()
 	if s.agentRunManagers == nil {
 		s.agentRunManagers = map[string]*agentrun.Manager{}
 	}
-	if manager := s.agentRunManagers[owner]; manager != nil {
+	if manager := s.agentRunManagers[key]; manager != nil {
 		return manager, nil
 	}
 	runDir, err := s.agentRunJournalDir(owner)
@@ -72,7 +81,7 @@ func (s *Server) agentRunManager(owner string) (*agentrun.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.agentRunManagers[owner] = manager
+	s.agentRunManagers[key] = manager
 	return manager, nil
 }
 
@@ -225,7 +234,8 @@ func (s *Server) agentWorkspaceRegistryForOwner(owner string) (*agentrun.Workspa
 	if err != nil {
 		return nil, err
 	}
-	return agentrun.NewWorkspaceRegistry(filepath.Join(filepath.Dir(privatePath), "agent-workspaces-"+aiWorkspaceHash(ownerWorkspace)+"-"+aiOwnerHash(owner)+".json"), ownerWorkspace)
+	scope,err:=s.agentProviderProjectScope();if err!=nil{return nil,err}
+	return agentrun.NewWorkspaceRegistry(filepath.Join(filepath.Dir(privatePath), "agent-workspaces-"+scope+"-"+aiOwnerHash(owner)+".json"), ownerWorkspace)
 }
 
 func (s *Server) agentRunItemAPI(w http.ResponseWriter, r *http.Request) {
@@ -436,7 +446,8 @@ func (s *Server) agentRunWorktreeAPI(w http.ResponseWriter, r *http.Request, own
 		http.Error(w, "private state directory unavailable", 500)
 		return
 	}
-	worktreeRoot := filepath.Join(filepath.Dir(privatePath), "agent-worktrees-"+aiWorkspaceHash(ownerWorkspace)+"-"+aiOwnerHash(owner))
+	scope,err:=s.agentProviderProjectScope();if err!=nil{http.Error(w,"project scope unavailable",503);return}
+	worktreeRoot := filepath.Join(filepath.Dir(privatePath), "agent-worktrees-"+scope+"-"+aiOwnerHash(owner))
 	if err := os.MkdirAll(worktreeRoot, 0700); err != nil {
 		http.Error(w, "worktree storage unavailable", 500)
 		return
