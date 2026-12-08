@@ -1837,7 +1837,11 @@ function renderAgentTool(session,item){
   if(output)box.append(detail('AI Manifest result',String(output.content||''),'manifest-result'));
   return box;
  }
- const normalizedUCE=item.name==='taskdeck_edit'&&record?.name==='taskdeck_submit_patch';
+ let rejectedUCE=false;
+ if(item.name==='taskdeck_edit'&&record?.status==='rejected'){
+  try{rejectedUCE=JSON.parse(record.result||'{}').reason_code==='UCE_INVALID';}catch{}
+ }
+ const normalizedUCE=item.name==='taskdeck_edit'&&(record?.name==='taskdeck_submit_patch'||rejectedUCE);
  if(item.name==='taskdeck_edit'&&!record&&outputRecorded){
   box.append(agentEl('strong','','UCE compact edit · result recorded'));
   box.append(detail('Inspect original UCE request',String(item.arguments||''),'uce-request'));
@@ -1881,7 +1885,7 @@ function renderAgentTool(session,item){
   if(rejectionPending){
    const actions=agentEl('div','agentchat-tool-actions');
    if(agentFeedbackEnabled(session))box.append(agentEl('p','agentchat-tool-summary',
-    'Auto feedback is enabled · forwarding the rejection to AI when permitted.'));
+    agentFeedbackWaitMessage(session)));
    actions.append(agentButton('Send rejection to AI',
     ()=>continueAgentTool(agentCurrentSession||session,item.call_id).catch(showAgentError)));
    box.append(actions);
@@ -1940,6 +1944,7 @@ function renderAgentTool(session,item){
   }
  }
  if(rejectionPending){
+  if(agentFeedbackEnabled(session)||session.auto_continue_text)box.append(agentEl('p','agentchat-tool-summary',agentFeedbackWaitMessage(session)));
   actions.append(agentButton('Send rejection to AI',
    ()=>continueAgentTool(agentCurrentSession||session,item.call_id).catch(showAgentError)));
  }
@@ -2190,11 +2195,17 @@ function agentFeedbackWaitMessage(session){
   current_feedback_unconfirmed:'Current tool feedback is unconfirmed · do not resend it.',
   native_work_unresolved:'Waiting for unresolved native work.',
   auto_feedback_not_authorized_or_repair_limit:'Auto-send paused · check consent or repair limit.',
+  auto_feedback_not_authorized:'Auto-send paused · no active automatic feedback or continuation grant.',
+  repair_limit_reached:'Auto-send paused · bounded repair budget exhausted. Enable Retry Unlimited for distinct safe corrections.',
+  repair_repeated_denial:'Auto-send paused · identical rejected operation repeated. Change the corrective approach or model.',
+  repair_unverified_history_limit:'Auto-send paused · cannot verify prior repair identities safely.',
   feedback_already_attempted:'Tool feedback was already attempted · inspect delivery status.',
   explicit_owner_action_required:'Send the verified result explicitly for this owner.',
   no_current_pending_result:'No current pending tool result · refresh the conversation.'
  };
- return d&&!d.eligible&&reasons[d.reason]?reasons[d.reason]:'Verified Patch result ready · awaiting Auto-send worker…';
+ const repair=d&&Number.isInteger(d.repair_count)?' · '+d.repair_count+' prior repairs, '+(d.repair_exact_repeats||0)+' identical'+(d.repair_unlimited?' · Unlimited':''):'';
+ if(d&&!d.eligible&&reasons[d.reason])return reasons[d.reason]+repair;
+ return (d?.repair_escalated?'Repair escalation ready · awaiting Auto-send worker…':'Verified Patch result ready · awaiting Auto-send worker…')+repair;
 }
 function agentLivePhase(session){
  if(!session)return null;
