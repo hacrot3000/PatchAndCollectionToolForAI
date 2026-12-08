@@ -210,6 +210,8 @@ type Session struct {
 	ProviderSelectionHistory []ProviderSelectionCheckpoint `json:"provider_selection_history,omitempty"`
 	RetryMode                RetryMode                     `json:"retry_mode,omitempty"`
 	Title                    string                        `json:"title,omitempty"`
+	Sharing *ConversationSharing `json:"sharing,omitempty"`
+	SharedOrigin *ConversationShareOrigin `json:"shared_origin,omitempty"`
 	Archived                 bool                          `json:"archived,omitempty"`
 	Target                   string                        `json:"target,omitempty"` // "" or "local"; remote targets are not enabled
 	SchemaVersion            int                           `json:"schema_version,omitempty"`
@@ -823,6 +825,8 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			// persisted title so that its next valid journal CAS cannot undo
 			// an owner rename. Renaming never changes the turn revision.
 			x.Title = existing.Title
+			x.Sharing = existing.Sharing
+			x.SharedOrigin = existing.SharedOrigin
 			x.RefreshAutomation(existing)
 			x.NextSelection = existing.NextSelection
 			x.ProviderSelectionHistory = existing.ProviderSelectionHistory

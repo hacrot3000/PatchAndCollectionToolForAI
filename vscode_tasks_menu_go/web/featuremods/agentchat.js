@@ -295,12 +295,15 @@ agentStrip.className='agentchat-strip';agentStrip.setAttribute('aria-label','Ope
 const layout=agentEl('div','agentchat-layout'),sessionList=agentEl('div','agentchat-list');
 const sessionMenu=agentEl('div','agentchat-sessions');
 const sessionMenuButton=agentButton('History ▾',()=>toggleAgentSessions());
+const projectSharesButton=agentButton('Shared',()=>openProjectShares().catch(showAgentError));
+projectSharesButton.title='Read project-public or directly shared conversations';
+projectSharesButton.hidden=!agentApp.sharedMode;
 sessionMenuButton.setAttribute('aria-expanded','false');
 sessionMenuButton.setAttribute('aria-controls','agentchat-saved-sessions');
 sessionList.id='agentchat-saved-sessions';
 sessionList.setAttribute('aria-label','Saved conversations');
 sessionMenu.append(sessionMenuButton,sessionList);
-viewTabs.append(sessionMenu);
+viewTabs.append(sessionMenu,projectSharesButton);
 // Composer options share the visible provider/model selection; only the
 // effort and context categories are rendered here.
 const agentConfigMenu=agentEl('div','agentchat-config-menu');
@@ -2802,7 +2805,9 @@ function updateAgentSessionRows(){
    edit.className='rename';edit.title='Rename this conversation (saved to tabs and History)';
    const remove=agentButton('Delete',()=>deleteAgentSession(sess.id).catch(showAgentError));
    remove.className='delete';remove.title='Permanently delete this conversation';
-   row.append(button,edit,remove);sessionList.append(row);
+   row.append(button,edit,remove);
+   if(agentApp.sharedMode&&agentApp.hasPermission?.('settings.write'))row.append(agentButton('Share',()=>editConversationShare(sess.id).catch(showAgentError)));
+   sessionList.append(row);
   }
   if(button.textContent!==label)button.textContent=label;
   const edit=button.parentElement?.children?.[1];
@@ -2827,6 +2832,77 @@ function updateAgentSessionRows(){
   }
  }
 }
+
+async function editConversationShare(id){
+ const sess=agentSessions.find(x=>x.id===id);if(!sess)return;
+ const mode=window.prompt('Share conversation: public = all signed-in project members; private = revoke all; users = share with named project members. All future transcript text and tool results may be visible. Never share secrets.',''+(sess.sharing?.public?'public':sess.sharing?.recipients?.length?'users':'private'));
+ if(mode===null)return;
+ if(!['public','private','users'].includes(mode))throw new Error('Choose public, private or users.');
+ let usernames=[];
+ if(mode==='users'){
+  const value=window.prompt('Enter recipient usernames, separated by commas. This replaces the previous recipient list.','');
+  if(value===null)return;
+  usernames=value.split(',').map(x=>x.trim()).filter(Boolean);
+  if(!usernames.length)throw new Error('Enter at least one project username.');
+ }
+ if(mode!=='private'&&!window.confirm('Share this conversation transcript and its future messages/results? Recipients may make a private continuation. Your API key, tool permissions and provider session will not be shared.'))return;
+ await agentApp.jsonFetch('/api/agent/shares/'+encodeURIComponent(id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({public:mode==='public',usernames,expected_revision:Number(sess.sharing?.revision||0),confirm_share:true})});
+ await loadAgentSessions();
+}
+let projectShareDialog=null;
+async function openProjectShares(){
+ if(!agentApp.sharedMode)return;
+ if(projectShareDialog){projectShareDialog.close();projectShareDialog.remove();}
+ const dlg=agentEl('dialog','agentchat-share-dialog');
+ projectShareDialog=dlg;
+ dlg.style.cssText='width:min(850px,90vw);max-height:85vh;overflow:auto;padding:16px;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:8px;';
+ const header=agentEl('div','','Shared project conversations');
+ const close=agentButton('Close',()=>dlg.close());
+ const body=agentEl('div','','Loading…');
+ dlg.append(header,close,body);document.body.append(dlg);
+ dlg.addEventListener('close',()=>{if(projectShareDialog===dlg)projectShareDialog=null;dlg.remove();},{once:true});
+ dlg.showModal();
+ const data=await agentApp.jsonFetch('/api/agent/shares');
+ if(projectShareDialog!==dlg)return;
+ body.replaceChildren();
+ const items=Array.isArray(data.conversations)?data.conversations:[];
+ if(!items.length)body.append(agentEl('p','','No conversations shared with you in this project.'));
+ for(const item of items){
+  const row=agentEl('div','agentchat-session-row');
+  row.append(agentButton((item.public?'Public · ':'Shared · ')+(item.title||item.id.slice(0,8))+' · '+item.owner,()=>viewSharedConversation(dlg,body,item.id).catch(showAgentError)));
+  body.append(row);
+ }
+}
+async function viewSharedConversation(dlg,body,id){
+ const data=await agentApp.jsonFetch('/api/agent/shares/'+encodeURIComponent(id));
+ if(projectShareDialog!==dlg)return;
+ body.replaceChildren(agentButton('Back',()=>openProjectShares().catch(showAgentError)),agentEl('h3','',data.title||'Shared conversation'),agentEl('p','','Read-only · '+data.owner));
+ if(!data.history_complete)body.append(agentEl('p','','Some older or active history is not available in this view. Continuation is disabled until a complete settled transcript is available.'));
+ if(data.history_complete&&agentApp.hasPermission?.('settings.write')){
+  const provider=agentEl('select',''),model=agentEl('select','');
+  const configs=await agentApp.jsonFetch('/api/agent/providers');
+  if(projectShareDialog!==dlg)return;
+  for(const p of (configs.providers||[]).filter(p=>p.has_api_key))provider.append(agentOption(p.id,p.name||p.id));
+  const update=()=>{model.replaceChildren();const p=(configs.providers||[]).find(p=>p.id===provider.value);for(const m of p?.models||[])model.append(agentOption(m.id,m.name||m.id));};
+  provider.onchange=update;update();
+  const take=agentButton('Continue as my own private chat',async()=>{
+   if(!provider.value||!model.value){showAgentError(new Error('Configure your own provider and key first.'));return;}
+   if(!window.confirm('Create a new private chat from this historical transcript using your own provider? No request will be sent. The original remains with its owner.'))return;
+   take.disabled=true;
+   try{
+    const result=await agentApp.jsonFetch('/api/agent/shares/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider_id:provider.value,model_id:model.value,expected_revision:data.revision,confirm_import:true})});
+    dlg.close();await loadAgentProviders();await loadAgentSessions();await selectAgentSession(result.conversation_id);
+   }catch(e){showAgentError(e);take.disabled=false;}
+  });
+  body.append(agentEl('p','','Your provider / model:'),provider,model,take);
+ }
+ for(const row of data.history||[]){
+  const block=agentEl('section','');block.style.cssText='margin:10px 0;padding:8px;border-top:1px solid GrayText;';
+  const pre=agentEl('pre','',String(row.text||''));pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;';
+  block.append(agentEl('strong','',String(row.role||'')),pre);body.append(block);
+ }
+}
+
 async function loadAgentSessions(){
  const response=await agentApp.jsonFetch('/api/agent/sessions');
  agentSessions=Array.isArray(response.sessions)?response.sessions:[];

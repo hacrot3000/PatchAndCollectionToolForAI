@@ -65,7 +65,7 @@ func (s *Server) agentChatSessionsAPI(w http.ResponseWriter, r *http.Request) {
 			summaries = append(summaries, map[string]any{
 				"id": item.ID, "project_id": item.ProjectID, "model_id": item.ModelID,
 				"provider_id": item.ProviderID, "mode": item.Mode, "status": item.Status,
-				"title": item.Title, "archived": item.Archived, "target": item.Target,
+				"title": item.Title, "archived": item.Archived, "target": item.Target, "sharing":item.Sharing,
 				"reasoning_effort": item.ReasoningEffort, "retry_mode": item.RetryMode, "next_selection": item.NextSelection, "automation_revision": item.AutomationRevision,
 				"revision": item.Revision, "updated_at": item.UpdatedAt,
 				"unresolved": agentchat.HasUnresolvedWork(item),

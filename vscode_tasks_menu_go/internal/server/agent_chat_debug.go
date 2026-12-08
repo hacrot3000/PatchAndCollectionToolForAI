@@ -208,6 +208,7 @@ func (d *agentDebugStore) pruneLocked(o *agentDebugOwner, now time.Time) {
 	}
 }
 func (r *agentDebugRecorder) RecordProviderDiagnostic(ev agentchat.DiagnosticEvent) {
+	if r==nil||r.store==nil{return}
 	if ev.At.IsZero() {
 		ev.At = time.Now().UTC()
 	}

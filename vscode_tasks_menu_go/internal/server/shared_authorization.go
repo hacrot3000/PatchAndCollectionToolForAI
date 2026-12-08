@@ -127,6 +127,12 @@ func (s *Server) sharedAuthorize(next http.Handler) http.Handler {
 			// Item authorization depends on persisted ownership and is enforced
 			// before sessionItem performs any operation.
 			next.ServeHTTP(w, r)
+		case r.URL.Path=="/api/agent/shares" || strings.HasPrefix(r.URL.Path,"/api/agent/shares/"):
+			// Public conversation discovery is intentionally available to every
+			// authenticated member of this project. Share mutations and import
+			// have separate owner/revision and permission gates in the handler.
+			if _,ok:=PrincipalFromContext(r.Context());!ok{sharedAuthError(w,identity.ErrUnauthenticated);return}
+			next.ServeHTTP(w,r)
 		case strings.HasPrefix(r.URL.Path, "/api/"):
 			permissions := sharedRoutePermissions(r)
 			principal, ok := PrincipalFromContext(r.Context())

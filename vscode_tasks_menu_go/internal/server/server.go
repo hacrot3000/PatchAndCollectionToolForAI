@@ -226,6 +226,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/agent/context-groups/", s.agentContextGroupItemAPI)
 	mux.HandleFunc("/api/agent/runs", s.agentRunAPI)
 	mux.HandleFunc("/api/agent/runs/", s.agentRunItemAPI)
+	mux.HandleFunc("/api/agent/shares", s.agentConversationSharesAPI)
+	mux.HandleFunc("/api/agent/shares/", s.agentConversationSharesAPI)
 	mux.HandleFunc("/api/agent/sessions", s.agentChatSessionsAPI)
 	mux.HandleFunc("/api/agent/sessions/", s.agentChatSessionItemAPI)
 	mux.HandleFunc("/api/ai/settings", s.aiSettingsAPI)
