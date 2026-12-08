@@ -38,6 +38,10 @@ func acquireLock(workspace string) (*os.File, error) {
 // Run serves the workspace session broker. The broker owns PTYs independently
 // from the web daemon so a daemon replacement can reconnect without killing tasks.
 func Run(ctx context.Context, workspace string, logger *log.Logger) error {
+	return runWithManager(ctx, workspace, logger, nil)
+}
+
+func runWithManager(ctx context.Context, workspace string, logger *log.Logger, manager *session.Manager) error {
 	if logger == nil {
 		logger = log.New(os.Stderr, "", log.LstdFlags)
 	}
@@ -105,7 +109,9 @@ func Run(ctx context.Context, workspace string, logger *log.Logger) error {
 		RemoveInfoIfPID(workspace, info.PID)
 	}()
 
-	manager := session.NewManager(4 << 20)
+	if manager == nil {
+		manager = session.NewManager(4 << 20)
+	}
 	defer manager.Shutdown(2 * time.Second)
 
 	mux := http.NewServeMux()

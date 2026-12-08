@@ -70,6 +70,7 @@ type Manager struct {
 	mu            sync.RWMutex
 	sessions      map[string]*managedSession
 	maxScrollback int
+	prepareCommand func(*exec.Cmd)
 }
 
 func NewManager(maxScrollback int) *Manager {
@@ -90,6 +91,9 @@ func (m *Manager) Start(spec tasks.Execution) (Metadata, error) {
 	cmd := exec.Command(spec.Command, spec.Args...)
 	cmd.Dir = spec.Cwd
 	cmd.Env = spec.Env
+	if m.prepareCommand != nil {
+		m.prepareCommand(cmd)
+	}
 
 	if spec.ProtocolCommands && !spec.ProtocolEvents {
 		return Metadata{}, fmt.Errorf("Patch protocol command channel requires protocol events")

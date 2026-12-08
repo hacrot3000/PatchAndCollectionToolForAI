@@ -22,16 +22,20 @@ var _ session.ProtocolCommandWriter = (*CompatibilityService)(nil)
 var _ session.TerminalCloner = (*CompatibilityService)(nil)
 
 func NewCompatibilityService(primary *Client) *CompatibilityService {
-	return &CompatibilityService{
-		primary:  primary,
-		fallback: session.NewManager(4 << 20),
+	s := &CompatibilityService{primary: primary}
+	if primary == nil || !primary.external {
+		s.fallback = session.NewManager(4 << 20)
 	}
+	return s
 }
 
 // Keep remote-managed short tasks on the daemon's local session manager:
  // the broker output API cannot attest monotonically increasing byte offsets.
  // Never send this operation through a broker HTTP process launch.
 func (s *CompatibilityService) StartRemoteManagedProcess(spec tasks.Execution)(session.Metadata,error){
+	if s != nil && s.primary != nil && s.primary.external {
+		return session.Metadata{}, fmt.Errorf("remote managed task unavailable: external executor does not implement its output protocol")
+	}
  if s==nil||s.fallback==nil||spec.SessionKind!=tasks.SessionKindTask||
   spec.TaskID<1||spec.OwnerUserID==""||spec.ProjectID==""{
   return session.Metadata{},fmt.Errorf("remote managed task requires local owner")
@@ -93,11 +97,17 @@ func (s *CompatibilityService) Close() {
 
 func (s *CompatibilityService) List() []session.Metadata {
 	out := append([]session.Metadata(nil), s.primary.List()...)
-	return append(out, s.fallback.List()...)
+	if s.fallback != nil {
+		out = append(out, s.fallback.List()...)
+	}
+	return out
 }
 
 func (s *CompatibilityService) Start(spec tasks.Execution) (session.Metadata, error) {
 	if s.useFallback(spec) {
+		if s.fallback == nil {
+			return session.Metadata{}, fmt.Errorf("external executor lacks requested Patch protocol; local execution is disabled")
+		}
 		return s.fallback.Start(spec)
 	}
 	return s.primary.Start(spec)

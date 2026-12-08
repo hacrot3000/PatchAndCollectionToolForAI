@@ -1,0 +1,58 @@
+ # syntax=docker/dockerfile:1
+ FROM golang:1.25-bookworm AS build
+ ARG TASKDECK_REV
+ ENV CGO_ENABLED=0 GOTOOLCHAIN=local TASKDECK_APP_DIR=/opt/taskdeck TASKDECK_INSTALL_DIR=/usr/local/bin SHELL=/bin/bash
+ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git python3 && rm -rf /var/lib/apt/lists/*
+ WORKDIR /src
+ RUN <<'SH'
+ set -eu
+ repo=https://github.com/hacrot3000/PatchAndCollectionToolForAI.git
+ printf '%s\n' "$TASKDECK_REV" | grep -Eq '^[0-9a-f]{40}$'
+ git init -q
+ git fetch --depth=1 "$repo" "$TASKDECK_REV"
+ git checkout -q --detach FETCH_HEAD
+ test "$(git rev-parse HEAD)" = "$TASKDECK_REV"
+ curl --fail --silent --show-error --retry 3 --location --proto '=https' --proto-redir '=https' \
+   "https://raw.githubusercontent.com/hacrot3000/PatchAndCollectionToolForAI/$TASKDECK_REV/install.sh" -o /tmp/taskdeck-install.sh
+ cmp install.sh /tmp/taskdeck-install.sh
+ cp /tmp/taskdeck-install.sh install.sh
+SH
+ COPY external-ini.py /tmp/external-ini.py
+# The upstream EXIT cleanup may return 1 on successful local-source installs.
+# Disarm it only after the sourced installer returns normally under set -e.
+RUN python3 /tmp/external-ini.py \
+    && bash -ec 'source ./install.sh; trap - EXIT' \
+    && /opt/taskdeck/current/taskdeck --version \
+    && mkdir /out && cp -a /opt/taskdeck/current/. /out/
+
+FROM debian:bookworm-slim AS runtime
+ ARG TASKDECK_REV
+ LABEL org.opencontainers.image.source="https://github.com/hacrot3000/PatchAndCollectionToolForAI" \
+       io.taskdeck.projects.upstream-revision="$TASKDECK_REV"
+ RUN apt-get update && apt-get install -y --no-install-recommends \
+       bash ca-certificates curl git python3 sqlite3 \
+     && rm -rf /var/lib/apt/lists/* \
+     && groupadd --gid 1000 taskdeck \
+     && useradd --uid 1000 --gid 1000 --home-dir /var/lib/taskdeck/home --shell /bin/bash taskdeck \
+     && mkdir -p /workspace /etc/taskdeck /var/lib/taskdeck /opt/taskdeck \
+     && ln -s /opt/taskdeck/current/taskdeck /usr/local/bin/taskdeck
+ COPY --from=build /out/ /opt/taskdeck/current/
+ ENV TASKDECK_APP_DIR=/opt/taskdeck TASKDECK_INSTALL_DIR=/usr/local/bin \
+     TASKDECK_PATCH_RUNTIME=/opt/taskdeck/current/patchtool/python_patch_entry.py \
+     TASKDECK_PATCH_PYTHON=/usr/bin/python3 PYTHONDONTWRITEBYTECODE=1 \
+     TASKDECK_EXTERNAL_INI=/etc/taskdeck/server.ini HOME=/var/lib/taskdeck/home \
+     XDG_RUNTIME_DIR=/tmp
+ USER 1000:1000
+ WORKDIR /workspace
+ COPY --chmod=0755 project-entrypoint.sh /usr/local/bin/taskdeck-project-entrypoint
+ ENTRYPOINT ["/usr/local/bin/taskdeck-project-entrypoint"]
+CMD ["--serve","--no-browser"]
+
+# Disposable integration target; never use it for a real project.
+FROM runtime AS smoke
+COPY --chown=1000:1000 --chmod=0600 projects-smoke.ini /etc/taskdeck/server.ini
+COPY --chmod=0644 projects-smoke.py /opt/taskdeck/projects-smoke.py
+ENTRYPOINT ["/usr/bin/python3","/opt/taskdeck/projects-smoke.py"]
+CMD []
+
+FROM runtime AS production

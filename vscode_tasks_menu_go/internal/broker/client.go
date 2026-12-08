@@ -22,6 +22,7 @@ type Client struct {
 	info      Info
 	http      *http.Client
 	transport *http.Transport
+	external  bool // Never permit daemon-local execution for external clients.
 }
 
 type cancelReadCloser struct {
@@ -180,6 +181,9 @@ func (c *Client) Start(spec tasks.Execution) (session.Metadata, error) {
 	var meta session.Metadata
 	if (spec.SessionKind != "" || spec.OwnerUserID != "" || spec.ProjectID != "") && !c.SupportsSessionOwnership() {
 		return meta, fmt.Errorf("session broker does not support %s capability", CapabilitySessionOwnership)
+	}
+	if c.external && ((spec.ProtocolEvents && !c.SupportsPatchProtocolEvents()) || (spec.ProtocolCommands && !c.SupportsPatchProtocolCommands())) {
+		return meta, fmt.Errorf("external session broker lacks required Patch protocol capability; local execution is disabled")
 	}
 	wire := executionToWire(spec)
 	if wire.ProtocolEvents && !c.SupportsPatchProtocolEvents() {

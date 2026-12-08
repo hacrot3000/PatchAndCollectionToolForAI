@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.25-bookworm AS build
+WORKDIR /src
+COPY vscode_tasks_menu_go/ ./
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
+    go test -tags=executor_smoke -c -o /executor-smoke ./internal/broker
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 0700 -o 0 -g 0 /broker-link \
+    && install -d -m 0755 -o 2000 -g 2000 /workspace /workspace/.vscode \
+    && touch /broker-link/.mount-seed \
+    && printf '%s\n' '{"version":"2.0.0","tasks":[{"label":"Executor fixture","type":"process","command":"/bin/sh","args":["-ec","id -u > /workspace/https-executor-marker.txt"]}]}' > /workspace/.vscode/tasks.json
+COPY --from=build /executor-smoke /usr/local/bin/executor-smoke
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/executor-smoke", "-test.v", "-test.run=^TestExecutorContainerSmoke$", "-test.timeout=75s"]

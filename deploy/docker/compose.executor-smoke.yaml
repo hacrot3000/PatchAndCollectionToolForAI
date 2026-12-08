@@ -1,0 +1,39 @@
+x-smoke: &smoke
+  image: taskdeck-projects:executor-smoke
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile.executor-smoke
+  network_mode: none
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 64
+  mem_limit: 256m
+services:
+  executor:
+    <<: *smoke
+    # Test-only: trusted broker can drop credentials and stop its PTYs.
+    user: "0:0"
+    cap_add: [SETUID, SETGID, KILL]
+    environment:
+      TASKDECK_EXECUTOR_SMOKE_ROLE: broker
+      XDG_RUNTIME_DIR: /broker-link
+    volumes:
+      - broker-link:/broker-link
+      - project-fixture:/workspace
+  probe:
+    <<: *smoke
+    user: "0:0"
+    depends_on: [executor]
+    environment:
+      TASKDECK_EXECUTOR_SMOKE_ROLE: probe
+      XDG_RUNTIME_DIR: /private/taskdeck
+    tmpfs:
+      - /private/taskdeck:rw,noexec,nosuid,nodev,uid=0,gid=0,mode=0700,size=1m
+    volumes:
+      - broker-link:/broker-link:ro
+      - project-fixture:/workspace:ro
+volumes:
+  broker-link:
+  project-fixture:
