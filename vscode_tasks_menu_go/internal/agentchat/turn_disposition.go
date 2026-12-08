@@ -62,7 +62,7 @@ var repeatedPunctuation=regexp.MustCompile(`[[:punct:]]+`)
 var progressIncomplete=regexp.MustCompile(`(?i)(chưa hoàn tất|chưa hoàn thành|chưa xong|vẫn chưa|còn phải|cần kiểm tiếp|not (yet )?(finished|complete|done)|unfinished|incomplete|remaining (work|items|cases)|still (pending|working)|work remains)`)
 var progressNext=regexp.MustCompile(`(?i)(bước tiếp theo|bước kế tiếp|tiếp theo|lần tiếp|next steps?|next action|continue with|sẽ tiếp tục)`)
 var progressTaskLead=regexp.MustCompile(`(?i)^(?:tiếp tục|đang tiếp tục|continue|continuing(?: with)?)\s+[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+\s*[:：—-]`)
-var progressBlocked=regexp.MustCompile(`(?i)(bị chặn|không thể tiếp tục do|đang chờ phê duyệt|blocked by|cannot proceed without|awaiting approval)`)
+var progressBlocked=regexp.MustCompile(`(?i)(bị chặn|không thể tiếp tục do|đang chờ phê duyệt|\bblocked\b|cannot proceed without|awaiting approval)`)
 var progressComplete=regexp.MustCompile(`(?i)(đã hoàn (tất|thành) toàn bộ|đã hoàn thành tất cả|all (tasks|steps|work) (are )?(done|complete)|task (is )?complete|fully completed)`)
 
 // Prose is advisory. Separate reported test/capability observations from
@@ -118,8 +118,8 @@ func AfterAmbiguousTurnStatusCheck(history []HistoryItem)bool{
 }
 
 func AmbiguousTurnStatusCheckAllowed(c *TurnContinuation,history []HistoryItem)bool{
- return c!=nil&&c.Disposition==TurnBlocked&&c.Reason=="ambiguous_blocker_report"&&
-  c.NextAction!=""&&c.NoProgressTurns<MaxContinuationNoWorkTurns&&!AfterAmbiguousTurnStatusCheck(history)
+ return c!=nil&&c.Disposition==TurnUnknown&&c.Reason=="ambiguous_blocker_report"&&
+  c.NoProgressTurns<MaxContinuationNoWorkTurns&&!AfterAmbiguousTurnStatusCheck(history)
 }
 
 // Only the exact latest completed canonical assistant turn may qualify.
@@ -252,18 +252,15 @@ func AnalyzeTurnText(text string)*TurnContinuation{
    c.Disposition=TurnBlocked
    c.Reason="model_blocker_unverified"
   case progressBlocked.MatchString(remaining):
-   c.Disposition=TurnBlocked
-   c.Reason="model_blocker_unverified"
-   if boundedNextAction(remaining)!=""&&!progressComplete.MatchString(remaining){
-    c.Reason="ambiguous_blocker_report"
-   }
+   c.Disposition=TurnUnknown
+   c.Reason="ambiguous_blocker_report"
   case progressBlocked.MatchString(tail)&&boundedNextAction(remaining)!=""&&!progressComplete.MatchString(remaining):
    c.Disposition=TurnNeedsContinuation
    c.Reason="next_action_in_report"
   case progressBlocked.MatchString(tail):
-   // Reported limitation alone does not establish an unfinished task.
-   c.Disposition=TurnBlocked
-   c.Reason="model_blocker_unverified"
+   // Reported limitation alone does not establish completion or a blocker.
+   c.Disposition=TurnUnknown
+   c.Reason="ambiguous_blocker_report"
   case progressIncomplete.MatchString(tail):
    c.Disposition=TurnNeedsContinuation
    c.Reason="incomplete_progress_report"
