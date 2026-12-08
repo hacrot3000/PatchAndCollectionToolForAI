@@ -142,6 +142,7 @@ func (s *Server) agentRunToolContinueAPI(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) continueAgentRunFromNativeResults(ctx context.Context, owner, runID string, inputs AgentRunInputs, child *Server) error {
+ admission,admissionErr:=s.agentRunRequestAdmission(ctx,owner);if admissionErr!=nil{return admissionErr}
 	manager, err := s.agentRunManager(owner)
 	if err != nil {
 		return err
@@ -261,7 +262,7 @@ func (s *Server) continueAgentRunFromNativeResults(ctx context.Context, owner, r
 	store, err := s.agentChatStore()
 	if err != nil { return err }
 	if _, err = store.Save(session, session.Revision); err != nil { return err }
-	_, err = manager.ContinueWithToolResults(runID, results, snapshot.ID)
+	_, err = manager.ContinueWithToolResultsWithAdmission(runID, results, snapshot.ID,admission)
 	if err != nil { return err }
 	s.resumeWorkflowForContinuedRun(owner, runID)
 	return nil

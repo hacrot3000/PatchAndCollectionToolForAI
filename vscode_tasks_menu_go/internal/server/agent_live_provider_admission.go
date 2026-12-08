@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentrun"
 	"bletonfc/vscode_tasks_menu/internal/identity"
 )
 
@@ -41,7 +42,9 @@ func (s *Server) agentLivePermissionAdmission(ctx context.Context, owner string,
 	if err != nil || p.UserID != user.ID {
 		return denied
 	}
-	if binding,ok:=ctx.Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding);ok {
+	binding,bound:=ctx.Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding)
+ if !bound{binding,bound=agentrun.ExecutionAdmission(ctx).(agentBrowserSessionBinding)}
+ if bound {
 		if !s.agentBrowserSessionStillValid(check,binding,p,user,time.Now()){return denied}
 	}
 	for _, permission := range permissions {

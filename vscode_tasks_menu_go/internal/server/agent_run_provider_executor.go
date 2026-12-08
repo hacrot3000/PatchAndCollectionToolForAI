@@ -27,7 +27,11 @@ func (e ownerBoundAgentRunExecutor) router(spec agentchat.RunSpec) (*agentchat.P
 }
 
 func (e ownerBoundAgentRunExecutor) Execute(ctx context.Context, spec agentchat.RunSpec, history []agentchat.HistoryItem, sink agentchat.EventSink) error {
-	router, err := e.router(spec)
+	if e.server!=nil&&e.server.Config.SharedServerEnabled{
+  var err error
+  ctx,err=e.server.agentRunExecutionContext(ctx,e.owner);if err!=nil{return err}
+ }
+ router, err := e.router(spec)
 	if err != nil {
 		return err
 	}

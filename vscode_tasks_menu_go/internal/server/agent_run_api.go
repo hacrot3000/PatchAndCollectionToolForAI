@@ -22,12 +22,17 @@ import (
 const maxAgentRunRequestBytes = 1 << 20
 
 type ownerBoundRunExecutor struct {
+	server *Server
 	owner string
 	base  agentrun.Executor
 }
 
 func (e ownerBoundRunExecutor) Execute(ctx context.Context, spec agentchat.RunSpec, history []agentchat.HistoryItem, sink agentchat.EventSink) error {
-	return e.base.Execute(agentrun.WithPrincipalOwner(ctx, e.owner), spec, history, sink)
+	if e.server!=nil&&e.server.Config.SharedServerEnabled {
+  var err error
+  ctx,err=e.server.agentRunExecutionContext(ctx,e.owner);if err!=nil{return err}
+ }
+ return e.base.Execute(agentrun.WithPrincipalOwner(ctx, e.owner), spec, history, sink)
 }
 
 func (e ownerBoundRunExecutor) Cancel(ctx context.Context, spec agentchat.RunSpec) error {
@@ -75,9 +80,11 @@ func (s *Server) agentRunManager(owner string) (*agentrun.Manager, error) {
 			return nil, err
 		}
 	} else {
-		executor = ownerBoundRunExecutor{owner: owner, base: executor}
+		executor = ownerBoundRunExecutor{server:s,owner: owner, base: executor}
 	}
-	manager, err := agentrun.NewManager(runDir, agentrun.MaxConcurrentRuns, executor)
+	newManager:=agentrun.NewManager
+ if s.Config.SharedServerEnabled{newManager=agentrun.NewManagerWithRequiredAdmission}
+ manager, err := newManager(runDir, agentrun.MaxConcurrentRuns, executor)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +226,8 @@ func (s *Server) agentRunAPIWithCreationPolicy(w http.ResponseWriter,r *http.Req
 		}
 	}
 	history := append([]agentchat.HistoryItem(nil), snapshot.History...)
-	record, err := manager.Submit(request.Spec, history)
+	admission,err:=s.agentRunRequestAdmission(r.Context(),owner);if err!=nil{http.Error(w,"fresh authenticated run admission required",403);return}
+ record, err := manager.SubmitWithAdmission(request.Spec, history,admission)
 	if err != nil {
 		http.Error(w, "Agent Run was not admitted: "+err.Error(), 409)
 		return
@@ -320,9 +328,10 @@ func (s *Server) agentRunItemAPI(w http.ResponseWriter, r *http.Request) {
 		if !s.requireSharedActionPermission(w, r, identity.PermissionSettingsWrite, "agent.run.retry", segments[0]) {
 			return
 		}
-		var record agentrun.Record
+		admission,admissionErr:=s.agentRunRequestAdmission(r.Context(),owner);if admissionErr!=nil{http.Error(w,"fresh authenticated run admission required",403);return}
+ var record agentrun.Record
 		if segments[1] == "retry" {
-			record, err = manager.Retry(segments[0])
+			record, err = manager.RetryWithAdmission(segments[0],admission)
 		} else {
 			current, ok := manager.Get(segments[0])
 			if !ok {
@@ -330,7 +339,7 @@ func (s *Server) agentRunItemAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if current.Status == agentrun.Queued {
-				record, err = manager.ResumeQueued(segments[0])
+				record, err = manager.ResumeQueuedWithAdmission(segments[0],admission)
 			} else {
 				r.Body = http.MaxBytesReader(w, r.Body, 2048)
 				var confirmation struct {
@@ -347,7 +356,7 @@ func (s *Server) agentRunItemAPI(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, "exactly one resume object required", 400)
 					return
 				}
-				record, err = manager.ResumeAfterReview(segments[0], confirmation.ConfirmNoSideEffect)
+				record, err = manager.ResumeAfterReviewWithAdmission(segments[0], confirmation.ConfirmNoSideEffect,admission)
 			}
 		}
 		if err != nil {

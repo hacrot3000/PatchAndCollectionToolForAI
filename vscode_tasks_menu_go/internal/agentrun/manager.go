@@ -28,6 +28,11 @@ var globalRunSlots = make(chan struct{}, MaxConcurrentRuns)
 
 type globalSlotContextKey struct{}
 type principalOwnerContextKey struct{}
+type executionAdmissionContextKey struct{}
+
+// ExecutionAdmission is process-local authorization evidence supplied only by
+// trusted server admission, never by a serialized RunSpec or journal.
+func ExecutionAdmission(ctx context.Context) any { return ctx.Value(executionAdmissionContextKey{}) }
 
 type globalRunLease struct{ active atomic.Bool }
 
@@ -162,9 +167,17 @@ type Manager struct {
 	waiting   map[string]chan struct{}
 	scheduled map[string]bool
 	workers   sync.WaitGroup
+	requireAdmission bool
+	admissions map[string]any
 }
 
 func NewManager(dir string, concurrency int, executor Executor) (*Manager, error) {
+ return newManager(dir,concurrency,executor,false)
+}
+func NewManagerWithRequiredAdmission(dir string,concurrency int,executor Executor)(*Manager,error){
+ return newManager(dir,concurrency,executor,true)
+}
+func newManager(dir string, concurrency int, executor Executor, requireAdmission bool) (*Manager, error) {
 	if dir == "" || !filepath.IsAbs(dir) || executor == nil {
 		return nil, errors.New("absolute run directory and executor are required")
 	}
@@ -183,7 +196,7 @@ func NewManager(dir string, concurrency int, executor Executor) (*Manager, error
 		return nil, err
 	}
 	managerCtx, cancelAll := context.WithCancel(context.Background())
-	m := &Manager{dir: filepath.Clean(dir), executor: executor, epoch: epoch, queue: make(chan string, maxStoredRuns), closed: make(chan struct{}), ctx: managerCtx, cancelAll: cancelAll, runs: map[string]Record{}, cancel: map[string]context.CancelFunc{}, waiting: map[string]chan struct{}{}, scheduled: map[string]bool{}}
+	m := &Manager{dir: filepath.Clean(dir), executor: executor, epoch: epoch, queue: make(chan string, maxStoredRuns), closed: make(chan struct{}), ctx: managerCtx, cancelAll: cancelAll, runs: map[string]Record{}, cancel: map[string]context.CancelFunc{}, waiting: map[string]chan struct{}{}, scheduled: map[string]bool{}, requireAdmission:requireAdmission,admissions:map[string]any{}}
 	if err := m.load(); err != nil {
 		return nil, err
 	}
@@ -192,7 +205,7 @@ func NewManager(dir string, concurrency int, executor Executor) (*Manager, error
 		go m.worker()
 	}
 	for _, record := range m.List() {
-		if record.Status != Queued {
+		if record.Status != Queued || requireAdmission {
 			continue
 		}
 		m.mu.Lock()
@@ -214,6 +227,10 @@ func newID() (string, error) {
 }
 
 func (m *Manager) Submit(spec agentchat.RunSpec, history []agentchat.HistoryItem) (Record, error) {
+ return m.SubmitWithAdmission(spec,history,nil)
+}
+func (m *Manager) SubmitWithAdmission(spec agentchat.RunSpec, history []agentchat.HistoryItem, admission any) (Record,error){
+ if m.requireAdmission&&admission==nil{return Record{},errors.New("fresh authenticated run admission required")}
 	if err := spec.Validate(); err != nil {
 		return Record{}, err
 	}
@@ -239,6 +256,7 @@ func (m *Manager) Submit(spec agentchat.RunSpec, history []agentchat.HistoryItem
 		return Record{}, err
 	}
 	m.runs[spec.RunID] = record
+	m.admissions[spec.RunID]=admission
 	m.scheduled[spec.RunID] = true
 	select {
 	case m.queue <- spec.RunID:
@@ -246,6 +264,7 @@ func (m *Manager) Submit(spec agentchat.RunSpec, history []agentchat.HistoryItem
 	default:
 		delete(m.scheduled, spec.RunID)
 		delete(m.runs, spec.RunID)
+		delete(m.admissions,spec.RunID)
 		_ = os.Remove(m.file(spec.RunID))
 		return Record{}, errors.New("run queue is full")
 	}
@@ -306,7 +325,9 @@ func (m *Manager) Stop(ctx context.Context, runID string) error {
 	return m.executor.Cancel(ctx, record.Spec)
 }
 
-func (m *Manager) ResumeQueued(runID string) (Record, error) {
+func (m *Manager) ResumeQueued(runID string) (Record, error) {return m.ResumeQueuedWithAdmission(runID,nil)}
+func (m *Manager) ResumeQueuedWithAdmission(runID string,admission any)(Record,error){
+ if m.requireAdmission&&admission==nil{return Record{},errors.New("fresh authenticated run admission required")}
 	m.mu.Lock()
 	record, ok := m.runs[runID]
 	if !ok {
@@ -321,6 +342,7 @@ func (m *Manager) ResumeQueued(runID string) (Record, error) {
 		m.mu.Unlock()
 		return cloneRecord(record), nil
 	}
+	m.admissions[runID]=admission
 	m.scheduled[runID] = true
 	m.mu.Unlock()
 	select {
@@ -339,22 +361,31 @@ func (m *Manager) ResumeQueued(runID string) (Record, error) {
 	}
 }
 
-func (m *Manager) Retry(runID string) (Record, error) { return m.retry(runID, false) }
+func (m *Manager) Retry(runID string) (Record, error) { return m.retry(runID, false,nil) }
+func (m *Manager) RetryWithAdmission(runID string,admission any)(Record,error){return m.retry(runID,false,admission)}
 
-func (m *Manager) ResumeAfterReview(runID string, confirmedNoSideEffect bool) (Record, error) {
+func (m *Manager) ResumeAfterReview(runID string, confirmedNoSideEffect bool) (Record, error) {return m.ResumeAfterReviewWithAdmission(runID,confirmedNoSideEffect,nil)}
+func (m *Manager) ResumeAfterReviewWithAdmission(runID string,confirmedNoSideEffect bool,admission any)(Record,error){
 	if !confirmedNoSideEffect {
 		return Record{}, errors.New("explicit confirmation that prior side effects were inspected is required")
 	}
-	return m.retry(runID, true)
+	return m.retry(runID, true,admission)
 }
 
 func (m *Manager) ContinueWithToolResults(runID string, results []agentchat.HistoryItem, snapshotID string) (Record, error) {
 	return m.continueWithToolResults(runID, results, snapshotID, "", nil)
 }
+func(m *Manager) ContinueWithToolResultsWithAdmission(runID string,results []agentchat.HistoryItem,snapshotID string,admission any)(Record,error){
+ return m.continueWithToolResultsAdmission(runID,results,snapshotID,"",nil,admission)
+}
 
 // A nonempty expectedAttempt identifies an automatic, still-live continuation.
 // It must never resurrect a stopped/interrupted run or continue a newer attempt.
 func (m *Manager) continueWithToolResults(runID string, results []agentchat.HistoryItem, snapshotID, expectedAttempt string, terminalErr error, databaseDecision ...*databasePermissionDecision) (Record, error) {
+ return m.continueWithToolResultsAdmission(runID,results,snapshotID,expectedAttempt,terminalErr,nil,databaseDecision...)
+}
+func (m *Manager) continueWithToolResultsAdmission(runID string, results []agentchat.HistoryItem, snapshotID, expectedAttempt string, terminalErr error, admission any,databaseDecision ...*databasePermissionDecision) (Record,error){
+ if m.requireAdmission&&expectedAttempt==""&&admission==nil{return Record{},errors.New("fresh authenticated run admission required")}
 	if snapshotID == "" || len(snapshotID) > 256 || len(results) == 0 {
 		return Record{}, errors.New("tool continuation requires result items and a new context snapshot")
 	}
@@ -494,6 +525,7 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 		return Record{}, err
 	}
 	m.runs[runID] = record
+	if admission!=nil {m.admissions[runID]=admission}
 	if waitingActive {
 		// Publish the wake-up before releasing the mutex; the worker can
 		// observe the queued state and drain this exact signal atomically.
@@ -516,7 +548,8 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
 	}
 }
 
-func (m *Manager) retry(runID string, reviewed bool) (Record, error) {
+func (m *Manager) retry(runID string, reviewed bool,admission any) (Record, error) {
+ if m.requireAdmission&&admission==nil{return Record{},errors.New("fresh authenticated run admission required")}
 	m.mu.Lock()
 	record, ok := m.runs[runID]
 	if !ok {
@@ -558,6 +591,7 @@ func (m *Manager) retry(runID string, reviewed bool) (Record, error) {
 		return Record{}, err
 	}
 	m.runs[runID] = record
+	m.admissions[runID]=admission
 	m.scheduled[runID] = true
 	m.mu.Unlock()
 	select {
@@ -680,7 +714,11 @@ func (m *Manager) execute(runID string, slotContext context.Context) {
 		m.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithCancel(slotContext)
+	if m.requireAdmission&&m.admissions[runID]==nil {
+  record.Status=Failed;record.RetrySafe=true;record.LastError="fresh authenticated run admission required";record.UpdatedAt=time.Now().UTC();_ = m.saveLocked(record);m.runs[runID]=record;m.mu.Unlock();return
+ }
+ if admission:=m.admissions[runID];admission!=nil{slotContext=context.WithValue(slotContext,executionAdmissionContextKey{},admission)}
+ ctx, cancel := context.WithCancel(slotContext)
 	m.cancel[runID] = cancel
 	record.Status = Running
 	record.WorkerEpoch = m.epoch
