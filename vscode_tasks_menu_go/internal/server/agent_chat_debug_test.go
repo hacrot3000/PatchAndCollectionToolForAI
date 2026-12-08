@@ -126,10 +126,11 @@ func TestAgentDebugSafeAndRawPayloadBoundaries(t *testing.T) {
 }
 
 func TestAgentDebugRawRequiresWritePermissionInSharedMode(t *testing.T) {
-	s := &Server{}
+	s := newAIServerForTest(t)
 	s.Config.SharedServerEnabled = true
+	projectID:=seedAgentSharedProject(t,s,"debug-raw-project")
 	ownerID := identity.ID("reader")
-	ownerName := "user:" + string(ownerID)
+	ownerName,err:=s.agentDebugOwnerKey("user:"+string(ownerID));if err!=nil{t.Fatal(err)}
 	store := s.debugStore()
 	traceID := randomAgentTraceID()
 	store.mu.Lock()
@@ -139,7 +140,7 @@ func TestAgentDebugRawRequiresWritePermissionInSharedMode(t *testing.T) {
 	store.mu.Unlock()
 	req := httptest.NewRequest("GET", "/api/agent/debug/traces/"+traceID+"/payload?part=request&view=raw", nil)
 	req = req.WithContext(context.WithValue(req.Context(), sharedPrincipalContextKey{}, identity.Principal{
-		UserID: ownerID, Permissions: map[string]bool{identity.PermissionSettingsRead: true},
+		UserID: ownerID, ProjectID:projectID, Permissions: map[string]bool{identity.PermissionSettingsRead: true},
 	}))
 	w := httptest.NewRecorder()
 	s.agentChatDebugTraceAPI(w, req)

@@ -70,9 +70,10 @@ func TestAgentDebugReportAuthorizationAndOwnerIsolation(t *testing.T) {
 		t.Fatalf("report permission %v", got)
 	}
 	s.Config.SharedServerEnabled = true
+	projectID:=seedAgentSharedProject(t,s,"debug-report-project")
 	req := httptest.NewRequest("GET", "/api/agent/debug/report", nil)
 	req = req.WithContext(context.WithValue(req.Context(), sharedPrincipalContextKey{},
-		identity.Principal{UserID: identity.ID("other-user"),
+		identity.Principal{UserID: identity.ID("other-user"), ProjectID:projectID,
 			Permissions: map[string]bool{identity.PermissionSettingsRead: true}}))
 	w := httptest.NewRecorder()
 	s.agentChatDebugReportAPI(w, req)
