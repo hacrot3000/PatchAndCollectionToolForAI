@@ -714,3 +714,33 @@ func TestAgentRunJournalPinsPersistInDerivedSnapshot(t *testing.T){
  }
  if found!=4{t.Fatal("missing pin receipts",found)}
 }
+
+func TestAgentRunAmbiguousBlockerClarification(t *testing.T){
+ for _,tc:=range []struct{name,first,second string;want int32}{
+  {"reported guard","Tests confirm requests are blocked by the guard. Next step: implement the adapter.","Task complete: all work done.",2},
+  {"ambiguous resolved","One path is blocked; next step: inspect the adapter.","Task complete: all work done.",2},
+  {"ambiguous repeated","One path is blocked; next step: inspect the adapter.","One path is blocked; next step: inspect the adapter.",2},
+  {"actual blocker","The task is blocked. I cannot proceed without your approval.","",1},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   s,_,_,spec:=providerToolRunFixture(t,"run-ambiguous-blocker")
+   spec,history:=enableRunAutomationFixture(t,s,spec,false,true)
+   var requests atomic.Int32
+   s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+    n:=requests.Add(1)
+    if n==1{return agentchat.ResponsesResult{ResponseID:"blocker-first",Text:tc.first},nil}
+    if n==2{
+     if strings.HasPrefix(tc.name,"ambiguous")&&!strings.Contains(string(payload),agentchat.AmbiguousTurnStatusCheckPrefix){t.Error("missing status-only clarification in provider payload")}
+     return agentchat.ResponsesResult{ResponseID:"blocker-second",Text:tc.second},nil
+    }
+    t.Error("unexpected repeated continuation")
+    return agentchat.ResponsesResult{ResponseID:"blocker-stop",Text:"Task complete: all work done."},nil
+   }
+   manager,err:=s.agentRunManager("local");if err!=nil{t.Fatal(err)}
+   defer manager.Close()
+   if _,err=manager.Submit(spec,history);err!=nil{t.Fatal(err)}
+   waitForAgentRunStatus(t,manager,spec.RunID,agentrun.Completed)
+   if requests.Load()!=tc.want{t.Fatalf("want %d requests, got %d",tc.want,requests.Load())}
+  })
+ }
+}
