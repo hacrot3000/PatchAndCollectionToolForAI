@@ -75,8 +75,10 @@ func(s *Server) agentConversationSharesAPI(w http.ResponseWriter,r *http.Request
  current,e:=store.GetSharedConversation(id,owner)
  if e!=nil{http.NotFound(w,r);return}
  if current.Revision!=source.Revision||current.Sharing.Revision!=source.Sharing.Revision{http.Error(w,"conversation changed; refresh",409);return}
+ canContinue:=complete&&source.Owner!=owner&&!agentchat.HasUnresolvedWork(source)&&source.PendingUserTurn==nil
+ if source.ProviderRun!=nil{switch source.ProviderRun.Phase{case "completed","acknowledged","failed","cancelled":default:canContinue=false}}
  if r.Method==http.MethodGet{
-  writeJSON(w,200,map[string]any{"id":source.ID,"title":source.Title,"owner":source.Owner,"revision":source.Revision,"public":source.Sharing.Public,"history_complete":complete,"history":agentchat.SharedTranscript(history),"read_only":true})
+  writeJSON(w,200,map[string]any{"id":source.ID,"title":source.Title,"owner":source.Owner,"revision":source.Revision,"sharing_revision":source.Sharing.Revision,"public":source.Sharing.Public,"history_complete":complete,"can_continue":canContinue,"history":agentchat.SharedTranscript(history),"read_only":true})
   return
  }
  if !s.requireSharedActionPermission(w,r,identity.PermissionSettingsWrite,"agent.share.continue",id){return}
@@ -84,10 +86,11 @@ func(s *Server) agentConversationSharesAPI(w http.ResponseWriter,r *http.Request
   ProviderID string `json:"provider_id"`
   ModelID string `json:"model_id"`
   ExpectedRevision uint64 `json:"expected_revision"`
+  ExpectedSharingRevision uint64 `json:"expected_sharing_revision"`
   Confirm bool `json:"confirm_import"`
  }
  if !decodeAgentShareRequest(w,r,&req){return}
- if !req.Confirm||req.ExpectedRevision!=source.Revision||!complete||source.Owner==owner||agentchat.HasUnresolvedWork(source)||source.PendingUserTurn!=nil{
+ if !req.Confirm||req.ExpectedRevision!=source.Revision||req.ExpectedSharingRevision!=source.Sharing.Revision||!canContinue{
   http.Error(w,"only a complete, settled shared transcript can be continued; refresh and resolve active work first",409);return
  }
  if source.ProviderRun!=nil{
@@ -98,16 +101,9 @@ func(s *Server) agentConversationSharesAPI(w http.ResponseWriter,r *http.Request
  if _,ok:=p.FindModel(req.ModelID);!ok{http.Error(w,"recipient model not configured",400);return}
  key,e:=s.agentProviderGetKey(owner,p.ID);if e!=nil||len(key)==0{http.Error(w,"configure your own API key first",409);return}
  for i:=range key{key[i]=0}
- sessions,e:=store.List(owner);if e!=nil{http.Error(w,"recipient conversations unavailable",503);return}
- active:=0;for _,x:=range sessions{if !x.Archived{active++}}
- if active>=agentSessionLimit{http.Error(w,"too many active conversations",429);return}
- x,e:=agentchat.NewSharedContinuation(source,history,owner,p.ID,req.ModelID)
- if e!=nil{http.Error(w,"transcript exceeds supported import limits or is invalid; original retained",409);return}
- // No provider call, no native work and no copied automation/credential state.
- // Last-minute ACL recheck; revocation cannot recall already-disclosed text.
- current,e=store.GetSharedConversation(id,owner)
- if e!=nil||current.Revision!=source.Revision||current.Sharing.Revision!=source.Sharing.Revision{http.Error(w,"share changed; refresh",409);return}
- x,e=store.Save(x,0);if e!=nil{http.Error(w,"cannot import complete transcript; original retained",409);return}
+ // ACL and source revision are rechecked atomically with recipient creation.
+ x,e:=store.AcceptSharedContinuation(source,history,owner,p.ID,req.ModelID,agentSessionLimit)
+ if e!=nil{http.Error(w,"cannot import complete transcript; share may have changed or recipient limit reached; original retained",409);return}
  writeJSON(w,201,map[string]any{"conversation_id":x.ID,"source_id":source.ID,"source_retained":true,"execution_enabled":false})
 }
 func decodeAgentShareRequest(w http.ResponseWriter,r *http.Request,dst any)bool{

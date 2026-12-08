@@ -2795,7 +2795,7 @@ function updateAgentSessionRows(){
  const wanted=new Set();
  for(const sess of agentSessions){
   wanted.add(sess.id);
-  const label=(sess.archived?'[archived] ':'')+(sess.title||sess.model_id)+' · '+sess.status;
+  const label=(sess.archived?'[archived] ':'')+(sess.sharing?.public?'[public] ':sess.sharing?.recipients?.length?'[shared] ':'')+(sess.title||sess.model_id)+' · '+sess.status;
   let button=agentSessionListNodes.get(sess.id);
   if(!button){
    const row=agentEl('div','agentchat-session-row');
@@ -2878,7 +2878,7 @@ async function viewSharedConversation(dlg,body,id){
  if(projectShareDialog!==dlg)return;
  body.replaceChildren(agentButton('Back',()=>openProjectShares().catch(showAgentError)),agentEl('h3','',data.title||'Shared conversation'),agentEl('p','','Read-only · '+data.owner));
  if(!data.history_complete)body.append(agentEl('p','','Some older or active history is not available in this view. Continuation is disabled until a complete settled transcript is available.'));
- if(data.history_complete&&agentApp.hasPermission?.('settings.write')){
+ if(data.can_continue&&agentApp.hasPermission?.('settings.write')&&agentApp.hasPermission?.('settings.read')){
   const provider=agentEl('select',''),model=agentEl('select','');
   const configs=await agentApp.jsonFetch('/api/agent/providers');
   if(projectShareDialog!==dlg)return;
@@ -2890,7 +2890,7 @@ async function viewSharedConversation(dlg,body,id){
    if(!window.confirm('Create a new private chat from this historical transcript using your own provider? No request will be sent. The original remains with its owner.'))return;
    take.disabled=true;
    try{
-    const result=await agentApp.jsonFetch('/api/agent/shares/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider_id:provider.value,model_id:model.value,expected_revision:data.revision,confirm_import:true})});
+    const result=await agentApp.jsonFetch('/api/agent/shares/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider_id:provider.value,model_id:model.value,expected_revision:data.revision,expected_sharing_revision:data.sharing_revision,confirm_import:true})});
     dlg.close();await loadAgentProviders();await loadAgentSessions();await selectAgentSession(result.conversation_id);
    }catch(e){showAgentError(e);take.disabled=false;}
   });
