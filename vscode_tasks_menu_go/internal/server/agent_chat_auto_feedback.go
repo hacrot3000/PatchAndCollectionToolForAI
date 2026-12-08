@@ -154,7 +154,13 @@ func agentDenialRepairBlock(w agentDenialWindow,unlimited bool)string{
 func agentFeedbackRepairWindow(x agentchat.Session,call agentchat.ToolCallRecord)agentDenialWindow{
  provider,model:=x.ProviderID,x.ModelID
  // A durable owner selection is the next admission scope, not authority.
- if x.NextSelection!=nil{provider,model=x.NextSelection.ProviderID,x.NextSelection.ModelID}
+ if next:=x.NextSelection;next!=nil{
+  if next.ProviderID!=""&&next.ModelID!=""&&(next.ProviderID!=provider||next.ModelID!=model){
+   // Explicit durable owner switch, including old journals without per-call
+   // display provenance. Do not treat an effort-only change as a reset.
+   return agentDenialWindow{}
+  }
+ }
  return agentScopedDenialWindow(x.History,call.CallID,call.Result,provider,model)
 }
 func agentFeedbackConsent(x agentchat.Session,call agentchat.ToolCallRecord)bool{
