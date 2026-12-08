@@ -744,3 +744,56 @@ func TestAgentRunAmbiguousBlockerClarification(t *testing.T){
   })
  }
 }
+
+func TestAgentRunUnlimitedRepairGrantIsPinnedAndLive(t *testing.T){
+ x:=agentchat.Session{Owner:"local",Status:"completed",AutoContinueText:true,RetryMode:agentchat.RetryUnlimited}
+ p:=agentrun.AutomationSnapshot{AutoContinueText:true}
+ now:=time.Now().UTC()
+ if !agentRunUnlimitedRepairGranted(x,p,agentchat.RetryUnlimited,now){t.Fatal("live pinned grant lost")}
+ if agentRunUnlimitedRepairGranted(x,p,agentchat.RetryOff,now){t.Fatal("unlimited granted for bounded run")}
+ x.AutoContinueText=false
+ if agentRunUnlimitedRepairGranted(x,p,agentchat.RetryUnlimited,now){t.Fatal("revoked continuation admitted")}
+ x.AutoFeedback=true;x.AutoFeedbackPersistent=true;p.AutoFeedback=true;p.AutoFeedbackPersistent=true
+ if !agentRunUnlimitedRepairGranted(x,p,agentchat.RetryUnlimited,now){t.Fatal("explicit feedback grant lost")}
+ x.ProviderRun=&agentchat.ProviderRun{Phase:"unknown"}
+ if agentRunUnlimitedRepairGranted(x,p,agentchat.RetryUnlimited,now){t.Fatal("unknown legacy egress bypassed")}
+ x.ProviderRun=nil;x.Status="cancelled"
+ if agentRunUnlimitedRepairGranted(x,p,agentchat.RetryUnlimited,now){t.Fatal("cancelled conversation admitted")}
+}
+func TestAgentRunUnlimitedRepairContinuesDistinctDeniedCalls(t *testing.T){
+ s,id,_,spec:=providerToolRunFixture(t,"run-unlimited-denial")
+ spec,history:=enableRunAutomationFixture(t,s,spec,false,true)
+ sessions,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=sessions.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x.RetryMode=agentchat.RetryUnlimited
+ if _,err=sessions.Save(x,x.Revision);err!=nil{t.Fatal(err)}
+ snapshots,err:=s.agentContextSnapshotStore("local");if err!=nil{t.Fatal(err)}
+ old,err:=snapshots.Get(spec.ContextSnapshotID,spec.OwnerWorkspaceID,spec.ConversationID,x.ProjectID);if err!=nil{t.Fatal(err)}
+ policy:=*old.Policy
+ binding:=*policy.RunBinding
+ binding.RetryMode=agentchat.RetryUnlimited
+ policy.RunBinding=&binding;policy.RetryMode=agentchat.RetryUnlimited
+ snap,err:=snapshots.CreateWithPolicy(spec.OwnerWorkspaceID,spec.ConversationID,x.ProjectID,old.History,old.SourceRefs,&policy);if err!=nil{t.Fatal(err)}
+ spec.ContextSnapshotID=snap.ID;spec.RetryMode=agentchat.RetryUnlimited
+ history=snap.History
+ var requests atomic.Int32
+ s.AgentChatCall=func(_ context.Context,p agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  n:=requests.Add(1)
+  if p.ID!=spec.ProviderID{t.Error("provider binding changed")}
+  if n==4&&!strings.Contains(string(payload),"Repair escalation:"){t.Error("missing repair escalation")}
+  if n>5{return agentchat.ResponsesResult{ResponseID:"finished",Text:"Task complete: all work done."},nil}
+  callID:=fmt.Sprintf("denied-%d",n)
+  return agentchat.ResponsesResult{ResponseID:"response-"+callID,Calls:[]agentchat.FunctionCall{{CallID:callID,Name:"shell",Arguments:fmt.Sprintf(`{"command":"invalid-%d"}`,n)}}},nil
+ }
+ manager,err:=s.agentRunManager("local");if err!=nil{t.Fatal(err)}
+ defer manager.Close()
+ if _,err=manager.Submit(spec,history);err!=nil{t.Fatal(err)}
+ waitForAgentRunStatus(t,manager,spec.RunID,agentrun.Completed)
+ record,_:=manager.Get(spec.RunID)
+ if requests.Load()!=6{t.Fatalf("distinct run repairs stopped: %d",requests.Load())}
+ for n:=1;n<=5;n++{
+  id:=fmt.Sprintf("denied-%d",n);count:=0
+  for _,item:=range record.History{if item.Type=="function_call_output"&&item.CallID==id{count++;if !agentReliabilityRepairable(item.Content){t.Fatal("not a no-execution denial")}}}
+  if count!=1{t.Fatalf("wrong canonical output count for %s: %d",id,count)}
+ }
+}

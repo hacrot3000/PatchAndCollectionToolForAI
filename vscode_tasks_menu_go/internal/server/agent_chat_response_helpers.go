@@ -324,6 +324,8 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 		reason := "unsupported_function"
 		if len(result.Calls) != 1 {
 			reason = "multiple_tool_calls"
+		} else if result.Calls[0].Name == uce.ToolName && toolAvailable && agentUCEToolEnabled() {
+			reason = "uce_invalid_arguments"
 		} else if !agentLegacyPatchToolEnabled() && result.Calls[0].Name == "taskdeck_submit_patch" {
 			reason = "legacy_patch_disabled"
 		} else if !toolAvailable && result.Calls[0].Name == "taskdeck_submit_patch" {
@@ -372,6 +374,7 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 			if feedback == "" {
 				feedback = agentRejectedUnsupportedToolFeedback(call.Name, code, !toolAvailable && x.Owner=="local")
 			}
+			feedback = agentEscalateRepairReceipt(x.History,call.CallID,feedback,x.ProviderID,x.ModelID)
 			x.ToolCalls = append(x.ToolCalls, agentchat.ToolCallRecord{
 				CallID: call.CallID, Name: call.Name, ModelTurnID: result.ResponseID,
 				Status: "rejected", ArgumentsSHA256: agentPatchPayloadSHA256(call.Arguments),

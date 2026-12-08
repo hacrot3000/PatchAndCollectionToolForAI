@@ -424,3 +424,78 @@ func TestPriorityManifestUnsupportedToolFallbackScopedToLocalTextChat(t *testing
  }
  if strings.Contains(agentRejectedUnsupportedToolFeedback("shell","UNSUPPORTED_TOOL"),"text JSON fallback"){t.Fatal("run-manager denial advertised local text fallback")}
 }
+
+func TestAgentUnlimitedRepairWindowUsesExactCallsAndModelScope(t *testing.T){
+ receipt:=agentRejectedPatchFeedback("UCE_INVALID","code=UCE_SYNTAX why=fixture next=fix",true)
+ x:=agentchat.Session{Owner:"local",ProviderID:"provider",ModelID:"composer",Status:"tool_rejected",AutoFeedback:true,AutoFeedbackPersistent:true,AutoContinueText:true,RetryMode:agentchat.RetryUnlimited,ProviderRun:&agentchat.ProviderRun{Phase:"completed"}}
+ add:=func(id,args,model string){
+  x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:"taskdeck_edit",Arguments:args,ProviderID:"provider",ModelID:model},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:receipt})
+ }
+ for i,args:=range []string{`{"e":"bad-one"}`,`{"e":"bad-two"}`,`{"e":"bad-three"}`,`{"e":"bad-four"}`}{add(string(rune('a'+i)),args,"composer")}
+ x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",CallID:"help",Name:agentchat.AIManifestToolName,Arguments:"{}",ProviderID:"provider",ModelID:"composer"},agentchat.HistoryItem{Type:"function_call_output",CallID:"help",Content:`{"status":"delivered_part","content":"grammar"}`})
+ pending:=agentchat.HistoryItem{Type:"function_call",CallID:"pending",Name:"taskdeck_edit",Arguments:`{"e":"bad-five"}`,ProviderID:"provider",ModelID:"composer"}
+ x.History=append(x.History,pending)
+ x.ToolCalls=[]agentchat.ToolCallRecord{{CallID:pending.CallID,Name:pending.Name,Status:"rejected",Result:receipt}}
+ w:=agentFeedbackRepairWindow(x,x.ToolCalls[0])
+ if w.Count!=4||w.Repeats!=0||w.Unmatched!=0{t.Fatalf("wrong scoped count: %+v",w)}
+ if _,ok:=agentAutoFeedbackCandidate(x);!ok{t.Fatal("distinct unlimited repair stranded")}
+ d:=agentAutoFeedbackDiagnostic(x)
+ if d["repair_count"]!=4||d["repair_unlimited"]!=true||d["grant_state"]!="persistent"{t.Fatalf("diagnostic %+v",d)}
+ x.RetryMode=agentchat.RetryLimited
+ if _,reason:=agentAutoFeedbackAdmission(x);reason!="repair_limit_reached"{t.Fatalf("bounded repair reason %s",reason)}
+ x.RetryMode=agentchat.RetryUnlimited
+ // Same operation, different call IDs and JSON framing must still hit the brake.
+ x.History=x.History[:len(x.History)-1]
+ for _,id:=range []string{"same1","same2","same3"}{add(id,`{ "e" : "bad-five" }`,"composer")}
+ x.History=append(x.History,pending)
+ if _,reason:=agentAutoFeedbackAdmission(x);reason!="repair_repeated_denial"{t.Fatalf("repeat reason %s",reason)}
+ // Existing owner-selected model may receive the unsent exact old receipt.
+ x.NextSelection=&agentchat.ProviderSelection{ProviderID:"provider",ModelID:"sol"}
+ if w:=agentFeedbackRepairWindow(x,x.ToolCalls[0]);w.Count!=0{t.Fatalf("old model leaked repair count: %+v",w)}
+ if _,ok:=agentAutoFeedbackCandidate(x);!ok{t.Fatal("model switch did not recover pending denial")}
+ // Do not modify a previously persisted receipt to achieve recovery.
+ if x.ToolCalls[0].Result!=receipt{t.Fatal("canonical rejection changed")}
+ x.ProviderRun.Phase="unknown"
+ if _,ok:=agentAutoFeedbackCandidate(x);ok{t.Fatal("unknown egress replayed")}
+ x.ProviderRun.Phase="completed"
+ x.AutoFeedback=false;x.AutoContinueText=false
+ if _,reason:=agentAutoFeedbackAdmission(x);reason!="auto_feedback_not_authorized"{t.Fatalf("revoked consent ignored: %s",reason)}
+ x.AutoContinueText=true
+ x.Status="cancelled"
+ if _,ok:=agentAutoFeedbackCandidate(x);ok{t.Fatal("cancelled session resumed")}
+}
+func TestAgentRepairEscalationPreservesTypedCanonicalDenial(t *testing.T){
+ raw:=agentRejectedPatchFeedback("UCE_INVALID","code=UCE_SYNTAX why=fixture next=fix",true)
+ var history []agentchat.HistoryItem
+ for _,id:=range []string{"a","b"}{history=append(history,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:"taskdeck_edit",Arguments:`{"e":"bad"}`},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:raw})}
+ history=append(history,agentchat.HistoryItem{Type:"function_call",CallID:"c",Name:"taskdeck_edit",Arguments:`{"e":"different"}`})
+ got:=agentEscalateRepairReceipt(history,"c",raw,"","")
+ if !agentReliabilityRepairable(got)||agentReliabilityReason(got)!="UCE_SYNTAX"||!strings.Contains(got,"Repair escalation:")||!strings.Contains(got,"Syntax-only errors do not require new source reads"){t.Fatal(got)}
+ if history[1].Content!=raw||agentEscalateRepairReceipt(history,"c",got,"","")!=got{t.Fatal("prior receipt changed or duplicate advice")}
+ // Owner rejection remains a nonrepairable fact.
+ owner:=agentRejectedPatchFeedback("USER_REJECTED","owner refused",false)
+ if agentEscalateRepairReceipt(history,"c",owner,"","")!=owner{t.Fatal("owner denial rewritten")}
+}
+func TestAgentUnlimitedRepairAutoFeedbackContinuesPastThreeDistinctDenials(t *testing.T){
+ historicalAgentModeFixture(t,"legacy")
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x.AutoFeedback=true;x.AutoFeedbackPersistent=true;x.RetryMode=agentchat.RetryUnlimited
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ requests:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  requests++
+  if requests==4&&!strings.Contains(string(payload),"Repair escalation:"){t.Error("missing repair escalation")}
+  if requests>5{return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done."},nil}
+  id:=string(rune('a'+requests))
+  return agentchat.ResponsesResult{ResponseID:"denial-"+id,Calls:[]agentchat.FunctionCall{{CallID:"denied-"+id,Name:"shell",Arguments:`{"command":"invalid- `+id+`"}`}}},nil
+ }
+ reply:=invokeAI(t,s.agentChatSessionItemAPI,"POST","/api/agent/sessions/"+id+"/messages",map[string]any{"message":"inspect authorized task","confirm_external":true,"expected_revision":x.Revision})
+ if reply.Code!=200{t.Fatalf("initial request: %d %s",reply.Code,reply.Body)}
+ for i:=0;i<7;i++{s.runAgentAutoFeedback(context.Background())}
+ x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if requests!=6||x.Status!="completed"{t.Fatalf("distinct repair stalled: requests=%d status=%s",requests,x.Status)}
+ for _,call:=range x.ToolCalls{if !call.FeedbackSent||call.FeedbackStatus!="acknowledged"||call.QueuePath!=""{t.Fatalf("unsafe or missing denial receipt: %+v",call)}}
+ if _,err:=os.Stat(filepath.Join(s.Workspace,"patchs"));!os.IsNotExist(err){t.Fatalf("denied tools created native queue: %v",err)}
+}

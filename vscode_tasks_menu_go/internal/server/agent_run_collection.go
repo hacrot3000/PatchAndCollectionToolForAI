@@ -6,12 +6,31 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
+
+// Unlimited denial repair only extends an already authorized run. It does
+// not create a provider grant or override an unresolved legacy operation.
+func agentRunUnlimitedRepairGranted(x agentchat.Session,p agentrun.AutomationSnapshot,retry agentchat.RetryMode,now time.Time)bool{
+ if retry!=agentchat.RetryUnlimited||x.RetryMode!=agentchat.RetryUnlimited||
+  x.Owner!="local"||x.Archived||x.Status=="cancelled"||x.PendingUserTurn!=nil||agentchat.HasUnresolvedWork(x){return false}
+ if x.ProviderRun!=nil{
+  switch x.ProviderRun.Phase{case "prepared","sending","unknown","blocked":return false}
+ }
+ for _,call:=range x.ToolCalls{
+  if (call.Status=="done"||call.Status=="error"||call.Status=="rejected")&&
+   (!call.FeedbackSent||call.FeedbackStatus!="acknowledged"){return false}
+ }
+ if runAutoContinueMode(x,p)!=""{return true}
+ return p.AutoFeedback&&x.AutoFeedback&&
+  (p.AutoFeedbackPersistent||p.AutoFeedbackUntil!=nil&&!now.After(*p.AutoFeedbackUntil))&&
+  (x.AutoFeedbackPersistent||x.AutoFeedbackUntil!=nil&&!now.After(*x.AutoFeedbackUntil))
+}
 
 // A run's original provider binding is not the legacy Session.ProviderID.
 // Fail closed when the durable run ledger is unavailable. This fence
@@ -362,9 +381,6 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 			}
 		}
 	}
-	if agentConsecutiveDenialOutputs(run.History) >= agentMaxConsecutiveDenials {
-		return nil, "", errors.New("repeated unsupported tool requests; no tool was executed; manual review required")
-	}
 	if ctx.Err() != nil {
 		return nil, "", ctx.Err()
 	}
@@ -375,6 +391,16 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 	}
 	if inputs.Snapshot.Policy == nil {
 		return nil, "", errors.New("run policy unavailable")
+	}
+	// A run's unlimited repair window requires both pinned and live owner
+	// consent. Do not use the legacy session's selected model as run scope.
+	unlimited := false
+	if run.Spec.RetryMode==agentchat.RetryUnlimited && !s.Config.SharedServerEnabled && e.owner=="local" {
+		if journal,storeErr:=s.agentChatStore();storeErr==nil{
+			if x,getErr:=journal.Get(run.Spec.ConversationID,e.owner);getErr==nil&&x.ProjectID==inputs.ProjectID{
+				unlimited=agentRunUnlimitedRepairGranted(x,inputs.Snapshot.Policy.Automation,run.Spec.RetryMode,time.Now().UTC())
+			}
+		}
 	}
 	code := "UNSUPPORTED_TOOL"
 	if len(pending) > 1 {
@@ -399,6 +425,11 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 		if invalidUCEFeedback != "" && len(pending) == 1 && call.Name == uce.ToolName {
 			feedback = invalidUCEFeedback
 		}
+		w:=agentScopedDenialWindow(run.History,call.CallID,feedback,run.Spec.ProviderID,run.Spec.ModelID)
+		if reason:=agentDenialRepairBlock(w,unlimited&&agentReliabilityRepairable(feedback));reason!=""{
+			return nil,"",fmt.Errorf("%s: repeated rejected tool requests; no tool was executed; review required",reason)
+		}
+		feedback=agentEscalateRepairReceipt(run.History,call.CallID,feedback,run.Spec.ProviderID,run.Spec.ModelID)
 		results = append(results, agentchat.HistoryItem{Type: "function_call_output",
 			CallID: call.CallID, Content: feedback,
 			OriginRunID: run.Spec.RunID, ProviderID: run.Spec.ProviderID, ModelID: run.Spec.ModelID,
