@@ -54,9 +54,10 @@ func TestAgentSharedConversationIsolationThroughAuthenticatedHTTP(t *testing.T){
  // Same workspace and native UUID, but other authenticated RBAC project.
  want(call(oh,co,http.MethodPut,"/api/agent/providers",map[string]any{"provider":p,"api_key":"fixture-key-other"}),200)
  create:=func(handler http.Handler,c *http.Cookie)agentchat.Session{
-  w:=call(handler,c,http.MethodPost,"/api/agent/sessions",map[string]any{"provider_id":p.ID,"model_id":p.Models[0].ID,"mode":"stateless"})
+  w:=call(handler,c,http.MethodPost,"/api/agent/sessions",map[string]any{"provider_id":p.ID,"model_id":p.Models[0].ID,"mode":"previous_response"})
   want(w,201)
   var v struct{Session agentchat.Session `json:"session"`};if e:=json.Unmarshal(w.Body.Bytes(),&v);e!=nil{t.Fatal(e)}
+  if v.Session.Mode!=agentchat.Stateless{t.Fatal("shared session admitted provider-side state")}
   return v.Session
  }
  a,b,o:=create(h,ca),create(h,cb),create(oh,co)
@@ -79,6 +80,7 @@ func TestAgentSharedConversationIsolationThroughAuthenticatedHTTP(t *testing.T){
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,key string,body []byte)(agentchat.ResponsesResult,error){
   mu.Lock();defer mu.Unlock()
   keys=append(keys,key)
+  if !agentSharedStatelessPayload(body){t.Error("shared provider call carried stateful references")}
   text:=string(body)
   if strings.Contains(text,"private-a-goal")&&strings.Contains(text,"private-b-goal"){t.Error("mixed user transcript")}
   if strings.Contains(text,"private-a-goal")&&strings.Contains(text,"fixture-b-import"){
@@ -95,6 +97,7 @@ func TestAgentSharedConversationIsolationThroughAuthenticatedHTTP(t *testing.T){
  wg.Wait();want(wa,200);want(wb,200)
  store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
  a,e=store.Get(a.ID,a.Owner);if e!=nil{t.Fatal(e)}
+ if a.PreviousResponseID!=""||a.ConversationID!=""{t.Fatal("provider-side references persisted for shared session")}
  sharePath:="/api/agent/shares/"+a.ID
  want(call(h,cb,http.MethodPut,sharePath,map[string]any{"public":true,"confirm_share":true}),404)
  want(call(h,ca,http.MethodPut,sharePath,map[string]any{"usernames":[]string{"bob"},"expected_revision":0,"confirm_share":true}),200)

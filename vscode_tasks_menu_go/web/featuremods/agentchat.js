@@ -948,6 +948,7 @@ function updateAgentEfforts(preferred){
  renderAgentConfigMenu();
 }
 function agentContextExplanation(mode,fallback){
+ if(agentApp.sharedMode)return 'Stateless — Shared projects use local conversation history without provider-side response chaining. Existing conversation history is preserved.';
  const descriptions={
   stateless:'Stateless — TaskDeck sends the compacted local conversation history together with new input on every request. No provider-side session storage is required. This is broadly compatible, but long conversations may increase request size and token usage.',
   previous_response:'Response chain — When the Responses provider and model have passed the capability probe, TaskDeck sends a previous_response_id with only the new input. This reduces repeated history, but depends on the provider storing response IDs and supporting response chaining.',
@@ -964,6 +965,7 @@ function renderAgentConfigMenu(){
  const provider=agentProviders.find(p=>p.id===providerSelect.value);
  const model=agentSelectedModel();
  const fallback=provider?.api_type==='chat_completions';
+ if(agentApp.sharedMode)modeSelect.value='stateless';
  const specs=[
   ['Effort',[['','Model default'+(model?.default_reasoning_effort?' ('+agentEffortLabel(model.default_reasoning_effort)+')':'')],...(model?.reasoning_efforts||[]).map(e=>[e,agentEffortLabel(e)])],effortSelect.value,(v)=>{
    effortSelect.value=v;
@@ -973,7 +975,7 @@ function renderAgentConfigMenu(){
    renderAgentConfigMenu();
    persistAgentComposerSelection().catch(()=>{});
   }],
-  ['Context',[['stateless','Stateless'],['previous_response',fallback?'Response chain (local history)':'Response chain'],['conversation',fallback?'Conversations (local history)':'Conversations']],modeSelect.value||'stateless',(v)=>{
+  ['Context',agentApp.sharedMode?[['stateless','Stateless']]:[['stateless','Stateless'],['previous_response',fallback?'Response chain (local history)':'Response chain'],['conversation',fallback?'Conversations (local history)':'Conversations']],modeSelect.value||'stateless',(v)=>{
    modeSelect.value=v;renderAgentConfigMenu();
   }],
  ];
@@ -1010,7 +1012,7 @@ function renderAgentConfigMenu(){
  agentConfigButton.title='Effort: '+effort+' · Context: '+(capacity?capacity+' configured input tokens':'model limit not configured');
  agentConfigCategories.get('Context').button.textContent='Context (new chat) · '+(specs[1][1].find(([v])=>v===modeSelect.value)?.[1]||'Stateless')+' ▸';
  const active=agentComposerSelectionSession;
- const actual=active?.mode||modeSelect.value||'stateless';
+ const actual=agentApp.sharedMode?'stateless':(active?.mode||modeSelect.value||'stateless');
  agentConfigNote.textContent=(model?.name||model?.id||'No model selected')+
   (capacity?' · Max input: '+capacity+' tokens':' · Max input: not configured')+
   '\nNext request context: '+actual+
@@ -3423,7 +3425,7 @@ async function createSession(){
  if(agentBusy)return;
  if(!providerSelect.value||!modelSelect.value)throw new Error('Configure provider, API key and model before creating a session.');
  const result=await agentApp.jsonFetch('/api/agent/sessions',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({provider_id:providerSelect.value,model_id:modelSelect.value,mode:modeSelect.value,
+  body:JSON.stringify({provider_id:providerSelect.value,model_id:modelSelect.value,mode:agentApp.sharedMode?'stateless':modeSelect.value,
    reasoning_effort:effortSelect.value})});
  await loadAgentSessions();
  await selectAgentSession(result.session.id);

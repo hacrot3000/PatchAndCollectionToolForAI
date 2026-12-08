@@ -172,6 +172,7 @@ func (s *Server) agentChatSessionsAPI(w http.ResponseWriter, r *http.Request) {
 	// Chat Completions cannot send server-side Responses references, but the
 	// user may choose either context preference. The transport replays local
 	// canonical history when that provider lacks a compatible stateful API.
+	if s.Config.SharedServerEnabled && (req.Mode==agentchat.PreviousResponse || req.Mode==agentchat.Conversation) { req.Mode=agentchat.Stateless }
 	item, err := agentchat.NewSession(owner, s.Workspace, identity.ID, providerID, modelID, req.Mode)
 	if err != nil {
 		http.Error(w, "invalid session mode or identity", http.StatusBadRequest)

@@ -22,6 +22,13 @@ func agentBuildContextRequest(x agentchat.Session, model agentchat.ModelConfig, 
 // Checkpoints are optional derived projections, never a provider receipt,
 // PREPARED payload or execution authority. Failure falls back to rebuilding.
 func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentchat.Session, model agentchat.ModelConfig, p agentchat.ProviderConfig, credential string, c agentchat.RequestConfig) ([]byte, error) {
+	if s.Config.SharedServerEnabled {
+		c.Mode=agentchat.Stateless
+		c.PreviousResponseID=""
+		c.ConversationID=""
+		x.PreviousResponseID=""
+		x.ConversationID=""
+	}
 	if s.Config.SharedServerEnabled && agentchat.ProviderUsesPromptCacheKey(p) {
 		key,err:=s.agentScopedProviderAffinity(x,p,c.Model,credential)
 		if err!=nil{return nil,err}

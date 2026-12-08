@@ -133,13 +133,13 @@ func (s *Server) agentChatRunCollection(
 	// A text-JSON fallback is a full-history stateless exchange. Never reuse
 	// its response ID as a previous_response_id on a later Collection round:
 	// the fallback request was not stored by the provider.
-	forceStateless := provider.APIType == "chat_completions" ||
+	forceStateless := s.Config.SharedServerEnabled || provider.APIType == "chat_completions" ||
 		(x.Mode == agentchat.Conversation && !s.agentConversationCapabilityVerified(x.Owner, provider, model))
 	// A stateless fallback caused by missing conversation capability may still
 	// yield a usable conversation ID that the existing session records for
 	// later verified adoption. Only the text-JSON fallback guarantees the
 	// response was not stored and requires discarding provider references.
-	clearProviderRefs := provider.APIType == "chat_completions"
+	clearProviderRefs := s.Config.SharedServerEnabled || provider.APIType == "chat_completions"
 	recentReads := newCollectionRequestAdvisories()
 	consecutiveRepairs := agentConsecutiveNativeRepairOutputs(x.History)
 	manifestRounds := 0

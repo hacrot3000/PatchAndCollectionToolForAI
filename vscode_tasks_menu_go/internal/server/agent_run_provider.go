@@ -105,6 +105,7 @@ type serverAgentRunProviderInvoker struct{ server *Server; owner, runID string }
 
 func (i serverAgentRunProviderInvoker) Invoke(ctx context.Context, provider agentchat.ProviderConfig, credential string, payload []byte) (agentchat.ResponsesResult, error) {
 	if i.server == nil { return agentchat.HTTPProviderInvoker{}.Invoke(ctx, provider, credential, payload) }
+	if i.server.Config.SharedServerEnabled && !agentSharedStatelessPayload(payload) { return agentchat.ResponsesResult{}, &agentchat.ProviderError{Code:"SHARED_STATEFUL_CONTEXT_BLOCKED",Stage:"provider_admission",Message:"Shared conversation requires stateless context; request not sent."} }
 	return i.server.guardedAgentProviderCall(ctx,i.owner,agentMessageIOPermissions(),func(ioCtx context.Context)(agentchat.ResponsesResult,error){
 		if i.server.AgentChatCall != nil { return i.server.AgentChatCall(ioCtx, provider, credential, payload) }
 		return agentchat.HTTPProviderInvoker{}.Invoke(ioCtx, provider, credential, payload)
@@ -113,6 +114,7 @@ func (i serverAgentRunProviderInvoker) Invoke(ctx context.Context, provider agen
 
 func (i serverAgentRunProviderInvoker) InvokeStream(ctx context.Context, provider agentchat.ProviderConfig, credential string, payload []byte, onEvent func(agentchat.StreamEvent) error) (agentchat.ResponsesResult, error) {
 	if i.server == nil { return agentchat.HTTPProviderInvoker{}.InvokeStream(ctx,provider,credential,payload,onEvent) }
+	if i.server.Config.SharedServerEnabled && !agentSharedStatelessPayload(payload) { return agentchat.ResponsesResult{}, &agentchat.ProviderError{Code:"SHARED_STATEFUL_CONTEXT_BLOCKED",Stage:"provider_admission",Message:"Shared conversation requires stateless context; request not sent."} }
 	return i.server.guardedAgentProviderCall(ctx,i.owner,agentMessageIOPermissions(),func(ioCtx context.Context)(agentchat.ResponsesResult,error){
 	if i.server != nil && i.server.AgentChatCall != nil {
 		return i.server.AgentChatCall(ioCtx, provider, credential, payload)

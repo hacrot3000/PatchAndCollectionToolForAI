@@ -390,6 +390,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	if call.TextFallback || len(failureProjection.History) > len(x.History) {
 		mode = agentchat.Stateless
 	}
+	if s.Config.SharedServerEnabled { mode=agentchat.Stateless }
 	agentClearProviderRefsForStateless(&x, mode)
 	conversationID := x.ConversationID
 	contextModel := model

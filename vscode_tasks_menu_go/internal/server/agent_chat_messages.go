@@ -64,6 +64,10 @@ func (s *Server) agentChatObservedCall(ctx context.Context, owner, action, sessi
 		onEvent, finish = beginAgentLivePreview(s.agentRuntimeNamespace(s.Workspace), owner, sessionID, traceID, streaming && s.AgentChatCall == nil, startedAt)
 		defer finish()
 	}
+	if s.Config.SharedServerEnabled && action=="provider_request" && !agentSharedStatelessPayload(payload) {
+		recorder.finish("SHARED_STATEFUL_CONTEXT_BLOCKED","Provider-side conversation reference rejected before transport")
+		return agentchat.ResponsesResult{}, &agentProviderPreEgressError{code:"SHARED_STATEFUL_CONTEXT_BLOCKED",cause:errors.New("shared conversation requires stateless context")}, traceID
+	}
 	permissions := agentMessageIOPermissions()
 	if action == "connection_test" || strings.HasPrefix(action, "capability_probe_") {
 		permissions = agentProbeIOPermissions()
@@ -613,6 +617,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		previousProvider != p.ID || previousModel != model.ID || len(failureProjection.History) > len(session.History) {
 		mode = agentchat.Stateless
 	}
+	if s.Config.SharedServerEnabled { mode=agentchat.Stateless }
 	agentClearProviderRefsForStateless(&session, mode)
 	conversationID := session.ConversationID
 	contextModel := model

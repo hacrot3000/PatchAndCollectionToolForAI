@@ -274,6 +274,9 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
     lastFailedDigest="";sameDigestFailures=0
    }
   }
+  if s.Config.SharedServerEnabled && !agentSharedStatelessPayload(replayPayload){
+   return agentchat.ResponsesResult{},&agentProviderPreEgressError{code:"SHARED_STATEFUL_CONTEXT_BLOCKED",cause:errors.New("shared conversation requires stateless context")},""
+  }
   if s.Config.SharedServerEnabled && !agentSharedAffinityPayloadMatches(replayPayload,affinityKey){
    return agentchat.ResponsesResult{},&agentProviderPreEgressError{code:"PROVIDER_AFFINITY_SCOPE_MISMATCH",cause:errors.New("prepared cache key does not match current tenant and credential")},""
   }
