@@ -108,6 +108,38 @@ let browserLeaseHeartbeat=null;
 let currentUser=null;
 let sharedMode=false;
 let permissions=new Set();
+let sharedBrowserBinding='';
+let sharedBrowserInvalid=false;
+const sharedBrowserAbort=new AbortController();
+const sharedBrowserBindingHeader='X-TaskDeck-Browser-Binding';
+
+// Do not leave private DOM visible or accept late fetch results after a
+// login transition. Reload creates a new document and feature-module state.
+function invalidateSharedBrowser(){
+  if(sharedBrowserInvalid)return;
+  sharedBrowserInvalid=true;
+  document.documentElement.style.visibility='hidden';
+  sharedBrowserAbort.abort();
+  location.replace('/');
+}
+function assertSharedBrowser(){
+  if(sharedBrowserInvalid)throw new Error('Browser login changed; reload required');
+}
+function purgeLegacySharedAgentDrafts(){
+  try{
+    for(let i=sessionStorage.length-1;i>=0;i--){
+      const key=sessionStorage.key(i);
+      if(!key?.startsWith('taskdeck:agent-draft:v1:'))continue;
+      try{
+        const scope=JSON.parse(key.slice('taskdeck:agent-draft:v1:'.length));
+        if(Array.isArray(scope)&&String(scope[0]).startsWith('user:'))sessionStorage.removeItem(key);
+      }catch{}
+    }
+  }catch{}
+}
+window.addEventListener('pagehide',()=>{if(sharedMode)document.documentElement.style.visibility='hidden';});
+window.addEventListener('pageshow',event=>{if(sharedMode&&event.persisted)invalidateSharedBrowser();});
+
 
 function hasPermission(permission){return !sharedMode||permissions.has(permission);}
 function hasAnyPermission(...values){return !sharedMode||values.some(value=>permissions.has(value));}
@@ -117,6 +149,9 @@ async function loadCurrentUser(){
   if(r.status===404){sharedMode=false;return;}
   if(!r.ok)throw new Error((await r.text())||r.statusText);
   currentUser=await r.json();sharedMode=true;permissions=new Set(currentUser.permissions||[]);
+  sharedBrowserBinding=r.headers.get(sharedBrowserBindingHeader)||'';
+  if(!sharedBrowserBinding){invalidateSharedBrowser();throw new Error('Shared login binding unavailable');}
+  purgeLegacySharedAgentDrafts();
   const identity=document.querySelector('#identity');identity.textContent=currentUser.username+' · '+currentUser.project_key;identity.hidden=false;
   document.querySelector('#logout').hidden=false;
   document.querySelector('#account').hidden=false;
@@ -126,9 +161,11 @@ async function loadCurrentUser(){
 }
 
 async function logout(){
-  const r=await fetch('/api/auth/logout',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}'});
+  const r=await fetchWithLease('/api/auth/logout',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}'});
   if(!r.ok&&r.status!==401)throw new Error((await r.text())||r.statusText);
-  location.assign('/login');
+  document.documentElement.style.visibility='hidden';
+  sharedBrowserInvalid=true;sharedBrowserAbort.abort();
+  location.replace('/login');
 }
 
 function addOutputFilter(filter){
@@ -206,7 +243,7 @@ function showLeaseLost(message='This browser is no longer the active controller.
 }
 
 async function acquireBrowserLease(){
-  const r=await fetch('/api/browser/lease',{method:'POST',cache:'no-store'});
+  const r=await fetchWithLease('/api/browser/lease',{method:'POST',cache:'no-store'});
   if(!r.ok)throw new Error((await r.text())||r.statusText);
   const data=await r.json();
   browserLease=String(data?.lease||'').trim();
@@ -217,7 +254,7 @@ async function acquireBrowserLease(){
 
 async function checkBrowserLease(){
   if(!browserLease||browserLeaseLost)return;
-  const r=await fetch('/api/browser/lease',{cache:'no-store',headers:{'X-TaskMenu-Lease':browserLease}});
+  const r=await fetchWithLease('/api/browser/lease',{cache:'no-store',headers:{'X-TaskMenu-Lease':browserLease}});
   if(r.ok)return;
   if(r.status===409||r.headers.get('X-TaskMenu-Lease-Revoked')==='1'){
     showLeaseLost((await r.text()).trim()||undefined);
@@ -227,7 +264,15 @@ async function checkBrowserLease(){
 async function fetchWithLease(url,opts={}){
   const headers=new Headers(opts.headers||{});
   if(browserLease)headers.set('X-TaskMenu-Lease',browserLease);
-  const response=await fetch(url,{...opts,headers});
+  assertSharedBrowser();
+  const bound=sharedMode&&new URL(url,location.href).origin===location.origin;
+  if(bound)headers.set(sharedBrowserBindingHeader,sharedBrowserBinding);
+  const signal=bound?(opts.signal?AbortSignal.any([opts.signal,sharedBrowserAbort.signal]):sharedBrowserAbort.signal):opts.signal;
+  const response=await fetch(url,{...opts,headers,signal});
+  if(bound&&(response.status===401||response.headers.get('X-TaskDeck-Browser-Binding-Changed')==='1'||(response.ok&&response.headers.get(sharedBrowserBindingHeader)!==sharedBrowserBinding))){
+    invalidateSharedBrowser();
+  }
+  assertSharedBrowser();
   if(response.status===409&&response.headers.get('X-TaskMenu-Lease-Revoked')==='1'){
     showLeaseLost();
   }
@@ -336,7 +381,9 @@ async function jsonFetch(url,opts={}){
     throw error;
   }
   if(r.status===204)return null;
-  return r.json();
+  const data=await r.json();
+  assertSharedBrowser();
+  return data;
 }
 
 function pageTitleStorageKey(){return 'vscode-tasks-menu:page-title:'+taskData.workspace;}

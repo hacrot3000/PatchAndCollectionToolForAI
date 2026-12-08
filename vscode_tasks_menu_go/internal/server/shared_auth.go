@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +15,26 @@ import (
 )
 
 type sharedPrincipalContextKey struct{}
+
+const sharedBrowserBindingHeader = "X-TaskDeck-Browser-Binding"
+
+// A non-bearer page binding prevents a stale UI tab from using a newly
+// selected cookie. It does not grant access or replace cookie authentication.
+func sharedBrowserBinding(session identity.AuthSession) string {
+	digest := sha256.Sum256([]byte("taskdeck-browser-page-v1\x00"+string(session.ProjectID)+"\x00"+string(session.UserID)+"\x00"+string(session.ID)))
+	return hex.EncodeToString(digest[:])
+}
+
+func checkSharedBrowserBinding(w http.ResponseWriter,r *http.Request,session identity.AuthSession) bool {
+	actual:=sharedBrowserBinding(session)
+	w.Header().Set(sharedBrowserBindingHeader,actual)
+	if supplied:=r.Header.Get(sharedBrowserBindingHeader);supplied!=""&&supplied!=actual{
+		w.Header().Set("X-TaskDeck-Browser-Binding-Changed","1")
+		http.Error(w,"browser login changed; reload the page",http.StatusConflict)
+		return false
+	}
+	return true
+}
 
 func PrincipalFromContext(ctx context.Context) (identity.Principal, bool) {
 	p, ok := ctx.Value(sharedPrincipalContextKey{}).(identity.Principal)
@@ -90,7 +112,7 @@ func (s *Server) sharedAuth(next http.Handler) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		principal, _, err := identity.AuthenticateBrowserSession(ctx, s.Identity, s.Config.SharedProjectID, s.sharedCookieToken(r), time.Now())
+		principal, session, err := identity.AuthenticateBrowserSession(ctx, s.Identity, s.Config.SharedProjectID, s.sharedCookieToken(r), time.Now())
 		if err != nil {
 			if (r.URL.Path == "/" || r.URL.Path == "/index.html") && errors.Is(err, identity.ErrUnauthenticated) {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -99,6 +121,7 @@ func (s *Server) sharedAuth(next http.Handler) http.Handler {
 			sharedAuthError(w, err)
 			return
 		}
+		if !checkSharedBrowserBinding(w,r,session){return}
 		r = r.WithContext(context.WithValue(r.Context(), sharedPrincipalContextKey{}, principal))
 		if r.URL.Path == "/api/auth/me" {
 			s.sharedCurrentUser(w, r)

@@ -205,7 +205,8 @@ func (s *Server) sharedLogout(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	var principal *identity.Principal
-	if resolved, _, authErr := identity.AuthenticateBrowserSession(ctx, s.Identity, s.Config.SharedProjectID, s.sharedCookieToken(r), time.Now()); authErr == nil {
+	if resolved, session, authErr := identity.AuthenticateBrowserSession(ctx, s.Identity, s.Config.SharedProjectID, s.sharedCookieToken(r), time.Now()); authErr == nil {
+		if !checkSharedBrowserBinding(w,r,session){return}
 		principal = &resolved
 	}
 	if err := identity.RevokeBrowserSession(ctx, s.Identity, s.Config.SharedProjectID, s.sharedCookieToken(r), time.Now()); err != nil {

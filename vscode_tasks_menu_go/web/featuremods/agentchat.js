@@ -2977,6 +2977,9 @@ function restoreAgentSelection(){
 // Browser storage is not an approval, a receipt, or permission to send.
 const AGENT_DRAFT_STORAGE_LIMIT=512*1024;
 function agentComposerDraftKey(session){
+ // Shared browser storage is origin-wide, not an authenticated user vault.
+ // Keep unsent shared drafts and attachments in memory only.
+ if(agentApp.sharedMode)return '';
  if(!session||![session.id,session.owner,session.workspace,session.project_id].every(v=>typeof v==='string'&&v.length>0&&v.length<=4096))return '';
  return 'taskdeck:agent-draft:v1:'+JSON.stringify([session.owner,session.workspace,session.project_id,session.id]);
 }
@@ -3966,7 +3969,7 @@ async function stagePatchArtifact(pathValue,options={}){
   if(targetSessionID&&targetSessionID!==agentActive&&!agentSessions.some(s=>s.id===targetSessionID))throw new Error('The original conversation is no longer available.');
  };
  checkTarget();
- const response=await fetch('/api/files/download?path='+encodeURIComponent(path),{credentials:'same-origin',cache:'no-store'});
+ const response=await agentApp.fetchWithLease('/api/files/download?path='+encodeURIComponent(path),{credentials:'same-origin',cache:'no-store'});
  if(!response.ok)throw new Error('Artifact read failed (HTTP '+response.status+').');
  const tooLarge=()=>new Error('Artifact exceeds the existing 64 KiB combined attachment limit. No partial result was attached. Use Open TXT and attach a smaller selection or use native COLLECT.');
  const declared=Number(response.headers?.get('content-length'));
