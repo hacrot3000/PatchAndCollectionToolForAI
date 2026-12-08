@@ -100,18 +100,21 @@ func(r ownerAgentRunProviderResolver) AdmitProviderAttempt(ctx context.Context,s
 type serverAgentRunProviderInvoker struct{ server *Server; owner, runID string }
 
 func (i serverAgentRunProviderInvoker) Invoke(ctx context.Context, provider agentchat.ProviderConfig, credential string, payload []byte) (agentchat.ResponsesResult, error) {
-	if i.server != nil && i.server.AgentChatCall != nil {
-		return i.server.AgentChatCall(ctx, provider, credential, payload)
-	}
-	return agentchat.HTTPProviderInvoker{}.Invoke(ctx, provider, credential, payload)
+	if i.server == nil { return agentchat.HTTPProviderInvoker{}.Invoke(ctx, provider, credential, payload) }
+	return i.server.guardedAgentProviderCall(ctx,i.owner,agentMessageIOPermissions(),func(ioCtx context.Context)(agentchat.ResponsesResult,error){
+		if i.server.AgentChatCall != nil { return i.server.AgentChatCall(ioCtx, provider, credential, payload) }
+		return agentchat.HTTPProviderInvoker{}.Invoke(ioCtx, provider, credential, payload)
+	})
 }
 
 func (i serverAgentRunProviderInvoker) InvokeStream(ctx context.Context, provider agentchat.ProviderConfig, credential string, payload []byte, onEvent func(agentchat.StreamEvent) error) (agentchat.ResponsesResult, error) {
+	if i.server == nil { return agentchat.HTTPProviderInvoker{}.InvokeStream(ctx,provider,credential,payload,onEvent) }
+	return i.server.guardedAgentProviderCall(ctx,i.owner,agentMessageIOPermissions(),func(ioCtx context.Context)(agentchat.ResponsesResult,error){
 	if i.server != nil && i.server.AgentChatCall != nil {
-		return i.server.AgentChatCall(ctx, provider, credential, payload)
+		return i.server.AgentChatCall(ioCtx, provider, credential, payload)
 	}
 	if i.server!=nil&&i.owner!=""&&i.runID!="" {
-		observe,finish:=beginUCERunPreview(i.server.agentOwnerWorkspace(),i.owner,i.runID,ctx)
+		observe,finish:=beginUCERunPreview(i.server.agentOwnerWorkspace(),i.owner,i.runID,ioCtx)
 		defer finish()
 		next:=onEvent
 		onEvent=func(e agentchat.StreamEvent)error{
@@ -120,7 +123,8 @@ func (i serverAgentRunProviderInvoker) InvokeStream(ctx context.Context, provide
 			return nil
 		}
 	}
-	return agentchat.HTTPProviderInvoker{}.InvokeStream(ctx, provider, credential, payload, onEvent)
+	return agentchat.HTTPProviderInvoker{}.InvokeStream(ioCtx, provider, credential, payload, onEvent)
+	})
 }
 
 // NewAgentRunProviderRouter creates an owner-bound executor for one run-manager
@@ -164,7 +168,7 @@ func (s *Server) NewAgentRunProviderRouter(owner string, options agentchat.Provi
 	}
 	resolver := ownerAgentRunProviderResolver{server: s, owner: owner}
 	builder := agentchat.CanonicalProviderPayloadBuilder{Options: options}
-	invoker := serverAgentRunProviderInvoker{server: s}
+	invoker := serverAgentRunProviderInvoker{server: s,owner:owner}
 	router := agentchat.NewProviderRouter()
 	for _, provider := range configs {
 		models := make([]string, 0, len(provider.Models))

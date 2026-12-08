@@ -64,19 +64,25 @@ func (s *Server) agentChatObservedCall(ctx context.Context, owner, action, sessi
 		onEvent, finish = beginAgentLivePreview(s.Workspace, owner, sessionID, traceID, streaming && s.AgentChatCall == nil, startedAt)
 		defer finish()
 	}
+	permissions := agentMessageIOPermissions()
+	if action == "connection_test" || strings.HasPrefix(action, "capability_probe_") {
+		permissions = agentProbeIOPermissions()
+	}
+	result, err = s.guardedAgentProviderCall(traceCtx, owner, permissions, func(ioCtx context.Context) (agentchat.ResponsesResult,error) {
 	if s.AgentChatCall != nil {
-		result, err = s.AgentChatCall(traceCtx, p, key, payload)
+		return s.AgentChatCall(ioCtx, p, key, payload)
 	} else if p.APIType == "chat_completions" {
 		if streaming {
-			result, err = agentchat.DoChatCompletionsStreamWithEvents(traceCtx, p, key, payload, onEvent)
+			return agentchat.DoChatCompletionsStreamWithEvents(ioCtx, p, key, payload, onEvent)
 		} else {
-			result, err = agentchat.DoChatCompletions(traceCtx, p, key, payload)
+			return agentchat.DoChatCompletions(ioCtx, p, key, payload)
 		}
 	} else if streaming {
-		result, err = agentchat.DoResponsesStreamWithEvents(traceCtx, p, key, payload, onEvent)
+		return agentchat.DoResponsesStreamWithEvents(ioCtx, p, key, payload, onEvent)
 	} else {
-		result, err = agentchat.DoResponses(traceCtx, p, key, payload)
+		return agentchat.DoResponses(ioCtx, p, key, payload)
 	}
+	})
 	if err != nil {
 		recorder.finish("PROVIDER_REQUEST_FAILED", "Provider request failed; inspect trace metadata")
 		var providerErr *agentchat.ProviderError

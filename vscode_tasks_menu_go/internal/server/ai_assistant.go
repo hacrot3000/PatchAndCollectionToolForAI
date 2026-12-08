@@ -18,6 +18,7 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/secretstore"
+ "bletonfc/vscode_tasks_menu/internal/identity"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -226,13 +227,16 @@ func (s *Server) aiAssistAPI(w http.ResponseWriter,r *http.Request) {
  if e!=nil{http.Error(w,"unsupported AI provider",400);return}
  raw,e:=aiProviderRequest(c.Provider,c.Model,instructions,buildAIContext(req,c))
  if e!=nil{http.Error(w,"failed to format AI request",500);return}
- outbound,e:=http.NewRequestWithContext(ctx,http.MethodPost,spec.endpoint,bytes.NewReader(raw))
+ ioCtx,finish,e:=s.beginAgentLiveIO(ctx,owner,identity.PermissionSettingsRead,identity.PermissionTerminalViewOwn)
+ if e!=nil{http.Error(w,"current project or AI access unavailable",403);return}
+ defer finish()
+ outbound,e:=http.NewRequestWithContext(ioCtx,http.MethodPost,spec.endpoint,bytes.NewReader(raw))
  if e!=nil{http.Error(w,"failed to construct AI request",500);return}
  aiProviderHeaders(outbound,c.Provider,key)
  client:=&http.Client{Timeout:time.Duration(c.TimeoutSeconds)*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return errors.New("redirect refused")}}
  started:=time.Now()
  result,e:=client.Do(outbound)
- if e!=nil{aiWriteProviderNetworkFailure(w,c.Provider,e,ctx,time.Since(started));return}
+ if e!=nil{if finish()!=nil&&ctx.Err()==nil{http.Error(w,"current project or AI access unavailable",403);return};aiWriteProviderNetworkFailure(w,c.Provider,e,ctx,time.Since(started));return}
  defer result.Body.Close()
  if result.StatusCode!=http.StatusOK{
   providerBody,_:=io.ReadAll(io.LimitReader(result.Body,4096))
@@ -244,6 +248,7 @@ func (s *Server) aiAssistAPI(w http.ResponseWriter,r *http.Request) {
   aiSetProviderDiagnosticHeaders(w,result.StatusCode,"provider_response_too_large",time.Since(started))
   http.Error(w,"AI provider response read failed or exceeded size limit",502);return
  }
+ if finish()!=nil{http.Error(w,"current project or AI access unavailable",403);return}
  answer,e:=aiProviderAnswer(c.Provider,body)
  if e!=nil{
   aiSetProviderDiagnosticHeaders(w,result.StatusCode,"invalid_provider_response",time.Since(started))

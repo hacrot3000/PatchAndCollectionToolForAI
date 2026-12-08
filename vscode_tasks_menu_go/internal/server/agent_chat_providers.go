@@ -633,12 +633,10 @@ func (s *Server) agentProbeCapability(r *http.Request, owner string, p agentchat
 		if err != nil {
 			return agentchat.CapabilityInconclusive, "probe_build_failed"
 		}
-		var res agentchat.ResponsesResult
-		if p.APIType == "chat_completions" {
-			res, err = agentchat.DoChatCompletionsStream(ctx, p, key, body)
-		} else {
-			res, err = agentchat.DoResponsesStream(ctx, p, key, body)
-		}
+		res, err := s.guardedAgentProviderCall(ctx,owner,agentProbeIOPermissions(),func(ioCtx context.Context)(agentchat.ResponsesResult,error){
+			if p.APIType == "chat_completions" { return agentchat.DoChatCompletionsStream(ioCtx,p,key,body) }
+			return agentchat.DoResponsesStream(ioCtx,p,key,body)
+		})
 		if err != nil {
 			return agentchat.CapabilityInconclusive, err.Error()
 		}
@@ -690,10 +688,11 @@ func(s *Server) agentProbeTrustedSuffix(ctx context.Context,owner string,p agent
     // For the synthetic callback seam only, preserve variant in config.
     q:=p;q.Stream=stream
     res,e,_=s.agentChatObservedCall(ctx,owner,"capability_probe_trusted_suffix","",q,key,body)
-   }else if p.APIType=="chat_completions"{
-    res,e=agentchat.DoChatCompletionsStream(ctx,p,key,body)
    }else{
-    res,e=agentchat.DoResponsesStream(ctx,p,key,body)
+    res,e=s.guardedAgentProviderCall(ctx,owner,agentProbeIOPermissions(),func(ioCtx context.Context)(agentchat.ResponsesResult,error){
+     if p.APIType=="chat_completions"{return agentchat.DoChatCompletionsStream(ioCtx,p,key,body)}
+     return agentchat.DoResponsesStream(ioCtx,p,key,body)
+    })
    }
    if e!=nil{return agentchat.CapabilityInconclusive,"trusted_suffix_transport_failed"}
    if len(res.Calls)!=0||strings.TrimSpace(res.Text)!=expected{return agentchat.CapabilityInconclusive,"trusted_suffix_conflict_challenge_failed"}

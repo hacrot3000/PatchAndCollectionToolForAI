@@ -13,6 +13,10 @@ import (
 // Re-resolve current membership and the permissions required for Agent message
 // and run creation. Do not hold a DB lock across the provider call.
 func (s *Server) agentLiveProviderAdmission(ctx context.Context, owner string) error {
+	return s.agentLivePermissionAdmission(ctx, owner, identity.PermissionSettingsRead, identity.PermissionFilesRead)
+}
+
+func (s *Server) agentLivePermissionAdmission(ctx context.Context, owner string, permissions ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -34,8 +38,11 @@ func (s *Server) agentLiveProviderAdmission(ctx context.Context, owner string) e
 		return denied
 	}
 	p, err := identity.ResolveUserPrincipal(check, s.Identity, s.Config.SharedProjectID, user)
-	if err != nil || p.UserID != user.ID || !p.Allowed(identity.PermissionSettingsRead) || !p.Allowed(identity.PermissionFilesRead) {
+	if err != nil || p.UserID != user.ID {
 		return denied
+	}
+	for _, permission := range permissions {
+		if !p.Allowed(permission) { return denied }
 	}
 	return ctx.Err()
 }
