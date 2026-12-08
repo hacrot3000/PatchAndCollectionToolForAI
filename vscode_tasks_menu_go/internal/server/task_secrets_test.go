@@ -90,3 +90,16 @@ func TestAuthorizeTaskSecretUseRequiresExactSharedPermission(t *testing.T) {
 		t.Fatalf("task secret use denied with secrets.use status=%d body=%s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestAgentPrivateCredentialsCannotBeTaskSecrets(t *testing.T){
+ s:=newAIServerForTest(t)
+ ref:="ai/agent/shared-v2-scope/owner/provider"
+ if err:=s.ConnectionSecrets.Put(ref,[]byte("fixture-key"));err!=nil{t.Fatal(err)}
+ refs:=map[string]string{"TOKEN":ref}
+ if _,err:=taskWorkflowSecretRefs([]tasks.Task{{Label:"Root",Raw:map[string]any{},SecretEnv:refs}},"Root");err==nil{t.Fatal("private AI workflow ref allowed")}
+ spec:=tasks.Execution{Env:[]string{"PATH=/usr/bin"}}
+ if err:=s.injectTaskSecrets(&spec,refs);err==nil{t.Fatal("private AI key injection allowed")}
+ if len(spec.Env)!=1{t.Fatal("environment changed")}
+ w:=httptest.NewRecorder()
+ if s.authorizeTaskSecretUse(w,httptest.NewRequest(http.MethodPost,"/api/sessions",nil),refs,"Root"){t.Fatal("private AI secret authorization allowed")}
+}

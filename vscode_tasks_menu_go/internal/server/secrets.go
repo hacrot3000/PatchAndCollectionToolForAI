@@ -15,6 +15,10 @@ import (
 
 const managedSecretMaxBytes = 64 << 10
 
+// AI keys belong exclusively to their authenticated provider settings.
+// General secret administration and project tasks must not resolve them.
+func privateAISecretID(id string) bool { return strings.HasPrefix(strings.TrimSpace(id), "ai/") }
+
 type secretUsageView struct {
 	Kind      string `json:"kind"`
 	ProfileID string `json:"profile_id"`
@@ -173,6 +177,7 @@ func (s *Server) managedSecretList() ([]managedSecretView, error) {
 	}
 	ids := make([]string, 0, len(all))
 	for id := range all {
+		if privateAISecretID(id) { continue }
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -255,6 +260,7 @@ func (s *Server) secretsAPI(w http.ResponseWriter, r *http.Request) {
 			s.auditSharedSuccess(r, "secret.create", "secret", id, map[string]any{"kind": managedSecretKindFromID(id)})
 			writeJSON(w, http.StatusCreated, managedSecretView{ID: id, Kind: managedSecretKindFromID(id), Present: true})
 		case "rotate":
+			if privateAISecretID(req.ID) { http.NotFound(w,r); return }
 			if req.ID == "" {
 				http.Error(w, "secret id is required", http.StatusBadRequest)
 				return
@@ -278,6 +284,7 @@ func (s *Server) secretsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	case http.MethodDelete:
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		if privateAISecretID(id) { http.NotFound(w,r); return }
 		if id == "" {
 			http.Error(w, "secret id is required", http.StatusBadRequest)
 			return

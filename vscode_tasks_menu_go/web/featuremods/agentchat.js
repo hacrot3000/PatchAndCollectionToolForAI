@@ -4750,8 +4750,9 @@ function restoreAgentDock(){
     (value.position==='right'||value.position==='bottom')?value:null;
   }catch{return null;}
  };
- let restored=read(agentDockKey()),legacy=false;
- if(!restored){
+ const key=agentDockKey();if(!key)return false;
+ let restored=read(key),legacy=false;
+ if(!restored&&!agentApp.sharedMode){
   const workspace=String(agentApp.taskData?.workspace||'').trim();
   // Do not use a possibly stale "default" record before the real workspace
   // arrives. Migrate its old preference once, without deleting old records.

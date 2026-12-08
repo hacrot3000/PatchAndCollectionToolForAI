@@ -172,3 +172,20 @@ func TestSecretsAPIDeleteRefusesTaskReferencedSecret(t *testing.T) {
 		t.Fatalf("task-referenced secret was deleted: %v", err)
 	}
 }
+
+func TestSecretsAPIExcludesPrivateAIProviderCredentials(t *testing.T){
+ s,secrets,_:=newSecretsAPITestServer(t)
+ for _,id:=range []string{"ai/agent/workspace/owner/provider","ai/agent/shared-v2-scope/owner/provider","ai/provider/workspace"}{
+  if err:=secrets.Put(id,[]byte("private-ai-fixture"));err!=nil{t.Fatal(err)}
+  list:=httptest.NewRecorder()
+  s.secretsAPI(list,httptest.NewRequest(http.MethodGet,"/api/secrets",nil))
+  if list.Code!=200||strings.Contains(list.Body.String(),id){t.Fatal("private AI credential listed")}
+  rotate:=httptest.NewRecorder()
+  s.secretsAPI(rotate,httptest.NewRequest(http.MethodPost,"/api/secrets",strings.NewReader(`{"action":"rotate","id":"`+id+`","value":"other"}`)))
+  if rotate.Code!=404{t.Fatal("private AI rotation accepted",rotate.Code)}
+  del:=httptest.NewRecorder()
+  s.secretsAPI(del,httptest.NewRequest(http.MethodDelete,"/api/secrets?id="+id,nil))
+  if del.Code!=404{t.Fatal("private AI deletion accepted",del.Code)}
+  if got,err:=secrets.Get(id);err!=nil||string(got)!="private-ai-fixture"{t.Fatal("private AI credential changed")}
+ }
+}
