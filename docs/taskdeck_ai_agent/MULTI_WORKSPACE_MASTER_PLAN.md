@@ -1019,3 +1019,376 @@ Các checkbox dưới đây là **subtask chưa thực hiện**, không phải y
 **Definition of Done:** All A cases PASS and live provider safe fixture accepted; no outstanding isolation/data-loss/native replay defect.
 
 **Initial subtask count:** 276; 0/276 verified. Parent total remains 41. Update counts from actual checkbox state, not estimates.
+
+## 15. Detailed contracts — chuẩn chung trước khi viết adapters
+
+Các schema, tên field và endpoint dưới đây là thiết kế target, không phải claim API đã tồn tại. WS-01 phải chốt version, kiểu dữ liệu, giới hạn và compatibility dựa trên store hiện hành. Không thêm database mới chỉ vì ví dụ dùng relational schema; dùng transaction/CAS và durable recovery có sẵn nếu đáp ứng invariant.
+
+### 15.1 Registry và uniqueness
+
+| Record | Required fields / state | Uniqueness và invariant |
+|---|---|---|
+| Project | project_id, native_identity_ref, remote_policy_id, config_revision, mode, migration_epoch, lifecycle | ID không đổi theo tên hoặc đường dẫn; canonical remote do admin xác nhận |
+| UserRepository | repo_id, project_id, owner_id, managed_root_ref, remote_policy_ref, state, revision, created/updated | Mặc định unique (project, owner); không reuse repo ID sau delete; credentials là opaque ref |
+| Workspace | workspace_id, project_id, owner_id, repo_id, root_ref, kind, expected_branch/ref, observed_head, generation, state, revision, executor_profile_id, runtime_namespace_ref | Unique root và workspace ID, owner/project khớp repository; branch name không phải PK |
+| Executor | executor_id, workspace_id, image_digest, generation, instance_identity, capabilities, state, last_heartbeat, provision_intent_id | Một active generation cho mỗi workspace/namespace; không nhận instance chưa verify |
+| ConversationBinding | conversation_id, owner_id, project_id, workspace_id, repo_id, source_generation, binding_revision, mode, previous_binding_ref | Canonical conversation owner vẫn là journal owner; chỉ một current execution binding |
+| ExecutionOperation | operation_id, idempotency_key, kind, actor, workspace_binding_snapshot, resolved_spec_digest, state, attempts, lease_tokens_ref, native/process_id, receipt_ref | Unique trong scope owner/project; cùng key khác payload phải reject; no duplicate start |
+| NativeReceipt | receipt_id, operation_id, call_id, run_id, attempt, package_digest, result_digest, native_session_id, workspace_id, generation, outcome, delivery_state | Receipt immutable sau commit; exact identity cho ACK/recall; khác source không dùng lại |
+| TaskCatalog | workspace_id, root_id, generation, definition_digest, settings_digest, parser_version, task_ids | Cache không phải authority; trước execute verify current commitment |
+| Grant | grant_id, owner_id, project_id, workspace_id, conversation_id nếu applicable, scope, permission_revision, lifetime, revoked_at, provenance | Current authority không suy diễn từ historical answer; pinned/live intersect |
+| Lease | lease_id, lock_kind, resource_id, holder_operation, fencing_token, state, heartbeat/expiry | Stale holder không release/extend token mới; expiry không chứng minh side effect đã dừng |
+| TransitionIntent | intent_id, type, old_binding, target, expected_revision, checkpoint, outcome, evidence_ref | CAS, persist trước side effect; retry/reconcile idempotent, không erase unknown |
+| AuditEvent | event_id, actor_id, project_id, workspace_id, operation_id, action, decision, reason, revisions, timestamp | Append-only, redacted; không secret, full prompt hay native raw payload mặc định |
+
+Registry giữ metadata control-plane ngoài source tree. Source có thể chứa file cấu hình native identity cần để runtime hoạt động, nhưng không có authority quyết định owner/project hoặc mount. Nếu dùng đường dẫn thật nội bộ, resolve canonical và verify filesystem identity với trusted root; tránh TOCTOU bằng handle/descriptor hoặc mount binding đã pin, không chỉ prefix string. Không expose root host cho browser/AI mặc định. Mỗi operation chụp dữ liệu bất biến; không copy pointer mutable preferences vào queue.
+
+### 15.2 Admission pipeline (áp dụng cho tất cả write/exec)
+
+1. Authenticate request hoặc worker lease; resolve actor thực, không lấy owner từ body/model.
+2. Authorize project membership, role/capability và current workspace owner/access; reject archived/unbound/quarantined.
+3. Load binding theo opaque ID, compare expected revision/generation và target source; resolve repo/executor/runtime descriptor.
+4. Validate requested task/tool/action against exact catalog/evidence/digest, current grants and pinned scopes; preview không cấp quyền.
+5. Derive lock requirements từ policy server, không cho caller hạ loại lock; acquire sorted leases; recheck steps 2–4 sau khi chờ.
+6. Write operation intent/idempotency record và resolved spec commitment; chuẩn bị secret tối thiểu theo target, không log.
+7. Dispatch vào executor xác thực đúng generation; persist process/native ID và known admission outcome; nếu response lost, reconcile theo operation ID, không gửi lại tùy tiện.
+8. Stream output với authorization hiện hành, scope run; store terminal receipt, hashes và evidence; recheck source/resource state nếu cần.
+9. Release lease chỉ khi terminal hoặc verified no-execution; UNKNOWN giữ fence liên quan và show reconciliation action.
+10. Update audit/history/AI canonical feedback đúng original binding, ACK chính xác; no duplicate native side effect, no replay merely to obtain receipt.
+
+Read paths cũng phải resolve owner/project/workspace và current access; pagination/preview/cache không bỏ qua live authorization. Long-lived stream revalidate theo existing live revocation policy; stop future control/output sau revoke, không hứa thu hồi bytes đã phát.
+
+### 15.3 Request/response contract (ví dụ JSON)
+
+Create workspace: caller chỉ cung cấp repo/ref đã được phép, display name và kiểu. Không nhận path/UID/image arbitrary.
+
+```json
+{
+  "repository_id": "repo-a",
+  "kind": "personal",
+  "checkout": {"mode": "tracking_branch", "ref": "refs/remotes/origin/feature-a"},
+  "display_name": "Feature A",
+  "expected_repository_revision": 12,
+  "idempotency_key": "create-opaque-request"
+}
+```
+
+Response projection: chỉ trả những trường actor được phép xem.
+
+```json
+{
+  "workspace_id": "ws-a",
+  "repository_id": "repo-a",
+  "generation": 1,
+  "revision": 1,
+  "branch": "feature-a",
+  "head": "<commit-sha>",
+  "state": "READY",
+  "capabilities": ["files.read", "task.run"],
+  "operation_id": "op-create-a"
+}
+```
+
+Task start / preview commitment (mở rộng API hiện có thay vì duplicate runner):
+
+```json
+{
+  "workspace_id": "ws-a",
+  "expected_generation": 7,
+  "task_ref": "opaque-workspace-task-ref",
+  "catalog_digest": "<sha256>",
+  "preview_token": "opaque-reviewed-token",
+  "inputs": {"target": "debug"},
+  "idempotency_key": "start-opaque-request"
+}
+```
+
+Conversation rebind: chỉ owner đã được phép, explicit review, không automatic từ workspace selector.
+
+```json
+{
+  "target_workspace_id": "ws-integration",
+  "expected_conversation_revision": 42,
+  "expected_binding_revision": 3,
+  "expected_target_generation": 2,
+  "mode": "rebind",
+  "review_token": "opaque-reviewed-token"
+}
+```
+
+Error response: machine-readable, không expose hidden path/name/foreign resource.
+
+```json
+{
+  "code": "SOURCE_GENERATION_CHANGED",
+  "message": "Source changed after preview. Reload the workspace and review the operation.",
+  "retryable": false,
+  "requires_review": true
+}
+```
+
+Review token ràng buộc actor/project/workspace/generation/action/target/spec digest/permission revision/expiry và nonce; no authority after scope drift. Replay cùng idempotency key + exact payload trả operation đã tồn tại; khác payload conflict. Token thực thi one-shot hoặc dùng transaction consumed marker. Không lưu raw secret trong token. Field names finalize cùng existing API conventions.
+
+### 15.4 Endpoint và action checklist
+
+| Action | Input/guard chính | Output / side effect |
+|---|---|---|
+| List/inspect workspaces | live membership, owner scope, cursor | metadata, state, branch/head hint; no hidden source |
+| Repository prepare/fetch | approved remote/repo, permission, expected revision | async operation, exact resolved refs, no arbitrary remote |
+| Workspace create/open | repo/ref/kind, idempotency, quota | existing authorized workspace hoặc durable provisioning intent |
+| Rename display | ID + revision | đổi label, không đổi path/binding |
+| Git preview | operation enum, target ref/SHA, generation | exact source/target/index/dirty state, warnings, review token |
+| Git execute/abort | preview token, current generation, lease, explicit action | result/conflict state, source transition if applicable |
+| Archive/remove | active references + dirty/unpushed review, admin/owner policy | tombstone/retention; no destructive default |
+| Reconcile | exact operation/executor/receipt, authority | observed evidence and safe next action; no arbitrary restart/replay |
+| Files/Editor | workspace ID + relative virtual path + version | scoped bytes/list/save, conflict on stale file |
+| Start Terminal/Task | workspace binding + permission/spec, lease | immutable process/session metadata |
+| Stream/Stop/Resume | exact execution ID + live auth | scoped stream/control; resume may mean reconnect, not rerun |
+| Schedule create/update | owner workspace, trigger/task/ref policy | durable schedule; review changes before enable |
+| AI create/rebind/fork | conversation + authorized workspace, revision/receipt checks | durable binding transition or new journal |
+| AI approval | exact call/receipt/proposal + binding + grant revision | durable scoped decision, no new permission by provider label |
+| Artifact/History download | exact owner-visible artifact/receipt ID | bounded stream, checksum, live authorization |
+| Admin migration/rollback | verified backup, mapping, gate, migration epoch | manifest/report with actual evidence |
+
+### 15.5 State transition truth table
+
+| Object / from | Event | To | Guard and recovery |
+|---|---|---|---|
+| Workspace PROVISIONING | clone/tree/executor verify | READY | root/repo identity valid, registry committed |
+| PROVISIONING | partial failure | UNAVAILABLE or QUARANTINED | preserve intent and data; cleanup only proven empty managed temporary root |
+| READY | switch/merge requested | DRAINING | block new conflicting admissions, old execution retains binding |
+| DRAINING | active writer ended and verified | SWITCHING/MERGING | exact preview still current, permission and lease live |
+| DRAINING | cancellation or timeout before effect | READY | release correct token, no source change |
+| SWITCHING/MERGING | exact Git success | READY | update source lineage/generation, task catalog/evidence invalidation |
+| MERGING | conflict | CONFLICT | keep merge state, authorized resolution only |
+| CONFLICT | continue/abort verified | READY or CONFLICT | actual Git state authoritative; don't fabricate clean |
+| any active | executor lost / foreign root / drift uncertain | UNAVAILABLE or QUARANTINED | block dispatch, reconcile exact identity; no primary fallback |
+| READY | archive confirmed | ARCHIVED | no live/pending/unknown references; preserve retained history |
+| Operation PREPARED | verified dispatch start | RUNNING | persist native/process ID and generation |
+| PREPARED/STARTING | response lost | UNKNOWN | query exact operation; no second launch until proof |
+| RUNNING | terminal proof | SUCCESS/FAILED/CANCELLED | canonical result, known outcome, lease release |
+| UNKNOWN | terminal/no-execution proof | terminal or safe retry candidate | evidence reviewed and exact attempt identity; new attempt only after authority |
+| Conversation BOUND | view selector changes | BOUND | no journal rewrite or egress |
+| BOUND | approved rebind with safe checkpoint | BOUND(new) | generation/revision transition, grants and source evidence revalidate |
+| Legacy/unmapped | unknown mapping | UNBOUND | read-only; user selects approved target and reviews state |
+
+### 15.6 Error catalogue and user recovery
+
+| Code đề xuất | Meaning | Next action |
+|---|---|---|
+| WORKSPACE_SCOPE_DENIED | actor not authorized for binding | no retry; choose allowed scope / administrator review |
+| WORKSPACE_BINDING_REQUIRED | missing or legacy ambiguous source | choose explicit workspace, preserve read-only history |
+| WORKSPACE_NOT_READY | provisioning, archived, conflict, quarantine | show current state and allowed recovery |
+| WORKSPACE_BUSY | conflicting lease/process | wait/drain/stop specific authorized session; don't stop all users |
+| BRANCH_ALREADY_CHECKED_OUT | same repo branch occupied | open existing, create new branch or detached build |
+| DIRTY_WORKTREE_REVIEW_REQUIRED | dirty/untracked/merge state | user commits/stashes/resolves explicitly; no automatic reset |
+| SOURCE_GENERATION_CHANGED | preview/tool references stale | reload and targeted fresh evidence |
+| STALE_TASK_DEFINITION | task/catalog changed | review new definition, no automatic same-label remap |
+| EXECUTOR_UNAVAILABLE | executor down/missing/wrong generation | reconcile/recreate safely; no daemon fallback |
+| EXECUTION_SCOPE_DENIED | missing task/tool/secret/resource grant | explicit current scoped authorization |
+| RESOURCE_BUSY | shared deployment/service locked | wait/inspect scoped lease, no force release |
+| NATIVE_OUTCOME_UNKNOWN | side effect outcome ambiguous | reconcile exact receipt/attempt; no replay |
+| APPROVAL_STALE | grant/policy/revision changed | new review, not retry stale approval |
+| WORKSPACE_QUOTA_EXCEEDED | quota/capacity | free verified safe data or admin adjust; no deleting active state |
+| LEGACY_MAPPING_UNRESOLVED | owner/branch/receipt not proven | read-only and explicit migration mapping |
+
+Auto-retry is allowed only for transient pre-egress/pre-execution failures with exact unchanged authority. A denied or stale operation needs review/re-resolution. Preserve existing AF/AC classifications and don't conflate with new workspace error. Retry Unlimited is not permission to loop duplicate native mutations.
+
+## 16. Exhaustive route inventory template and initial audit targets
+
+Phase 0 must turn this into a concrete call-site inventory (file:function, caller, mode, workspace source, direct process, auth, lease, adapter, test, status). Names below are verified source families or audit targets, not a claim every path already supports multi-source. Search references to s.Workspace, os/exec, subprocess, broker Start, path joins, task IDs, runtime keys, os.Environ, Git root/identity, session stores and background goroutines. Also inspect native Python and shell entrypoints, not only Go HTTP handlers.
+
+| Lane | Initial source anchors | Target binding and boundary | Mandatory test |
+|---|---|---|---|
+| HTTP Files read/write | workspace_roots.go, project_mutations.go, upload.go, file_transfer_host.go | resolver + canonical relative path; read/write lease | same path A/B, symlink/traversal, stale version |
+| Files search/archive/download | server file handlers, remote file handlers | owner-visible projection, bounded descriptor reads | archive leakage, protected runtime paths |
+| Editor/LSP | lsp.go, task_variables.go | workspace URI mapping + executor executable | foreign URI, executor down |
+| Git status/diff/log | remote_access_git_* and local Git handlers | repo/worktree scope, safe view vs full preflight | hidden runtime files, two branch outputs |
+| Git stage/commit/pull/push | remote_access_git_commit.go and related Git routes | repo/workspace locks, role, no unsafe hooks/fallback | protected staged entries, remote conflict |
+| Git switch/merge/new worktree | agentrun/workspace.go, new workspace adapter | transition intent, lease, exact ref | branch occupancy, dirty/active/unknown |
+| Terminal UI/SSH | server.go, shared_sessions.go, broker | process bound immutable workspace + live control | switch tab, wrong session, revoke |
+| Remote Terminal | remote_access_terminal_unix.go | same executor, E2EE auth | no direct daemon shell |
+| Task start | workspace_tasks.go, server.go | task catalog commitment and resolved spec | identical label diff branch |
+| Task variables/workflow | internal/tasks/variables.go, workflow_execution.go, task_variables.go | executor root, all DAG same binding | inputs/outputs/secret/quote |
+| Task schedule | schedule_model.go, schedule_runtime.go | persisted owner binding, trigger idempotency | restart, no UI selection, pull correct branch |
+| Remote Task preview/run | remote_access_task_pages.go, remote_access_task_prepare.go, remote_access_task_run.go, remote_access_long_task.go | exact catalog/role/key/target | stale preview, short and long process no fallback |
+| Native manual Patch/Collect | patch_upload.go, server.go, internal/patchtool, _patch_lib | physical workspace namespace + ledger | manual/private queue, alias, wrong source |
+| AI provider admission | agent_chat_messages.go, agent_chat_sessions.go, agent_run_api.go | conversation binding + user provider | parallel scopes, hot-switch |
+| AI COLLECT validation/execution | agent_chat_native_collection.go, agent_chat_collection_flow.go, agent_run_collection.go | executor validation and scoped native runtime | no daemon preflight, exact observation |
+| AI PATCH/UCE | agent_run_patch.go, agent_uce_proposal.go, agent_uce_command.go | scope/ref/lease/approval | stale edit, wrong workspace, no-execution denial |
+| AI native result & archive | agent_uce_receipt.go, agent_uce_delivery.go, agent_uce_predecessor.go | original receipt/artifact scope | lost ACK, retry alias, archive isolation |
+| AI feedback/continuation | agent_chat_auto_feedback.go, agent_chat_continuation.go, agent_run_continuation.go | journal binding independent of UI | AF/AC with executor restart |
+| AI TaskPlan/Run Manager | agent_chat_plan_coordinator.go, agent_task_workflows.go, agent_run_routing.go, agentrun/report.go | parent/child binding, DAG scope | parallel runs and integration diff |
+| AI permissions/questions | agent_automation_permission.go, agent_chat_ask_user.go, agent_run_database_permission.go | current owner and workspace grants | revoke, stale, imported scope |
+| AI Context/Cache | agent_chat_context_request.go, agent_chat_retry.go, agent_chat_cache_diagnostics.go | same-scope stable history, historical evidence | no churn on unrelated source |
+| AI Sharing | agentchat/conversation_sharing.go, share API | read/import vs execution authority | recipient workspace, no inherited grants |
+| Broker/recovery | internal/broker/state.go, client.go, server.go, recover.go, protocol.go, lifecycle.go, external_linux.go | process and executor generation | restart/lost start/unknown |
+| Debug/audit/support/export | agent_chat_debug_report.go, native History/support bundles | scoped safe metadata and live auth | no secret/foreign runtime |
+| Host deployment | deploy/docker/taskdeck-projects.py, Dockerfile.projects, related scripts | admin-only typed provisioning | root path/label/image spoof denied |
+| Self-update/upgrade | selfupdate.go and existing upgrade guidance | drain/generation/compatibility | broker and state preserved |
+| Background housekeeping | runtime cleanup, GC, TTL, scheduler scan | owner/workspace and active reference fences | unknown/native evidence not deleted |
+
+**Inventory closure rule:** every executable route classified as ROUTED_AND_VERIFIED, LEGACY_ONLY (cannot reach shared multi-source), or BACKEND_DENIED (documented blocker). UNKNOWN/unclassified blocks release. Any supported feature promised in §1 cannot remain BACKEND_DENIED at final acceptance unless owner explicitly approves a reduced scope; do not count deny as implementation. Audit both privileged and nonprivileged lanes, direct and indirect child process launches. No route classified safe solely from UI or a successful permission check before an untrusted shell.
+
+## 17. UI pages and precise interaction requirements
+
+All interactive operations must show target scope before confirmation. UI mockups are requirements, not current implementation. Reuse current visual components and avoid a second global settings system.
+
+| Page / tab | Required controls | Behaviour and error handling |
+|---|---|---|
+| Main header | Project, Workspace selector, branch, short HEAD, busy/conflict, Manage | selection local to tab; old responses keyed by request/binding; unavailable workspace prompts authorized choice |
+| Workspace Manager / My workspaces | Search, filter type/state, Open, Rename, Inspect, Archive | rows show branch/head, dirty, active run counts, disk/last use; Open changes view only; archive review active references |
+| Workspace Manager / New | Repository, From branch/ref, Open existing, New branch, Detached, Integration, Create | validate server refs and occupancy; show provisioning progress/cancel; retry same intent not create duplicate |
+| Workspace Manager / Git | Fetch, Switch here, Open in new workspace, Merge, Rebase, Cherry-pick, Abort | preview exact refs and local state; active writers/unknown block; no force defaults; conflict resolution panel |
+| Workspace Manager / Recovery | Inspect, Reconcile, Reconnect, Retry safe intent, Export diagnostic | show exact operation/lease state and allowed action; never generic force unlock/replay |
+| Files and editor | Explorer, search, open/edit/save, diff | workspace badge per file; stale save conflict; selection change does not move unsaved document |
+| Terminal | New, tabs, workspace badge, Stop, Reconnect | new from selected scope; old terminal input/resize/stop exact session; no remap |
+| Tasks | Catalog refresh/filter, Run, Preview, Inputs, History | current task ref/digest, correct branch script; stale preview requires review; show task/workflow steps and resource wait |
+| Schedules | Create/Edit, Workspace, Follow branch/Pinned commit, Trigger, Enable, Disable, Run now | persist owner scope independent of view; show stale/unmapped/denied state; disable until mapping if migrated |
+| AI Conversation list | New, workspace filter, Open conversation, Share/Import | New defaults current authorized workspace; old conversation bound independently; public content no execution grant |
+| AI Chat header | Bound workspace, Open workspace, Change binding, Fork | Change requires review and checkpoint; running/unknown blocks; Fork preserves historical context per current import policy without executable state |
+| AI Tool cards | COLLECT/PATCH/UCE target badge, evidence/receipt detail, Approve/Reject | exact call scope and generation, current grant; stale card cannot start; historical card read-only |
+| AI Automation | Auto Continue/Feedback/Patch/Collection, Retry, All/Exact command, revoke | show current scope/lifetime; shared options gated until safe; no automatic owner consent from model |
+| AI Run Manager/TaskPlan | Run scope, parent/child, Queue, Cancel, Integration report | correct source and acceptance evidence; cancel specific run; merge preview separately approved |
+| AI Debug | workspace/repo/generation, execution/native/provider IDs, reason codes | redacted diagnostics; distinguish scope, unknown, repair, provider/network; export only authorized data |
+| Admin / Projects | Mode, remote/profile policy, owners, quota, resources, secret refs | project admin policy changes audited; no direct arbitrary host mount control through browser |
+| Admin / Migration | Inventory, Dry-run, Review mapping, Backup verify, Apply, Rollback | explicit decision; irreversible action blocked without manifest/backup; progress persisted |
+| Admin / Executors | Status, image digest, active process count, Reconcile, Drain, Upgrade | no user workload control socket access; stop safe known process only; unknown quarantined |
+
+Interaction test IDs: UI01 selection isolation; UI02 multi-tab race; UI03 workspace create idempotency; UI04 dirty/active/conflict preview; UI05 stale task card; UI06 task and terminal reconnect; UI07 AI bound badge and rebind refusal; UI08 sharing/import authority; UI09 grant scope/revoke; UI10 admin migration confirmation. Map these to parent acceptance and record browser automation plus actual safe host smoke. UI01–10 are supplemental checks, not replacements for 37 mandatory matrix cases.
+
+## 18. Test design — fixtures, assertions and evidence
+
+### 18.1 Canonical disposable fixture
+
+Create a temporary Git bare remote and a project managed by the test host, with User A and User B (different immutable owner IDs), one read-only member and a user from another project. Repositories A and B independently clone approved remote. Create A1 feature-a, A2 fix-a and A3 integration/develop; B1 feature-b and B2 develop. Use the same relative file `src/marker.txt` with different committed content per branch and different dirty/untracked files. Branch-specific `.vscode/tasks.json` contains same task label but different safe output marker and cwd, one sequence and one parallel DAG, input/config variables and a synthetic secret reference. No real production targets or credentials.
+
+Executor fixture logs operation IDs, owner/workspace/generation and safe command fingerprints, writes only synthetic outputs. Use process gates/barriers rather than timing sleeps to prove overlap, and inspect actual cwd/bytes/digests. Mock provider returns deterministic COLLECT/UCE/PATCH/next action and controlled denial/unknown/ACK states; separate real provider safe fixture measures actual behaviour, not deterministic cache hit guarantee.
+
+### 18.2 Detailed scenario procedures
+
+| Case | Setup → action → required assertions |
+|---|---|
+| G01 | A1/B1 same filename; run concurrent edit/commit with barrier → compare HEAD/index/status/file SHA both trees; only intended tree changes |
+| G02 | A/B checkout develop independently; commit A and B; push A then B → B non-fast-forward denied, both local histories intact; explicit fetch/merge permitted |
+| G03 | Run A1 and A2 long tasks; integrate selected commits into A3 and build → all three workspace IDs/markers independent; no stash or branch switch on A1/A2 |
+| G04 | Request branch already checked out and traversal/symlink/foreign repo → open existing or structured conflict; no forced duplicate/path escape |
+| G05 | Dirty + untracked + stash + local unpushed commit; request switch/archive/migration then merge conflict/abort → inventory hashes/ref lists unchanged except explicit authorized changes |
+| G06 | Recreate executor and restart host manager; run git common-dir/worktree list/status/commit/fetch; mirror GC and LFS/submodule fixtures → independent object integrity, correct pointers, no foreign metadata |
+| G07 | Hold writer lease and request switch; simulate external branch drift and stale edit → blocked/drained, no mutation; unknown holds fence; other workspace succeeds |
+| G08 | Crash at intent persisted, filesystem created, registry committed, process start and receipt lost → reconcile exact intent, no duplicate workspace/operation or deletion of user data |
+| T01 | Same task label in A1/B1 with distinct marker → list correct catalog, start both, verify output/cwd/digest/owner |
+| T02 | JSONC shell/process with spaces/Unicode/inputs/config/env/editor values → exact args and cwd, no quoting injection/foreign root/daemon secret |
+| T03 | Sequence and parallel DAG, output reference, failure and cancellation → expected execution graph and step receipts; foreign catalog never used |
+| T04 | Block A1 task at barrier; switch tab to A2 and start; reload; release → both continue original source, logs and Stop scoped |
+| T05 | Preview task, edit tasks.json or switch source, submit old token → stale rejection, zero starts; new preview works |
+| T06 | Two schedules bound to different workspace, Git trigger and duplicate event after restart → exact branch pull, occurrence dedupe, no last-UI selection |
+| T07 | Remote old/new clients, short/long/DAG, stale catalog and revoke → correct binding or explicit refusal; no daemon exec |
+| T08 | Relative and /workspace absolute script in two namespaces; unsupported host path → correct outputs; no foreign write; actionable unsupported error |
+| T09 | Synthetic shared target lease conflict, approved vs unapproved deploy, secret revoked before step, isolated builder → serialize same target, independent target parallel, no unauthorized secret/socket |
+| T10 | Reconnect history and stop exact own run, attempt foreign output/stop; legacy suite → scoped result, no interruption of other task |
+| A01 | A/B sessions with different provider config and A1/A2 concurrent; change active UI → request/account/source markers correct, no cross-provider leakage |
+| A02 | COLLECT src/marker.txt then UCE/PATCH in A1/B1; replay foreign ref → distinct observations, intended bytes changed only, foreign rejected before execution |
+| A03 | Collect/approve then switch/merge/rebind; deliver old provider tool result → stale write denied; historical receipt retained, targeted new collect sufficient |
+| A04 | Unified child runs and Legacy on same project, TaskPlan/coordination → exact parent/child identity; integration report against correct base; no automatic objective acceptance |
+| A05 | Auto Continue/Feedback ON, varied repair denials, UI switch + reload/restart → AF/AC continues distinct safe correction, repeated brake retained; no extra manual Send |
+| A06 | Inject lost native ACK, unknown start/outcome, Cancel, opt-out and revoke → exact reconciliation, no replay/no unauthorized new start; receipt count verified |
+| A07 | All/exact command approved A1, same argv different cwd or A2, stale pinned snapshot and DB lifetime → deny out-of-scope; no grant inheritance |
+| A08 | Public/private share, import as B, select B2 → own provider and workspace only; sender source/receipt forbidden; history read according to policy |
+| A09 | Manual/native private History, retry alias, archive/recall with same basename → correct scope, historical read-only, ledger predecessor guard intact |
+| A10 | Capture matched provider wire before/after UI switch, other workspace commit, ordinary same-workspace commit, actual rebind and hard-limit error → stable unchanged-scope prefix; only actual limit compact; rebind epoch explicit |
+| A11 | Kill executor/daemon/broker in prepared/running/feedback states, hot-switch provider → no local fallback; reconcile current scope, preserve receipt and no duplicate egress |
+| A12 | Approved actual provider completes multi-step safe fixture with concurrent other workspace → collect provider metrics, acceptance evidence, manual interventions and any unresolved limitation |
+| S01 | Anonymous/viewer/other project/revoked member tries every API/stream/remote lane → no unauthorized bytes or control; verify midstream revoke |
+| S02 | Workload tries read identity/TLS/API keys/control socket/foreign tree and host Docker socket → no access; actual mount/network evidence plus negative process tests |
+| S03 | Stop executor; exercise all inventory lanes incl native preflight, LSP, schedule, remote short task → explicit denial/backoff, no child process in control plane |
+| S04 | Symlink/hardlink/traversal/archive, Git hooks/config/filter/submodule and env leakage fixtures → containment/denial, no foreign metadata mutation |
+| S05 | Saturate quota and queue, revoke, backup/restore and legacy regressions → fair admission, safe failure, correct audit, no active cleanup |
+| M01 | Existing dirty shared project, sessions/receipts/schedules; dry-run and cutover → no dry-run mutation, manifests/counts/hashes and mapping verified |
+| M02 | Fault each cutover boundary; create new changes after enable then rollback → preserve old and new changes, no duplicate egress/writers, account/port/config intact |
+
+### 18.3 Required regression strata
+
+- Unit: ID/schema, resolver, path authorization, scope comparison, task catalog digest, grant revision, lease/fencing, transition validation, parser/variables, native ref/receipt validation.
+- Component: real Git repo/worktree operations, task compilation/execution, native queue/History, scheduler/store restart, mocked providers, browser interaction, remote protocol.
+- Race/fault: concurrent admissions, stale revision, duplicate start, crash before/after side effect, lost ACK, disk full, executor loss/recreation, revoked access; use deterministic barriers/fault hooks where feasible.
+- Actual Docker: inspect image/mounts/network and process placement; verify host metadata path and private storage, control-plane no fallback. Running unit fixture outside Docker cannot certify isolation.
+- Existing suites: preserve Go core/DB/Remote, JavaScript UI/bootstrap, native Python History/COLLECT/PATCH/release checksums and upgrade tests. Select focused tests per batch; record full integrated verification at final.
+- Owner acceptance: actual representative tasks.json/scripts and safe long AI workload; record toolchain/host assumptions, cache telemetry and residual incompatibility. No production deploy as a test.
+
+Evidence entry template:
+
+```text
+ID/case:
+Source commit / image digest:
+Environment and fixture:
+Command / CI run / job:
+Expected:
+Observed (redacted):
+Source digest / output / receipt counts:
+Result: PASS | FAIL | NOT_RUN | LIVE_PENDING
+Limitations / regression issue:
+Next owner and action:
+```
+
+No PASS inferred from green unrelated CI, no status completion from test source only. Retain test artifacts according to privacy/retention policy.
+
+## 19. Dependency-ready batch roadmap và phạm vi commit
+
+Roadmap này cụ thể hóa §11. Dependencies ở §14 là contract dependencies, không tạo circular final gate. WS-13 là **release aggregator**, không phải prerequisite để WS-AI14 hoặc WS-T14 chạy kiểm thử. WS-AI14/WS-T14 chỉ cần foundation và fixtures đã sẵn sàng. Các checklists không thay đổi policy code-first; mỗi batch ưu tiên feature code và focused regression; không chạy CI lặp vô ích.
+
+| Batch | Deliverable | Must precede | Completion artifact |
+|---|---|---|---|
+| B00 | Full route inventory, baseline HEAD, existing MU/executor/AC/AF/CMD status, actual task inventory request | B01–B03 contracts | inventory rows + unresolved gap list, no enable |
+| B01 | WS-01 identity/schema/store/resolver, local compatibility and API validation | all scope adapters | schema migration test, resolver negative fixtures |
+| B02 | WS-02/03 Git repository + worktree lifecycle/provision intents | workspace feature integration | real temporary Git fixture |
+| B03 | WS-07 leases, generation, drift and transition contract | writes/start/merge | race and unknown fence fixtures |
+| B04 | WS-10 host provisioner, authenticated external broker, workspace namespace and capability gates | execute in shared mode | disposable Docker boundary + no fallback |
+| B05 | WS-06 native state storage contract + MU migration foundation | native tools | scoped runtime/ledger/receipt fixtures |
+| B06 | WS-04 files/editor/Git/Terminal/LSP adapters | complete workspace UI | per-lane owner/path/process tests |
+| B07 | WS-T01–05 task catalog/variables/immutable task/DAG | task UI/schedule/remote | same label/branch task fixtures |
+| B08 | WS-T06–08 UI/task control/schedule/remote, WS-08 selector/manager | normal user task flows | reload/schedule/revoke tests |
+| B09 | WS-09 integration/build, WS-T10–12 script compatibility/secret/resource policy | deployment-related acceptance | pinned build and synthetic target fixtures |
+| B10 | WS-AI01/02 conversation binding/resolver, RunSpec and store migration scaffold | all AI execution adapters | two sessions/legacy/unified scope tests |
+| B11 | WS-AI03/04/12 native routes, reference/Manifest/receipt and History | auto lifecycle and tool write | exact read/edit/receipt isolation |
+| B12 | WS-AI05/06/07 source transition, context/cache and automation recovery | long-running AI use | AC/AF, stale source and prefix tests |
+| B13 | WS-AI08–11 grants, TaskPlan/Run coordination, share/import, AI UI; WS-T09 AI task lane | full AI acceptance | grant/rebind/share and run graph tests |
+| B14 | WS-11/12 migration, backup/rollback, quotas/operations; WS-AI13 | canary cutover | manifest/restore/fault evidence |
+| B15 | WS-T13/14, WS-AI14 and all integrated matrix, WS-13 release | production opt-in | exact revision/image results + owner acceptance |
+
+Can parallelize after shared contracts stable: B02 and B03, B06/B07 where adapters independent, B10 scaffold with non-AI routing; coordinate edits to shared store/server/broker/native state and never overwrite MU work. Track parent/subtask status individually rather than marking whole batch done prematurely.
+
+### 19.1 Batch acceptance checklist
+
+- [ ] Fetch main actual HEAD, read current Master Plan and relevant MU/HANDOFF 21; detect concurrent changes and reuse existing tests.
+- [ ] Select next dependency-ready subtask IDs, record files/contracts and expected outcomes.
+- [ ] Implement coherent source slice and focused regression; preserve existing capabilities and fail-closed gates.
+- [ ] Inspect diff for global s.Workspace mutation, fallback execution, owner/path leakage, permission widening, replay, source loss and cache/compaction changes.
+- [ ] Commit coherent source + progress with exact SHA or linked commit; do not overwrite concurrent file edits; record verification actually executed and pending.
+- [ ] Update progress, limitations, next dependency-ready IDs; stop only on real blocker or batch boundary, not a vague "continue later".
+
+Checkboxes in this reusable batch checklist are a template, not work-package counts. Complete them per batch in progress entry.
+
+### 19.2 Requirements traceability
+
+| User requirement | Parent IDs | Mandatory verification |
+|---|---|---|
+| Multiple users use same project on separate Git branches | WS-01/02/03/04/07/10 | G01/G02/G04/G06/G07, S01–S04 |
+| One user switches branches, merges and builds integrated source | WS-03/07/08/09, WS-T04/10/11 | G03/G05/G07, T04/T05/T08/T09 |
+| All existing supported tasks.json/script features remain compatible | WS-T01–14 | T01–T10, actual script inventory and owner acceptance |
+| AI Agent Chat compatible with multi-source | WS-05/06, WS-AI01–14 | A01–A12, S01–S04 |
+| Auto Continue/Feedback runs without user manual intervention solely from source selection | WS-AI07 | A05/A06/A11, existing AC/AF |
+| Keep high-quality context/cache and compact protocol | WS-AI04/06 | A03/A10/A12 |
+| Existing shared conversations and permissions | WS-AI08/10/13, WS-11 | A07/A08, M01/M02 |
+| Existing Docker fleet per project, safe deployment | WS-10/11/12/13 | S01–S05, M01/M02 |
+
+## 20. Handoff expansion status
+
+### PLAN-01 — detailed implementation backlog, 2026-12-09
+
+- Retain original 41 parent IDs, 37 mandatory matrix cases and architectural goals.
+- Section 14 adds 276 uniquely identified subtasks with dependency contract, source anchors and per-parent Definition of Done.
+- Sections 15–19 add target data/API/operation contracts, lifecycle/error policy, 28 initial route inventory lanes, UI page/control behavior, scenario procedures, fixture/evidence design, 16 implementation batches and requirements traceability.
+- No source or runtime configuration change. All new deliverables still PLANNED; no CI/manual test or real host acceptance claimed.
+- Decisions pending Phase 0: exact schema/API naming, actual path layout and Git metadata mount compatibility, per-workspace executor/profile limits, real project tasks.json/script compatibility, current MU physical storage and executor integration status. Do not treat illustrative contracts as already implemented.
+- Next implementation: B00 / WS-01.01, inspect actual HEAD and complete concrete call-site inventory; then chốt schema/resolver contract before routing new write/exec lanes.
