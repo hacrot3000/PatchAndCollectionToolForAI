@@ -5,6 +5,7 @@ import (
  "errors"
  "fmt"
  "io"
+ "path"
  "regexp"
  "strings"
  "unicode/utf8"
@@ -34,6 +35,7 @@ type AskUserAnswer struct{
 type AskUserResult struct{
  Status string `json:"status"`
  Answers []AskUserAnswer `json:"answers"`
+ CommandApproval *CollectCommandApproval `json:"command_approval,omitempty"`
 }
 func askUserDecode(raw string,dst any)error{
  if !utf8.ValidString(raw)||strings.ContainsRune(raw,0){return errors.New("invalid UTF-8 questionnaire")}
@@ -71,7 +73,11 @@ func ParseAskUser(raw string)(AskUserRequest,error){
  return req,nil
 }
 func EncodeAskUserResult(req AskUserRequest,answers []AskUserAnswer,cancelled bool)(string,error){
- result:=AskUserResult{Status:"ANSWERED",Answers:[]AskUserAnswer{}}
+ return EncodeAskUserResultWithCommandApproval(req,answers,cancelled,nil)
+}
+func EncodeAskUserResultWithCommandApproval(req AskUserRequest,answers []AskUserAnswer,cancelled bool,approval *CollectCommandApproval)(string,error){
+ if approval!=nil&&(cancelled||!ValidCollectCommandApproval(*approval)||len(req.Questions)!=1||req.Questions[0].Type!="single_choice"||len(answers)!=1||len(answers[0].Selected)!=1){return "",ErrInvalidSession}
+ result:=AskUserResult{Status:"ANSWERED",Answers:[]AskUserAnswer{},CommandApproval:approval}
  if cancelled{
   if len(answers)!=0{return "",errors.New("cancelled questionnaire must have no answers")}
   result.Status="CANCELLED"
@@ -121,7 +127,7 @@ func ValidAskUserRecord(call ToolCallRecord,history []HistoryItem)bool{
  if call.Status!="done"{return false}
  var result AskUserResult
  if askUserDecode(call.Result,&result)!=nil||(result.Status!="ANSWERED"&&result.Status!="CANCELLED"){return false}
- encoded,err:=EncodeAskUserResult(req,result.Answers,result.Status=="CANCELLED")
+ encoded,err:=EncodeAskUserResultWithCommandApproval(req,result.Answers,result.Status=="CANCELLED",result.CommandApproval)
  return err==nil&&encoded==call.Result
 }
 func AskUserToolSchema()map[string]any{
@@ -130,4 +136,72 @@ func AskUserToolSchema()map[string]any{
  question:=map[string]any{"type":"object","additionalProperties":false,"required":[]string{"id","prompt","type","required","options","allow_comment"},"properties":map[string]any{
  "id":str,"prompt":str,"type":map[string]any{"type":"string","enum":[]string{"single_choice","multiple_choice","text"}},"required":map[string]any{"type":"boolean"},"options":map[string]any{"type":"array","items":option,"maxItems":8},"allow_comment":map[string]any{"type":"boolean"}}}
  return map[string]any{"type":"function","name":AskUserToolName,"description":AskUserInstructions,"strict":false,"parameters":map[string]any{"type":"object","additionalProperties":false,"required":[]string{"questions"},"properties":map[string]any{"questions":map[string]any{"type":"array","minItems":1,"maxItems":8,"items":question}}}}
+}
+
+// A standing grant is chosen by the owner through a separate, confirmed
+// UI action. Provider-generated option labels and answer text are NEVER
+// parsed as execution authority. No shell, glob or prefix matching.
+const MaxCollectCommandApprovals=16
+type CollectCommandRule struct {
+ Argv []string `json:"argv"`
+ Cwd string `json:"cwd"`
+}
+type CollectCommandApproval struct {
+ Mode string `json:"mode"`
+ Rule *CollectCommandRule `json:"rule,omitempty"`
+}
+func ValidCollectCommandRule(r CollectCommandRule)bool{
+ if len(r.Argv)==0||len(r.Argv)>32||len(r.Cwd)>512||r.Cwd==""||path.Clean(r.Cwd)!=r.Cwd||
+  strings.HasPrefix(r.Cwd,"/")||r.Cwd==".."||strings.HasPrefix(r.Cwd,"../")||
+  strings.ContainsAny(r.Cwd,"\\:\r\n\x00")||!utf8.ValidString(r.Cwd){return false}
+ bytes:=0
+ for i,a:=range r.Argv{
+  bytes+=len(a)
+  if len(a)>512||!utf8.ValidString(a)||strings.ContainsAny(a,"\r\n\x00")||i==0&&strings.TrimSpace(a)==""{return false}
+ }
+ return bytes<=2048
+}
+func ValidCollectCommandApproval(a CollectCommandApproval)bool{
+ return a.Mode=="all"&&a.Rule==nil||a.Mode=="exact"&&a.Rule!=nil&&ValidCollectCommandRule(*a.Rule)
+}
+func SameCollectCommandRule(a,b CollectCommandRule)bool{
+ if a.Cwd!=b.Cwd||len(a.Argv)!=len(b.Argv){return false}
+ for i:=range a.Argv{if a.Argv[i]!=b.Argv[i]{return false}}
+ return true
+}
+func ValidCollectCommandRules(rules []CollectCommandRule)bool{
+ if len(rules)>MaxCollectCommandApprovals{return false}
+ for i,r:=range rules{
+  if !ValidCollectCommandRule(r){return false}
+  for _,old:=range rules[:i]{if SameCollectCommandRule(r,old){return false}}
+ }
+ return true
+}
+// The native request must still pass the installed command schema. For a
+// mixed request EVERY executable action needs live authority. An exact
+// grant binds the literal argv and project-relative cwd, not script bytes.
+func CollectCommandRequestAllowed(request []byte,all bool,rules []CollectCommandRule)bool{
+ if all{return true}
+ if len(rules)==0||!ValidCollectCommandRules(rules){return false}
+ var body struct{Actions []struct{
+  Type string `json:"type"`; Execution string `json:"execution"`; Transport string `json:"transport"`; ProfileName string `json:"profile_name"`
+  Argv []string `json:"argv"`; Cwd string `json:"cwd"`
+ } `json:"actions"`}
+ if json.Unmarshal(request,&body)!=nil||len(body.Actions)==0{return false}
+ found:=false
+ for _,a:=range body.Actions{
+  if !strings.EqualFold(strings.TrimSpace(a.Type),"command")||a.Execution!="run"&&a.Execution!="script"{continue}
+  found=true
+  if a.Transport!=""&&a.Transport!="local"||a.ProfileName!=""{return false}
+  cwd:=a.Cwd;if cwd==""{cwd="."}
+  rule:=CollectCommandRule{Argv:a.Argv,Cwd:cwd}
+  if !ValidCollectCommandRule(rule){return false}
+  matched:=false
+  for _,r:=range rules{if SameCollectCommandRule(r,rule){matched=true;break}}
+  if !matched{return false}
+ }
+ return found
+}
+func (x Session) CollectCommandRequestAllowed(request []byte)bool{
+ return !x.Archived&&x.Owner=="local"&&(x.AutoCollection==nil||*x.AutoCollection)&&CollectCommandRequestAllowed(request,x.AutoExecuteCollection,x.CollectCommandApprovals)
 }
