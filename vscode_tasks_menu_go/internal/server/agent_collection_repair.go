@@ -46,12 +46,15 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   expected="For eligible standalone local commands, explicit execution=run belongs on the command action; omitted execution defaults to read. UCC: cmd execution=run before argv. Current execution consent is required."
   example=`{"actions":[{"type":"command","execution":"run","argv":["python3","known-existing-script.py"],"tail_lines":80}]}`
   if compact{example=agentRepairUCCExample("cmd execution=run tail_lines=80 python3 known-existing-script.py")}
- }else if strings.Contains(message,"recall ")||strings.Contains(message,"journal recall")||strings.Contains(message,"pin operations")||strings.Contains(message,"pin/unpin")||strings.Contains(message,"journal digest"){
-  expected="Recall is a separate compact c call: recall F/H/L start:end (lines), recall C path start:end, recall J<full SHA256> start:end (bytes, <=16 KiB). Quote paths with spaces. Use only existing handles; pin/unpin J and pins are separate calls; Unified pins are run-scoped."
+ }else if strings.Contains(message,"pin operations")||strings.Contains(message,"pin/unpin")||strings.Contains(message,"pins takes no arguments")||strings.Contains(message,"invalid journal digest"){
+  expected="Pin/unpin/pins each require a separate call with only c. pin J plus exact 64 lowercase hex SHA256; unpin the same digest; pins takes no arguments. Use only existing journal evidence; never invent a digest."
+  example=agentRepairUCCExample("pins")
+ }else if strings.Contains(message,"recall ")||strings.Contains(message,"journal recall"){
+  expected="Recall is a separate compact c call: recall F/H/L start:end (1-based inclusive lines, end-start<=400), recall C path start:end, recall J<full SHA256> start:end (bytes, <=16 KiB). Quote paths with spaces. Use only existing handles; pin/unpin J and pins are separate calls; Unified pins are run-scoped."
   example=agentRepairUCCExample("recall F1 1:40")
  }else if compact&&(strings.Contains(message,"invalid read range")||strings.Contains(message,"read requires path and optional separate start:end")){
   expected=ucc.RangeReadGuidance;example=agentRepairUCCExample(ucc.RangeReadExample)
- }else if compact&&(strings.Contains(message,"search missing query line")||strings.Contains(message,"search query missing")||strings.Contains(message,"search requires at least one path")){
+ }else if compact&&(strings.Contains(message,"search missing query line")||strings.Contains(message,"search query missing")||strings.Contains(message,"search requires at least one path")||strings.Contains(message,"search/research unexpected trailing operand")){
   expected=ucc.SearchGuidance;example=agentRepairUCCExample(ucc.SearchExample)
  }else if compact&&(strings.Contains(message,"git requires operation")||strings.Contains(message,"is not read-only allowlisted")){
   expected="Use git followed only by allowlisted read-only operation tokens (e.g. status); no shell flags or command arguments. For other operations use the exact authorized native contract.";example=agentRepairUCCExample("git status")
@@ -78,9 +81,9 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  digest:=sha256.Sum256([]byte(code+"\n"+semantic))
  action:="Repair the original invalid field; preserve valid actions, never invent paths. Examples demonstrate shapes only."
  if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{action="No document delivered. Correct the requested name/part; request catalog once if unknown, then the exact available document part. Do not repeat an unavailable request or switch to unrelated help."}
- if attempt>=2 {action+=" Consult only missing grammar via taskdeck_ai_manifest with arguments {\"name\":\"UCC\"}; do not repeat already delivered help. Then repair the same operation."}
- if attempt>=3 {action+=" Submit only one small native action at a time."}
- if attempt>=4 {action+=" Last automatic repair opportunity: use a different valid native action (overview/find for unknown paths), or checkpoint unresolved work without claiming completion."}
+ if attempt>=2 && code!="AI_MANIFEST_INVALID" && code!="AI_MANIFEST_UNAVAILABLE" {action+=" Consult only missing grammar via taskdeck_ai_manifest with arguments {\"name\":\"UCC\"}; do not repeat already delivered help. Then repair the same operation."}
+ if attempt>=3 && code!="AI_MANIFEST_INVALID" && code!="AI_MANIFEST_UNAVAILABLE" {action+=" Submit only one small native action at a time."}
+ if attempt>=4 {action+=" Last automatic repair opportunity: correct the original request if a distinct valid correction exists, or checkpoint unresolved work without claiming completion."}
  if sshRepair {
   action="Pre-execution routing error. Repair the original read using explicit transport=ssh, exact saved profile_name and execution=read on the same action. Use the exact quoted profile name in the supplied example. Check remote pwd if login directory is unknown; no local aliases, absolute /home operand, fallback or permission bypass. Do not replay completed or UNKNOWN work."
  }

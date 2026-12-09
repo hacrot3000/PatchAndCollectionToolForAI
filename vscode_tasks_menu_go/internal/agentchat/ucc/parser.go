@@ -189,7 +189,9 @@ func Parse(raw string) (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
-			_ = next
+			if next != len(tokens) {
+				return nil, newError(CodeSyntax, lineNo, 0, verb+" unexpected trailing operand; use path then key=value options")
+			}
 			act := map[string]any{"type": verb, "path": p}
 			for k, v := range opts {
 				act[k] = v
@@ -249,7 +251,7 @@ func Parse(raw string) (*Program, error) {
 			pathEnd := 1
 			for pathEnd < len(tokens) {
 				tok := tokens[pathEnd]
-				if quoted[pathEnd] || strings.Contains(tok, "=") || isOptionFlag(tok) {
+				if !quoted[pathEnd] && (strings.Contains(tok, "=") || isOptionFlag(tok)) {
 					break
 				}
 				pathEnd++
@@ -262,9 +264,12 @@ func Parse(raw string) (*Program, error) {
 				}
 				searchPaths = append(searchPaths, p)
 			}
-			opts, flags, _, err := parseOptions(tokens, quoted, pathEnd, lineNo)
+			opts, flags, next, err := parseOptions(tokens, quoted, pathEnd, lineNo)
 			if err != nil {
 				return nil, err
+			}
+			if next != len(tokens) {
+				return nil, newError(CodeSyntax, lineNo, 0, "search/research unexpected trailing operand; paths before options, query on next line")
 			}
 			if len(searchPaths) == 0 {
 				return nil, newError(CodeSyntax, lineNo, 0, "search requires at least one path")
@@ -276,15 +281,21 @@ func Parse(raw string) (*Program, error) {
 					act["context_lines"] = v
 				case "max":
 					act["max_matches"] = v
+				case "coverage":
+					act["report_coverage"] = v
+				case "must":
+					act["must_find"] = v
 				default:
 					act[k] = v
 				}
 			}
-			if flags["coverage"] || flags["report_coverage"] {
-				act["report_coverage"] = true
-			}
-			if flags["must"] || flags["must_find"] {
-				act["must_find"] = true
+			for k, v := range flags {
+				if !v { continue }
+				switch k { case "coverage": k = "report_coverage"; case "must": k = "must_find" }
+				if _, exists := act[k]; exists {
+					return nil, newError(CodeSyntax, lineNo, 0, "duplicate search option "+k)
+				}
+				act[k] = true
 			}
 			if _, explicit := opts["regex"]; !explicit && (verb == "search-r" || flags["regex"]) {
 				act["regex"] = true
@@ -366,7 +377,7 @@ func Parse(raw string) (*Program, error) {
 			pathEnd := 1
 			for pathEnd < len(tokens) {
 				tok := tokens[pathEnd]
-				if quoted[pathEnd] || strings.Contains(tok, "=") || isOptionFlag(tok) {
+				if !quoted[pathEnd] && (strings.Contains(tok, "=") || isOptionFlag(tok)) {
 					break
 				}
 				pathEnd++
@@ -379,9 +390,12 @@ func Parse(raw string) (*Program, error) {
 				}
 				researchPaths = append(researchPaths, p)
 			}
-			opts, flags, _, err := parseOptions(tokens, quoted, pathEnd, lineNo)
+			opts, flags, next, err := parseOptions(tokens, quoted, pathEnd, lineNo)
 			if err != nil {
 				return nil, err
+			}
+			if next != len(tokens) {
+				return nil, newError(CodeSyntax, lineNo, 0, "search/research unexpected trailing operand; paths before options, query on next line")
 			}
 			act := map[string]any{"type": "research"}
 			if len(researchPaths) > 0 {
@@ -449,9 +463,12 @@ func Parse(raw string) (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
-			opts, _, _, err := parseOptions(tokens, quoted, 3, lineNo)
+			opts, flags, next, err := parseOptions(tokens, quoted, 3, lineNo)
 			if err != nil {
 				return nil, err
+			}
+			if next != len(tokens) || len(flags) != 0 {
+				return nil, newError(CodeSyntax, lineNo, 0, "symbol unexpected trailing operand or flag; use sym path name then key=value options")
 			}
 			act := map[string]any{"type": "symbol", "path": p, "symbol": tokens[2]}
 			for k, v := range opts {
@@ -512,7 +529,7 @@ func Parse(raw string) (*Program, error) {
 			actions = append(actions, map[string]any{"type": "file", "path": "current:" + ref})
 			actionCount++
 		case "recall":
-			return nil, newError(CodeUnsupported, lineNo, 0, "recall is an immutable UCE snapshot read, not a current COLLECT path; use taskdeck_edit or targeted COLLECT")
+			return nil, newError(CodeUnsupported, lineNo, 0, "recall must be a separate taskdeck_collect_workspace call with only c; use recall F1 1:40 or recall C1 path 1:40; never taskdeck_edit")
 		case "ext":
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, 0, "ext requires native action JSON")
@@ -545,6 +562,9 @@ func Parse(raw string) (*Program, error) {
 			act := map[string]any{"type": native, "path": p}
 			for k, v := range opts {
 				act[k] = v
+			}
+			if len(tokens) > next+1 {
+				return nil, newError(CodeSyntax, lineNo, 0, verb+" unexpected trailing operand; at most one name after options")
 			}
 			if len(tokens) > next {
 				act["name"] = tokens[next]

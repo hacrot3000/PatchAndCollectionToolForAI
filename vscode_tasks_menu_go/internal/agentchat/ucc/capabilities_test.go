@@ -57,3 +57,14 @@ func TestSearchAdvertisedExampleCompiles(t *testing.T) {
  if len(p.Actions) != 1 || p.Actions[0]["type"] != "search" || p.Actions[0]["query"] != "TaskDeck" { t.Fatalf("wrong search lowering: %+v", p.Actions) }
  if _, err = CompileRequest(SearchExample); err != nil { t.Fatal(err) }
 }
+
+func TestSearchQuotedPathsAndNoDiscardedFlags(t *testing.T) {
+ p,err:=Parse("search \"src/a b.go\" ctx=2 respect_gitignore coverage\nneedle")
+ if err!=nil{t.Fatal(err)}
+ a:=p.Actions[0]; paths:=a["paths"].([]string)
+ if len(paths)!=1||paths[0]!="src/a b.go"||a["respect_gitignore"]!=true||a["report_coverage"]!=true{t.Fatal(a)}
+ if _,err=CompileRequest("search \"src/a b.go\" ctx=2 respect_gitignore coverage\nneedle");err!=nil{t.Fatal(err)}
+ for _,raw:=range []string{"search . ctx=2 extra\nneedle","research . ctx=2 extra\nneedle","overview . extra","sym a.go main extra","dec a.bin name extra","search . collect\nneedle"} {
+  if _,err:=CompileRequest(raw);err==nil{t.Fatal("silently discarded operand",raw)}
+ }
+}

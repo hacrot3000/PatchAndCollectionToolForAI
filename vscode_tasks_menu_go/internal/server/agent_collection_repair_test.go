@@ -404,3 +404,14 @@ func TestAgentSearchRepairKeepsOriginalActionFamily(t *testing.T) {
  if _,err=ucc.CompileRequest(c);err!=nil{t.Fatal(err)}
  compact,ok:=agentchat.CompactCollectionDiagnostic(raw);if !ok||!strings.Contains(compact,"next nonempty line")||strings.Contains(compact,"read HANDOFF.md"){t.Fatal(compact)}
 }
+
+func TestAgentPinAndManifestRepairKeepToolFamily(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","pins takes no arguments",1)
+ var receipt struct{Validation struct{Example string;Expected string}}
+ if json.Unmarshal([]byte(raw),&receipt)!=nil{t.Fatal(raw)}
+ got,ok,err:=agentParseCompactRecall(receipt.Validation.Example)
+ if !ok||err!=nil||got.Operation!="pins"{t.Fatal(raw,err)}
+ raw=agentCollectionRepairFeedback("AI_MANIFEST_INVALID","invalid part",4)
+ if strings.Contains(raw,"overview/find")||strings.Contains(raw,"one small native action")||strings.Contains(raw,"name=UCC"){t.Fatal(raw)}
+}
