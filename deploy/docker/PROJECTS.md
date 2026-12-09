@@ -45,6 +45,8 @@ Root filesystem chỉ đọc bảo vệ bản cài mặc định, không phải 
 
 ## Vận hành và nâng cấp
 
+Trên Docker host, chạy `sudo bash manager.sh` (hoặc `bash manager.sh` nếu đã là root). Dùng mũi tên lên/xuống rồi Enter hoặc nhập số rồi Enter. Menu gọi `taskdeck-projects.py` cùng thư mục để cấu hình, bootstrap, đồng bộ, dừng, khởi động lại, xem log, build và update. Tạo project mới chỉ áp dụng cho thư mục chưa tồn tại; menu không đổi ownership đệ quy. Các thao tác có thể ngắt session yêu cầu xác nhận. Mật khẩu admin do TaskDeck hỏi trực tiếp và không được menu lưu.
+
 ```sh
 # Chỉ cho môi trường tin cậy hoặc thử nghiệm riêng, KHÔNG dùng với executor không tin cậy:
 sudo python3 taskdeck-projects.py sync demo --trusted-execution

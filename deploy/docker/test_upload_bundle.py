@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / 'deploy-taskdeck.local.sh'
 EXPECTED = {'Dockerfile.projects', 'Dockerfile.projects.dockerignore', 'external-ini.py',
             'project-entrypoint.sh', 'taskdeck-projects.py', 'projects-smoke.ini',
-            'projects-smoke.py', 'PROJECTS.md', 'PROJECTS-ISOLATION.md'}
+            'projects-smoke.py', 'manager.sh', 'PROJECTS.md', 'PROJECTS-ISOLATION.md'}
 
 
 class UploadBundleTest(unittest.TestCase):
