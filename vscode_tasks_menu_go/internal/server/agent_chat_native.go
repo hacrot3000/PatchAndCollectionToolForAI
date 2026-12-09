@@ -119,6 +119,8 @@ func agentExactPatchSelection(state session.ProtocolState, name string) (patchPr
 
 // Internal dispatch marker; never accepted from browser JSON.
 type agentNativeRunOriginKey struct{}
+// Internal exact-selection capability, never accepted from HTTP fields.
+type agentNativeSelectionOriginKey struct{}
 
 const agentNativeRunLabelSuffix = " · AI Agent"
 
@@ -178,7 +180,7 @@ func (s *Server) agentSelectNativeQueue(ctx context.Context, r *http.Request, se
     if err:=s.agentLivePatchAdmission(timeout,aiPlanOwner(r));err!=nil{return "",0,err}
 				payload, _ := json.Marshal(selection)
 				endpoint := "/api/sessions/" + sessionID + "/prompt-response"
-				request, e := http.NewRequestWithContext(timeout, http.MethodPost, endpoint, bytes.NewReader(payload))
+				request, e := http.NewRequestWithContext(context.WithValue(timeout,agentNativeSelectionOriginKey{},true), http.MethodPost, endpoint, bytes.NewReader(payload))
 				if e != nil {
 					return "", 0, e
 				}

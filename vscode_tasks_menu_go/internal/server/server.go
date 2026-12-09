@@ -2519,7 +2519,7 @@ func (s *Server) sharedSessionWebSocket(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	meta, ok := s.Sessions.Metadata(id)
-	if !ok || !sharedSessionVisible(principal, meta) {
+	if !ok || sharedAgentNativePatch(meta) || !sharedSessionVisible(principal, meta) {
 		writePermissionDenied(w)
 		return
 	}

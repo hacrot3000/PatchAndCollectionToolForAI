@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+ "strings"
 
 	"bletonfc/vscode_tasks_menu/internal/identity"
 	"bletonfc/vscode_tasks_menu/internal/session"
@@ -106,7 +107,18 @@ func (s *Server) auditSharedSessionStart(r *http.Request, meta session.Metadata,
 	s.appendSharedAudit(r, &principal, nil, action, "session", meta.ID, "success", details)
 }
 
+// Label is stamped by the server when it launches an Agent worker; Title
+// is user-editable and must never be used for this security decision.
+func sharedAgentNativePatch(meta session.Metadata)bool{
+ return meta.Kind==tasks.SessionKindPatch&&strings.HasSuffix(meta.Label,agentNativeRunLabelSuffix)
+}
+func sharedAgentNativeOwner(principal identity.Principal,meta session.Metadata)bool{
+ return meta.ProjectID!=""&&meta.ProjectID==string(principal.ProjectID)&&meta.OwnerUserID!=""&&meta.OwnerUserID==string(principal.UserID)
+}
 func sharedSessionVisible(principal identity.Principal, meta session.Metadata) bool {
+ if sharedAgentNativePatch(meta){
+  return sharedAgentNativeOwner(principal,meta)&&(principal.Allowed(identity.PermissionPatchView)||principal.Allowed(identity.PermissionPatchHistory))
+ }
 	if meta.ProjectID == "" || meta.ProjectID != string(principal.ProjectID) {
 		return false
 	}
@@ -140,6 +152,7 @@ func sharedTerminalControlAllowed(principal identity.Principal, meta session.Met
 }
 
 func sharedSessionControlAllowed(principal identity.Principal, meta session.Metadata) bool {
+ if sharedAgentNativePatch(meta){return false} // no raw PTY control; use the exact Agent ledger
 	if meta.ProjectID == "" || meta.ProjectID != string(principal.ProjectID) {
 		return false
 	}
@@ -159,6 +172,11 @@ func sharedSessionControlAllowed(principal identity.Principal, meta session.Meta
 }
 
 func sharedSessionActionAllowed(principal identity.Principal, meta session.Metadata, method, action string) bool {
+ if sharedAgentNativePatch(meta){
+  // Raw protocol/PTY may include the global native queue and History.
+  // The conversation execution endpoint exposes only bound evidence.
+  return method==http.MethodGet&&action==""&&sharedSessionVisible(principal,meta)
+ }
 	if meta.ProjectID == "" || meta.ProjectID != string(principal.ProjectID) {
 		return false
 	}
@@ -227,7 +245,16 @@ func (s *Server) authorizeSharedSessionItem(w http.ResponseWriter, r *http.Reque
 		http.NotFound(w, r)
 		return false
 	}
-	if !sharedSessionActionAllowed(principal, meta, r.Method, action) {
+	if sharedAgentNativePatch(meta){
+  if !sharedAgentNativeOwner(principal,meta){http.NotFound(w,r);return false}
+  // Only a server-owned exact selection, not a browser POST, can dispatch
+  // the previously approved package. Keep existing mutation/resource gates.
+  if r.Method==http.MethodPost&&action=="prompt-response"&&r.Context().Value(agentNativeSelectionOriginKey{})==true {
+   if !principal.Allowed(identity.PermissionPatchRun)||s.agentLivePatchAdmission(r.Context(),"user:"+string(principal.UserID))!=nil{writePermissionDenied(w);return false}
+   return true
+  }
+ }
+ if !sharedSessionActionAllowed(principal, meta, r.Method, action) {
 		s.appendSharedAudit(r, &principal, nil, "authorization.denied", "session", id, "denied", map[string]any{
 			"method": r.Method,
 			"action": action,
