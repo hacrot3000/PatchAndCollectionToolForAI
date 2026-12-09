@@ -1399,3 +1399,7 @@ Checkboxes in this reusable batch checklist are a template, not work-package cou
 - No source or runtime configuration change. All new deliverables still PLANNED; no CI/manual test or real host acceptance claimed.
 - Decisions pending Phase 0: exact schema/API naming, actual path layout and Git metadata mount compatibility, per-workspace executor/profile limits, real project tasks.json/script compatibility, current MU physical storage and executor integration status. Do not treat illustrative contracts as already implemented.
 - Next implementation: B00 / WS-01.01, inspect actual HEAD and complete concrete call-site inventory; then chốt schema/resolver contract before routing new write/exec lanes.
+
+### PLAN-02 — Small-context local coder execution handbook (2026-12-09)
+
+Use [MULTI_WORKSPACE_CODER_EXECUTION.md](MULTI_WORKSPACE_CODER_EXECUTION.md) when assigning implementation to a small-context coder AI in TaskDeck local. It contains 341 bounded work cards (27 route audits, SET-01, 276 canonical subtasks and 37 acceptance cases), a persistent checkpoint, an explicit B00–B15 dispatch order and short resume instructions. Read only the current card and relevant source/contract ranges. This is an execution aid, not a second architecture or permission grant; this Master Plan remains canonical. No preemptive compaction, no self-update/restart of the running coder host, no production side effects, and no fake test PASS. All source/verification work remains PLANNED. Handbook source commit: `e1a865986a4e8f8270ae4db3e428781dfd52e49f`.
