@@ -1020,6 +1020,13 @@ Các checkbox dưới đây là **subtask chưa thực hiện**, không phải y
 
 **Initial subtask count:** 276; 0/276 verified. Parent total remains 41. Update counts from actual checkbox state, not estimates.
 
+| Group | Parent IDs | Subtasks | Verified |
+|---|---:|---:|---:|
+| Core | 13 | 104 | 0 |
+| Tasks | 14 | 82 | 0 |
+| AI Agent | 14 | 90 | 0 |
+| Total | 41 | 276 | 0 |
+
 ## 15. Detailed contracts — chuẩn chung trước khi viết adapters
 
 Các schema, tên field và endpoint dưới đây là thiết kế target, không phải claim API đã tồn tại. WS-01 phải chốt version, kiểu dữ liệu, giới hạn và compatibility dựa trên store hiện hành. Không thêm database mới chỉ vì ví dụ dùng relational schema; dùng transaction/CAS và durable recovery có sẵn nếu đáp ứng invariant.
@@ -1388,7 +1395,7 @@ Checkboxes in this reusable batch checklist are a template, not work-package cou
 
 - Retain original 41 parent IDs, 37 mandatory matrix cases and architectural goals.
 - Section 14 adds 276 uniquely identified subtasks with dependency contract, source anchors and per-parent Definition of Done.
-- Sections 15–19 add target data/API/operation contracts, lifecycle/error policy, 28 initial route inventory lanes, UI page/control behavior, scenario procedures, fixture/evidence design, 16 implementation batches and requirements traceability.
+- Sections 15–19 add target data/API/operation contracts, lifecycle/error policy, 27 initial route inventory lanes, UI page/control behavior, scenario procedures, fixture/evidence design, 16 implementation batches and requirements traceability.
 - No source or runtime configuration change. All new deliverables still PLANNED; no CI/manual test or real host acceptance claimed.
 - Decisions pending Phase 0: exact schema/API naming, actual path layout and Git metadata mount compatibility, per-workspace executor/profile limits, real project tasks.json/script compatibility, current MU physical storage and executor integration status. Do not treat illustrative contracts as already implemented.
 - Next implementation: B00 / WS-01.01, inspect actual HEAD and complete concrete call-site inventory; then chốt schema/resolver contract before routing new write/exec lanes.
