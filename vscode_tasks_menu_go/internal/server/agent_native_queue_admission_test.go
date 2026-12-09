@@ -6,6 +6,7 @@ import (
  "net/http/httptest"
  "os"
  "path/filepath"
+ "strings"
  "testing"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
@@ -39,6 +40,10 @@ func TestSharedNativeUCEQueueRetainsAuthenticatedPrincipal(t *testing.T){
   queued,e:=s.agentQueueUCE(ctx,owner,"shared-queue-test","call-1","test",p,res,native,digest)
   if e!=nil{t.Fatal(e)}
   if queued.Receipt.SHA256!=digest{t.Fatal("approval digest changed")}
+  if !isAgentPrivateQueueName(queued.Receipt.Name)||strings.Contains(queued.Receipt.Name,"test"){t.Fatal("private package name is not opaque")}
+  a,e:=s.agentPrivateQueueName(ctx,agentPrivateQueueOrigin{owner,"shared-queue-test"});if e!=nil{t.Fatal(e)}
+  b,e:=s.agentPrivateQueueName(ctx,agentPrivateQueueOrigin{owner,"other-conversation"});if e!=nil{t.Fatal(e)}
+  if a==b||a[:len(agentPrivateQueuePrefix)+32]==b[:len(agentPrivateQueuePrefix)+32]{t.Fatal("conversation namespaces collided")}
   if e=s.agentVerifyQueuedPackage(queued.Receipt);e!=nil{t.Fatal(e)}
   w.WriteHeader(http.StatusNoContent)
  }))

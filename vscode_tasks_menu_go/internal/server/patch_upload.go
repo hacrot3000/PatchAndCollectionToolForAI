@@ -72,6 +72,7 @@ func (s *Server) patchUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "PATCH/COLLECT upload must be .zip, .tar, .tgz, or .tar.gz", http.StatusUnsupportedMediaType)
 		return
 	}
+	if isAgentPrivateQueueName(name){http.Error(w,"reserved Agent package namespace",403);return}
 	dir, err := s.patchUploadDir()
 	if err != nil {
 		http.Error(w, "patchs queue directory is unavailable or unsafe", http.StatusConflict)

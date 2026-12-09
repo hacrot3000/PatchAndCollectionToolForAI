@@ -634,7 +634,7 @@ def _resume_items(root: Path, previous: dict[str, object] | None) -> list[str]:
         return []
     out: list[str] = []
     for value in raw:
-        if isinstance(value, str) and (root / "patchs" / value).is_file():
+        if isinstance(value, str) and (not _agent_private_queue_name(value) or value == _agent_exact_queue_name()) and (root / "patchs" / value).is_file():
             out.append(value)
     return out
 
@@ -853,7 +853,7 @@ def _history_cleanup_plan(root: Path) -> dict[str, object]:
     plan so retention/pin/IDLE semantics cannot diverge between interfaces.
     """
     pins = _load_pinned_runs(root)
-    entries = list(reversed(_history_entries(root)))  # oldest -> newest
+    entries = [(p, d) for p, d in reversed(_history_entries(root)) if not _agent_private_report(d)]  # oldest -> newest; preserve private evidence
     candidates: list[tuple[Path, dict[str, object], str]] = []
     candidate_keys: set[str] = set()
 
@@ -922,6 +922,8 @@ def _cleanup_history(root: Path) -> dict[str, int]:
 
 def _write_run_report(root: Path, report: dict[str, object]) -> None:
     report["project_identity"] = ensure_project_identity(root)
+    if _agent_private_queue_name(_agent_exact_queue_name()):
+        report["private_agent_queue"] = True
     out = _artifact_run_root(root)
     try:
         _atomic_json(out / "LAST_RUN.json", report)
@@ -3542,6 +3544,21 @@ def _print_local_duplicate_skips(duplicates: list[LocalDuplicate], *, stream=Non
             print("   Ignore move: FAILED — file remains in patchs/", file=out)
 
 
+# TASKDECK_AGENT_PRIVATE_QUEUE_V1: reserved namespace, not a manual queue.
+_AGENT_PRIVATE_QUEUE_PREFIX = "PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_"
+
+
+def _agent_private_queue_name(name: object) -> bool:
+    return isinstance(name, str) and name.upper().startswith(_AGENT_PRIVATE_QUEUE_PREFIX)
+
+
+def _agent_private_report(report: dict[str, object]) -> bool:
+    return report.get("private_agent_queue") is True or any(
+        _agent_private_queue_name(name) for name in (report.get("selected") or [])
+    ) or any(isinstance(row, dict) and _agent_private_queue_name(row.get("name"))
+             for row in (report.get("results") or []))
+
+
 # TASKDECK_AGENT_EXACT_QUEUE_V1: server-owned exact approved package only.
 def _agent_exact_queue_name() -> str:
     name = os.environ.get("TASKDECK_PATCH_AGENT_EXACT_NAME", "")
@@ -3574,6 +3591,8 @@ def discover_queue(root: Path):
 
     candidates = (directory / exact_name,) if exact_name else directory.iterdir()
     for path in candidates:
+        if _agent_private_queue_name(path.name) and path.name != exact_name:
+            continue  # do not even emit a skipped warning for a private item
         try:
             if path.is_symlink():
                 warnings.append(f"SKIPPED symlink queue entry: patchs/{path.name}")
@@ -4825,6 +4844,8 @@ def _history_age_cleanup_plan(
     pins = _load_pinned_runs(root)
     candidates: list[tuple[Path, dict[str, object]]] = []
     for path, report in _visible_history_entries(root):
+        if _agent_private_report(report):
+            continue
         run_id = str(report.get("run_id") or "")
         if not run_id or run_id in pins:
             continue
@@ -5435,6 +5456,8 @@ def _delete_history(root: Path, run_id: str) -> int:
     if found is None:
         print(f"Run not found: {run_id}", file=sys.stderr); return 2
     path, _report = found
+    if _agent_private_report(_report):
+        print("Private Agent evidence requires owner-bound recovery.", file=sys.stderr); return 2
     try: path.unlink()
     except OSError as exc:
         print(f"Cannot delete history record: {exc}", file=sys.stderr); return 2
@@ -5942,6 +5965,9 @@ def _delete_indexes(
     failures: list[str] = []
     for i in sorted(indexes, reverse=True):
         victim = items[i]
+        if _agent_private_queue_name(victim.name):
+            failures.append("Private Agent queue item requires owner-bound recovery")
+            continue
         target = root / "patchs" / victim.name
         registry_rows = [row for row in _unresolved_failure_rows(root) if _failure_row_matches_queue_item(root, row, victim)]
         try:
@@ -6995,6 +7021,8 @@ def _build_batch_plan(root: Path, chosen: list[QueueItem], available: list[Queue
             if dependency_related or target_related or declaration_related:
                 related.append((idx, meta))
         if related:
+            if _agent_private_queue_name(failed_name) or _agent_private_queue_name(failed_queue_name):
+                raise BatchPlanError("Related private Agent predecessor requires owner-bound recovery", kind="private_predecessor_review_required")
             related_contexts.append({
                 "failed_row": failed_row,
                 "bound_failed": bound_failed,
@@ -7252,6 +7280,9 @@ def _apply_previous_failure_action(root: Path, action: dict[str, object] | None)
     queue_name = str(action.get("queue_file") or logical_name)
     if not queue_name or Path(queue_name).name != queue_name:
         action["result"] = "identity_invalid"
+        return action
+    if _agent_private_queue_name(queue_name):
+        action["result"] = "private_predecessor_review_required"
         return action
     src = root / "patchs" / queue_name
     if not src.is_file() or src.is_symlink():
@@ -8010,6 +8041,8 @@ def _bind_recovery_queue_row(root: Path, row: dict[str, object]) -> dict[str, ob
     """
     queue_name = _recovery_row_queue_name(row)
     if not queue_name or Path(queue_name).name != queue_name:
+        return None
+    if _agent_private_queue_name(queue_name) and queue_name != _agent_exact_queue_name():
         return None
     patch_root = root / "patchs"
     path = patch_root / queue_name
@@ -9614,6 +9647,9 @@ def _run_queue(
         user_not_selected_names[:] = [item.name for item in items if item.name not in chosen_names_for_audit]
         if user_not_selected_names:
             print(f"USER NOT SELECTED: {len(user_not_selected_names)} runnable package(s) preserved in patchs/")
+
+    if any(_agent_private_queue_name(item.name) and item.name != exact_name for item in chosen):
+        raise QueueSafetyError("private Agent package requires exact approved selection")
 
     # Resolve dependency order and enforce unresolved-predecessor handling before source changes.
     planner_observed_meta: dict[str, PatchMeta] = {}

@@ -18,6 +18,6 @@ func requireAgentExactNativeRuntime(workspace string)error{
  if runtime.Kind!=patchtool.KindBundledEntry{return errors.New("shared Agent requires bundled runtime")}
  source,err:=os.ReadFile(filepath.Join(filepath.Dir(runtime.Path),"_patch_lib","python_patch_queue_dispatcher.py"))
  if err!=nil{return err}
- if !strings.Contains(string(source),"TASKDECK_AGENT_EXACT_QUEUE_V1"){return errors.New("runtime lacks exact Agent queue support")}
+ if !strings.Contains(string(source),"TASKDECK_AGENT_EXACT_QUEUE_V1")||!strings.Contains(string(source),"TASKDECK_AGENT_PRIVATE_QUEUE_V1"){return errors.New("runtime lacks exact Agent queue support")}
  return nil
 }

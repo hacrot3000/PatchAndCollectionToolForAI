@@ -173,4 +173,26 @@ with tempfile.TemporaryDirectory() as td:
         m.discover_queue(root)
         assert stale.exists(), "preserve mode deleted a stale recovery input"
 
+with tempfile.TemporaryDirectory() as td:
+    root=Path(td); p=root/'patchs'; p.mkdir()
+    private=p/('PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_'+'a'*32+'_'+'b'*32+'.zip')
+    manual=p/'manual.zip'
+    with zipfile.ZipFile(private,'w') as z:
+        z.writestr('PATCH_TOOL_MANIFEST.json','{}')
+    manual.write_bytes(private.read_bytes())
+    sha=hashlib.sha256(private.read_bytes()).hexdigest()
+    with patch.dict(os.environ,{"TASKDECK_PATCH_AGENT_EXACT_NAME":"","TASKDECK_PATCH_AGENT_EXACT_SHA256":""}):
+        items,w=m.discover_queue(root)
+        assert [i.name for i in items]==[manual.name]
+        assert not any(private.name in x for x in w)
+        assert m._bind_recovery_queue_row(root,{"name":private.name,"kind":"PATCH"}) is None
+        assert m._delete_indexes(root,[m.QueueItem(private.name,"PATCH")],{0},{0})[2]==[]
+        assert private.exists()
+    with patch.dict(os.environ,{"TASKDECK_PATCH_AGENT_EXACT_NAME":private.name,"TASKDECK_PATCH_AGENT_EXACT_SHA256":sha}):
+        items,w=m.discover_queue(root)
+        assert [i.name for i in items]==[private.name]
+    assert m._agent_private_report({"selected":[private.name]})
+    assert not m._agent_private_report({"selected":[manual.name]})
+    assert m._agent_private_report({"private_agent_queue":True})
+
 print('PASS: v6.20.2 queue recognizes PATCH/COLLECT structurally and skips non-patch artifacts')

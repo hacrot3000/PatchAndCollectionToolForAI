@@ -333,13 +333,25 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 		prefix = "CODE_COLLECTION_REQUEST_CLEAR_TEXT_"
 	}
 	filename := fmt.Sprintf("%s%s_%s_%s.zip", prefix, slug, time.Now().UTC().Format("20060102T150405"), hex.EncodeToString(salt[:]))
+    private:=false
+    if origin,ok:=r.Context().Value(agentPrivateQueueOriginKey{}).(agentPrivateQueueOrigin);ok&&s.Config.SharedServerEnabled{
+        if request.Kind=="collect"{http.Error(w,"private Agent queue only supports PATCH",403);return}
+        var nameErr error
+        filename,nameErr=s.agentPrivateQueueName(r.Context(),origin)
+        if nameErr!=nil{http.Error(w,"private Agent queue admission unavailable",409);return}
+        private=true
+    }else if isAgentPrivateQueueName(filename){http.Error(w,"reserved Agent package namespace",403);return}
 	resourceID := filepath.ToSlash(filepath.Join("patchs", filename))
 	lease, ok := s.acquireSharedMutation(w, r, "patch.upload", resourceID)
 	if !ok {
 		return
 	}
 	defer s.releaseSharedMutation(lease)
-	target := filepath.Join(dir, filename)
+    if private{
+        origin:=r.Context().Value(agentPrivateQueueOriginKey{}).(agentPrivateQueueOrigin)
+        if e:=s.agentNativeQueueAdmission(r.Context(),origin.owner);e!=nil||!s.agentPrivateQueuePublicationReady(){http.Error(w,"private Agent publication refused; close old native Patch sessions",409);return}
+    }
+	 target := filepath.Join(dir, filename)
 	// Publish only a completely written ZIP. A queue refresh must never
 	// discover a partially written manifest or Python payload.
 	file, err := os.CreateTemp(dir, ".taskdeck-patch-paste-*")

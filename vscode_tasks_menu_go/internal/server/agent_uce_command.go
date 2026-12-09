@@ -102,7 +102,7 @@ func (s *Server) agentQueueUCECommand(ctx context.Context, owner, sessionID, cal
 		return agentUCEResult{}, err
 	}
 	if err:=s.agentNativeQueueAdmission(ctx,owner);err!=nil{return agentUCEResult{},err}
- req, err := http.NewRequestWithContext(ctx,http.MethodPost, "/api/patch/paste", bytes.NewReader(request))
+ req, err := http.NewRequestWithContext(context.WithValue(ctx,agentPrivateQueueOriginKey{},agentPrivateQueueOrigin{owner,sessionID}),http.MethodPost, "/api/patch/paste", bytes.NewReader(request))
 	if err != nil {
 		return agentUCEResult{}, err
 	}

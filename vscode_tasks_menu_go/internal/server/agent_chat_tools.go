@@ -103,7 +103,7 @@ func findAgentToolCall(history []agentchat.HistoryItem, callID string) (agentcha
 // agentQueueViaNativePaste calls the pre-existing validated Patch Paste queue
 // entrypoint in-process. It DOES NOT execute Python or bypass native Patch
 // schema / project-key checks. The caller must separately authorize patch.run.
-func (s *Server) agentQueueViaNativePaste(r *http.Request, args agentPatchArguments) (patchUploadResult, error) {
+func (s *Server) agentQueueViaNativePaste(r *http.Request, args agentPatchArguments,sessionID string) (patchUploadResult, error) {
 	if err:=s.agentNativeQueueAdmission(r.Context(),aiPlanOwner(r));err!=nil{return patchUploadResult{},err}
  kind, body := args.pastePayload()
 	input, err := json.Marshal(patchPasteRequest{Kind: kind, Name: args.Name, Text: body})
@@ -117,7 +117,7 @@ func (s *Server) agentQueueViaNativePaste(r *http.Request, args agentPatchArgume
 	req.Header.Set("Content-Type", "application/json")
 	// Preserve verified auth/owner and browser origin context for native lease
 	// and mutation audit. The handler is reused, never reimplemented.
-	req = req.WithContext(r.Context())
+	req = req.WithContext(context.WithValue(r.Context(),agentPrivateQueueOriginKey{},agentPrivateQueueOrigin{aiPlanOwner(r),sessionID}))
 	rec := httptest.NewRecorder()
 	s.patchPaste(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -669,7 +669,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			x.AppendEvent("uce_proposal_persist_failed", "waiting_tool", callID, persistErr.Error())
 		}else{ownUCEArtifact=ownArtifact}
 	} else {
-		receipt, err = s.agentQueueViaNativePaste(r, arguments)
+		receipt, err = s.agentQueueViaNativePaste(r, arguments,sessionID)
 	}
 	if err != nil {
 		x.ToolCalls[idx].Status = "unknown"
