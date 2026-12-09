@@ -463,7 +463,10 @@ func (s *Server) projectTree(w http.ResponseWriter, r *http.Request) {
 		if isTaskDeckSwapName(entry.Name()) {
 			continue
 		}
-        if s.Config.SharedServerEnabled && isTaskDeckManagedProjectPath(entry.Name()) { continue }
+        if s.Config.SharedServerEnabled {
+            rel,relErr:=filepath.Rel(rootView.Path,filepath.Join(dir,entry.Name()))
+            if relErr!=nil||isTaskDeckManagedProjectPath(filepath.ToSlash(rel)){continue}
+        }
         if s.Config.SharedServerEnabled {
             // Hide aliases to managed state too: a symlink can have a
             // harmless display name while resolving into private .vscode.

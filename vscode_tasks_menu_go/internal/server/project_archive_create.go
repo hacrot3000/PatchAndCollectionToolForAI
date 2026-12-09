@@ -33,6 +33,7 @@ type projectArchiveSource struct {
 	Info os.FileInfo
 	Base string
     HideManaged bool
+    ManagedRoot string
 }
 
 func decodeProjectArchiveJSON(w http.ResponseWriter, r *http.Request, value any) error {
@@ -80,7 +81,9 @@ func (s *Server) collectProjectArchiveSources(paths []string, outputVirtual stri
 			return nil, fmt.Errorf("unsupported archive input: %s", virtual)
 		}
 		base := pathpkg.Base(strings.ReplaceAll(virtual, "\\", "/"))
-		sources = append(sources, projectArchiveSource{Virtual: virtual, Path: resolved, Info: info, Base: base, HideManaged:s.Config.SharedServerEnabled})
+		rootView,_,rootErr:=s.projectRootForVirtualPath(virtual)
+        if rootErr!=nil{return nil,rootErr}
+        sources = append(sources, projectArchiveSource{Virtual: virtual, Path: resolved, Info: info, Base: base, HideManaged:s.Config.SharedServerEnabled,ManagedRoot:rootView.Path})
 	}
 	sort.Slice(sources, func(i, j int) bool { return sources[i].Virtual < sources[j].Virtual })
 	return sources, nil
@@ -116,7 +119,10 @@ func walkProjectArchiveSource(source projectArchiveSource, budget *projectArchiv
         if source.HideManaged {
             original:=source.Virtual
             if rel!="." { original=pathpkg.Join(original,filepath.ToSlash(rel)) }
-            if isTaskDeckManagedProjectPath(original){return nil}
+            if isTaskDeckManagedProjectPath(original)||(source.ManagedRoot!=""&&sharedManagedResolvedPath(source.ManagedRoot,current)){
+                if info.IsDir(){return filepath.SkipDir}
+                return nil
+            }
         }
 		budget.entries++
 		if budget.entries > maxProjectArchiveEntries {

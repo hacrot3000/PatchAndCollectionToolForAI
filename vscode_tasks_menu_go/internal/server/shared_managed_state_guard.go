@@ -15,6 +15,13 @@ func isTaskDeckManagedProjectPath(value string) bool {
  clean:=strings.ReplaceAll(strings.TrimSpace(value),"\\","/")
  clean=path.Clean(clean)
  if clean=="."||clean=="/" {return false}
+ // These are reserved runtime directories at the project root, not
+ // ordinary source. Never expose their raw bytes via generic file APIs:
+ // they contain immutable source snapshots, model proposals and receipts.
+ lower:=strings.ToLower(strings.TrimPrefix(clean,"/"))
+ for _,prefix:=range []string{"uce","ucm","patchs","artifacts/patch_tool","artifacts/patch_tool_code_collections"}{
+  if lower==prefix||strings.HasPrefix(lower,prefix+"/"){return true}
+ }
  for _,part:=range strings.Split(clean,"/"){
   if strings.HasPrefix(strings.ToLower(part),"vscode_tasks_menu.") {
    return true
