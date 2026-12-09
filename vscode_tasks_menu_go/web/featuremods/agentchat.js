@@ -2200,6 +2200,7 @@ function agentFeedbackWaitMessage(session){
   repair_repeated_denial:'Auto-send paused · identical rejected operation repeated. Change the corrective approach or model.',
   repair_unverified_history_limit:'Auto-send paused · cannot verify prior repair identities safely.',
   feedback_already_attempted:'Tool feedback was already attempted · inspect delivery status.',
+  historical_feedback_not_current:'Auto-send paused · a rejected sibling belongs to a different provider turn. Inspect delivery history.' ,
   explicit_owner_action_required:'Send the verified result explicitly for this owner.',
   no_current_pending_result:'No current pending tool result · refresh the conversation.'
  };
