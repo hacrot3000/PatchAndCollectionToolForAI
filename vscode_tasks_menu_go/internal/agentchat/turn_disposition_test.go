@@ -464,3 +464,49 @@ func TestTurnDispositionReportedTestsAndAmbiguousBlockers(t *testing.T){
  y.History=append(y.History,HistoryItem{Type:"assistant",Content:answer});RecordTurnDisposition(&y,answer)
  if !StandaloneAutoContinueCandidate(y){t.Fatal("concrete next action lost after clarification")}
 }
+ 
+func TestAcknowledgedSuccessAmbiguousRecheckAtNoProgressLimit(t *testing.T){
+ report:="Đã rà soát tiếp phần labels/revision và mount common:\n\n"+
+ "    Inventory vận hành yêu cầu các nhãn manager, project, ID, schema và revision. Model review chưa có contract revision phù hợp; bản tính thử đã được loại bỏ vì chưa xử lý rõ nguy cơ đưa path hoặc cấu hình nhạy cảm vào dữ liệu hash. Không gắn nhãn manager thật cho model giả.\n"+
+ "    Mount common/static/JKS vẫn cần thiết kế: validator hiện từ chối source chồng lấn trong cùng ID, nên cần xác minh cách chia sẻ RO mà không chồng lấn vùng RW và kiểm tra symlink/quyền trên host.\n\n"+
+ "Đã ghi phần còn thiếu trong docker/logic/IMPLEMENTATION_PROGRESS.md. Các fixture restart/grace/GID mới vẫn NOT_RUN; không chạy Docker, JVM, build hay deploy. CLI thao tác thật vẫn bị chặn với mã 3.\n\n"+
+ "Bước tiếp theo là hoàn thiện contract revision dùng dữ liệu non-secret và fixture, đồng thời tiếp tục thiết kế mount common độc lập."
+ result:=`{"status":"PASS","run_id":"native-run","rc":0}`
+ x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+  ProviderRun:&ProviderRun{Kind:"feedback",Phase:"completed",CallID:"edit"},
+  History:[]HistoryItem{{Type:"user",Content:"Finish the original task"},{Type:"function_call",Name:"taskdeck_edit",CallID:"edit",Arguments:`{"e":"fixture"}`},{Type:"function_call_output",CallID:"edit",Content:result},{Type:"assistant",Content:report}},
+  ToolCalls:[]ToolCallRecord{{Name:"taskdeck_submit_patch",CallID:"edit",Status:"done",FeedbackSent:true,FeedbackStatus:"acknowledged",RunID:"native-run",PatchSessionID:"native-session",PackageSHA256:strings.Repeat("a",64),Result:result}}}
+ RecordTurnDisposition(&x,report)
+ x.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns
+ if x.Continuation.Disposition!=TurnUnknown||x.Continuation.NextAction==""||x.Continuation.Reason!="ambiguous_blocker_report"{t.Fatalf("incident classification changed: %+v",x.Continuation)}
+ if !AcknowledgedSuccessAmbiguousRecheck(x)||!AmbiguousBlockerRecheck(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("latest acknowledged success stranded at historical no-work limit")}
+ if x.Continuation.NoProgressTurns!=MaxContinuationNoWorkTurns{t.Fatal("status check reset trusted counters")}
+ for _,tc:=range []struct{name string;mutate func(*Session)}{
+  {"missing success",func(y *Session){y.ToolCalls[0].Result=`{"status":"FAIL"}`}},
+  {"mismatched receipt",func(y *Session){y.History[2].Content+=" changed"}},
+  {"unknown feedback",func(y *Session){y.ToolCalls[0].FeedbackStatus="unknown"}},
+  {"unknown provider",func(y *Session){y.ProviderRun.Phase="unknown"}},
+  {"duplicate source",func(y *Session){y.History=append([]HistoryItem{y.History[1]},y.History...)}},
+  {"run ownership",func(y *Session){y.ToolCalls[0].AgentRunID="other-run"}},
+  {"stale response",func(y *Session){y.History[3].Content+=" changed"}},
+  {"missing next action",func(y *Session){y.Continuation.NextAction=""}},
+  {"repeated turn",func(y *Session){y.Continuation.RepeatedTurns=1}},
+  {"opt out",func(y *Session){y.AutoContinueText=false}},
+  {"cancel",func(y *Session){y.Status="cancelled"}},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   y:=x;run:=*x.ProviderRun;y.ProviderRun=&run;cont:=*x.Continuation;y.Continuation=&cont
+   y.History=append([]HistoryItem(nil),x.History...);y.ToolCalls=append([]ToolCallRecord(nil),x.ToolCalls...)
+   tc.mutate(&y)
+   if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe status check admitted")}
+  })
+ }
+ y:=x;y.History=append(append([]HistoryItem(nil),x.History...),HistoryItem{Type:"user",Content:AmbiguousTurnStatusCheckMessage},HistoryItem{Type:"assistant",Content:report})
+ y.ProviderRun=&ProviderRun{Kind:"message",Phase:"completed"}
+ RecordTurnDisposition(&y,report)
+ if StandaloneAutoContinueCandidate(y){t.Fatal("status check repeated after ambiguous answer")}
+ // A structured feasible next action resumes without lowering the counter.
+ answer:="\x60\x60\x60taskdeck-progress\n{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect revision contract\"}\n\x60\x60\x60"
+ y.History=append(y.History,HistoryItem{Type:"assistant",Content:answer});RecordTurnDisposition(&y,answer)
+ if !StandaloneAutoContinueCandidate(y)||y.Continuation.NoProgressTurns!=MaxContinuationNoWorkTurns{t.Fatal("explicit unfinished action did not resume")}
+}
