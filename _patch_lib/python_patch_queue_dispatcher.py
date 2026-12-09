@@ -3553,7 +3553,12 @@ _AGENT_PRIVATE_QUEUE_PREFIX = "PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_"
 
 
 def _agent_private_queue_name(name: object) -> bool:
-    return isinstance(name, str) and name.upper().startswith(_AGENT_PRIVATE_QUEUE_PREFIX)
+    if not isinstance(name, str):
+        return False
+    # Batch rollback can prepend one or more RETRY-date[-index]- wrappers.
+    # Those aliases retain the original private queue identity.
+    name = re.sub(r"^(?:RETRY-[0-9]{4}-[0-9]{2}-[0-9]{2}-(?:[0-9]+-)?)+", "", name.upper())
+    return name.startswith(_AGENT_PRIVATE_QUEUE_PREFIX)
 
 
 def _private_recovery_row(row: dict[str, object]) -> bool:
@@ -8069,7 +8074,9 @@ def _bind_recovery_queue_row(root: Path, row: dict[str, object]) -> dict[str, ob
     queue_name = _recovery_row_queue_name(row)
     if not queue_name or Path(queue_name).name != queue_name:
         return None
-    if _agent_private_queue_name(queue_name) and queue_name != _agent_exact_queue_name():
+    if _private_recovery_row(row) and (
+        not _agent_private_queue_name(queue_name) or queue_name != _agent_exact_queue_name()
+    ):
         return None
     patch_root = root / "patchs"
     path = patch_root / queue_name

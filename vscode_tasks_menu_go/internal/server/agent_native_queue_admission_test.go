@@ -66,3 +66,13 @@ func TestSharedExactArtifactRefsRefuseWildcardMetadata(t *testing.T){
  r.RunID=""
  if len(agentExactArtifactRefs(artifacts,&r))!=0{t.Fatal("unbound run exposed")}
 }
+
+func TestAgentPrivateQueueRollbackAliases(t *testing.T) {
+ private := agentPrivateQueuePrefix + strings.Repeat("a", 32) + "_" + strings.Repeat("b", 32) + ".zip"
+ for _, name := range []string{private, "RETRY-2026-12-09-" + private, "RETRY-2026-12-09-2-" + private, "retry-2026-12-09-3-RETRY-2026-12-08-" + private} {
+  if !isAgentPrivateQueueName(name) { t.Errorf("private alias not reserved: %s", name) }
+ }
+ for _, name := range []string{"manual.zip", "RETRY-2026-12-09-manual.zip", "RETRY-2026-12-09-2-manual.zip", "manual-" + private} {
+  if isAgentPrivateQueueName(name) { t.Errorf("ordinary name reserved: %s", name) }
+ }
+}

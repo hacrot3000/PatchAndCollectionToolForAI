@@ -7,6 +7,7 @@ import (
  "encoding/hex"
  "errors"
  "path/filepath"
+ "regexp"
  "strings"
 )
 
@@ -15,8 +16,13 @@ const agentPrivateQueueRuntimeLabelSuffix=" [private-queue-v1]"
 type agentPrivateQueueOriginKey struct{}
 type agentPrivateQueueOrigin struct{owner,sessionID string}
 
+// Native batch rollback prepends RETRY-date[-index]- on a queue collision.
+// The reserved identity survives repeated rollback aliases.
+var agentPrivateQueueRetryPrefix = regexp.MustCompile(`^(RETRY-[0-9]{4}-[0-9]{2}-[0-9]{2}-([0-9]+-)?)+`)
+
 func isAgentPrivateQueueName(name string)bool{
- return strings.HasPrefix(strings.ToUpper(name),agentPrivateQueuePrefix)
+ name = agentPrivateQueueRetryPrefix.ReplaceAllString(strings.ToUpper(name), "")
+ return strings.HasPrefix(name,agentPrivateQueuePrefix)
 }
 
 func(s *Server) agentPrivateQueueName(ctx context.Context,o agentPrivateQueueOrigin)(string,error){
