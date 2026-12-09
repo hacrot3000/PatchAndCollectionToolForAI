@@ -2159,6 +2159,7 @@ class ProtocolContractTests(unittest.TestCase):
             worker.start()
             try:
                 with mock.patch.object(dispatcher, "protocol_history_view", return_value=snapshot), \
+                     mock.patch.object(dispatcher, "_find_history_entry", return_value=(root / "history.json", {})), \
                      mock.patch.object(dispatcher, "_export_history", side_effect=export_history):
                     handled = dispatcher._protocol_history_detail_session(root)
                 worker.join(timeout=2)
