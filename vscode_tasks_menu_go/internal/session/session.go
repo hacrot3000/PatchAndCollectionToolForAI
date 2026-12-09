@@ -64,6 +64,7 @@ type managedSession struct {
 	stopRequested   bool
 	protocol        ProtocolState
 	protocolCommand *os.File
+    nativeFinalSelection *privateNativeSelection
 }
 
 type Manager struct {
@@ -459,6 +460,13 @@ func (s *managedSession) applyProtocolLine(line []byte) {
                 break
             }
         }
+        // Persist an exact private terminal observation while the broker
+        // still owns the machine event, even when no daemon is connected.
+        // A disk failure does not turn a real native outcome into a fake
+        // execution failure; normal live reconciliation remains available.
+        if envelope.Type == "item_finished" {
+            s.persistPrivateNativeFinalLocked(itemState)
+        }
         s.protocol.Items = upsertProtocolItem(s.protocol.Items, itemState)
     case "command_state":
         for i := range s.protocol.Items {
@@ -696,9 +704,12 @@ func (m *Manager) ProtocolCommand(id string, data []byte) error {
 			return fmt.Errorf("Patch %s does not match the active prompt", commandName)
 		}
 	}
+    selection, exact, err := s.privateNativeSelectionLocked(line)
+    if err != nil {return err}
 	if _, err := s.protocolCommand.Write(append(line, '\n')); err != nil {
 		return fmt.Errorf("write Patch protocol command: %w", err)
 	}
+    if exact {s.nativeFinalSelection=selection}
 	if isPromptResponse || isResumeAction {
 		s.protocol.Prompt = nil
 	}

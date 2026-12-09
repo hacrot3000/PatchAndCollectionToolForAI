@@ -410,6 +410,7 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
     if terminalSession||meta.Status=="running"{s.captureSharedAgentPatchFinal(intent)}
    }else{missingSession=true}
   }else{missingSession=true}
+  s.captureBrokerSharedAgentPatchFinal(intent)
   if final,ok:=s.readSharedAgentPatchFinal(intent);ok&&(x.Record.RunID==""||x.Record.RunID==final.RunID){
    status,result,runID,complete=final.Status,final.Result,final.RunID,true
    durable=true

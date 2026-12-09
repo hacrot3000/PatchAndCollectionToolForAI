@@ -61,6 +61,22 @@ func(s *Server) readSharedAgentPatchFinal(i sharedAgentPatchIntent)(sharedAgentP
  return f,true
 }
 
+// Recover a broker-written observation without trusting raw workspace
+// History, mutable command journals or the current queue/archive contents.
+func(s *Server) captureBrokerSharedAgentPatchFinal(i sharedAgentPatchIntent)bool{
+ stored,ok:=s.readSharedAgentPatchIntent(i.NativeID)
+ if !ok||stored!=i{return false}
+ if _,ok:=s.readSharedAgentPatchFinal(i);ok{return true}
+ observed,e:=session.ReadPrivateNativeFinal(i.Workspace,string(i.ProjectID),string(i.UserID),i.NativeID)
+ if e!=nil||observed.Name!=filepath.Base(i.QueuePath)||observed.SHA256!=i.SHA256||
+ observed.Size!=i.Size||observed.PromptID!=i.PromptID||observed.Item.Index!=i.Index{return false}
+ state:=session.ProtocolState{Items:[]session.ProtocolItemState{observed.Item}}
+ status,result,runID,ok:=agentPatchResultFromProtocol(state,agentPatchExpectation{Name:observed.Name,PromptID:i.PromptID,ItemIndex:i.Index})
+ if !ok{return false}
+ f:=sharedAgentPatchFinal{Version:1,Intent:i,RunID:runID,Status:status,Result:result,ObservedAt:observed.ObservedAt}
+ return s.publishSharedAgentPatchFinal(i,f)
+}
+
 func(s *Server) captureSharedAgentPatchFinal(i sharedAgentPatchIntent)bool{
  if !s.Config.SharedServerEnabled||s.Sessions==nil{return false}
  stored,ok:=s.readSharedAgentPatchIntent(i.NativeID)
@@ -84,6 +100,11 @@ func(s *Server) captureSharedAgentPatchFinal(i sharedAgentPatchIntent)bool{
  if _,_,e=s.agentReadDownloadPackage(record);e!=nil{return false}
  fresh,ok:=s.Sessions.Metadata(i.NativeID)
  if !ok||!s.sharedAgentPatchFinalMetadataMatches(fresh,i){return false}
+ return s.publishSharedAgentPatchFinal(i,f)
+}
+
+func(s *Server) publishSharedAgentPatchFinal(i sharedAgentPatchIntent,f sharedAgentPatchFinal)bool{
+ if !f.valid(i){return false}
  path,scope,e:=s.sharedAgentPatchIntentPath(i.NativeID,false)
  if e!=nil||scope!=i.Scope{return false}
  raw,e:=json.Marshal(f);if e!=nil||len(raw)>32768{return false}
