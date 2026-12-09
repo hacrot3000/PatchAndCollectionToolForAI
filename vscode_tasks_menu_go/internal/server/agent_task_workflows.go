@@ -533,7 +533,7 @@ func (c *taskWorkflowCoordinator) startTask(state agentrun.TaskState, task taskm
 	}
 	parentTurnID := c.record.ID + "-" + task.ID + "-" + fmt.Sprint(state.Attempt)
 	policy := &agentrun.ContextSnapshotPolicy{CollectionGuardPolicy: agentrun.NewCollectionGuardPolicySnapshot(),SystemInstructions: agentChatInstructions(c.record.ProjectID, false, project.Key), RetryMode: conversation.RetryMode,
-		ReasoningEffort: conversation.ReasoningEffort, Automation: agentrun.AutomationSnapshot{AutoPatch: conversation.AutoPatch, AutoExecuteCollection: conversation.AutoExecuteCollection,
+		ReasoningEffort: conversation.ReasoningEffort, Automation: agentrun.AutomationSnapshot{AutoPatch: conversation.AutoPatch, AutoExecuteCollection: conversation.AutoExecuteCollection, StandingCollectAll:conversation.StandingCollectAll, CollectCommandApprovals:conversation.CollectCommandApprovals,
 			AutoCollection: conversation.AutoCollection, AutoFeedback: conversation.AutoFeedback,
 			AutoFeedbackPersistent: conversation.AutoFeedbackPersistent, AutoFeedbackUntil: conversation.AutoFeedbackUntil}}
 	snapshot, err := snapshotStore.CreateWithPolicy(c.record.OwnerWorkspaceID, conversation.ID, c.record.ProjectID,

@@ -441,3 +441,55 @@ func TestAgentPendingPatchCannotBypassCurrentMutationMode(t *testing.T) {
   })
  }
 }
+
+func TestAgentStandingCommandApprovalOwnerDecision(t *testing.T){
+ for _,mode:=range []string{"all","exact"}{t.Run(mode,func(t *testing.T){
+  s,id:=newAgentConversationFixture(t,"stateless")
+  store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
+  arguments:=`{"questions":[{"id":"run","prompt":"Allow one offline test?","type":"single_choice","required":true,"options":[{"id":"yes","label":"Allow once"},{"id":"no","label":"Deny"}],"allow_comment":false}]}`
+  calls:=0
+  s.AgentCollectionCall=func(_ string,_ patchtool.ProjectIdentity,_ []byte)string{t.Fatal("question approval executed a command");return ""}
+  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+   calls++
+   if calls==1{return agentchat.ResponsesResult{ResponseID:"question",Calls:[]agentchat.FunctionCall{{CallID:"approve-cmd",Name:agentchat.AskUserToolName,Arguments:arguments}}},nil}
+   if calls!=2{t.Fatal("duplicate provider feedback")}
+   var wire struct{Input []struct{Type string;CallID string `json:"call_id"`;Output string}}
+   if e:=json.Unmarshal(payload,&wire);e!=nil{t.Fatal(e)}
+   count:=0
+   for _,item:=range wire.Input{if item.Type=="function_call_output"&&item.CallID=="approve-cmd"{
+    count++;var result agentchat.AskUserResult
+    if json.Unmarshal([]byte(item.Output),&result)!=nil||result.CommandApproval==nil||result.CommandApproval.Mode!=mode{t.Fatalf("approval receipt missing: %s",item.Output)}
+   }}
+   if count!=1{t.Fatal("wrong receipt count")}
+   return agentchat.ResponsesResult{ResponseID:"continued",Text:"Task complete: all work done."},nil
+  }
+  base:="/api/agent/sessions/"+id
+  if w:=invokeAI(t,s.agentChatSessionItemAPI,"POST",base+"/messages",map[string]any{"message":"Request consent","confirm_external":true,"expected_revision":1});w.Code!=200{t.Fatal(w.Code,w.Body.String())}
+  x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+  if x.AutoExecuteCollection||len(x.CollectCommandApprovals)!=0{t.Fatal("provider granted authority")}
+  rule:=agentchat.CollectCommandRule{Argv:[]string{"python3","docker/logic/test_logic_explicit_ini.py"},Cwd:"."}
+  approval:=agentchat.CollectCommandApproval{Mode:mode};if mode=="exact"{approval.Rule=&rule}
+  endpoint:=base+"/tools/approve-cmd/answer"
+  body:=map[string]any{"confirm_external":true,"confirm_execution":false,"expected_revision":x.Revision,"automation_revision":x.AutomationRevision,"arguments_sha256":x.ToolCalls[0].ArgumentsSHA256,"answers":[]agentchat.AskUserAnswer{{QuestionID:"run",Selected:[]string{"yes"}}},"command_approval":approval}
+  if w:=invokeAI(t,s.agentChatSessionItemAPI,"POST",endpoint,body);w.Code!=403||calls!=1{t.Fatal("missing consent admitted",w.Code)}
+  if _,e=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,"collect_execute",false,"");e!=nil{t.Fatal(e)}
+  body["confirm_execution"]=true
+  if w:=invokeAI(t,s.agentChatSessionItemAPI,"POST",endpoint,body);w.Code!=409||calls!=1{t.Fatal("stale approval admitted",w.Code)}
+  x,e=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+  body["expected_revision"]=x.Revision;body["automation_revision"]=x.AutomationRevision
+  if w:=invokeAI(t,s.agentChatSessionItemAPI,"POST",endpoint,body);w.Code!=200{t.Fatal(w.Code,w.Body.String())}
+  x,e=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+  exact:=[]byte(`{"actions":[{"type":"command","execution":"run","argv":["python3","docker/logic/test_logic_explicit_ini.py"]}]}`)
+  different:=[]byte(`{"actions":[{"type":"command","execution":"run","argv":["python3","other.py"]}]}`)
+  if !x.CollectCommandRequestAllowed(exact)||x.CollectCommandRequestAllowed(different)!=(mode=="all")||x.AutoPatch||x.ToolCalls[0].FeedbackStatus!="acknowledged"||calls!=2{t.Fatal("wrong committed grant")}
+  if w:=invokeAI(t,s.agentChatSessionItemAPI,"POST",endpoint,body);w.Code!=409||calls!=2{t.Fatal("duplicate approval")}
+  stale:=x
+  x,e=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,"collect_execute",false,"");if e!=nil{t.Fatal(e)}
+  if x.CollectCommandRequestAllowed(exact){t.Fatal("revocation failed")}
+  // Older and same-generation snapshots cannot re-enable the grant.
+  stale.AutomationRevision=x.AutomationRevision
+  stale.CollectApprovalRevision=x.CollectApprovalRevision
+  x,e=store.Save(stale,stale.Revision);if e!=nil{t.Fatal(e)}
+  if x.CollectCommandRequestAllowed(exact)||x.StandingCollectAll||len(x.CollectCommandApprovals)>0{t.Fatal("stale save resurrected approval")}
+ })}
+}

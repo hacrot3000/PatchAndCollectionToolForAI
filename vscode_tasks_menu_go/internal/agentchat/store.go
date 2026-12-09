@@ -239,6 +239,9 @@ type Session struct {
 	AutoPatch              bool `json:"auto_patch,omitempty"`
 	// Explicit independent local command consent. Old sessions default false.
 	AutoExecuteCollection bool `json:"auto_execute_collection,omitempty"`
+	CollectApprovalRevision uint64 `json:"collect_approval_revision,omitempty"`
+	StandingCollectAll bool `json:"standing_collect_all,omitempty"`
+	CollectCommandApprovals []CollectCommandRule `json:"collect_command_approvals,omitempty"`
 	// Nil preserves automatic read-only Collection for existing sessions.
 	AutoCollection *bool `json:"auto_collection,omitempty"`
 	// Local-owner opt-in for unfinished conversations without a Task plan.
@@ -406,6 +409,9 @@ func (e sessionFieldError) Unwrap() error    { return ErrInvalidSession }
 func invalidSessionField(field string) error { return sessionFieldError{field: field} }
 
 func validateSession(x Session) error {
+ if x.CollectApprovalRevision>x.AutomationRevision||!ValidCollectCommandRules(x.CollectCommandApprovals)||x.StandingCollectAll&&!x.AutoExecuteCollection||
+  x.StandingCollectAll&&len(x.CollectCommandApprovals)>0||
+  (x.StandingCollectAll||len(x.CollectCommandApprovals)>0)&&x.Owner!="local"{return invalidSessionField("collect_command_approvals")}
 	if !validProviderRun(x.ProviderRun) {
 		return invalidSessionField("provider_run")
 	}
@@ -828,6 +834,12 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			x.Sharing = existing.Sharing
 			x.SharedOrigin = existing.SharedOrigin
 			x.RefreshAutomation(existing)
+			if existing.CollectApprovalRevision!=0&&x.CollectApprovalRevision<=existing.CollectApprovalRevision{
+    x.CollectApprovalRevision=existing.CollectApprovalRevision
+    x.AutoExecuteCollection=existing.AutoExecuteCollection
+    x.StandingCollectAll=existing.StandingCollectAll
+    x.CollectCommandApprovals=existing.CollectCommandApprovals
+   }
 			x.NextSelection = existing.NextSelection
 			x.ProviderSelectionHistory = existing.ProviderSelectionHistory
 			// Preserve explicit ON and OFF even in same-generation journal
@@ -1210,6 +1222,9 @@ func (x *Session) RefreshAutomation(latest Session) {
 	}
 	x.AutoPatch = latest.AutoPatch
 	x.AutoExecuteCollection = latest.AutoExecuteCollection
+	x.CollectApprovalRevision = latest.CollectApprovalRevision
+	x.StandingCollectAll = latest.StandingCollectAll
+	x.CollectCommandApprovals = latest.CollectCommandApprovals
 	x.AutoCollection = latest.AutoCollection
 	x.AutoFeedback = latest.AutoFeedback
 	x.AutoFeedbackPersistent = latest.AutoFeedbackPersistent
@@ -1266,6 +1281,9 @@ func (s *Store) updateAutomation(id, owner, workspace string, observedRevision u
 			x.AutoCollection = &enabled
 		case "collect_execute":
 			x.AutoExecuteCollection = enabled
+			x.CollectApprovalRevision=x.AutomationRevision
+			x.StandingCollectAll=enabled
+			x.CollectCommandApprovals=nil
 		case "feedback":
 			x.AutoFeedback = enabled
 			x.AutoFeedbackPersistent = enabled

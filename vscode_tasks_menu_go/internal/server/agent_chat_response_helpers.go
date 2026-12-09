@@ -420,8 +420,13 @@ func agentProviderReasoningEffort(p agentchat.ProviderConfig, sessionEffort stri
 // Keep the live command setting visible in each local prompt, independently of PATCH.
 func agentCollectCommandConsentInstructions(x agentchat.Session) string {
 	if x.AutoExecuteCollection && (x.AutoCollection == nil || *x.AutoCollection) {
-		return " CURRENT COLLECT COMMAND CONSENT: Auto execute COLLECT commands is ON for this conversation; native validation still applies. Auto apply Patch is independent."
-	}
+  if x.StandingCollectAll{return " CURRENT COLLECT COMMAND CONSENT: owner explicitly selected Allow all until revoked for eligible local COLLECT commands in this conversation. Do not ask again for per-invocation permission within the original task; respect explicit task prohibitions, native validation, and independent PATCH/database permissions."}
+  return " CURRENT COLLECT COMMAND CONSENT: Auto execute COLLECT commands is ON for this conversation; native validation still applies. Auto apply Patch is independent."
+ }
+ if (x.AutoCollection==nil||*x.AutoCollection)&&len(x.CollectCommandApprovals)>0{
+  raw,_:=json.Marshal(x.CollectCommandApprovals)
+  return " CURRENT COLLECT COMMAND CONSENT: owner selected standing approval only for exact local argv and cwd rules "+string(raw)+". Do not ask again for matching eligible COLLECT commands within the original task. Different commands require consent; no implicit PATCH, database, SSH or other authority. Explicit task prohibitions still apply."
+ }
 	return " CURRENT COLLECT COMMAND CONSENT: unavailable. For needed commands, call taskdeck_automation_permission if advertised for collect_execute (and collection if disabled), or ask the owner to enable the setting or explicitly approve manual COLLECT. Ask-user answers alone do not grant native execution. Do not enable Auto apply Patch for COLLECT or retry an unchanged denial."
 }
 

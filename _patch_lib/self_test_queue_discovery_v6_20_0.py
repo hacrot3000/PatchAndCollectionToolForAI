@@ -195,4 +195,75 @@ with tempfile.TemporaryDirectory() as td:
     assert not m._agent_private_report({"selected":[manual.name]})
     assert m._agent_private_report({"private_agent_queue":True})
 
+with tempfile.TemporaryDirectory() as td:
+    root=Path(td)
+    private='PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_'+'a'*32+'_'+'b'*32+'.zip'
+    manual='manual.zip'
+    privrow={"name":private,"kind":"PATCH","status":"FAIL"}
+    manrow={"name":manual,"kind":"PATCH","status":"FAIL"}
+    pr={"run_id":"private-run","status":"FAIL","selected":[private],"results":[privrow]}
+    mr={"run_id":"manual-run","status":"FAIL","selected":[manual],"results":[manrow]}
+    history=root/'artifacts'/'patch_tool'/'history'; history.mkdir(parents=True)
+    (history/'2.json').write_text(json.dumps(pr),encoding='utf-8')
+    (history/'1.json').write_text(json.dumps(mr),encoding='utf-8')
+    (history.parent/'LAST_RUN.json').write_text(json.dumps(pr),encoding='utf-8')
+    with patch.dict(os.environ,{"TASKDECK_PATCH_AGENT_EXACT_NAME":"","TASKDECK_PATCH_AGENT_EXACT_SHA256":""}):
+        assert len(m._history_entries(root))==2
+        assert [d["run_id"] for _,d in m._visible_history_entries(root)]==["manual-run"]
+        assert m._find_history_entry(root,"private-run") is None
+        assert m._find_history_entry(root,"private-run",internal_safety=True)[1]==pr
+        assert m._load_report_by_run_id(root,None)==mr
+        assert m.protocol_history_report_view(root,"private-run")["status"]=="not_found"
+        assert m._export_history(root,"private-run")==2
+        assert m._pin_history(root,"private-run",True)==2
+        assert m._delete_history(root,"private-run")==2
+        assert m._create_report_support_bundle(root,pr,0) is None
+        assert (history/'2.json').exists()
+        with patch.object(m,"_unresolved_failure_rows",return_value=[privrow,manrow]):
+            assert len(m._merged_failed_recovery_rows(root,pr))==2
+            assert m._manual_failed_recovery_rows(root,pr)==[manrow]
+            view=m.protocol_resume_view(root,[],pr)
+            assert [row["name"] for row in view["failed_items"]]==[manual]
+            assert view["summary"]["failed_item"]==""
+        assert m._manual_previous(pr) is None
+        assert m._agent_private_report({"results":[{"name":manual,"requeued_as":private}]})
+
+# Real rollback requeue collision preserves private classification, including
+# repeated retries. Manual queue must not discover or bind the new alias.
+with tempfile.TemporaryDirectory() as td:
+    root=Path(td); queue=root/'patchs'; queue.mkdir()
+    snap=root/'snapshot'; snap.mkdir()
+    private='PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_'+'a'*32+'_'+'b'*32+'.zip'
+    stored=snap/'pkg.zip'
+    with zipfile.ZipFile(stored,'w') as z:
+        z.writestr('PATCH_TOOL_MANIFEST.json','{}')
+    digest=hashlib.sha256(stored.read_bytes()).hexdigest()
+    (queue/private).write_bytes(b'occupied')
+    replay=m.requeue_packages(root,snap,{private:'pkg.zip'})[private]
+    assert replay!=private and m._agent_private_queue_name(replay)
+    assert hashlib.sha256((queue/replay).read_bytes()).hexdigest()==digest
+    # Replace the directory entry, not the hard-linked snapshot inode.
+    (queue/replay).unlink()
+    (queue/replay).write_bytes(b'occupied again')
+    second=m.requeue_packages(root,snap,{replay:'pkg.zip'})[replay]
+    assert second!=replay and m._agent_private_queue_name(second)
+    assert m._agent_private_queue_name('RETRY-2026-12-09-2-'+private)
+    assert not m._agent_private_queue_name('RETRY-2026-12-09-2-manual.zip')
+    manual=queue/'manual.zip'; manual.write_bytes(stored.read_bytes())
+    row={"name":private,"requeued_as":second,"kind":"PATCH",
+         "patch_result":{"patch_sha256":digest}}
+    with patch.dict(os.environ,{"TASKDECK_PATCH_AGENT_EXACT_NAME":"","TASKDECK_PATCH_AGENT_EXACT_SHA256":""}):
+        items,w=m.discover_queue(root)
+        assert [i.name for i in items]==[manual.name], (items,w)
+        assert not any(name in msg for name in (private,replay,second) for msg in w)
+        assert m._bind_recovery_queue_row(root,row) is None
+        assert m._bind_recovery_queue_row(root,{**row,"requeued_as":manual.name}) is None
+        assert m._agent_private_report({"selected":[second]})
+    with patch.dict(os.environ,{"TASKDECK_PATCH_AGENT_EXACT_NAME":second,"TASKDECK_PATCH_AGENT_EXACT_SHA256":digest}):
+        items,w=m.discover_queue(root)
+        assert [i.name for i in items]==[second], (items,w)
+        assert m._bind_recovery_queue_row(root,row)["_recovery_queue_name"]==second
+    assert (queue/private).read_bytes()==b'occupied'
+    assert (queue/replay).read_bytes()==b'occupied again'
+
 print('PASS: v6.20.2 queue recognizes PATCH/COLLECT structurally and skips non-patch artifacts')

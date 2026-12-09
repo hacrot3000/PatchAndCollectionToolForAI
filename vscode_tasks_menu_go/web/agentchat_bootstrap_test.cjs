@@ -2597,6 +2597,35 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  assert.equal(longText.maxLength,undefined);
  const oversized='ế'.repeat(12000);longText.value=oversized;longText.listeners.input[0]();
  assert.equal(longText.value,oversized);assert.equal(send.disabled,true);const previousPost=posted;await send.onclick();assert.equal(posted,previousPost);
+
+ // An ordinary answer remains ordinary. The two standing approval
+ // buttons are explicit owner actions, not model-supplied option IDs.
+ const cmdItem={call_id:'qcmd',arguments:JSON.stringify({questions:[{id:'run',prompt:'Allow one run of '+String.fromCharCode(96)+'python3 docker/logic/test_logic_explicit_ini.py'+String.fromCharCode(96)+'?',type:'single_choice',required:true,options:[{id:'yes',label:'Allow once'},{id:'no',label:'Deny'}],allow_comment:false}]})};
+ const cmdRecord={...record,call_id:'qcmd'};
+ const cmdSession={...session,revision:12,automation_revision:7,tool_calls:[cmdRecord]};
+ const renderCommand=()=>local.render(cmdSession,cmdItem,cmdRecord,new FakeElement('div'));
+ const button=(n,label)=>nodes(n,x=>x.tagName==='button'&&x.textContent===label)[0];
+ let commandCard=renderCommand();
+ assert.equal(button(commandCard,'Allow all').disabled,true);
+ assert.equal(button(commandCard,'Allow all <script/command>').disabled,true);
+ let yes=nodes(commandCard,n=>n.tagName==='input'&&n.type==='radio')[0];yes.checked=true;yes.listeners.change[0]();
+ assert.equal(button(commandCard,'Allow all <script/command>').disabled,false);
+ const prev=posted;
+ local.window.confirm=()=>false;
+ await button(commandCard,'Allow all').onclick();
+ assert.equal(posted,prev,'declined standing grant must not be sent');
+ local.window.confirm=()=>true;
+ await button(commandCard,'Allow all <script/command>').onclick();
+ assert.deepEqual(posted.body.command_approval,{mode:'exact',rule:{argv:['python3','docker/logic/test_logic_explicit_ini.py'],cwd:'.'}});
+ assert.equal(posted.body.confirm_execution,true);
+ assert.equal(posted.body.expected_revision,12);
+ assert.equal(posted.body.automation_revision,7);
+ commandCard=renderCommand();yes=nodes(commandCard,n=>n.tagName==='input'&&n.type==='radio')[0];yes.checked=true;yes.listeners.change[0]();
+ await button(commandCard,'Allow all').onclick();
+ assert.deepEqual(posted.body.command_approval,{mode:'all'});
+ local.agentApp.sharedMode=true;
+ assert.equal(button(renderCommand(),'Allow all'),undefined);
+ local.agentApp.sharedMode=false;
  console.log('PASS: interactive questionnaire controls, retained drafts, exact explicit answer payload');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 

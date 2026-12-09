@@ -256,8 +256,8 @@ func (s *Server) agentChatRunCollection(
 			}
 			observed = runCollectionDiagnostic(code, reason, true)
 			x.AppendEvent("collect_request_rejected", "requesting_ai", callID, reason)
-		} else if agentCollectHasScript(nativeRequest) && !x.AutoExecuteCollection {
-			observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires the independent Auto execute COLLECT commands setting. No command ran. Call taskdeck_automation_permission for collect_execute if advertised, otherwise ask the owner to enable it or use explicitly approved manual COLLECT. Do not enable Auto apply Patch, retry before authorization changes, or bypass policy.", false)
+		} else if agentCollectHasScript(nativeRequest) && !x.CollectCommandRequestAllowed(nativeRequest) {
+			observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires independent live all-command consent or an exact approved argv/cwd rule for every executable action. No command ran. Call taskdeck_automation_permission for collect_execute if advertised, otherwise ask the owner to enable it or use explicitly approved manual COLLECT. Do not enable Auto apply Patch, retry before authorization changes, or bypass policy.", false)
 		} else if compactRecall!=nil&&compactRecall.Operation!="" {
 			refs,e:=store.ChangeEvidencePin(x.ID,x.Owner,x.Workspace,x.ProjectID,x.Revision,compactRecall.Operation,compactRecall.Ref)
 			if e!=nil{
@@ -328,7 +328,7 @@ func (s *Server) agentChatRunCollection(
 			nativeRequest, nativeErr = agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, Owner: x.Owner, OwnerWorkspace: s.Workspace, ExecWorkspace: s.Workspace})
 			if nativeErr == nil {
 				fresh, grantErr := store.Get(x.ID, x.Owner)
-				granted := grantErr == nil && !fresh.Archived && fresh.AutoExecuteCollection && (fresh.AutoCollection == nil || *fresh.AutoCollection) && fresh.ProjectID == identity.ID
+				granted := grantErr == nil && fresh.ProjectID == identity.ID && fresh.CollectCommandRequestAllowed(nativeRequest)
 				observed, nativeErr = s.agentRunNativeCollection(agentCollectScriptContext(agentNativeWaitContext(ctx, s.agentRuntimeNamespace(s.Workspace), x.Owner, x.ID), granted), x.Owner, nativeRequest, identity, x.ID)
 			}
 			nativeRead = nativeErr == nil
