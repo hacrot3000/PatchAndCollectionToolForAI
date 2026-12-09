@@ -106,7 +106,10 @@ func hasHardTurnBlocker(text string)bool{
 // The marker is a canonical user-history item, not a model-controlled
 // counter. One ambiguous-prose status check per latest user turn; any
 // genuine new owner/continuation turn can establish a new checkpoint.
-// The existing verified-no-work brake also caps ambiguous recovery.
+// The verified-no-work brake normally caps ambiguous recovery. For
+// standalone continuation only, a just-acknowledged native success can
+// support one advisory status check despite a stale no-work counter.
+// This is not verified objective progress and never resets the counter.
 const AmbiguousTurnStatusCheckPrefix="TaskDeck user-authorized ambiguous task status check for the ORIGINAL task."
 const AmbiguousTurnStatusCheckMessage=AmbiguousTurnStatusCheckPrefix+" Do not execute tools or repeat native requests in this status check. Distinguish reported test results and local capability limits from a blocker of the whole task. Review the original goal and existing evidence. Return exactly one fenced taskdeck-progress JSON block with status and next_action only: NEEDS_CONTINUATION or IN_PROGRESS with a concrete independently feasible next action; CLAIMED_COMPLETE only if the original goal is satisfied; BLOCKED with the precise missing prerequisite if no permitted work remains. Never infer new approval."
 
@@ -126,10 +129,55 @@ func AmbiguousTurnStatusCheckAllowed(c *TurnContinuation,history []HistoryItem)b
 // The scheduler still checks owner consent, unresolved work and egress.
 func AmbiguousBlockerRecheck(x Session)bool{
  c:=EffectiveTurnContinuation(x)
- if !AmbiguousTurnStatusCheckAllowed(c,x.History)||x.Status!="completed"||
-  x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||len(x.History)==0{return false}
+ if c==nil||x.Status!="completed"||x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||len(x.History)==0{return false}
  last:=x.History[len(x.History)-1]
- return last.Type=="assistant"&&last.OriginRunID==""&&turnHash(last.Content)==c.ResponseDigest
+ if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=c.ResponseDigest{return false}
+ return AmbiguousTurnStatusCheckAllowed(c,x.History)||AcknowledgedSuccessAmbiguousRecheck(x)
+}
+
+// A successful native operation does not prove that the original objective
+// advanced (the CLP counters remain authoritative for that). It does prove
+// that the latest ambiguous narration followed a delivered, terminal
+// observation rather than five consecutive status-only responses. Admit a
+// single fresh status-only question when a concrete next action is present.
+// The canonical user marker prevents rearming on the answer; neither tool
+// output nor native operation is replayed. No TaskPlan brake is relaxed.
+func AcknowledgedSuccessAmbiguousRecheck(x Session)bool{
+ c:=EffectiveTurnContinuation(x)
+ r:=x.ProviderRun
+ if x.TaskPlan!=nil||x.Owner!="local"||x.Archived||x.Status!="completed"||
+  c==nil||c.Disposition!=TurnUnknown||c.Reason!="ambiguous_blocker_report"||
+  c.NoProgressTurns<MaxContinuationNoWorkTurns||c.NextAction==""||c.RepeatedTurns!=0||
+  AfterAmbiguousTurnStatusCheck(x.History)||r==nil||r.Phase!="completed"||r.CallID==""||
+  len(x.History)<3{return false}
+ n:=len(x.History)
+ last,output:=x.History[n-1],x.History[n-2]
+ if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=c.ResponseDigest||
+  output.Type!="function_call_output"||output.OriginRunID!=""||output.CallID!=r.CallID||output.Content==""{return false}
+ source,receipts:=0,0
+ for _,item:=range x.History{
+  if item.CallID!=r.CallID{continue}
+  if item.OriginRunID!=""{return false}
+  switch item.Type{
+  case "function_call":
+   if r.Kind=="feedback"&&(item.Name=="taskdeck_submit_patch"||item.Name=="taskdeck_edit")||
+    r.Kind=="collection"&&item.Name=="taskdeck_collect_workspace"{source++}else{return false}
+  case "function_call_output":receipts++
+  default:return false
+  }
+ }
+ if source!=1||receipts!=1{return false}
+ if r.Kind=="collection"{return validateTaskCollectionObservation(output.Content,x.ProjectID)==nil}
+ if r.Kind!="feedback"{return false}
+ matches:=0
+ for _,call:=range x.ToolCalls{
+  if call.CallID!=r.CallID{continue}
+  if call.Name!="taskdeck_submit_patch"||call.AgentRunID!=""||call.TextFallback||
+   call.RunID==""||call.PatchSessionID==""||!validSHA256(call.PackageSHA256)||
+   strings.TrimSpace(call.Result)!=output.Content||validateTaskNativePatchSuccess(call)!=nil{return false}
+  matches++
+ }
+ return matches==1
 }
 
 func validTurnDisposition(s string) bool {
@@ -502,7 +550,7 @@ func StandaloneAutoContinueCandidate(x Session)bool{
   x.PendingUserTurn!=nil||HasUnresolvedWork(x){return false}
  // An explicit unfinished turn has no no-work limit. Status-only checks
  // are different: do not keep asking a model that has not requested continuation.
- if c.NoProgressTurns>=MaxContinuationNoWorkTurns&&c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress{return false}
+ if c.NoProgressTurns>=MaxContinuationNoWorkTurns&&c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!AcknowledgedSuccessAmbiguousRecheck(x){return false}
  if c.NextRetryAt!=nil&&time.Now().UTC().Before(*c.NextRetryAt){return false}
  if x.ProviderRun!=nil{
   switch x.ProviderRun.Phase{case "prepared","sending","unknown","blocked":return false}
