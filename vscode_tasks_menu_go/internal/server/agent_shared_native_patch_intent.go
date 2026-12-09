@@ -30,7 +30,7 @@ func (i sharedAgentPatchIntent) record() agentchat.ToolCallRecord {
  return agentchat.ToolCallRecord{CallID:i.CallID,Name:i.ToolName,PatchSessionID:i.NativeID,QueuePath:i.QueuePath,PackageSHA256:i.SHA256,PackageSize:i.Size,PromptID:i.PromptID,SelectedIndex:i.Index}
 }
 func (i sharedAgentPatchIntent) matches(owner,conversation string,c agentchat.ToolCallRecord)bool{
- return i.Owner==owner&&i.Conversation==conversation&&i.CallID==c.CallID&&i.ToolName==c.Name&&i.NativeID==c.PatchSessionID&&i.QueuePath==c.QueuePath&&i.SHA256==c.PackageSHA256&&i.Size==c.PackageSize
+ return i.Owner==owner&&i.Conversation==conversation&&i.CallID==c.CallID&&i.ToolName==c.Name&&i.NativeID==c.PatchSessionID&&i.QueuePath==c.QueuePath&&i.SHA256==c.PackageSHA256&&i.Size==c.PackageSize&&(c.PromptID==""||i.PromptID==c.PromptID)&&(c.SelectedIndex==0||i.Index==c.SelectedIndex)
 }
 func (i sharedAgentPatchIntent) valid(scope,workspace,nativeID string)bool{
  return i.Version==1&&i.Scope==scope&&i.Workspace==workspace&&nativeID!=""&&i.NativeID==nativeID&&i.ProjectID!=""&&i.UserID!=""&&i.Owner=="user:"+string(i.UserID)&&i.Conversation!=""&&i.CallID!=""&&i.PromptID!=""&&i.Index>0&&agentDownloadablePatchReceipt(i.record())&&isAgentPrivateQueueName(filepath.Base(i.QueuePath))
@@ -107,21 +107,25 @@ func(s *Server) recoverSharedAgentPatchWatches(ctx context.Context){
  if !s.Config.SharedServerEnabled||s.Sessions==nil{return}
  ticker:=time.NewTicker(agentLivePermissionPoll);defer ticker.Stop()
  requested:=map[string]bool{}
+ captured:=map[string]bool{}
  for{
   if ctx.Err()!=nil{return}
   seen:=map[string]bool{}
   for _,meta:=range s.Sessions.List(){
    if ctx.Err()!=nil{return}
-   if !sharedAgentNativePatch(meta)||meta.Status!="running"{continue}
+   if !sharedAgentNativePatch(meta){continue}
    seen[meta.ID]=true
-   if requested[meta.ID]{continue}
+   if captured[meta.ID]{continue}
+   if meta.Status!="running"&&meta.Status!="exited"&&meta.Status!="stopped"{continue}
    i,ok:=s.readSharedAgentPatchIntent(meta.ID);if !ok{continue}
    b:=agentBrowserSessionBinding{projectID:i.ProjectID,userID:i.UserID}
-   if !agentSharedPatchMetadataMatches(meta,b,s.Workspace,i.NativeID){continue}
+   if !s.sharedAgentPatchFinalMetadataMatches(meta,i){continue}
    release,e:=acquireAgentTurnOSLockInScope(s.agentOwnerWorkspace(),i.Scope,sharedAgentPatchWatchID(i.NativeID));if e!=nil{continue}
    fresh,exists:=s.Sessions.Metadata(i.NativeID)
    current,scopeErr:=s.agentProviderProjectScope()
-   if ctx.Err()==nil&&scopeErr==nil&&current==i.Scope&&exists&&agentSharedPatchMetadataMatches(fresh,b,s.Workspace,i.NativeID)&&s.agentNativeStopMatches(i.record()){
+   if ctx.Err()==nil&&scopeErr==nil&&current==i.Scope&&exists&&s.sharedAgentPatchFinalMetadataMatches(fresh,i)&&s.captureSharedAgentPatchFinal(i){
+    captured[meta.ID]=true
+   }else if ctx.Err()==nil&&scopeErr==nil&&current==i.Scope&&exists&&!requested[meta.ID]&&agentSharedPatchMetadataMatches(fresh,b,s.Workspace,i.NativeID)&&s.agentNativeStopMatches(i.record()){
     if e=s.Sessions.Stop(i.NativeID);e==nil{
      requested[meta.ID]=true
      s.recordAgentDebugEvent(i.Owner,i.Conversation,i.CallID,"tool","tool.restart_stop_requested","NATIVE_AUTHORITY_LOST","Daemon lost live native approval; Stop requested for exact item. Outcome remains unconfirmed.")
@@ -130,6 +134,7 @@ func(s *Server) recoverSharedAgentPatchWatches(ctx context.Context){
    release()
   }
   for id:=range requested{if !seen[id]{delete(requested,id)}}
+  for id:=range captured{if !seen[id]{delete(captured,id)}}
   select{case <-ctx.Done():return;case <-ticker.C:}
  }
 }

@@ -399,7 +399,22 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
 	}
 	var status, result, runID string
 	complete, missingSession, terminalSession := false, false, false
-	if s.Sessions != nil {
+ durable:=false
+ intent,hasIntent:=s.readSharedAgentPatchIntent(x.Record.PatchSessionID)
+ if hasIntent {
+  if !intent.matches(x.Owner,x.SessionID,x.Record){return}
+  if s.Sessions!=nil {
+   if meta,exists:=s.Sessions.Metadata(x.Record.PatchSessionID);exists{
+    if !s.sharedAgentPatchFinalMetadataMatches(meta,intent){return}
+    terminalSession=meta.Status=="exited"||meta.Status=="stopped"
+    if terminalSession||meta.Status=="running"{s.captureSharedAgentPatchFinal(intent)}
+   }else{missingSession=true}
+  }else{missingSession=true}
+  if final,ok:=s.readSharedAgentPatchFinal(intent);ok&&(x.Record.RunID==""||x.Record.RunID==final.RunID){
+   status,result,runID,complete=final.Status,final.Result,final.RunID,true
+   durable=true
+  }
+ } else if s.Sessions != nil {
 		if meta, ok := s.Sessions.Metadata(x.Record.PatchSessionID); !ok {
 			missingSession = true
 		} else if !s.agentNativePatchEvidenceMetadataAllowed(x.Owner,x.Record.PatchSessionID,meta) {
@@ -410,21 +425,12 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
 			if state, err := provider.ProtocolState(x.Record.PatchSessionID); err == nil {
 				// A previously selected item can finish with PASS or FAIL; a failed
 				// batch preflight before selection can ONLY produce PREFLIGHT_FAIL.
-				expect:=x.Record
-                // A pre-send intent is not an execution acknowledgement. It
-                // can restore correlation ONLY when exact final protocol
-                // evidence and the approved package digest subsequently match.
-                if s.Config.SharedServerEnabled && (expect.SelectedIndex==0 || expect.PromptID=="") {
-                    if intent,ok:=s.readSharedAgentPatchIntent(expect.PatchSessionID);ok&&intent.matches(x.Owner,x.SessionID,expect){
-                        expect.PromptID=intent.PromptID;expect.SelectedIndex=intent.Index
-                    }
-                }
-                if (x.Record.Status == "running" || x.Record.Status == "unknown" || (s.Config.SharedServerEnabled&&x.Record.Status=="dispatching")) && expect.SelectedIndex > 0 && expect.PromptID != "" {
-                    status, result, runID, complete = agentPatchResultFromProtocol(state, agentPatchExpectation{
-                        Name: filepath.Base(expect.QueuePath), PromptID: expect.PromptID, ItemIndex: expect.SelectedIndex,
-                    })
-                    if complete && s.Config.SharedServerEnabled && !agentDownloadablePatchReceipt(expect){complete=false}
-                }
+				if (x.Record.Status == "running" || x.Record.Status == "unknown") && x.Record.SelectedIndex > 0 && x.Record.PromptID != "" {
+					status, result, runID, complete = agentPatchResultFromProtocol(state, agentPatchExpectation{
+						Name: filepath.Base(x.Record.QueuePath), PromptID: x.Record.PromptID, ItemIndex: x.Record.SelectedIndex,
+					})
+                    if complete && s.Config.SharedServerEnabled && !agentDownloadablePatchReceipt(x.Record){complete=false}
+				}
 				if !complete {
 					status, result, runID, complete = s.agentVerifiedPreflight(x.Record, state)
 				}
@@ -461,7 +467,7 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
 		}
 		return
 	}
-	if err := s.agentVerifyFinalPackage(x.Record); err != nil && !agentDuplicateSkipResult(result) {
+	if err := s.agentVerifyFinalPackage(x.Record); !durable && err != nil && !agentDuplicateSkipResult(result) {
 		if x.Record.Status != "unknown" {
 			x.Record.Status = "unknown"
 			x.Record.Result = "Native Patch evidence could not be matched to approved queue/archive SHA-256. Inspect existing run; do not retry automatically."
@@ -472,6 +478,10 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
 	if x.Record.RunID != "" && runID != x.Record.RunID {
 		return
 	}
+ if durable{
+  x.Record.PromptID=intent.PromptID
+  x.Record.SelectedIndex=intent.Index
+ }
 	x.Record.Status = status
 	x.Record.Result = result
 	x.Record.RunID = runID

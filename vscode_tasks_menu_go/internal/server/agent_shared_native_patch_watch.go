@@ -44,7 +44,11 @@ func(s *Server) monitorSharedAgentNativePatch(ctx context.Context,b agentBrowser
  for {
   if ctx.Err()!=nil{return}
   meta,ok:=s.Sessions.Metadata(call.PatchSessionID)
-  if !ok||!agentSharedPatchMetadataMatches(meta,b,s.Workspace,call.PatchSessionID){return}
+  if !ok{return}
+  if intent,exists:=s.readSharedAgentPatchIntent(call.PatchSessionID);exists&&intent.matches(owner,conversation,call)&&s.sharedAgentPatchFinalMetadataMatches(meta,intent){
+   if s.captureSharedAgentPatchFinal(intent){return}
+  }
+  if !agentSharedPatchMetadataMatches(meta,b,s.Workspace,call.PatchSessionID){return}
   if !revoked {
    revoked=s.agentLivePatchAdmission(ctx,owner)!=nil
    if ctx.Err()!=nil{return}
