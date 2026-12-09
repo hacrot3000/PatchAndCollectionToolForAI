@@ -393,3 +393,14 @@ func TestAgentNativeRepairExamplesUseCorrectEnvelope(t *testing.T){
   if strings.Contains(receipt.Error.Action,"after db in c"){t.Fatal("compact-only instruction in legacy receipt")}
  }
 }
+
+func TestAgentSearchRepairKeepsOriginalActionFamily(t *testing.T) {
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX line=1 search missing query line",1)
+ var receipt struct{Validation struct{Example string;Expected string}}
+ if err:=json.Unmarshal([]byte(raw),&receipt);err!=nil{t.Fatal(err)}
+ c,_,err:=ucc.ParseWireArguments(receipt.Validation.Example);if err!=nil{t.Fatal(err)}
+ if c!=ucc.SearchExample||!strings.Contains(receipt.Validation.Expected,"next nonempty line"){t.Fatal(raw)}
+ if _,err=ucc.CompileRequest(c);err!=nil{t.Fatal(err)}
+ compact,ok:=agentchat.CompactCollectionDiagnostic(raw);if !ok||!strings.Contains(compact,"next nonempty line")||strings.Contains(compact,"read HANDOFF.md"){t.Fatal(compact)}
+}

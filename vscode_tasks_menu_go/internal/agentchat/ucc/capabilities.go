@@ -4,6 +4,10 @@ import "strings"
 
 // Exact executable example, not optional-argument notation.
 const RangeReadExample = "read src/a.go 1:40"
+
+// A search/research header consumes the next nonempty line as its query.
+const SearchExample = "search . ctx=2 max=20\nTaskDeck"
+const SearchGuidance = "Search: first line search path [options], next nonempty line is the literal query (no query=, inline pattern, or surrounding quotes). search-r for regex. Example: search . ctx=2 max=20 followed by a real newline and TaskDeck. research also takes its query on the next line. For spaced search paths use ext with a single native JSON search action."
 const RangeReadGuidance = "Read: read path or read path start:end (1-based inclusive; no brackets); e.g. " + RangeReadExample + ". Quote paths with spaces."
 
 // DatabaseSelectExample uses the native SELECT AST verbatim; UCC only wraps it.
@@ -57,5 +61,5 @@ func CompactCatalog() string {
 	for _, e := range entries {
 		parts = append(parts, e.NativeType+"="+strings.Join(e.Verbs, ","))
 	}
-	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
+	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + SearchGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
 }

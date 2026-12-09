@@ -31,7 +31,7 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  expected:="Use the required/allowed fields in the current native COLLECT schema."
  example:=`{"actions":[{"type":"overview","path":"."}]}`
  compact:=agentUCPCompactCollectEnabled()
- if compact{expected="Use one compact c string with one UCC action per line; omit project identity.";example=agentRepairUCCExample("overview .")}
+ if compact{expected="Use one compact c string, new line per action header; search/research require the query on the next line. Omit project identity.";example=agentRepairUCCExample("overview .")}
  dbRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&strings.Contains(strings.ToLower(message),"database_select")
  sshRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&(strings.Contains(message,"SSH transport")||strings.Contains(message,"SSH profile_name")||strings.Contains(message,"local mode must not specify SSH")||strings.Contains(message,"SSH cwd")||strings.Contains(message,"profile_name must name an exact saved SSH profile"))
  if sshRepair {
@@ -51,8 +51,14 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   example=agentRepairUCCExample("recall F1 1:40")
  }else if compact&&(strings.Contains(message,"invalid read range")||strings.Contains(message,"read requires path and optional separate start:end")){
   expected=ucc.RangeReadGuidance;example=agentRepairUCCExample(ucc.RangeReadExample)
+ }else if compact&&(strings.Contains(message,"search missing query line")||strings.Contains(message,"search query missing")||strings.Contains(message,"search requires at least one path")){
+  expected=ucc.SearchGuidance;example=agentRepairUCCExample(ucc.SearchExample)
+ }else if compact&&(strings.Contains(message,"git requires operation")||strings.Contains(message,"is not read-only allowlisted")){
+  expected="Use git followed only by allowlisted read-only operation tokens (e.g. status); no shell flags or command arguments. For other operations use the exact authorized native contract.";example=agentRepairUCCExample("git status")
+ }else if compact&&strings.Contains(message,"cmd requires argv tokens"){
+  expected="cmd requires an executable and argv tokens after any key=value options; no shell syntax. Use a dedicated read action when available; keep execution consent unchanged.";example=agentRepairUCCExample("cmd pwd")
  }else if strings.Contains(message,"UCC_"){
-  expected="UCC: one verb and operands per line; quote paths with spaces. No shell inference."
+  expected="UCC: one verb and operands per action header; search/research query on the next line. Use the exact grammar for the original verb, not an unrelated read. No shell inference."
   example=`{"c":"read HANDOFF.md"}`
  }else if strings.Contains(message,"paths must be a non-empty array"){
   expected="Non-empty JSON array of project-relative strings. Native action indexes are one-based."
@@ -72,7 +78,7 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  digest:=sha256.Sum256([]byte(code+"\n"+semantic))
  action:="Repair the original invalid field; preserve valid actions, never invent paths. Examples demonstrate shapes only."
  if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{action="No document delivered. Correct the requested name/part; request catalog once if unknown, then the exact available document part. Do not repeat an unavailable request or switch to unrelated help."}
- if attempt>=2 {action+=" Refresh your understanding using the current native COLLECT contract."}
+ if attempt>=2 {action+=" Consult only missing grammar via taskdeck_ai_manifest with arguments {\"name\":\"UCC\"}; do not repeat already delivered help. Then repair the same operation."}
  if attempt>=3 {action+=" Submit only one small native action at a time."}
  if attempt>=4 {action+=" Last automatic repair opportunity: use a different valid native action (overview/find for unknown paths), or checkpoint unresolved work without claiming completion."}
  if sshRepair {

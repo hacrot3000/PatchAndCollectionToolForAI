@@ -49,3 +49,11 @@ func TestRangeReadAdvertisedExampleCompiles(t *testing.T){
   if _,err:=CompileRequest(raw);err==nil||!strings.Contains(err.Error(),RangeReadExample){t.Fatal("missing exact correction",raw,err)}
  }
 }
+
+func TestSearchAdvertisedExampleCompiles(t *testing.T) {
+ if !strings.Contains(CompactCatalog(), "next nonempty line") { t.Fatal("missing search query placement") }
+ p, err := Parse(SearchExample)
+ if err != nil { t.Fatal(err) }
+ if len(p.Actions) != 1 || p.Actions[0]["type"] != "search" || p.Actions[0]["query"] != "TaskDeck" { t.Fatalf("wrong search lowering: %+v", p.Actions) }
+ if _, err = CompileRequest(SearchExample); err != nil { t.Fatal(err) }
+}
