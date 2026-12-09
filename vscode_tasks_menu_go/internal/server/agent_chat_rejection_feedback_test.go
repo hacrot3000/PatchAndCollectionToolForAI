@@ -499,3 +499,43 @@ func TestAgentUnlimitedRepairAutoFeedbackContinuesPastThreeDistinctDenials(t *te
  for _,call:=range x.ToolCalls{if !call.FeedbackSent||call.FeedbackStatus!="acknowledged"||call.QueuePath!=""{t.Fatalf("unsafe or missing denial receipt: %+v",call)}}
  if _,err:=os.Stat(filepath.Join(s.Workspace,"patchs"));!os.IsNotExist(err){t.Fatalf("denied tools created native queue: %v",err)}
 }
+
+func TestAgentUnlimitedRepairMixedCollectionDenialsAreNotMissingHistory(t *testing.T){
+ receipt:=agentRejectedPatchFeedback("UCE_INVALID","code=UCE_SYNTAX why=fixture next=fix",true)
+ x:=agentchat.Session{Owner:"local",ProviderID:"provider",ModelID:"model",Status:"tool_rejected",AutoFeedback:true,AutoFeedbackPersistent:true,RetryMode:agentchat.RetryUnlimited,ProviderRun:&agentchat.ProviderRun{Phase:"completed"}}
+ for i,id:=range []string{"read1","read2","read3"}{
+  x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:"taskdeck_collect_workspace",Arguments:`{"c":"read `+id+`"}`,ProviderID:x.ProviderID,ModelID:x.ModelID},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:agentCollectionRepairFeedback("COLLECT_SCHEMA_INVALID","invalid operand",i+1)})
+ }
+ pending:=agentchat.HistoryItem{Type:"function_call",CallID:"edit",Name:"taskdeck_edit",Arguments:`{"e":"bad"}`,ProviderID:x.ProviderID,ModelID:x.ModelID}
+ x.History=append(x.History,pending)
+ x.ToolCalls=[]agentchat.ToolCallRecord{{CallID:pending.CallID,Name:pending.Name,Status:"rejected",Result:receipt}}
+ if w:=agentFeedbackRepairWindow(x,x.ToolCalls[0]);w.Count!=3||w.Unmatched!=0||w.Repeats!=0{t.Fatalf("verified collection denials misclassified: %+v",w)}
+ if _,ok:=agentAutoFeedbackCandidate(x);!ok{t.Fatal("valid mixed repair history stranded UCE")}
+ x.RetryMode=agentchat.RetryLimited
+ if _,reason:=agentAutoFeedbackAdmission(x);reason!="repair_limit_reached"{t.Fatalf("bounded budget changed: %s",reason)}
+ x.RetryMode=agentchat.RetryUnlimited
+ // A refusal without explicit no-execution proof must not gain the
+ // extended repair treatment.
+ for i:=1;i<6;i+=2{x.History[i].Content=agentCollectionRepairFeedback("COLLECTION_NO_PROGRESS","already inspected",1)}
+ if _,reason:=agentAutoFeedbackAdmission(x);reason!="repair_unverified_history_limit"{t.Fatalf("missing no-execution evidence bypassed: %s",reason)}
+ for i:=1;i<6;i+=2{x.History[i].Content=agentCollectionRepairFeedback("COLLECT_SCHEMA_INVALID","invalid operand",1)}
+ for _,phase:=range []string{"prepared","sending","unknown","blocked","rejected",""}{
+  x.ProviderRun.Phase=phase
+  if _,reason:=agentAutoFeedbackAdmission(x);reason!="provider_delivery_unresolved"{t.Fatalf("phase %q: %s",phase,reason)}
+ }
+ x.ProviderRun.Phase="acknowledged"
+ if _,ok:=agentAutoFeedbackCandidate(x);!ok{t.Fatal("acknowledged eligible result blocked")}
+}
+
+func TestAgentAutoFeedbackRejectsInconsistentSiblingBeforeScheduling(t *testing.T){
+ receipt:=agentRejectedPatchFeedback("UCE_INVALID","code=UCE_SYNTAX why=fixture next=fix",true)
+ a:=agentchat.ToolCallRecord{CallID:"a",Name:"taskdeck_edit",ModelTurnID:"turn",Status:"rejected",Result:receipt}
+ b:=a;b.CallID="b"
+ x:=agentchat.Session{Owner:"local",Status:"tool_rejected",AutoFeedback:true,AutoFeedbackPersistent:true,RetryMode:agentchat.RetryUnlimited,ProviderRun:&agentchat.ProviderRun{Phase:"completed"},ToolCalls:[]agentchat.ToolCallRecord{a,b},History:[]agentchat.HistoryItem{{Type:"function_call",CallID:"a",Name:a.Name},{Type:"function_call",CallID:"b",Name:b.Name}}}
+ if _,ok:=agentAutoFeedbackCandidate(x);!ok{t.Fatal("current rejection batch not admitted")}
+ x.ToolCalls[1].FeedbackStatus="failed"
+ if _,reason:=agentAutoFeedbackAdmission(x);reason!="feedback_already_attempted"{t.Fatalf("attempted sibling admitted: %s",reason)}
+ x.ToolCalls[1].FeedbackStatus=""
+ x.History=append([]agentchat.HistoryItem{{Type:"function_call",CallID:"b",Name:b.Name},{Type:"assistant",Content:"other turn"}},x.History[:1]...)
+ if _,reason:=agentAutoFeedbackAdmission(x);reason!="historical_feedback_not_current"{t.Fatalf("historical sibling admitted: %s",reason)}
+}

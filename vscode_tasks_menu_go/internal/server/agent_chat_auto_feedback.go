@@ -138,7 +138,17 @@ func agentScopedDenialWindow(history []agentchat.HistoryItem,callID,receipt,prov
    seen[item.CallID]=true
    continue
   }
-  if _,_,ok:=agentCollectionRepairError(item.Content);ok{w.Count++;w.Unmatched++;continue}
+  if _,_,ok:=agentCollectionRepairError(item.Content);ok{
+   w.Count++
+   // A distinct, exact COLLECT/Manifest preflight denial is accounted
+   // evidence, not missing history. Keep its native repair budget intact;
+   // do not charge it to the mutation lane's unidentified-repeat brake.
+   if !found||ambiguous[item.CallID]||seen[item.CallID]||key==""||
+    (prior.Name!="taskdeck_collect_workspace"&&prior.Name!=agentchat.AIManifestToolName)||
+    !agentReliabilityRepairable(item.Content){w.Unmatched++}
+   seen[item.CallID]=true
+   continue
+  }
   if agentNonretryableNativeDenial(item.Content){w.Count++;w.Unmatched++;continue}
   if found&&!ambiguous[item.CallID]&&prior.Name==agentchat.AIManifestToolName&&(agentManifestSuccessfulHelp(item.Content)||agentReliabilityOutcome(item.Content)=="PASS"){continue}
   break
@@ -227,8 +237,8 @@ func agentAutoFeedbackCandidate(x agentchat.Session) (int, bool) {
 // Single source of truth for scheduler eligibility and the UI/Debug reason.
 func agentAutoFeedbackAdmission(x agentchat.Session)(int,string){
  if x.Archived{return 0,"conversation_archived"}
- if x.ProviderRun!=nil{
-  switch x.ProviderRun.Phase{case "prepared","sending","unknown":return 0,"provider_delivery_unresolved"}
+ if x.ProviderRun!=nil&&x.ProviderRun.Phase!="completed"&&x.ProviderRun.Phase!="acknowledged"{
+  return 0,"provider_delivery_unresolved"
  }
  if x.Status!="waiting_tool"&&x.Status!="tool_rejected"{return 0,"not_awaiting_tool_result"}
  for _,call:=range x.ToolCalls{
@@ -247,6 +257,8 @@ func agentAutoFeedbackAdmission(x agentchat.Session)(int,string){
    // Check every sibling, not just the first one, before any automatic send.
    for _,j:=range agentRejectedToolCallGroup(x,i,false){
     sibling:=x.ToolCalls[j]
+    if sibling.Status=="rejected"&&!agentFeedbackCallIsCurrent(x,sibling.CallID){return j,"historical_feedback_not_current"}
+    if sibling.FeedbackSent||sibling.FeedbackStatus!=""||recorded[sibling.CallID]{return j,"feedback_already_attempted"}
     if reason:=agentFeedbackGrantReason(x,sibling);reason!=""{return j,reason}
    }
    return i,""
