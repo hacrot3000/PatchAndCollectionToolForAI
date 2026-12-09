@@ -149,7 +149,9 @@ func (s *Server) deferStandaloneAdmission(store *agentchat.Store,id string,httpC
  if delay>10*time.Minute{delay=10*time.Minute}
  until:=time.Now().UTC().Add(delay)
  c.NextRetryAt=&until
- c.Reason="admission_retry_scheduled"
+ // Preserve advisory classification for a status-only recovery. Backoff
+ // lives in NextRetryAt/RetryStreak; changing this reason strands UNKNOWN.
+ if !agentchat.AmbiguousBlockerRecheck(x){c.Reason="admission_retry_scheduled"}
  x.AppendEvent("continuation_deferred",x.Status,"",fmt.Sprintf("http_%d_retry_after_%ds",httpCode,int(delay.Seconds())))
  _,_=store.Save(x,x.Revision)
 }
