@@ -265,6 +265,7 @@ func agentSafeContinuationDiagnostic(x agentchat.Session)map[string]any{
   "unknown_patch_correction_recheck":agentchat.UnknownPatchCorrectionRecheck(x),
   "retired_patch_blocker_recheck":agentchat.RetiredPatchBlockerRecheck(x),
   "ambiguous_blocker_recheck":agentchat.AmbiguousBlockerRecheck(x),
+  "acknowledged_success_ambiguous_recheck":agentchat.AcknowledgedSuccessAmbiguousRecheck(x),
   "task_plan_present":x.TaskPlan!=nil,
  }
  if c:=agentchat.EffectiveTurnContinuation(x);c!=nil{
