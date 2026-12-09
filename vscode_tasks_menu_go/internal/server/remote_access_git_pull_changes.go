@@ -79,6 +79,7 @@ func (s *Server)readRemoteGitPullChanges(ctx context.Context)(
    return empty,denied
   }
   for i:=0;i<len(fields);i+=2{
+   if s.Config.SharedServerEnabled && isTaskDeckManagedProjectPath(string(fields[i+1])){continue}
    value:=string(fields[i])+":"+string(fields[i+1])
    if !remotetransport.ValidRemoteGitPullChangedFile(value){return empty,denied}
    result.Files=append(result.Files,value)

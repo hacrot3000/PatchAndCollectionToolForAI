@@ -49,11 +49,18 @@ func(s *Server)readRemoteGitDiff(ctx context.Context)(string,error){
  // Diffing worktree blobs can invoke filter.clean/process even with
  // --no-ext-diff. Read permission is never permission to launch helpers.
  if !remoteGitNoExecutableFilters(ctx,root,env){return "",denied}
- summary,err:=run(remotetransport.MaxRemoteGitLogText,
+ args:=[]string{
   "-c","core.fsmonitor=false","-c","diff.external=",
   "-c","diff.trustExitCode=false","-C",root,
   "--no-pager","diff","--no-ext-diff","--no-textconv",
-  "--no-color","--stat","HEAD","--")
+  "--no-color","--stat","HEAD","--",
+ }
+ if s.Config.SharedServerEnabled {
+  // Do not let rename detection join a private old path to a public path.
+  args=append(args[:len(args)-1],"--no-renames","--")
+  args=append(args,sharedManagedGitExclusions()...)
+ }
+ summary,err:=run(remotetransport.MaxRemoteGitLogText,args...)
  if err!=nil{return "",denied}
  if summary==""{summary="clean"}
  if !remotetransport.ValidRemoteGitLogText(summary){return "",denied}

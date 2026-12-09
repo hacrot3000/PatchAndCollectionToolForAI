@@ -27,7 +27,8 @@ func (s *Server)remoteFileReadSnapshotNamed(ctx context.Context,name string)(str
   os.Getenv("TASKDECK_REMOTE_FILES_READ")!="1"{
   return "","","",denied
  }
- if !remotetransport.ValidRemoteFilesRootItem("F:"+name){
+ if !remotetransport.ValidRemoteFilesRootItem("F:"+name)||
+  (s.Config.SharedServerEnabled && isTaskDeckManagedProjectPath(name)){
   return "","","",denied
  }
  names,root,err:=s.remoteFilesRootSnapshot(ctx)

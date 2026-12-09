@@ -123,7 +123,7 @@ func (s *Server) executeRemoteGitFileIndex(ctx context.Context,
  fresh,err:=s.readRemoteGitStatus(ctx)
  if err!=nil||fresh!=snapshot{return empty,denied}
  path,ok:=remoteGitSelectedTrackedFile(fresh,index,op)
- if !ok{return empty,denied}
+ if !ok || (s.Config.SharedServerEnabled && isTaskDeckManagedProjectPath(path)){return empty,denied}
  env:=[]string{
   "PATH="+os.Getenv("PATH"),"HOME="+os.Getenv("HOME"),
   "LC_ALL=C","GIT_OPTIONAL_LOCKS=0","GIT_CONFIG_NOSYSTEM=1",

@@ -42,7 +42,8 @@ func(s *Server)remoteFilesDirSnapshot(ctx context.Context,root,name string)([]st
  if s==nil||ctx==nil||ctx.Err()!=nil||s.Workspace==""||
   runtime.GOOS=="windows"||os.Getenv("TASKDECK_REMOTE_FILES_ROOT")!="1"||
   os.Getenv("TASKDECK_REMOTE_FILES_DIRS")!="1"||
-  !remoteFilesDirAllowed(name)||!remotetransport.ValidRemoteFilesRootItem("D:"+name){
+  !remoteFilesDirAllowed(name)||!remotetransport.ValidRemoteFilesRootItem("D:"+name)||
+  (s.Config.SharedServerEnabled && isTaskDeckManagedProjectPath(name)){
   return nil,denied
  }
  location:=filepath.Join(root,name)
@@ -64,6 +65,7 @@ func(s *Server)remoteFilesDirSnapshot(ctx context.Context,root,name string)([]st
  for _,entry:=range entries{
   if ctx.Err()!=nil{return nil,denied}
   n:=entry.Name()
+  if s.Config.SharedServerEnabled && isTaskDeckManagedProjectPath(filepath.ToSlash(filepath.Join(name,n))){continue}
   if !remotetransport.ValidRemoteFilesRootItem("F:"+n){continue}
   stat,err:=os.Lstat(filepath.Join(location,n))
   if err!=nil{return nil,denied}

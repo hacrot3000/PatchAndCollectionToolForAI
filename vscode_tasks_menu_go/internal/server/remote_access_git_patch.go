@@ -154,6 +154,9 @@ func (s *Server) readRemoteGitPatchSnapshotMode(ctx context.Context,cached bool)
  args:=[]string{"--no-pager","diff","--no-ext-diff","--no-textconv","--no-color","--no-renames","--ignore-submodules=all","--unified=1"}
  if cached{args=append(args,"--cached")}else{args=append(args,"HEAD")}
  args=append(args,"--")
+ if s.Config.SharedServerEnabled {
+  args=append(args,sharedManagedGitExclusions()...)
+ }
  data,err:=run(remoteGitPatchSnapshotMaxBytes(),args...)
  if err!=nil{return "","",denied}
  if data==""{

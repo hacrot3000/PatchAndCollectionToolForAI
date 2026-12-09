@@ -56,6 +56,7 @@ func (s *Server) remoteFilesRootSnapshot(ctx context.Context)([]string,string,er
  for _,entry:=range entries{
   if ctx.Err()!=nil{return nil,"",denied}
   name:=entry.Name()
+  if s.Config.SharedServerEnabled && isTaskDeckManagedProjectPath(name){continue}
   if !remotetransport.ValidRemoteFilesRootItem("F:"+name){continue}
   fi,e:=os.Lstat(filepath.Join(root,name))
   if e!=nil{return nil,"",denied}

@@ -80,11 +80,17 @@ func (s *Server) readRemoteGitStatus(ctx context.Context) (string, error) {
     // Even read-only git status may run repository-defined filter.clean.
     // Reject executable filters before touching tracked worktree data.
     if !remoteGitNoExecutableFilters(ctx,root,gitEnv){return "",denied}
-    status, err := run(remotetransport.MaxRemoteGitStatusText,
+    args := []string{
         prefix, "core.fsmonitor=false",
         prefix, "core.quotePath=true",
         "-C", root, "--no-optional-locks",
-        "status", "--short", "--branch", "--untracked-files=no")
+        "status", "--short", "--branch", "--untracked-files=no",
+    }
+    if s.Config.SharedServerEnabled {
+        args = append(args, "--no-renames", "--")
+        args = append(args, sharedManagedGitExclusions()...)
+    }
+    status, err := run(remotetransport.MaxRemoteGitStatusText, args...)
     if err != nil { return "", err }
     if strings.TrimSpace(status) == "" { return "clean", nil }
     // The AEAD serializer further rejects ANSI/NUL/control sequences and
