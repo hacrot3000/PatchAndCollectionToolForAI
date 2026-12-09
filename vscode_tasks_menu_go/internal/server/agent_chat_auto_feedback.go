@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/agentdb"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
 )
@@ -393,8 +394,9 @@ func agentAutoFeedbackNeedsWork(x agentchat.Session) bool {
 }
 
 // Historical Run Manager records are not ownership of a NEW legacy call.
-// Only permit the exception for a unique current legacy Patch with matching
-// canonical arguments, no unresolved run work, and no run-owned call identity.
+// Only permit the exception for a unique current legacy Patch/UCE with
+// matching canonical arguments, no unresolved run work, and no run-owned
+// call identity. A raw UCE denial must also prove no native attempt.
 // An unavailable ledger must still fail closed. Do not use this exception for
 // arbitrary text continuation or replay of a provider-bound run.
 func agentLegacyPatchWithRunHistory(x agentchat.Session, records []agentrun.Record, callID string) bool {
@@ -402,15 +404,21 @@ func agentLegacyPatchWithRunHistory(x agentchat.Session, records []agentrun.Reco
 		return false
 	}
 	last := x.History[len(x.History)-1]
-	if last.Type != "function_call" || last.Name != "taskdeck_submit_patch" ||
+	if last.Type != "function_call" || (last.Name != "taskdeck_submit_patch" && last.Name != uce.ToolName) ||
 		last.CallID != callID || last.OriginRunID != "" {
 		return false
 	}
 	matches := 0
 	for _, call := range x.ToolCalls {
 		if call.CallID != callID { continue }
-		if call.AgentRunID != "" || call.Name != last.Name ||
-			call.ArgumentsSHA256 == "" || call.ArgumentsSHA256 != agentPatchPayloadSHA256(last.Arguments) {
+		if call.AgentRunID != "" || call.TextFallback || !agentRejectedCallMatchesWire(call,last) {
+			return false
+		}
+		if last.Name==uce.ToolName && call.Name==uce.ToolName {
+			// Invalid raw UCE never becomes a native proposal. Only the exact
+			// unsent machine denial may pass this historical-run exception.
+			if !agentRepairableToolDenial(call)||!agentReliabilityRepairable(call.Result)||!agentPatchHasNoNativeAttempt(call){return false}
+		} else if call.Name!="taskdeck_submit_patch" {
 			return false
 		}
 		matches++
