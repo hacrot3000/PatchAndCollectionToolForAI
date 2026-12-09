@@ -205,3 +205,38 @@ func CollectCommandRequestAllowed(request []byte,all bool,rules []CollectCommand
 func (x Session) CollectCommandRequestAllowed(request []byte)bool{
  return !x.Archived&&x.Owner=="local"&&(x.AutoCollection==nil||*x.AutoCollection)&&CollectCommandRequestAllowed(request,x.AutoExecuteCollection,x.CollectCommandApprovals)
 }
+
+// CommitAskUserCommandApproval commits the selected answer and separate
+// standing command consent atomically. Do not use generic Save of a stale
+// questionnaire to grant authority or recover an earlier decision.
+func(s *Store) CommitAskUserCommandApproval(id,owner,workspace,projectID,callID,digest string,revision,automationRevision uint64,answers []AskUserAnswer,approval CollectCommandApproval)(Session,error){
+ var saved Session
+ err:=s.withLock(func()error{
+  x,err:=s.readLocked(id);if err!=nil{return err}
+  if owner!="local"||x.Owner!=owner||x.Workspace!=workspace||x.ProjectID!=projectID||!s.matchesProject(x)||x.Archived||x.Status!="waiting_tool"||
+   x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||x.Revision!=revision||x.AutomationRevision!=automationRevision||len(x.History)==0||x.AutomationRevision==^uint64(0){return ErrStaleRevision}
+  source:=x.History[len(x.History)-1]
+  if source.Type!="function_call"||source.CallID!=callID||source.Name!=AskUserToolName{return ErrStaleRevision}
+  idx:=-1
+  for i,c:=range x.ToolCalls{if c.CallID==callID{if idx>=0{return ErrInvalidSession};idx=i}}
+  if idx<0||x.ToolCalls[idx].Status!="pending"||x.ToolCalls[idx].ArgumentsSHA256!=digest||!ValidAskUserRecord(x.ToolCalls[idx],x.History){return ErrStaleRevision}
+  for _,h:=range x.History{if h.Type=="function_call_output"&&h.CallID==callID{return ErrStaleRevision}}
+  questions,err:=ParseAskUser(source.Arguments);if err!=nil{return err}
+  result,err:=EncodeAskUserResultWithCommandApproval(questions,answers,false,&approval);if err!=nil{return err}
+  x.AutomationRevision++
+  if approval.Mode=="all"{
+   x.AutoExecuteCollection=true;x.StandingCollectAll=true;x.CollectCommandApprovals=nil
+  }else{
+   // Exact mode is explicitly narrower than all. Keep other exact rules.
+   x.AutoExecuteCollection=false;x.StandingCollectAll=false
+   found:=false
+   for _,r:=range x.CollectCommandApprovals{if SameCollectCommandRule(r,*approval.Rule){found=true;break}}
+   if !found{x.CollectCommandApprovals=append(x.CollectCommandApprovals,*approval.Rule)}
+   if !ValidCollectCommandRules(x.CollectCommandApprovals){return ErrInvalidSession}
+  }
+  x.ToolCalls[idx].Status="done";x.ToolCalls[idx].Result=result
+  x.AppendEvent("user_questions_answered","waiting_tool",callID,"owner command approval recorded")
+  saved,err=s.saveSessionLocked(x,revision);return err
+ })
+ return saved,err
+}
