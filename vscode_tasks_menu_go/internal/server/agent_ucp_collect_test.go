@@ -108,3 +108,19 @@ func TestAgentNativeSSHCommandPreservesExactProfileAndArgv(t *testing.T){
   if a.Transport!="ssh"||a.ProfileName!=want||a.Execution!="read"||len(a.Argv)!=5||a.Argv[4]!="rpcfw/log/battle.log"||agentCollectHasScript(compiled){t.Fatalf("SSH routing changed: %+v",a)}
  }
 }
+
+func TestAgentUCCDatabaseExactNumbersAcrossLowering(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ identity:=patchtool.ProjectIdentity{Key:"K",ID:"4fb18d97-cbc2-433b-8234-538b32ed0189"}
+ program:=`db {"profile":"p","select":[{"expr":{"column":"h.id"}}],"from":{"table":"db.t","alias":"h"},"where":{"compare":{"left":{"column":"h.id"},"op":"=","right":{"value":9007199254740993}}}}`
+ args,_:=json.Marshal(map[string]any{"c":program,"limits":map[string]int{"max_files":100}})
+ compiled,err:=agentNativeCollectionRequest(string(args),identity,false,func(p string)(string,error){return p,nil})
+ if err!=nil{t.Fatal(err)}
+ var result struct{Actions []struct{Where struct{Compare struct{Right struct{Value json.Number}}}}}
+ if err=json.Unmarshal(compiled,&result);err!=nil{t.Fatal(err)}
+ if len(result.Actions)!=1||result.Actions[0].Where.Compare.Right.Value.String()!="9007199254740993"{t.Fatal(string(compiled))}
+ for _,bad:=range []string{"graph null","graph {} {}"} {
+  wire,_:=json.Marshal(map[string]string{"c":bad})
+  if _,err=agentNativeCollectionRequest(string(wire),identity,false);err==nil{t.Fatal("accepted malformed graph",bad)}
+ }
+}

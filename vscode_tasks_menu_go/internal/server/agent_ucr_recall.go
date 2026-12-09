@@ -286,9 +286,9 @@ func agentUCRRecallFailure(request agentUCRRecallRequest, err error)string{
  next:="Do not retry the same handle unchanged. Use existing verified evidence or a different valid in-scope handle; if current source is needed, native COLLECT only the missing file/range."
  if err!=nil{
   switch err.Error(){
-  case "recall start is outside the immutable snapshot":
+  case "recall start is outside the immutable snapshot", "start line beyond file":
    reason="Requested starting line is outside the immutable snapshot."
-   next="Correct the 1-based line range using the same verified F/H; no fresh COLLECT unless current source is required."
+   next="Correct the 1-based line range using the same verified handle; no fresh COLLECT unless current source is required."
   case "requested lines exceed verified snapshot coverage":
    reason="Requested rows were not covered by the immutable snapshot."
    next="Recall only covered rows from the same handle, or native COLLECT the missing current range; do not invent source."
@@ -297,6 +297,9 @@ func agentUCRRecallFailure(request agentUCRRecallRequest, err error)string{
    next="Use its actual listed path (quote spaces) or another verified C/F; collect only missing current source."
   case "partial or unavailable collection cannot serve authoritative recall":
    reason="Collection is partial or unavailable and cannot prove the requested historical rows."
+  case "artifact too large for bounded recall":
+   reason="Historical file exceeds the safe bounded artifact read limit."
+   next="Do not retry smaller ranges on the same C artifact: its full verified member exceeds the read bound. Use an available F/H snapshot or targeted current COLLECT if current source is sufficient; otherwise inspect local History."
   case "collection artifact search limit exceeded":
    reason="Legacy artifact lookup exceeded its bounded search limit."
    next="Use a different exact verified artifact handle or local Patch Tool History; do not rerun a completed command to recreate a receipt."

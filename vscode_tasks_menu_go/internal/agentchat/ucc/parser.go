@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -449,7 +450,7 @@ func Parse(raw string) (*Program, error) {
 				return nil, newError(CodeSyntax, lineNo, 0, "graph requires inline JSON AST")
 			}
 			var graph map[string]any
-			if err := parseInlineJSON(rest, &graph); err != nil {
+			if err := parseInlineJSON(rest, &graph); err != nil || graph == nil {
 				return nil, newError(CodeSyntax, lineNo, 0, "invalid symbol_graph AST")
 			}
 			graph["type"] = "symbol_graph"
@@ -604,7 +605,12 @@ func parseInlineJSON(raw string, out any) error {
 	if raw == "" {
 		return fmt.Errorf("empty")
 	}
-	return json.Unmarshal([]byte(raw), out)
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber() // Preserve exact DB keys and numeric AST literals across lowering.
+	if err := dec.Decode(out); err != nil { return err }
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF { return fmt.Errorf("expected exactly one JSON value") }
+	return nil
 }
 
 // Deliberately conservative shorthand: a relative file with an explicit

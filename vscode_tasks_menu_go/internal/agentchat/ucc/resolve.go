@@ -45,7 +45,7 @@ func ResolveActionPathsWithOptions(compiled []byte, opts ResolveOptions) ([]byte
 		return opts.Dir(expr)
 	}
 	var root map[string]any
-	if err := json.Unmarshal(compiled, &root); err != nil {
+	if err := parseInlineJSON(string(compiled), &root); err != nil {
 		return nil, err
 	}
 	actions, ok := root["actions"].([]any)

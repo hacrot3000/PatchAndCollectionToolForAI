@@ -41,7 +41,7 @@ func MergeLimits(compiled []byte, limits map[string]any) ([]byte, error) {
 		return nil, err
 	}
 	var root map[string]any
-	if err := json.Unmarshal(compiled, &root); err != nil {
+	if err := parseInlineJSON(string(compiled), &root); err != nil {
 		return nil, err
 	}
 	root["limits"] = limits
