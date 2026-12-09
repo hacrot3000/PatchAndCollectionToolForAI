@@ -100,6 +100,13 @@ func(s *Server)executeRemoteGitIndex(
  if op==remotetransport.RemoteActionGitUnstageAll{
   diffArgs=[]string{"diff","--cached","--quiet","--no-ext-diff","--no-textconv","--exit-code","--"}
  }
+ // Match the shared Remote Git status projection for both the
+ // preflight and the mutation. Never stage or reset hidden runtime paths.
+ scope:=[]string{":/"}
+ if s.Config.SharedServerEnabled {
+  scope=append(scope,sharedManagedGitExclusions()...)
+  diffArgs=append(diffArgs,scope...)
+ }
  check:=func(callCtx context.Context)(int,error){
   if callCtx.Err()!=nil||session.closed.Load(){return -1,denied}
   cmd:=exec.CommandContext(callCtx,"git",append(append([]string(nil),base...),diffArgs...)...)
@@ -156,10 +163,10 @@ func(s *Server)executeRemoteGitIndex(
  if mutateCtx.Err()!=nil||session.closed.Load()||
   !session.portalGrant.ActiveForSession(session.channel){return empty,denied}
  if op==remotetransport.RemoteActionGitStageTracked{
-  _,err=run(mutateCtx,0,"add","-u","--",":/")
+  _,err=run(mutateCtx,0,append([]string{"add","-u","--"},scope...)...)
  }else{
   // Restore the index to HEAD only; working files stay untouched.
-  _,err=run(mutateCtx,0,"restore","--staged","--",":/")
+  _,err=run(mutateCtx,0,append([]string{"restore","--staged","--"},scope...)...)
  }
  if err!=nil||mutateCtx.Err()!=nil||session.closed.Load(){return empty,denied}
  newHead,err:=run(ctx,256,"rev-parse","--verify","HEAD^{commit}")

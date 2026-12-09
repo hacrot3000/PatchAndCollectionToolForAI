@@ -170,6 +170,19 @@ func (s *Server) executeRemoteGitCommit(
  var changed *exec.ExitError
  if !errors.As(stagedErr,&changed)||changed.ExitCode()!=1||
   ctx.Err()!=nil||session.closed.Load(){return empty,denied}
+ // A whole-index commit must not silently include files hidden from
+ // the shared user's Git review. Reject, rather than dropping someone
+ // else's staged entries or altering the index.
+ stagedScopeAllowed:=func(checkCtx context.Context)bool{
+  if !s.Config.SharedServerEnabled{return true}
+  raw,err:=run(checkCtx,1024*1024,"diff","--cached","--name-only","-z","--no-renames","--no-ext-diff","--no-textconv","--")
+  if err!=nil||raw==""||!strings.HasSuffix(raw,"\x00"){return false}
+  for _,name:=range strings.Split(strings.TrimSuffix(raw,"\x00"),"\x00"){
+   if name==""||isTaskDeckManagedProjectPath(name){return false}
+  }
+  return true
+ }
+ if !stagedScopeAllowed(ctx){return empty,denied}
  stagedIndex,err:=indexFingerprint(ctx)
  if err!=nil{return empty,denied}
  // Persistent local audit before the commit is allowed to mutate HEAD.
@@ -212,6 +225,7 @@ func (s *Server) executeRemoteGitCommit(
   if err!=nil||ref!=branchRef{return false}
   current,err:=run(checkCtx,256,"rev-parse","--verify","HEAD")
   if err!=nil||current!=before{return false}
+  if !stagedScopeAllowed(checkCtx){return false}
   stagedNow,err:=indexFingerprint(checkCtx)
   return err==nil&&stagedNow==stagedIndex
  }
