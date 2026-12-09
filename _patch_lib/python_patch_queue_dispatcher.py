@@ -700,11 +700,13 @@ def _is_meaningful_run(report: dict[str, object] | None) -> bool:
 
 
 def _visible_history_entries(root: Path) -> list[tuple[Path, dict[str, object]]]:
-    return [(path, report) for path, report in _history_entries(root) if _is_meaningful_run(report)]
+    # Manual History is a projection, never the authoritative safety ledger.
+    return [(path, report) for path, report in _history_entries(root)
+            if _is_meaningful_run(report) and not _agent_private_report(report)]
 
 
 def _latest_meaningful_run(root: Path, latest: dict[str, object] | None = None) -> dict[str, object] | None:
-    if _is_meaningful_run(latest):
+    if _is_meaningful_run(latest) and not _agent_private_report(latest):
         return latest
     entries = _visible_history_entries(root)
     return entries[0][1] if entries else None
@@ -768,7 +770,8 @@ def _reconcile_unresolved_registry_from_history(root: Path, items: list[QueueIte
     reports=[]; seen_runs=set()
     if _is_meaningful_run(previous):
         reports.append(previous); rid=str(previous.get("run_id") or ""); seen_runs.add(rid) if rid else None
-    for _path, report in _visible_history_entries(root):
+    for _path, report in _history_entries(root):
+        if not _is_meaningful_run(report): continue
         rid=str(report.get("run_id") or "")
         if rid and rid in seen_runs: continue
         reports.append(report); seen_runs.add(rid) if rid else None
@@ -840,9 +843,10 @@ def _group_selector_items(items: list[QueueItem], failed_names: set[str] | None)
     return [item for item in items if item.name not in names] + [item for item in items if item.name in names]
 
 
-def _find_history_entry(root: Path, run_id: str) -> tuple[Path, dict[str, object]] | None:
+def _find_history_entry(root: Path, run_id: str, *, internal_safety: bool = False) -> tuple[Path, dict[str, object]] | None:
     for path, data in _history_entries(root):
-        if str(data.get("run_id")) == str(run_id): return path, data
+        if str(data.get("run_id")) == str(run_id) and (internal_safety or not _agent_private_report(data)):
+            return path, data
     return None
 
 
@@ -3552,11 +3556,30 @@ def _agent_private_queue_name(name: object) -> bool:
     return isinstance(name, str) and name.upper().startswith(_AGENT_PRIVATE_QUEUE_PREFIX)
 
 
+def _private_recovery_row(row: dict[str, object]) -> bool:
+    return any(_agent_private_queue_name(row.get(key)) for key in ("name", "requeued_as", "_recovery_queue_name"))
+
+
 def _agent_private_report(report: dict[str, object]) -> bool:
     return report.get("private_agent_queue") is True or any(
-        _agent_private_queue_name(name) for name in (report.get("selected") or [])
-    ) or any(isinstance(row, dict) and _agent_private_queue_name(row.get("name"))
+        _agent_private_queue_name(name) for key in ("selected", "not_executed", "previous_resume_items")
+        for name in (report.get(key) or [])
+    ) or any(isinstance(row, dict) and _private_recovery_row(row)
              for row in (report.get("results") or []))
+
+
+def _manual_previous(report: dict[str, object] | None) -> dict[str, object] | None:
+    if isinstance(report, dict) and _agent_private_report(report):
+        return None
+    if isinstance(report, dict) and _agent_private_queue_name(report.get("previous_failed_item")):
+        return {**report, "previous_failed_item": None}
+    return report
+
+
+def _manual_failed_recovery_rows(root: Path, previous: dict[str, object] | None) -> list[dict[str, object]]:
+    # Same filtered row order for prompt rendering AND command execution.
+    return [row for row in _merged_failed_recovery_rows(root, _manual_previous(previous))
+            if not _private_recovery_row(row)]
 
 
 # TASKDECK_AGENT_EXACT_QUEUE_V1: server-owned exact approved package only.
@@ -4368,6 +4391,8 @@ def _show_source_compare(root: Path, row: dict[str, object]) -> None:
 
 
 def _create_report_support_bundle(root: Path, report: dict[str, object], row_index: int) -> Path | None:
+    if _agent_private_report(report):
+        return None
     rows = _report_rows(report)
     if not (0 <= row_index < len(rows)):
         return None
@@ -4947,6 +4972,8 @@ def protocol_history_prompt_contract(root: Path) -> dict[str, object]:
 
 
 def _protocol_history_export_artifact(root: Path, run_id: str) -> dict[str, object] | None:
+    if _find_history_entry(root, run_id) is None:
+        return None
     try:
         final = _artifact_subdir(root, "exports") / f"PTV_RUN_{_safe_slug(run_id,64)}.zip"
         rel = _protocol_project_file_rel(root, str(final))
@@ -5424,7 +5451,7 @@ def _history_browser(root: Path) -> int:
                 if use_posix_tty:
                     tty.setcbreak(fd)
                 rendered = 0
-                entries = _history_entries(root)
+                entries = _visible_history_entries(root)
                 if not entries:
                     print("No Patch Tool run history is available.")
                     return 0
@@ -5537,9 +5564,9 @@ def _batch_report_menu(root: Path, report: dict[str, object]) -> None:
 
 def _load_report_by_run_id(root: Path, run_id: str | None) -> dict[str, object] | None:
     if not run_id:
-        latest = _load_previous_run(root)
+        latest = _manual_previous(_load_previous_run(root))
         if isinstance(latest, dict) and latest.get("selected"): return latest
-        for _path, data in _history_entries(root):
+        for _path, data in _visible_history_entries(root):
             if data.get("selected"): return data
         return latest
     found = _find_history_entry(root, run_id)
@@ -8094,7 +8121,7 @@ def _unresolved_replay_identities(root: Path) -> dict[str, str]:
             run_ids.append(rid)
     out: dict[str, str] = {}
     for rid in run_ids:
-        found = _find_history_entry(root, rid)
+        found = _find_history_entry(root, rid, internal_safety=True)
         if found is not None:
             out.update(_previous_replay_identities(found[1]))
     return out
@@ -8201,13 +8228,14 @@ def _resume_action_options(counts: dict[str, int], history_count: int) -> list[d
 
 def protocol_resume_view(root: Path, items: list[QueueItem], previous: dict[str, object] | None) -> dict[str, object]:
     """Stable native Smart Resume projection; no history/report schema escapes."""
+    previous = _manual_previous(previous)
     groups = _resume_groups(previous)
     by_name = {item.name: item for item in items}
 
     def available(names: list[str]) -> list[QueueItem]:
         return [by_name[name] for name in names if name in by_name]
 
-    failed_rows = _merged_failed_recovery_rows(root, previous)
+    failed_rows = _manual_failed_recovery_rows(root, previous)
     queued_failed_rows = _queued_failed_rows(root, failed_rows)
     failed_queue_names = [str(row.get("_recovery_queue_name") or "") for row in queued_failed_rows]
     ordered_names: list[str] = []
@@ -8301,6 +8329,7 @@ def _protocol_resume_selection(
     """
     if os.environ.get("TASKDECK_PATCH_NATIVE_RESUME", "").strip() != "1":
         return False, None
+    previous = _manual_previous(previous)
 
     from python_patch_protocol import (
         ProtocolCommandError,
@@ -8369,7 +8398,7 @@ def _protocol_resume_selection(
         def available(names: list[str]) -> list[QueueItem]:
             return [by_name[name] for name in names if name in by_name]
 
-        failed_rows = _merged_failed_recovery_rows(root, previous)
+        failed_rows = _manual_failed_recovery_rows(root, previous)
         queued_failed_rows = _queued_failed_rows(root, failed_rows)
         failed_queue_names = [str(row.get("_recovery_queue_name") or "") for row in queued_failed_rows]
         ordered_names: list[str] = []
@@ -8770,6 +8799,8 @@ def _publish_failed_patch_collect_request(root: Path, row: dict[str, object]) ->
 def _retire_failed_rows(root: Path, rows: list[dict[str, object]]) -> tuple[list[dict[str, str]], list[str]]:
     candidates: list[LocalDuplicate] = []
     for row in rows:
+        if _private_recovery_row(row):
+            continue
         name = row.get("_recovery_queue_name") or _recovery_row_queue_name(row)
         if not isinstance(name, str):
             continue
@@ -8799,6 +8830,8 @@ def _execute_failed_patch_collects(root: Path, rows: list[dict[str, object]]):
     requests: list[QueueItem] = []
     setup_failures: list[dict[str, object]] = []
     for row in rows:
+        if _private_recovery_row(row):
+            raise QueueSafetyError("Private Agent recovery requires owner-bound evidence")
         req = _publish_failed_patch_collect_request(root, row)
         if req is None:
             setup_failures.append({
@@ -8821,11 +8854,12 @@ def _execute_failed_patch_collects(root: Path, rows: list[dict[str, object]]):
 
 
 def _resume_selection(root: Path, items: list[QueueItem], previous: dict[str, object] | None, *, mode: str | None = None, show_history: bool = False):
+    previous = _manual_previous(previous)
     groups = _resume_groups(previous)
     by_name = {x.name: x for x in items}
     def available(names):
         return [by_name[n] for n in names if n in by_name]
-    failed_rows = _merged_failed_recovery_rows(root, previous)
+    failed_rows = _manual_failed_recovery_rows(root, previous)
     queued_failed_rows = _queued_failed_rows(root, failed_rows)
     failed_queue_names = [str(row.get("_recovery_queue_name") or "") for row in queued_failed_rows]
     ordered_names: list[str] = []
@@ -9383,9 +9417,9 @@ def _run_queue(
     meaningful_previous = previous if _is_meaningful_run(previous) else None
     history_replay_sha = _unresolved_replay_identities(root)
     history_replay_sha.update(_previous_replay_identities(meaningful_previous))
-    resume_items = _resume_items(root, meaningful_previous)
+    resume_items = _resume_items(root, _manual_previous(meaningful_previous))
     if force_resume:
-        _print_resume_hint(root, meaningful_previous)
+        _print_resume_hint(root, _manual_previous(meaningful_previous))
 
     # Recipe identity is a pre-mutation contract. Parse/project-bind/SHA-check it
     # before duplicate-history cleanup can move any queue package to ignore.
@@ -9465,6 +9499,7 @@ def _run_queue(
 
     def finish_report(status: str, rc: int, *, chosen: list[QueueItem] | None = None, executed=None, remaining=None, failed_item=None):
         chosen = chosen or []; executed = executed or []; remaining = remaining or []
+        public_previous = _manual_previous(meaningful_previous)
         report: dict[str, object] = {
             "format": "python-patch-tool-last-run", "format_version": 2, "tool_version": VERSION,
             "run_id": run_id, "started_at": started_at, "finished_at": _utc_now(),
@@ -9486,7 +9521,7 @@ def _run_queue(
                 for d in local_duplicates
             ],
             "previous_resume_items": resume_items if status != "IDLE" else [],
-            "previous_failed_item": (meaningful_previous.get("failed_item") or meaningful_previous.get("previous_failed_item")) if isinstance(meaningful_previous, dict) else None,
+            "previous_failed_item": (public_previous.get("failed_item") or public_previous.get("previous_failed_item")) if isinstance(public_previous, dict) else None,
         }
         _emit_preexecution_failure_details(list(_LAST_EXECUTION_DETAILS))
         _persist_queue_report_side_effects(root, report)

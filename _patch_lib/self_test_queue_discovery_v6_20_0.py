@@ -195,4 +195,37 @@ with tempfile.TemporaryDirectory() as td:
     assert not m._agent_private_report({"selected":[manual.name]})
     assert m._agent_private_report({"private_agent_queue":True})
 
+with tempfile.TemporaryDirectory() as td:
+    root=Path(td)
+    private='PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_'+'a'*32+'_'+'b'*32+'.zip'
+    manual='manual.zip'
+    privrow={"name":private,"kind":"PATCH","status":"FAIL"}
+    manrow={"name":manual,"kind":"PATCH","status":"FAIL"}
+    pr={"run_id":"private-run","status":"FAIL","selected":[private],"results":[privrow]}
+    mr={"run_id":"manual-run","status":"FAIL","selected":[manual],"results":[manrow]}
+    history=root/'artifacts'/'patch_tool'/'history'; history.mkdir(parents=True)
+    (history/'2.json').write_text(json.dumps(pr),encoding='utf-8')
+    (history/'1.json').write_text(json.dumps(mr),encoding='utf-8')
+    (history.parent/'LAST_RUN.json').write_text(json.dumps(pr),encoding='utf-8')
+    with patch.dict(os.environ,{"TASKDECK_PATCH_AGENT_EXACT_NAME":"","TASKDECK_PATCH_AGENT_EXACT_SHA256":""}):
+        assert len(m._history_entries(root))==2
+        assert [d["run_id"] for _,d in m._visible_history_entries(root)]==["manual-run"]
+        assert m._find_history_entry(root,"private-run") is None
+        assert m._find_history_entry(root,"private-run",internal_safety=True)[1]==pr
+        assert m._load_report_by_run_id(root,None)==mr
+        assert m.protocol_history_report_view(root,"private-run")["status"]=="not_found"
+        assert m._export_history(root,"private-run")==2
+        assert m._pin_history(root,"private-run",True)==2
+        assert m._delete_history(root,"private-run")==2
+        assert m._create_report_support_bundle(root,pr,0) is None
+        assert (history/'2.json').exists()
+        with patch.object(m,"_unresolved_failure_rows",return_value=[privrow,manrow]):
+            assert len(m._merged_failed_recovery_rows(root,pr))==2
+            assert m._manual_failed_recovery_rows(root,pr)==[manrow]
+            view=m.protocol_resume_view(root,[],pr)
+            assert [row["name"] for row in view["failed_items"]]==[manual]
+            assert view["summary"]["failed_item"]==""
+        assert m._manual_previous(pr) is None
+        assert m._agent_private_report({"results":[{"name":manual,"requeued_as":private}]})
+
 print('PASS: v6.20.2 queue recognizes PATCH/COLLECT structurally and skips non-patch artifacts')
