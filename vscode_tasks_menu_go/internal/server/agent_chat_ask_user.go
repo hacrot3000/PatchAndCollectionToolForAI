@@ -20,6 +20,10 @@ func(s *Server) agentChatAnswerUserAPI(w http.ResponseWriter,r *http.Request,id,
   ArgumentsSHA256 string `json:"arguments_sha256"`
   Cancelled bool `json:"cancelled"`
   Answers []agentchat.AskUserAnswer `json:"answers"`
+  CommandApproval *agentchat.CollectCommandApproval `json:"command_approval,omitempty"`
+  ConfirmExecution bool `json:"confirm_execution,omitempty"`
+  ExpectedRevision uint64 `json:"expected_revision,omitempty"`
+  AutomationRevision uint64 `json:"automation_revision,omitempty"`
  }
  d:=json.NewDecoder(r.Body);d.DisallowUnknownFields()
  if d.Decode(&req)!=nil{http.Error(w,"invalid questionnaire answer",400);return}
@@ -46,11 +50,18 @@ func(s *Server) agentChatAnswerUserAPI(w http.ResponseWriter,r *http.Request,id,
  if source.Type!="function_call"||source.CallID!=callID{http.Error(w,"questionnaire binding changed",409);return}
  questions,err:=agentchat.ParseAskUser(source.Arguments)
  if err!=nil{http.Error(w,"invalid saved questionnaire",409);return}
- result,err:=agentchat.EncodeAskUserResult(questions,req.Answers,req.Cancelled)
- if err!=nil{http.Error(w,err.Error(),400);return}
- x.ToolCalls[idx].Status="done";x.ToolCalls[idx].Result=result
- x.AppendEvent("user_questions_answered","waiting_tool",callID,"")
- x,err=store.Save(x,x.Revision)
+ if req.CommandApproval!=nil{
+  if !req.ConfirmExecution||req.Cancelled||!agentchat.ValidCollectCommandApproval(*req.CommandApproval){
+   http.Error(w,"explicit valid standing command authorization required",403);return
+  }
+  x,err=store.CommitAskUserCommandApproval(id,owner,s.agentOwnerWorkspace(),identity.ID,callID,req.ArgumentsSHA256,req.ExpectedRevision,req.AutomationRevision,req.Answers,*req.CommandApproval)
+ }else{
+  result,encodeErr:=agentchat.EncodeAskUserResult(questions,req.Answers,req.Cancelled)
+  if encodeErr!=nil{http.Error(w,encodeErr.Error(),400);return}
+  x.ToolCalls[idx].Status="done";x.ToolCalls[idx].Result=result
+  x.AppendEvent("user_questions_answered","waiting_tool",callID,"")
+  x,err=store.Save(x,x.Revision)
+ }
  if err!=nil{http.Error(w,"cannot save user answers; no answer was sent",409);return}
  idx=-1;for i,c:=range x.ToolCalls{if c.CallID==callID{idx=i;break}}
  if idx<0{http.Error(w,"saved questionnaire missing; no answer was sent",409);return}

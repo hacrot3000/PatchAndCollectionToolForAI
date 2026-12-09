@@ -797,3 +797,25 @@ func TestAgentRunUnlimitedRepairContinuesDistinctDeniedCalls(t *testing.T){
   if count!=1{t.Fatalf("wrong canonical output count for %s: %d",id,count)}
  }
 }
+
+func TestAgentRunExactCommandConsentPinnedAndLive(t *testing.T){
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
+ x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+ rule:=agentchat.CollectCommandRule{Argv:[]string{"python3","tests/test.py"},Cwd:"."}
+ x.CollectCommandApprovals=[]agentchat.CollectCommandRule{rule}
+ x,e=store.Save(x,x.Revision);if e!=nil{t.Fatal(e)}
+ on:=true
+ inputs:=AgentRunInputs{ProjectID:x.ProjectID,Binding:agentrun.WorkspaceBinding{PermissionScope:[]string{"files.read","collection.execute.approval_required"}},Snapshot:agentrun.ContextSnapshot{Policy:&agentrun.ContextSnapshotPolicy{Automation:agentrun.AutomationSnapshot{AutoCollection:&on,CollectCommandApprovals:[]agentchat.CollectCommandRule{rule}}}}}
+ spec:=agentchat.RunSpec{ConversationID:id}
+ exact:=[]byte(`{"actions":[{"type":"command","execution":"run","argv":["python3","tests/test.py"]}]}`)
+ other:=[]byte(`{"actions":[{"type":"command","execution":"run","argv":["python3","other.py"]}]}`)
+ if !s.agentRunCollectScriptAllowed("local",spec,inputs,exact)||s.agentRunCollectScriptAllowed("local",spec,inputs,other)||s.agentRunCollectScriptAllowed("local",spec,inputs){t.Fatal("incorrect scoped run grant")}
+ if len(s.agentRunStandingCommandRules("local",spec,inputs))!=1{t.Fatal("scope missing from run guidance")}
+ inputs.Snapshot.Policy.Automation.CollectCommandApprovals=nil
+ if s.agentRunCollectScriptAllowed("local",spec,inputs,exact){t.Fatal("new live grant widened old snapshot")}
+ inputs.Snapshot.Policy.Automation.AutoExecuteCollection=true
+ if !s.agentRunCollectScriptAllowed("local",spec,inputs,exact)||s.agentRunCollectScriptAllowed("local",spec,inputs,other){t.Fatal("pinned all bypassed live exact grant")}
+ if _,e=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,"collect_execute",false,"");e!=nil{t.Fatal(e)}
+ if s.agentRunCollectScriptAllowed("local",spec,inputs,exact){t.Fatal("live revocation ignored")}
+}

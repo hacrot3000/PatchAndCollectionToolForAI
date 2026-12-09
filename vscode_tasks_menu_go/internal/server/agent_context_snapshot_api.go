@@ -259,7 +259,7 @@ func (s *Server) agentContextSnapshotAPI(w http.ResponseWriter, r *http.Request)
 		RetryMode:          retryMode, ReasoningEffort: reasoningEffort,
 		Automation: agentrun.AutomationSnapshot{AutoContinueText: session.AutoContinueText,
 			AutoContinuePlan: session.TaskPlan != nil && session.TaskPlan.AutoContinue,
-			AutoPatch: session.AutoPatch, AutoExecuteCollection: session.AutoExecuteCollection, AutoCollection: autoCollection,
+			AutoPatch: session.AutoPatch, AutoExecuteCollection: session.AutoExecuteCollection, StandingCollectAll:session.StandingCollectAll, CollectCommandApprovals:session.CollectCommandApprovals, AutoCollection: autoCollection,
 			AutoFeedback: session.AutoFeedback, AutoFeedbackPersistent: session.AutoFeedbackPersistent,
 			AutoFeedbackUntil: session.AutoFeedbackUntil},
 	}

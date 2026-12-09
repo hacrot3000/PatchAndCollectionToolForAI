@@ -68,8 +68,8 @@ func (s *Server) agentRunCollectionAllowed(owner string, spec agentchat.RunSpec,
 		(x.AutoCollection == nil || *x.AutoCollection)
 }
 
-func (s *Server) agentRunCollectScriptAllowed(owner string, spec agentchat.RunSpec, inputs AgentRunInputs) bool {
-	if s.Config.SharedServerEnabled || owner != "local" || inputs.Snapshot.Policy == nil || !inputs.Snapshot.Policy.Automation.AutoExecuteCollection ||
+func (s *Server) agentRunCollectScriptAllowed(owner string, spec agentchat.RunSpec, inputs AgentRunInputs, request ...[]byte) bool {
+	if s.Config.SharedServerEnabled || owner != "local" || inputs.Snapshot.Policy == nil ||
 		!scopeIncludes(inputs.Binding.PermissionScope, "files.read") ||
 		!scopeIncludes(inputs.Binding.PermissionScope, "collection.execute.approval_required") {
 		return false
@@ -82,7 +82,11 @@ func (s *Server) agentRunCollectScriptAllowed(owner string, spec agentchat.RunSp
 		return false
 	}
 	x, err := store.Get(spec.ConversationID, owner)
-	return err == nil && !x.Archived && x.ProjectID == inputs.ProjectID && x.AutoExecuteCollection && (x.AutoCollection == nil || *x.AutoCollection)
+	if err!=nil||x.Archived||x.ProjectID!=inputs.ProjectID||x.AutoCollection!=nil&&!*x.AutoCollection{return false}
+ p:=inputs.Snapshot.Policy.Automation
+ if len(request)==0{return p.AutoExecuteCollection&&x.AutoExecuteCollection}
+ if len(request)!=1{return false}
+ return agentchat.CollectCommandRequestAllowed(request[0],p.AutoExecuteCollection,p.CollectCommandApprovals)&&x.CollectCommandRequestAllowed(request[0])
 }
 
 func pendingRunCollection(history []agentchat.HistoryItem) (agentchat.HistoryItem, bool) {
@@ -225,8 +229,8 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			code = "COLLECTION_IDENTITY_REJECTED"
 		}
 		observed = runCollectionDiagnostic(code, reason, true)
-	} else if agentCollectHasScript(request) && !s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs) {
-		observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires independent pinned and current Auto execute COLLECT commands consent and collection.execute.approval_required scope. No command ran. Ask the owner to enable that setting and start a fresh authorized run if the snapshot or scope is missing. Manual COLLECT approval remains available. Do not enable Auto apply Patch or bypass policy.", false)
+	} else if agentCollectHasScript(request) && !s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs, request) {
+		observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires independent pinned and current all-command or exact argv/cwd consent and collection.execute.approval_required scope. No command ran. Ask the owner to enable that setting and start a fresh authorized run if the snapshot or scope is missing. Manual COLLECT approval remains available. Do not enable Auto apply Patch or bypass policy.", false)
 	} else if isRecall && compactRecall.RefKind==agentJournalRecallKind {
 		if compactRecall.Operation!=""{
 			observed,journalPins,journalPinsChanged=agentRunJournalPins(run,inputs,call,compactRecall)
@@ -262,7 +266,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			nativeRead = true
 		} else {
 			child := s.agentExecutionServer(inputs.ExecutionWorkspacePath)
-			observed, err = child.agentRunNativeCollection(agentCollectScriptContext(ctx, !agentCollectHasScript(request) || s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs)), e.owner, request, identity, run.Spec.ConversationID)
+			observed, err = child.agentRunNativeCollection(agentCollectScriptContext(ctx, !agentCollectHasScript(request) || s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs,request)), e.owner, request, identity, run.Spec.ConversationID)
 			nativeRead = err == nil
 			if err != nil {
 				var schemaErr *agentNativeCollectValidationError
@@ -499,4 +503,19 @@ func agentRunJournalPins(run agentrun.Record,inputs AgentRunInputs,call agentcha
  }
  raw,_:=json.Marshal(map[string]any{"s":"PASS","pins":pins,"historical":true,"scope":"run"})
  return string(raw),pins,true
+}
+
+func(s *Server) agentRunStandingCommandRules(owner string,spec agentchat.RunSpec,inputs AgentRunInputs)[]agentchat.CollectCommandRule{
+ if inputs.Snapshot.Policy==nil||s.Config.SharedServerEnabled||owner!="local"{return nil}
+ store,err:=s.agentChatStore();if err!=nil{return nil}
+ x,err:=store.Get(spec.ConversationID,owner);if err!=nil{return nil}
+ p:=inputs.Snapshot.Policy.Automation
+ candidates:=p.CollectCommandApprovals
+ if p.AutoExecuteCollection{candidates=x.CollectCommandApprovals}
+ out:=[]agentchat.CollectCommandRule{}
+ for _,r:=range candidates{
+  raw,_:=json.Marshal(map[string]any{"actions":[]any{map[string]any{"type":"command","execution":"run","argv":r.Argv,"cwd":r.Cwd}}})
+  if s.agentRunCollectScriptAllowed(owner,spec,inputs,raw){out=append(out,r)}
+ }
+ return out
 }
