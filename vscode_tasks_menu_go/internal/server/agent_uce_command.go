@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+ "context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,7 +70,7 @@ func uceCommandOnly(proposal *uce.Proposal) bool {
 	return proposal != nil && proposal.Command != nil && len(proposal.Ops) == 0 && proposal.Revision == nil
 }
 
-func (s *Server) agentQueueUCECommand(owner, sessionID, callID, name string, proposal *uce.Proposal, identity patchtool.ProjectIdentity, approvedSHA string) (agentUCEResult, error) {
+func (s *Server) agentQueueUCECommand(ctx context.Context, owner, sessionID, callID, name string, proposal *uce.Proposal, identity patchtool.ProjectIdentity, approvedSHA string) (agentUCEResult, error) {
 	if !agentUCEAllowed(owner) {
 		return agentUCEResult{}, errors.New("UCE is not enabled for this owner")
 	}
@@ -100,7 +101,8 @@ func (s *Server) agentQueueUCECommand(owner, sessionID, callID, name string, pro
 	if err != nil {
 		return agentUCEResult{}, err
 	}
-	req, err := http.NewRequest(http.MethodPost, "/api/patch/paste", bytes.NewReader(request))
+	if err:=s.agentNativeQueueAdmission(ctx,owner);err!=nil{return agentUCEResult{},err}
+ req, err := http.NewRequestWithContext(ctx,http.MethodPost, "/api/patch/paste", bytes.NewReader(request))
 	if err != nil {
 		return agentUCEResult{}, err
 	}

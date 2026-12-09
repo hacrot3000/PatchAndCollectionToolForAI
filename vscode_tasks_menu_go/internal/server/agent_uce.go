@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+ "context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -268,7 +269,7 @@ func verifyUCEApprovalPayload(approvedSHA, actualSHA string) error {
 
 // agentQueueUCE pushes the compiler's data-only package through the existing
 // native Paste handler, preserving queue identity, leases, audit and receipts.
-func (s *Server) agentQueueUCE(owner, sessionID, callID, name string, proposal *uce.Proposal, res *uce.Resolution, identity patchtool.ProjectIdentity, approvedSHA string) (agentUCEResult, error) {
+func (s *Server) agentQueueUCE(ctx context.Context, owner, sessionID, callID, name string, proposal *uce.Proposal, res *uce.Resolution, identity patchtool.ProjectIdentity, approvedSHA string) (agentUCEResult, error) {
 	if !agentUCEAllowed(owner) {
 		return agentUCEResult{}, errors.New("UCE is not enabled for this owner")
 	}
@@ -299,7 +300,8 @@ func (s *Server) agentQueueUCE(owner, sessionID, callID, name string, proposal *
 	if err != nil {
 		return agentUCEResult{}, err
 	}
-	req, err := http.NewRequest(http.MethodPost, "/api/patch/paste", bytes.NewReader(request))
+	if err:=s.agentNativeQueueAdmission(ctx,owner);err!=nil{return agentUCEResult{},err}
+ req, err := http.NewRequestWithContext(ctx,http.MethodPost, "/api/patch/paste", bytes.NewReader(request))
 	if err != nil {
 		return agentUCEResult{}, err
 	}

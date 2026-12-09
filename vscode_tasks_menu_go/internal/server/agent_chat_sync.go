@@ -287,6 +287,7 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
 	if s.Sessions != nil && record.PatchSessionID != "" && record.Status != "unknown" {
   meta,exists:=s.Sessions.Metadata(record.PatchSessionID)
   allowed:=!s.Config.SharedServerEnabled || (exists&&s.agentNativePatchEvidenceMetadataAllowed(owner,record.PatchSessionID,meta))
+		if s.Config.SharedServerEnabled && (record.SelectedIndex<1||record.PromptID==""||!agentDownloadablePatchReceipt(*record)){allowed=false}
 		if provider, ok := s.Sessions.(session.ProtocolStateProvider); ok && allowed {
 			if state, stErr := provider.ProtocolState(record.PatchSessionID); stErr == nil {
 				for _, item := range state.Items {
@@ -296,13 +297,18 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
 					if record.SelectedIndex > 0 && item.Index != record.SelectedIndex {
 						continue
 					}
+                    if s.Config.SharedServerEnabled&&(item.RunID==""||(record.RunID!=""&&item.RunID!=record.RunID)){continue}
 					view["native_status"] = strings.ToUpper(item.Status)
 					view["native_run_id"] = item.RunID
 					view["commands"] = agentCommandSummary(item.Commands)
 					view["stdout_tail"] = scrubAIContext(item.OutputTail, 2000)
+                    if s.Config.SharedServerEnabled {
+                        bound:=*record;bound.RunID=item.RunID
+                        view["artifacts"]=agentExactArtifactRefs(state.Artifacts,&bound)
+                    }
 					break
 				}
-				view["artifacts"] = agentArtifactRefs(state.Artifacts, record)
+				if !s.Config.SharedServerEnabled{view["artifacts"] = agentArtifactRefs(state.Artifacts, record)}
 			}
 		}
 	}

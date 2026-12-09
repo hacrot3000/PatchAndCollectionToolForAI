@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+ "context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,13 +48,13 @@ func TestOMPUCEFinalQueueApprovalBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := count()
-	if _, err = s.agentQueueUCE("local", id, "ops-call", "ops", p, res, identity, uce.DigestString("different")); !errors.Is(err, errUCEApprovalPayloadChanged) {
+	if _, err = s.agentQueueUCE(context.Background(),"local", id, "ops-call", "ops", p, res, identity, uce.DigestString("different")); !errors.Is(err, errUCEApprovalPayloadChanged) {
 		t.Fatalf("changed OPS approval not refused: %v", err)
 	}
 	if count() != before {
 		t.Fatal("mismatched OPS reached native queue")
 	}
-	queued, err := s.agentQueueUCE("local", id, "ops-call", "ops", p, res, identity, approved)
+	queued, err := s.agentQueueUCE(context.Background(),"local", id, "ops-call", "ops", p, res, identity, approved)
 	if err != nil || queued.Receipt.SHA256 != approved || count() != before+1 {
 		t.Fatalf("exact OPS package not queued: %+v %v", queued.Receipt, err)
 	}
@@ -74,13 +75,13 @@ func TestOMPUCEFinalQueueApprovalBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	before = count()
-	if _, err = s.agentQueueUCECommand("local", id, "cmd-call", "cmd", command, identity, ""); !errors.Is(err, errUCEApprovalPayloadChanged) {
+	if _, err = s.agentQueueUCECommand(context.Background(),"local", id, "cmd-call", "cmd", command, identity, ""); !errors.Is(err, errUCEApprovalPayloadChanged) {
 		t.Fatalf("missing command approval not refused: %v", err)
 	}
 	if count() != before {
 		t.Fatal("unapproved command reached native queue")
 	}
-	cmd, err := s.agentQueueUCECommand("local", id, "cmd-call", "cmd", command, identity, manifestSHA)
+	cmd, err := s.agentQueueUCECommand(context.Background(),"local", id, "cmd-call", "cmd", command, identity, manifestSHA)
 	if err != nil {
 		t.Fatal(err)
 	}

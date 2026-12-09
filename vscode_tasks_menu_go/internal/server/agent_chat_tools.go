@@ -104,7 +104,8 @@ func findAgentToolCall(history []agentchat.HistoryItem, callID string) (agentcha
 // entrypoint in-process. It DOES NOT execute Python or bypass native Patch
 // schema / project-key checks. The caller must separately authorize patch.run.
 func (s *Server) agentQueueViaNativePaste(r *http.Request, args agentPatchArguments) (patchUploadResult, error) {
-	kind, body := args.pastePayload()
+	if err:=s.agentNativeQueueAdmission(r.Context(),aiPlanOwner(r));err!=nil{return patchUploadResult{},err}
+ kind, body := args.pastePayload()
 	input, err := json.Marshal(patchPasteRequest{Kind: kind, Name: args.Name, Text: body})
 	if err != nil {
 		return patchUploadResult{}, err
@@ -614,7 +615,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		var uceErr error
 		var uceResult agentUCEResult
 		if uceCommandOnly(proposal) {
-			uceResult, uceErr = s.agentQueueUCECommand(owner, sessionID, callID, arguments.Name, proposal, identity, admittedPackageSHA)
+			uceResult, uceErr = s.agentQueueUCECommand(waitCtx,owner, sessionID, callID, arguments.Name, proposal, identity, admittedPackageSHA)
 		} else {
 			resolution, resolveErr := s.agentResolveUCEProposal(owner, sessionID, proposal)
 			if resolveErr != nil {
@@ -625,7 +626,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 				http.Error(w, "UCE reference validation failed: "+resolveErr.Error(), 400)
 				return
 			}
-			uceResult, uceErr = s.agentQueueUCE(owner, sessionID, callID, arguments.Name, proposal, resolution, identity, admittedPackageSHA)
+			uceResult, uceErr = s.agentQueueUCE(waitCtx,owner, sessionID, callID, arguments.Name, proposal, resolution, identity, admittedPackageSHA)
 		}
 		if errors.Is(uceErr, errUCEApprovalPayloadChanged) && agentPatchHasNoNativeAttempt(x.ToolCalls[idx]) {
 			// The final compiler/manifest check refused before native paste.
