@@ -762,7 +762,9 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 					}
 					status = "unknown"
 					note = "Approved patch package changed before selection; inspect existing native session."
-				} else if promptID, index, err := s.agentSelectNativePatch(r.Context(), r, patchID, receipt.Name); err != nil {
+				} else if promptID, index, err := s.agentSelectNativePatch(r.Context(), r, patchID, receipt.Name,func(prompt string,index int)error{
+                    return s.prepareSharedAgentPatchWatch(r.Context(),owner,sessionID,x.ToolCalls[idx],prompt,index)
+                }); err != nil {
 					// A batch resource preflight can fail before the native
 					// queue selection prompt. Recover an exact, verified
 					// PREFLIGHT_FAIL from this session without converting it
@@ -799,9 +801,8 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 					x.ToolCalls[idx].PromptID = promptID
 					x.ToolCalls[idx].SelectedIndex = index
 					x.Status = "waiting_tool"
-                    // Dispatch already crossed the native boundary. Start the
-                    // watcher even if the subsequent journal CAS fails.
-                    s.watchSharedAgentNativePatch(r.Context(),owner,sessionID,x.ToolCalls[idx])
+                    // Shared watchdog and durable intent were installed BEFORE
+                    // selection, including the ambiguous acknowledgement window.
 					if !persistStatus() {
 						return
 					}

@@ -156,7 +156,7 @@ func (s *Server) agentStartNativePatch(r *http.Request, receipt patchUploadResul
 // used by the Patch Panel, including native prompt ID validation,
 // reservePatchWorkKind and workspace mutation leases. It returns the accepted
 // prompt ID and index so the ledger can bind the eventual final result.
-func (s *Server) agentSelectNativeQueue(ctx context.Context, r *http.Request, sessionID, name, kind string) (string, int, error) {
+func (s *Server) agentSelectNativeQueue(ctx context.Context, r *http.Request, sessionID, name, kind string, before ...func(string,int) error) (string, int, error) {
 	provider, ok := s.Sessions.(session.ProtocolStateProvider)
 	if !ok {
 		return "", 0, errors.New("native Patch protocol state unavailable")
@@ -179,6 +179,11 @@ func (s *Server) agentSelectNativeQueue(ctx context.Context, r *http.Request, se
 			if selErr == nil {
     if err:=timeout.Err();err!=nil{return "",0,err}
     if err:=s.agentLivePatchAdmission(timeout,aiPlanOwner(r));err!=nil{return "",0,err}
+    if s.Config.SharedServerEnabled && kind=="PATCH" {
+     if len(before)!=1 || before[0]==nil{return "",0,errors.New("durable shared Patch selection intent required")}
+     if err:=before[0](promptID,index);err!=nil{return "",0,err}
+     if err:=s.agentLivePatchAdmission(timeout,aiPlanOwner(r));err!=nil{return "",0,err}
+    }
 				payload, _ := json.Marshal(selection)
 				endpoint := "/api/sessions/" + sessionID + "/prompt-response"
 				request, e := http.NewRequestWithContext(context.WithValue(timeout,agentNativeSelectionOriginKey{},true), http.MethodPost, endpoint, bytes.NewReader(payload))
@@ -208,8 +213,8 @@ func (s *Server) agentSelectNativeQueue(ctx context.Context, r *http.Request, se
 	}
 }
 
-func (s *Server) agentSelectNativePatch(ctx context.Context, r *http.Request, sessionID, name string) (string, int, error) {
-	return s.agentSelectNativeQueue(ctx, r, sessionID, name, "PATCH")
+func (s *Server) agentSelectNativePatch(ctx context.Context, r *http.Request, sessionID, name string, before ...func(string,int)error) (string, int, error) {
+	return s.agentSelectNativeQueue(ctx, r, sessionID, name, "PATCH", before...)
 }
 
 // agentPatchExpectation binds a final protocol observation to the exact queue
@@ -405,11 +410,21 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
 			if state, err := provider.ProtocolState(x.Record.PatchSessionID); err == nil {
 				// A previously selected item can finish with PASS or FAIL; a failed
 				// batch preflight before selection can ONLY produce PREFLIGHT_FAIL.
-				if (x.Record.Status == "running" || x.Record.Status == "unknown") && x.Record.SelectedIndex > 0 && x.Record.PromptID != "" {
-					status, result, runID, complete = agentPatchResultFromProtocol(state, agentPatchExpectation{
-						Name: filepath.Base(x.Record.QueuePath), PromptID: x.Record.PromptID, ItemIndex: x.Record.SelectedIndex,
-					})
-				}
+				expect:=x.Record
+                // A pre-send intent is not an execution acknowledgement. It
+                // can restore correlation ONLY when exact final protocol
+                // evidence and the approved package digest subsequently match.
+                if s.Config.SharedServerEnabled && (expect.SelectedIndex==0 || expect.PromptID=="") {
+                    if intent,ok:=s.readSharedAgentPatchIntent(expect.PatchSessionID);ok&&intent.matches(x.Owner,x.SessionID,expect){
+                        expect.PromptID=intent.PromptID;expect.SelectedIndex=intent.Index
+                    }
+                }
+                if (x.Record.Status == "running" || x.Record.Status == "unknown" || (s.Config.SharedServerEnabled&&x.Record.Status=="dispatching")) && expect.SelectedIndex > 0 && expect.PromptID != "" {
+                    status, result, runID, complete = agentPatchResultFromProtocol(state, agentPatchExpectation{
+                        Name: filepath.Base(expect.QueuePath), PromptID: expect.PromptID, ItemIndex: expect.SelectedIndex,
+                    })
+                    if complete && s.Config.SharedServerEnabled && !agentDownloadablePatchReceipt(expect){complete=false}
+                }
 				if !complete {
 					status, result, runID, complete = s.agentVerifiedPreflight(x.Record, state)
 				}
