@@ -86,7 +86,7 @@ func(s *Store) CommitAutomationPermission(id,owner,workspace,projectID,callID,di
    x.AutomationRevision++
    for _,p:=range selected{switch p{
    case "collection": on:=true;x.AutoCollection=&on
-   case "collect_execute":x.AutoExecuteCollection=true
+   case "collect_execute":x.AutoExecuteCollection=true;x.StandingCollectAll=true;x.CollectCommandApprovals=nil
    case "patch":x.AutoPatch=true
    }}
   }
