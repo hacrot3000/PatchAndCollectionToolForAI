@@ -155,13 +155,14 @@ func AcknowledgedSuccessAmbiguousRecheck(x Session)bool{
  if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=c.ResponseDigest||
   output.Type!="function_call_output"||output.OriginRunID!=""||output.CallID!=r.CallID||output.Content==""{return false}
  source,receipts:=0,0
+ sourceIsUCE:=false
  for _,item:=range x.History{
   if item.CallID!=r.CallID{continue}
   if item.OriginRunID!=""{return false}
   switch item.Type{
   case "function_call":
    if r.Kind=="feedback"&&(item.Name=="taskdeck_submit_patch"||item.Name=="taskdeck_edit")||
-    r.Kind=="collection"&&item.Name=="taskdeck_collect_workspace"{source++}else{return false}
+    r.Kind=="collection"&&item.Name=="taskdeck_collect_workspace"{source++;sourceIsUCE=item.Name=="taskdeck_edit"}else{return false}
   case "function_call_output":receipts++
   default:return false
   }
@@ -174,10 +175,36 @@ func AcknowledgedSuccessAmbiguousRecheck(x Session)bool{
   if call.CallID!=r.CallID{continue}
   if call.Name!="taskdeck_submit_patch"||call.AgentRunID!=""||call.TextFallback||
    call.RunID==""||call.PatchSessionID==""||!validSHA256(call.PackageSHA256)||
-   strings.TrimSpace(call.Result)!=output.Content||validateTaskNativePatchSuccess(call)!=nil{return false}
+   strings.TrimSpace(call.Result)!=output.Content||!statusCheckNativePatchSuccess(call,sourceIsUCE){return false}
   matches++
  }
  return matches==1
+}
+
+// Successful UCE feedback can be durably stored in the compact s/m/j form.
+// Interpret it only for this advisory check after an exact native ledger
+// match. Never use the projection as proof of mutation, tests, or acceptance.
+func statusCheckNativePatchSuccess(call ToolCallRecord,isUCE bool)bool{
+ if validateTaskNativePatchSuccess(call)==nil{return true}
+ if !isUCE||call.Status!="done"||!call.FeedbackSent||call.FeedbackStatus!="acknowledged"{return false}
+ var compact struct{
+  Status string `json:"s"`
+  VerboseStatus string `json:"status"`
+  NativeStatus string `json:"N"`
+  Executed *bool `json:"x"`
+  Check string `json:"j"`
+  Failure json.RawMessage `json:"f"`
+  Reason string `json:"r"`
+  RC *int `json:"rc"`
+ }
+ if json.Unmarshal([]byte(call.Result),&compact)!=nil||compact.Status!="PASS"||
+  compact.VerboseStatus!=""||compact.NativeStatus!=""&&compact.NativeStatus!="PASS"||
+  compact.Executed!=nil&&!*compact.Executed||compact.Reason!=""||
+  hasTaskEvidenceError(compact.Failure)||compact.RC!=nil&&*compact.RC!=0{return false}
+ switch strings.ToUpper(compact.Check){
+ case "FAIL","FAILED","ERROR","TIMEOUT","TIMED_OUT","CANCELLED","INCOMPLETE","PREFLIGHT_FAIL":return false
+ }
+ return true
 }
 
 func validTurnDisposition(s string) bool {
