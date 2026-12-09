@@ -25,6 +25,8 @@ type AutomationSnapshot struct {
 	ContinuationMode string `json:"continuation_mode,omitempty"`
 	AutoPatch              bool       `json:"auto_patch,omitempty"`
 	AutoExecuteCollection bool       `json:"auto_execute_collection,omitempty"`
+	StandingCollectAll bool `json:"standing_collect_all,omitempty"`
+	CollectCommandApprovals []agentchat.CollectCommandRule `json:"collect_command_approvals,omitempty"`
 	AutoCollection         *bool      `json:"auto_collection,omitempty"`
 	AutoFeedback           bool       `json:"auto_feedback,omitempty"`
 	AutoFeedbackPersistent bool       `json:"auto_feedback_persistent,omitempty"`
@@ -276,6 +278,10 @@ func cloneSnapshotPolicy(policy *ContextSnapshotPolicy) *ContextSnapshotPolicy {
 	copy.JournalPins=append([]agentchat.EvidencePinRef(nil),policy.JournalPins...)
  if policy.CollectionGuardPolicy!=nil{v:=*policy.CollectionGuardPolicy;copy.CollectionGuardPolicy=&v}
 	if policy.RunBinding!=nil{binding:=*policy.RunBinding;copy.RunBinding=&binding}
+	if len(policy.Automation.CollectCommandApprovals)>0{
+	 copy.Automation.CollectCommandApprovals=append([]agentchat.CollectCommandRule(nil),policy.Automation.CollectCommandApprovals...)
+	 for i:=range copy.Automation.CollectCommandApprovals{copy.Automation.CollectCommandApprovals[i].Argv=append([]string(nil),policy.Automation.CollectCommandApprovals[i].Argv...)}
+	}
 	if policy.Automation.AutoCollection != nil {
 		autoCollection := *policy.Automation.AutoCollection
 		copy.Automation.AutoCollection = &autoCollection
