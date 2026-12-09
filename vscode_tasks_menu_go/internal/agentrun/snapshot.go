@@ -230,6 +230,9 @@ func validateSnapshotPolicy(policy *ContextSnapshotPolicy, ownerWorkspaceID, con
 	if policy == nil {
 		return nil
 	}
+	if !agentchat.ValidCollectCommandRules(policy.Automation.CollectCommandApprovals)||
+	 policy.Automation.StandingCollectAll&&!policy.Automation.AutoExecuteCollection||
+	 policy.Automation.StandingCollectAll&&len(policy.Automation.CollectCommandApprovals)>0{return errors.New("invalid pinned command approvals")}
 	if len(policy.CollectionProgress)>96<<10 || (len(policy.CollectionProgress)>0&&!json.Valid(policy.CollectionProgress)){return errors.New("invalid bounded collection progress metadata")}
 	if len(policy.SystemInstructions) > 512<<10 || strings.ContainsRune(policy.SystemInstructions, 0) {
 		return errors.New("context snapshot instructions exceed limit or contain NUL")
