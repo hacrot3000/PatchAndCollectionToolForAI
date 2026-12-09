@@ -509,6 +509,16 @@ func (s *Server) sessionsRoot(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusCreated, meta)
 			return
 		case "patch":
+            fromAgent,_:=r.Context().Value(agentNativeRunOriginKey{}).(bool)
+            exactEnv:=map[string]string{"TASKDECK_PATCH_AGENT_EXACT_NAME":"","TASKDECK_PATCH_AGENT_EXACT_SHA256":""}
+            if s.Config.SharedServerEnabled&&fromAgent {
+                receipt,ok:=r.Context().Value(agentNativeExactReceiptKey{}).(patchUploadResult)
+                if !ok||s.agentVerifyQueuedPackage(receipt)!=nil{http.Error(w,"verified Agent queue receipt required",409);return}
+                if err:=requireAgentExactNativeRuntime(s.Workspace);err!=nil{http.Error(w,"upgrade bundled Patch Tool: exact Agent queue mode required",503);return}
+                exactEnv["TASKDECK_PATCH_AGENT_EXACT_NAME"]=receipt.Name
+                exactEnv["TASKDECK_PATCH_AGENT_EXACT_SHA256"]=receipt.SHA256
+            }
+            if s.Config.SharedServerEnabled{exactEnv["TASKDECK_PATCH_PRESERVE_QUEUE_INPUTS"]="1"}
 			spec, err := patchToolExecutionForUI(s.Workspace, req.PatchMode, req.PatchUI)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -523,7 +533,8 @@ func (s *Server) sessionsRoot(w http.ResponseWriter, r *http.Request) {
 			nimLocal := "0"
 			if !s.Config.SharedServerEnabled {nimLocal = "1"}
 			if err := tasks.ApplyEnvironmentOverrides(&spec,map[string]string{"TASKDECK_NIM_GATEWAY_LOCAL":nimLocal});err!=nil{http.Error(w,err.Error(),500);return}
-			if fromAgent, _ := r.Context().Value(agentNativeRunOriginKey{}).(bool); fromAgent {
+			if err:=tasks.ApplyEnvironmentOverrides(&spec,exactEnv);err!=nil{http.Error(w,"cannot bind native queue environment",500);return}
+            if fromAgent {
 				spec.Label += agentNativeRunLabelSuffix
 			}
 			// Queue discovery must never move/delete inputs while another Patch

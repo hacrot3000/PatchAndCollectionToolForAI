@@ -730,7 +730,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			status = "unknown"
 			note = "Queued package failed digest verification; inspect queue before retry."
 		} else {
-			patchID, startErr := s.agentStartNativePatch(r)
+			patchID, startErr := s.agentStartNativePatch(r,receipt)
 			if startErr != nil {
 				note = "Native Patch session could not start; package remains in queue for manual review."
 			} else if err := s.agentVerifyApprovalAfterOwnQueue(r.Context(), &x.ToolCalls[idx], receipt.QueuePath, ownUCEArtifact); err != nil {

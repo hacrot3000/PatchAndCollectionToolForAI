@@ -119,6 +119,7 @@ func agentExactPatchSelection(state session.ProtocolState, name string) (patchPr
 
 // Internal dispatch marker; never accepted from browser JSON.
 type agentNativeRunOriginKey struct{}
+type agentNativeExactReceiptKey struct{}
 // Internal exact-selection capability, never accepted from HTTP fields.
 type agentNativeSelectionOriginKey struct{}
 
@@ -126,10 +127,10 @@ const agentNativeRunLabelSuffix = " · AI Agent"
 
 // agentStartNativePatch launches the PREEXISTING /api/sessions kind=patch
 // handler, retaining native owner/permission/session identity and locks.
-func (s *Server) agentStartNativePatch(r *http.Request) (string, error) {
+func (s *Server) agentStartNativePatch(r *http.Request, receipt patchUploadResult) (string, error) {
  if err:=s.agentLivePatchAdmission(r.Context(),aiPlanOwner(r));err!=nil{return "",err}
 	data := []byte(`{"kind":"patch","patch_mode":"queue","patch_ui":"native"}`)
-	request, err := http.NewRequestWithContext(context.WithValue(r.Context(), agentNativeRunOriginKey{}, true), http.MethodPost, "/api/sessions", bytes.NewReader(data))
+	request, err := http.NewRequestWithContext(context.WithValue(context.WithValue(r.Context(), agentNativeRunOriginKey{}, true),agentNativeExactReceiptKey{},receipt), http.MethodPost, "/api/sessions", bytes.NewReader(data))
 	if err != nil {
 		return "", err
 	}

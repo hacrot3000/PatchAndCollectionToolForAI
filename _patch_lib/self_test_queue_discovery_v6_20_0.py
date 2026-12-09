@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import importlib.util, io, json, sys, tarfile, tempfile, zipfile
+import hashlib, importlib.util, io, json, os, sys, tarfile, tempfile, zipfile
+from unittest.mock import patch
 from pathlib import Path
 HERE=Path(__file__).resolve(); MOD=HERE.parent/'python_patch_queue_dispatcher.py'
 spec=importlib.util.spec_from_file_location('ptv_queue_v678',MOD); m=importlib.util.module_from_spec(spec); sys.modules[spec.name]=m; spec.loader.exec_module(m)
@@ -125,5 +126,51 @@ with tempfile.TemporaryDirectory() as td:
     assert 'wrapped_collection_result_macos.zip' in joined
     assert 'ambiguous_collection_with_patch_manifest.zip' in joined
     assert 'SKIPPED symlink queue entry: patchs/linked_patch.py' in joined
+
+with tempfile.TemporaryDirectory() as td:
+    root=Path(td); p=root/'patchs'; p.mkdir()
+    approved=p/'approved.zip'
+    with zipfile.ZipFile(approved,'w') as z:
+        z.writestr('PATCH_TOOL_MANIFEST.json','{}')
+    other=p/'other-user.zip'
+    other.write_bytes(approved.read_bytes())
+    stale=p/'CODE_COLLECTION_REQUEST_patch_recovery_foreign.zip'
+    stale.write_bytes(b'foreign recovery input')
+    digest=hashlib.sha256(approved.read_bytes()).hexdigest()
+    env={"TASKDECK_PATCH_AGENT_EXACT_NAME":approved.name,
+         "TASKDECK_PATCH_AGENT_EXACT_SHA256":digest}
+    with patch.dict(os.environ,env):
+        items,w=m.discover_queue(root)
+        assert [i.name for i in items]==[approved.name], (items,w)
+        assert not any(other.name in x or stale.name in x for x in w)
+        assert other.exists() and stale.exists()
+        try:
+            m._run_queue(root,select_all=True)
+            raise AssertionError("exact mode accepted explicit select-all")
+        except m.QueueSafetyError:
+            pass
+        assert m.main(["--project-root",str(root),"history"])==2
+        with patch.object(m,"_configured_auto_selection",side_effect=AssertionError("automatic selection called")), patch.object(m,"_protocol_queue_selection",return_value=(False,None)):
+            try:
+                m._run_queue(root)
+                raise AssertionError("missing protocol accepted")
+            except m.QueueSafetyError as exc:
+                assert "protocol unavailable" in str(exc), str(exc)
+        assert approved.exists() and other.exists() and stale.exists()
+        approved.write_bytes(other.read_bytes()+b'changed')
+        try:
+            m._run_queue(root)
+            raise AssertionError("modified digest accepted")
+        except m.QueueSafetyError as exc:
+            assert "digest changed" in str(exc), str(exc)
+    with patch.dict(os.environ,{"TASKDECK_PATCH_AGENT_EXACT_NAME":"../other-user.zip","TASKDECK_PATCH_AGENT_EXACT_SHA256":digest}):
+        try:
+            m.discover_queue(root)
+            raise AssertionError("invalid exact path accepted")
+        except m.QueueSafetyError:
+            pass
+    with patch.dict(os.environ,{"TASKDECK_PATCH_AGENT_EXACT_NAME":"","TASKDECK_PATCH_AGENT_EXACT_SHA256":"","TASKDECK_PATCH_PRESERVE_QUEUE_INPUTS":"1"}):
+        m.discover_queue(root)
+        assert stale.exists(), "preserve mode deleted a stale recovery input"
 
 print('PASS: v6.20.2 queue recognizes PATCH/COLLECT structurally and skips non-patch artifacts')

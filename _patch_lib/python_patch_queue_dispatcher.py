@@ -3542,7 +3542,22 @@ def _print_local_duplicate_skips(duplicates: list[LocalDuplicate], *, stream=Non
             print("   Ignore move: FAILED — file remains in patchs/", file=out)
 
 
+# TASKDECK_AGENT_EXACT_QUEUE_V1: server-owned exact approved package only.
+def _agent_exact_queue_name() -> str:
+    name = os.environ.get("TASKDECK_PATCH_AGENT_EXACT_NAME", "")
+    digest = os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256", "")
+    if not name and not digest:
+        return ""
+    if (not name or Path(name).name != name or name in {".", ".."}
+            or any(ch in name for ch in ("\\", "\x00", "\r", "\n"))
+            or not name.lower().endswith(".zip")
+            or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
+        raise QueueSafetyError("invalid exact Agent queue binding")
+    return name
+
+
 def discover_queue(root: Path):
+    exact_name = _agent_exact_queue_name()
     directory = root / "patchs"
     if directory.exists() or directory.is_symlink():
         if directory.is_symlink() or not directory.is_dir():
@@ -3557,7 +3572,8 @@ def discover_queue(root: Path):
     items: list[QueueItem] = []
     warnings: list[str] = []
 
-    for path in directory.iterdir():
+    candidates = (directory / exact_name,) if exact_name else directory.iterdir()
+    for path in candidates:
         try:
             if path.is_symlink():
                 warnings.append(f"SKIPPED symlink queue entry: patchs/{path.name}")
@@ -3565,6 +3581,8 @@ def discover_queue(root: Path):
             if not path.is_file():
                 continue
             if path.name.startswith("CODE_COLLECTION_REQUEST_patch_recovery_") and path.suffix.lower() == ".zip":
+                if exact_name or os.environ.get("TASKDECK_PATCH_PRESERVE_QUEUE_INPUTS", "").strip() == "1":
+                    continue
                 try:
                     path.unlink()
                     warnings.append(f"REMOVED stale auto recovery COLLECT: patchs/{path.name}")
@@ -9268,6 +9286,9 @@ def _run_queue(
     select_all: bool = False, select_spec: str | None = None, no_validation: bool = False,
 ):
     global _ACTIVE_RUN_ID, _LAST_EXECUTION_DETAILS
+    exact_name = _agent_exact_queue_name()
+    if exact_name and (force_resume or recipe_path is not None or explicit_patch_specs or select_all or select_spec is not None):
+        raise QueueSafetyError("exact Agent queue requires a native prompt selection")
     started_mono = time.monotonic()
     started_at = _utc_now()
     run_id = f"{int(time.time()*1000000)}_{os.getpid()}"
@@ -9282,6 +9303,10 @@ def _run_queue(
     except QueueSafetyError as exc:
         items, warnings = [], []
         queue_safety_error = str(exc)
+    if exact_name and (queue_safety_error is not None or len(items) != 1 or items[0].name != exact_name or items[0].kind != "PATCH"):
+        raise QueueSafetyError("approved Agent package is unavailable")
+    if exact_name and stable_package_sha256(root / "patchs" / exact_name).lower() != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256"):
+        raise QueueSafetyError("approved Agent package digest changed")
 
     # A zero-argument invocation with no runnable PATCH/COLLECT is not a run.
     # Exit before touching LAST_RUN/history/registry/run artifacts.  Discovery
@@ -9359,7 +9384,7 @@ def _run_queue(
         # retire a file another PATCH/COLLECT process may still be using.
         # Keep all queue entries selectable; execution snapshots and SHA
         # checks still provide the authoritative safety controls.
-        if os.environ.get("TASKDECK_PATCH_PRESERVE_QUEUE_INPUTS", "").strip() == "1":
+        if exact_name or os.environ.get("TASKDECK_PATCH_PRESERVE_QUEUE_INPUTS", "").strip() == "1":
             session_duplicate_warnings.append(
                 "Concurrent Patch Tool execution: automatic duplicate cleanup is paused; all queued files are preserved"
             )
@@ -9554,19 +9579,21 @@ def _run_queue(
                     if zero_argument_invocation and sys.stdin.isatty() and sys.stdout.isatty():
                         _history_browser(root)
                     return finish_report("IDLE", 0)
-    if chosen is None:
+    if chosen is None and not exact_name:
         chosen = _configured_auto_selection(root, items, cfg)
     if chosen is None:
         failed_group_names = _last_failed_queue_names(root, items, meaningful_previous)
         selector_items = _group_selector_items(items, failed_group_names)
         protocol_handled, protocol_chosen = _protocol_queue_selection(
             selector_items,
-            str(cfg.get("initial_selection", "none")),
+            "none" if exact_name else str(cfg.get("initial_selection", "none")),
             failed_group_names,
             root=root,
         )
         if protocol_handled:
             chosen = protocol_chosen
+        elif exact_name:
+            raise QueueSafetyError("exact Agent selection protocol unavailable")
         else:
             try:
                 chosen = select_items(
@@ -9603,6 +9630,9 @@ def _run_queue(
         _bind_single_planner_failure(root, chosen, _LAST_EXECUTION_DETAILS, planner_observed_meta)
         print(failure_line, file=sys.stderr)
         return finish_report("FAIL", 2, chosen=chosen, remaining=chosen, failed_item=chosen[0].name if chosen else None)
+
+    if exact_name and (len(chosen) != 1 or chosen[0].name != exact_name or chosen[0].kind != "PATCH" or stable_package_sha256(root / "patchs" / exact_name).lower() != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256")):
+        raise QueueSafetyError("planned Agent work differs from approved package")
 
     if metas:
         ordered_metas = [metas[item.name] for item in chosen if item.name in metas]
@@ -10123,6 +10153,8 @@ def main(argv=None):
     ns = ap.parse_args(raw_argv)
     root = Path(ns.project_root).resolve()
     try:
+        if _agent_exact_queue_name() and ns.command != "run":
+            raise QueueSafetyError("exact Agent queue does not permit History or Resume")
         if ns.command in {"run", "resume", "plan"}:
             try:
                 ensure_project_identity(root)
