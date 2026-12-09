@@ -1406,6 +1406,11 @@ function renderAgentQuestionnaire(session,item,record,box){
     summary.append(agentEl('div','',[...labels,a.text].filter(Boolean).join('\n')||'(No answer)'));
    }
   }
+  if(result?.command_approval){
+   const a=result.command_approval;
+   summary.append(agentEl('p','agentchat-tool-summary',a.mode==='all'?'Owner selected Allow all eligible COLLECT commands.':'Owner selected standing command approval: '+JSON.stringify(a.rule)));
+   summary.append(agentEl('p','agentchat-tool-summary','Historical approval receipt; live Automation settings remain authoritative.'));
+  }
   box.append(summary,agentEl('p','agentchat-tool-summary',result?.status==='CANCELLED'?'Questionnaire cancelled':record?.feedback_status==='acknowledged'?'Answers delivered to AI':output?'Answers saved · '+(record?.feedback_status||'not yet delivered'):'Questionnaire no longer pending'));
   if(record?.status==='done'&&!record.feedback_sent&&!record.feedback_status&&session.status==='waiting_tool'){
    box.append(agentButton('Send saved answers to AI',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
@@ -1419,7 +1424,7 @@ function renderAgentQuestionnaire(session,item,record,box){
  error.setAttribute('role','alert');
  const buttons=agentEl('div','agentchat-question-actions');
  const limitNotice=agentEl('p','agentchat-tool-summary','');limitNotice.setAttribute('aria-live','polite');
- const counters=[];
+ const counters=[],commandButtons=[];
  let sending=false;
  const submit=agentButton('Send answers',()=>send(false));
  const cancelQuestions=agentButton('Skip questions',()=>{if(window.confirm('Skip this questionnaire and tell AI that you declined to answer?'))send(true);});
@@ -1436,15 +1441,16 @@ function renderAgentQuestionnaire(session,item,record,box){
   const sizeOK=validateSize();
   submit.disabled=sending||!sizeOK||questions.some(q=>{const a=draft.get(q.id);return q.required&&(q.type==='text'?!a?.text?.trim():!a?.selected?.length);});
   cancelQuestions.disabled=sending;
+  for(const b of commandButtons)b.disabled=submit.disabled||Boolean(b.commandInvalid?.());
  };
- const send=async cancelled=>{
+ const send=async (cancelled,approval=null)=>{
   if(sending||agentActive!==session.id||agentSessionBusy(session.id)||(!cancelled&&!validateSize()))return;
   sending=true;update();error.textContent='';
   const answers=cancelled?[]:currentAnswers();
   markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
   try{
    await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/answer',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm_external:true,arguments_sha256:record.arguments_sha256,cancelled,answers})
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm_external:true,arguments_sha256:record.arguments_sha256,cancelled,answers,...(approval?{command_approval:approval,confirm_execution:true,expected_revision:session.revision,automation_revision:session.automation_revision||0}:{})})
    });
    agentQuestionDrafts.delete(key);
    if(agentActive===session.id)await selectAgentSession(session.id);
@@ -1480,6 +1486,37 @@ function renderAgentQuestionnaire(session,item,record,box){
    a.selected=[];for(const input of field.querySelectorAll('input'))input.checked=false;update();
   }));
   fields.append(field);
+ }
+ // Older model-generated questionnaires carry only prose. A quoted
+ // command is a DISPLAY hint, never authorization. The owner reviews
+ // argv/cwd and explicitly confirms a separate persistent grant.
+ const q=questions.length===1&&questions[0].type==='single_choice'?questions[0]:null;
+ const snippets=q?Array.from(String(q.prompt||'').matchAll(/\x60([^\x60\r\n]+)\x60/g),m=>m[1]):[];
+ const suggested=snippets.find(v=>/\s/.test(v.trim())&&!/[\r\n]/.test(v));
+ if(q&&suggested&&!agentApp.sharedMode){
+  const approvalPanel=agentEl('div','agentchat-question');
+  approvalPanel.append(agentEl('strong','','Standing command approval (optional)'),agentEl('p','agentchat-tool-summary','Select the affirmative answer above. Allow all approves eligible local COLLECT commands in this conversation. Allow all <script/command> switches to exact argv/cwd approvals and retains existing exact rules. Native validation and explicit task prohibitions still apply. No PATCH, database or SSH permission is granted.'));
+  const argvLabel=agentEl('label','agentchat-question-text','Exact command argv (JSON array; review before allowing)');
+  const argv=agentEl('textarea');argv.rows=2;
+  // Only simple unquoted tokens are prefilled. Complex quoting must be
+  // entered as explicit argv, never interpreted by a shell parser.
+  argv.value=/^[A-Za-z0-9_./=:+,@% -]+$/.test(suggested)?JSON.stringify(suggested.trim().split(/\s+/)):'[]';
+  argvLabel.append(argv);approvalPanel.append(argvLabel);
+  const cwdLabel=agentEl('label','agentchat-question-text','Working directory relative to project');
+  const cwd=agentEl('input');cwd.type='text';cwd.value='.';cwdLabel.append(cwd);approvalPanel.append(cwdLabel);
+  const readRule=()=>{try{const a=JSON.parse(argv.value);if(!Array.isArray(a)||!a.length||a.length>32||a.some(v=>typeof v!=='string'||/[\r\n\x00]/.test(v))||!a[0].trim()||!cwd.value.trim())return null;return {argv:a,cwd:cwd.value};}catch{return null;}};
+  const confirmApproval=approval=>{
+   if(submit.disabled)return;
+   const selected=(q.options||[]).find(o=>(draft.get(q.id)?.selected||[]).includes(o.id));
+   const scope=approval.mode==='all'?'ALL eligible local COLLECT commands':JSON.stringify(approval.rule);
+   if(window.confirm('Confirm your selected answer "'+String(selected?.label||'')+'" means approval. Allow '+scope+' repeatedly in this conversation until revoked? Scripts may modify files or other systems. Exact approval narrows any current broad COLLECT grant. This is not a sandbox; no additional PATCH/database/SSH authority.'))send(false,approval);
+  };
+  const all=agentButton('Allow all',()=>confirmApproval({mode:'all'}));
+  const exact=agentButton('Allow all <script/command>',()=>{const rule=readRule();if(rule)confirmApproval({mode:'exact',rule});});
+  exact.commandInvalid=()=>!readRule();
+  argv.addEventListener('input',update);cwd.addEventListener('input',update);
+  commandButtons.push(all,exact);approvalPanel.append(all,exact);
+  fields.append(approvalPanel);
  }
  buttons.append(submit,cancelQuestions);
  box.append(agentEl('p','agentchat-tool-summary','Answer the questions, then send your responses to the configured AI provider. Do not enter credentials or secrets. Up to 32 KiB per text answer, 128 KiB total encoded answers.'),fields,limitNotice,error,buttons);
@@ -4154,8 +4191,12 @@ function renderAgentAutomationControls(session){
  if(!exists)toggleAgentRetryMenu(false);
  autoPatch.textContent='Auto apply Patch: '+(session?.auto_patch?'ON':'OFF');
  autoPatch.setAttribute('aria-pressed',String(Boolean(session?.auto_patch)));
- autoExecuteCollection.textContent='Auto execute COLLECT commands: '+(session?.auto_execute_collection?'ON':'OFF');
- autoExecuteCollection.setAttribute('aria-pressed',String(Boolean(session?.auto_execute_collection)));
+ const commandRules=Array.isArray(session?.collect_command_approvals)?session.collect_command_approvals:[];
+ const collectEnabled=Boolean(session?.auto_execute_collection||commandRules.length);
+ autoExecuteCollection.textContent='Auto execute COLLECT commands: '+(session?.auto_execute_collection?'ON':commandRules.length?'SCOPED ('+commandRules.length+')':'OFF');
+ autoExecuteCollection.setAttribute('aria-pressed',String(collectEnabled));
+ autoExecuteCollection.title=commandRules.length?'Exact command approvals: '+JSON.stringify(commandRules)+' · click to revoke all command approvals':'Click to enable or revoke eligible COLLECT command execution.';
+
  autoCollection.textContent='Auto Collection: '+(session?.auto_collection===false?'OFF':'ON');
  autoCollection.setAttribute('aria-pressed',String(session?.auto_collection!==false));
  renderAgentFeedbackControl(session);
@@ -4206,7 +4247,7 @@ async function writeAgentAutomation(id,option,enabled){
  const session=data.session;
  if(!session||session.id!==id)throw new Error('Conversation unavailable.');
  const current=option==='patch'?Boolean(session.auto_patch):
-  option==='collect_execute'?Boolean(session.auto_execute_collection):
+  option==='collect_execute'?Boolean(session.auto_execute_collection||session.collect_command_approvals?.length):
   option==='collection'?session.auto_collection!==false:
   option==='continue'?Boolean(session.auto_continue_text):
   agentFeedbackEnabled(session);
