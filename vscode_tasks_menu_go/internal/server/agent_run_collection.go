@@ -504,3 +504,18 @@ func agentRunJournalPins(run agentrun.Record,inputs AgentRunInputs,call agentcha
  raw,_:=json.Marshal(map[string]any{"s":"PASS","pins":pins,"historical":true,"scope":"run"})
  return string(raw),pins,true
 }
+
+func(s *Server) agentRunStandingCommandRules(owner string,spec agentchat.RunSpec,inputs AgentRunInputs)[]agentchat.CollectCommandRule{
+ if inputs.Snapshot.Policy==nil||s.Config.SharedServerEnabled||owner!="local"{return nil}
+ store,err:=s.agentChatStore();if err!=nil{return nil}
+ x,err:=store.Get(spec.ConversationID,owner);if err!=nil{return nil}
+ p:=inputs.Snapshot.Policy.Automation
+ candidates:=p.CollectCommandApprovals
+ if p.AutoExecuteCollection{candidates=x.CollectCommandApprovals}
+ out:=[]agentchat.CollectCommandRule{}
+ for _,r:=range candidates{
+  raw,_:=json.Marshal(map[string]any{"actions":[]any{map[string]any{"type":"command","execution":"run","argv":r.Argv,"cwd":r.Cwd}}})
+  if s.agentRunCollectScriptAllowed(owner,spec,inputs,raw){out=append(out,r)}
+ }
+ return out
+}
