@@ -226,3 +226,31 @@ func TestNativeValidateCompiledPackage(t *testing.T) {
 		t.Fatalf("unexpected native validate result: %s", out)
 	}
 }
+
+// srx uses the immutable Q pattern; the operand is replacement text, not RE2.
+func TestBulkRegexReplacementIsNotPattern(t *testing.T) {
+ for _, tc := range []struct{operand,want string}{
+  {`"("`, "( x\n"},
+  {`""`, " x\n"},
+  {`"new$1"`, "newld x\n"},
+ } {
+  snap, resolver := testSnapshot(Ref{Kind:RefFile,ID:"3"}, "old x\n")
+  resolver.Files[snap.Ref] = snap
+  q := Ref{Kind:RefSearch,ID:"12"}
+  resolver.Searches[q] = &SearchResult{Ref:q, Files:map[string][]Span{"src/a.go":{{1,1}}},Complete:true,Regex:true,Pattern:"o(ld)"}
+  p, err := Parse("srx Q12 "+tc.operand)
+  if err != nil { t.Fatal(tc.operand,err) }
+  res, err := resolver.Resolve(p)
+  if err != nil { t.Fatal(tc.operand,err) }
+  if got:=string(res.Files["src/a.go"].Bytes);got!=tc.want{t.Fatalf("operand %s: got %q want %q",tc.operand,got,tc.want)}
+  resolver.Searches[q].Pattern="("
+  if _,err=resolver.Resolve(p);err==nil{t.Fatal("invalid Q regex was accepted")}
+ }
+}
+func TestBasicEditGuidanceExamplesParse(t *testing.T) {
+ for _,raw:=range []string{"@F7\ns 124 \"old\" \"new\"","r F7:124:125\n+new line\n+  indented line"} {
+  p,err:=Parse(raw);if err!=nil{t.Fatal(err)}
+  if err=Validate(p);err!=nil{t.Fatal(err)}
+ }
+ if !strings.Contains(CompactCatalog(DefaultCapabilities()),BasicEditGuidance){t.Fatal("missing UCE grammar help")}
+}

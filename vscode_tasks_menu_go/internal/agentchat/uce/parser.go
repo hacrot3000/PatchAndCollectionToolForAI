@@ -607,11 +607,9 @@ func parseCommandBase(op *Operation, tokens []string, quoted []bool, selected *R
 		if err := requireQuoted(q, 1, lineNo, string(op.Kind)); err != nil {
 			return err
 		}
-		if op.Kind == OpBulkRegex {
-			if err := ValidateRegex(args[1]); err != nil {
-				return err
-			}
-		}
+		// Both sr and srx accept replacement text, not a new pattern.
+		// The resolver validates the immutable Q regex before matching.
+		// Keep quoted-string and payload limits; do not parse replacement as RE2.
 		op.Refs = []Ref{ref}
 		op.Strings = []string{args[1]}
 	case OpRename:

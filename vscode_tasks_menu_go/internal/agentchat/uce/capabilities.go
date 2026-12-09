@@ -33,6 +33,9 @@ func DefaultCapabilities() Capabilities {
 	}
 }
 
+// BasicEditGuidance uses parser-valid examples, not executable references or grants.
+const BasicEditGuidance = `Arguments {"e":"@F7\ns 124 \"old\" \"new\""} or {"e":"r F7:124:125\n+new line\n+  indented line"}. Use delivered refs only, original 1-based inclusive rows, unindented headers, + at column 1 for every literal row (bare + = blank row); d for deletion. No Markdown fences. s old/new are JSON-quoted literals; sr/srx Q12 "replacement" use the existing complete Q search (srx: RE2 capture expansion, e.g. $1); never supply a new pattern. run X1 is a separate proposal. Repair syntax in e without recollecting already verified rows.`
+
 // BlockGuidance is shared by provider policy. Preserve fail-closed physical coverage.
 const BlockGuidance = "Block: r/d/i/a F1:42:block at verified Go/root ATX Markdown opener; body F1:42:block replaces existing whole-line Go body (+ rows). cp/mv/cut/use F:line:block; cp/mv/paste F:after:line:block or F:before:line:block. Unseen/ambiguous/shared/single-line/unsupported (incl. Nim): explicit numeric F ranges, no guessed relocation."
 
@@ -65,7 +68,7 @@ func CompactCatalog(c Capabilities) string {
 		langs = append(langs, lang+":"+strings.Join(features, ","))
 	}
 	sort.Strings(langs)
-	return fmt.Sprintf("UCE %s ops=%s regex=%s lang=%s command=%t revision=%t; COLLECT FIRST: run only eligible non-COLLECT commands", c.Version, strings.Join(ops, ","), c.RegexDialect, strings.Join(langs, ";"), c.Command, c.Revision)
+	return fmt.Sprintf("UCE %s ops=%s regex=%s lang=%s command=%t revision=%t; COLLECT FIRST: run only eligible non-COLLECT commands", c.Version, strings.Join(ops, ","), c.RegexDialect, strings.Join(langs, ";"), c.Command, c.Revision) + ". " + BasicEditGuidance
 }
 
 // Only the implemented Go AST and strict Markdown subset are advertised.
