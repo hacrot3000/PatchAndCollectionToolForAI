@@ -224,6 +224,7 @@ func(s *Store) CommitAskUserCommandApproval(id,owner,workspace,projectID,callID,
   questions,err:=ParseAskUser(source.Arguments);if err!=nil{return err}
   result,err:=EncodeAskUserResultWithCommandApproval(questions,answers,false,&approval);if err!=nil{return err}
   x.AutomationRevision++
+  x.CollectApprovalRevision=x.AutomationRevision
   if approval.Mode=="all"{
    x.AutoExecuteCollection=true;x.StandingCollectAll=true;x.CollectCommandApprovals=nil
   }else{
