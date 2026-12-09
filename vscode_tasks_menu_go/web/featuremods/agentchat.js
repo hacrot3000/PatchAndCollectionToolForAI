@@ -1509,10 +1509,10 @@ function renderAgentQuestionnaire(session,item,record,box){
    if(submit.disabled)return;
    const selected=(q.options||[]).find(o=>(draft.get(q.id)?.selected||[]).includes(o.id));
    const scope=approval.mode==='all'?'ALL eligible local COLLECT commands':JSON.stringify(approval.rule);
-   if(window.confirm('Confirm your selected answer "'+String(selected?.label||'')+'" means approval. Allow '+scope+' repeatedly in this conversation until revoked? Scripts may modify files or other systems. Exact approval narrows any current broad COLLECT grant. This is not a sandbox; no additional PATCH/database/SSH authority.'))send(false,approval);
+   if(window.confirm('Confirm your selected answer "'+String(selected?.label||'')+'" means approval. Allow '+scope+' repeatedly in this conversation until revoked? Scripts may modify files or other systems. Exact approval narrows any current broad COLLECT grant. This is not a sandbox; no additional PATCH/database/SSH authority.'))return send(false,approval);
   };
   const all=agentButton('Allow all',()=>confirmApproval({mode:'all'}));
-  const exact=agentButton('Allow all <script/command>',()=>{const rule=readRule();if(rule)confirmApproval({mode:'exact',rule});});
+  const exact=agentButton('Allow all <script/command>',()=>{const rule=readRule();if(rule)return confirmApproval({mode:'exact',rule});});
   exact.commandInvalid=()=>!readRule();
   argv.addEventListener('input',update);cwd.addEventListener('input',update);
   commandButtons.push(all,exact);approvalPanel.append(all,exact);
