@@ -5,6 +5,8 @@
 **Trạng thái:** PLANNED — tài liệu thiết kế, chưa triển khai hoặc nghiệm thu các hạng mục mới.  
 **Phạm vi:** Shared Server, Docker per-project, Git, Files/Editor/LSP, Terminal, Task/Workflow/Schedule, Remote Access, AI Agent Chat (Legacy + Unified Run), PATCH/COLLECT, lifecycle, migration, bảo mật và vận hành.
 
+**Chỉ thị triển khai hiện hành:** [MULTI_WORKSPACE_CODE_FIRST.md](MULTI_WORKSPACE_CODE_FIRST.md) — code-first, audit theo module, không cần hoàn thành toàn bộ B00 trước khi B01. Chỉ thay thứ tự/cadence thực thi; toàn bộ yêu cầu và nghiệm thu bên dưới vẫn bắt buộc.
+
 Tài liệu này là backlog và handoff chính thức cho chương trình Multi Workspace. Mỗi ID là một deliverable có tiêu chí nghiệm thu. Không đánh dấu DONE chỉ vì có code tương tự hoặc CI của commit khác đã PASS.
 
 ## 1. Bài toán và mục tiêu
