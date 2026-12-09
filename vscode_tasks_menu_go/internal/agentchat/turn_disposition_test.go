@@ -481,6 +481,16 @@ func TestAcknowledgedSuccessAmbiguousRecheckAtNoProgressLimit(t *testing.T){
  if x.Continuation.Disposition!=TurnUnknown||x.Continuation.NextAction==""||x.Continuation.Reason!="ambiguous_blocker_report"{t.Fatalf("incident classification changed: %+v",x.Continuation)}
  if !AcknowledgedSuccessAmbiguousRecheck(x)||!AmbiguousBlockerRecheck(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("latest acknowledged success stranded at historical no-work limit")}
  if x.Continuation.NoProgressTurns!=MaxContinuationNoWorkTurns{t.Fatal("status check reset trusted counters")}
+ // Production UCE may persist compact s/m feedback instead of verbose JSON.
+ compact:=x;compact.ToolCalls=append([]ToolCallRecord(nil),x.ToolCalls...)
+ compact.History=append([]HistoryItem(nil),x.History...)
+ compact.ToolCalls[0].Result=`{"s":"PASS","m":"UNKNOWN","c":"bound post-state"}`
+ compact.History[2].Content=compact.ToolCalls[0].Result
+ if !StandaloneAutoContinueCandidate(compact){t.Fatal("compact UCE receipt stranded")}
+ for _,bad:=range []string{`{"s":"FAIL"}`,`{"s":"PASS","x":false}`,`{"s":"PASS","status":"FAIL"}`,`{"s":"PASS","j":"FAIL"}`,`{"s":"PASS","f":"failed operation"}`}{
+  compact.ToolCalls[0].Result=bad;compact.History[2].Content=bad
+  if StandaloneAutoContinueCandidate(compact){t.Fatalf("failed compact receipt admitted: %s",bad)}
+ }
  for _,tc:=range []struct{name string;mutate func(*Session)}{
   {"missing success",func(y *Session){y.ToolCalls[0].Result=`{"status":"FAIL"}`}},
   {"mismatched receipt",func(y *Session){y.History[2].Content+=" changed"}},
