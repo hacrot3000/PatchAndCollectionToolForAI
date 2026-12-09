@@ -1,7 +1,5 @@
 package agentchat
 
-import "bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
-
 const NativeCollectionRecoveryGuidance = "INCOMPLETE/clipped: keep verified evidence; request a fresh targeted COLLECT for missing file range, search, or database_select exact row/key. Partial/UNKNOWN is not absence or PASS; do not repeat unchanged broad reads or replay mutations."
 
 // compactCollectionToolContract is the default Agent Chat COLLECT schema when UCP
