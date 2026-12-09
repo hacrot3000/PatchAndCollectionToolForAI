@@ -462,3 +462,49 @@ func TestAgentCollectCommandAutomationIndependent(t *testing.T) {
  set("collect_execute",false,false,200)
  if x.AutoExecuteCollection||x.AutoPatch{t.Fatal("revoke failed")}
 }
+
+func TestAgentHistoricalRunDoesNotOwnNewLegacyUCE(t *testing.T) {
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ for _,tc:=range []struct{name,args,status string}{
+  {"normalized proposal",`{"e":"c \"new.go\"\n+package p"}`,"pending"},
+  {"raw syntax denial",`{"e":"?"}`,"rejected"},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   x:=agentchat.Session{Owner:"local",AutoPatch:true,AutoFeedback:true,AutoFeedbackPersistent:true,RetryMode:agentchat.RetryUnlimited}
+   appendAgentProviderResult(&x,agentchat.ResponsesResult{ResponseID:"new-turn",Calls:[]agentchat.FunctionCall{{CallID:"new-uce",Name:"taskdeck_edit",Arguments:tc.args}}},true)
+   x.ProviderRun=&agentchat.ProviderRun{Phase:"completed"}
+   if len(x.ToolCalls)!=1||x.ToolCalls[0].Status!=tc.status{t.Fatalf("wrong UCE fixture: %+v",x.ToolCalls)}
+   old:=agentrun.Record{Status:agentrun.Completed}
+   allow:=func(y agentchat.Session,r agentrun.Record)bool{return agentLegacyPatchWithRunHistory(y,[]agentrun.Record{r},"new-uce")}
+   if !allow(x,old){t.Fatal("terminal historical run incorrectly owns independent UCE")}
+   if tc.status=="pending"{
+    if _,ok:=agentAutoPatchCandidate(x);!ok{t.Fatal("normalized UCE not eligible for approval")}
+   }else{
+    if _,ok:=agentAutoFeedbackCandidate(x);!ok{t.Fatal("raw UCE denial not eligible for feedback")}
+   }
+   active:=old;active.Status=agentrun.Running
+   if allow(x,active){t.Fatal("active run ownership bypassed")}
+   unresolved:=old;unresolved.History=[]agentchat.HistoryItem{{Type:"function_call",CallID:"old",Name:"taskdeck_edit"}}
+   if allow(x,unresolved){t.Fatal("unresolved old run bypassed")}
+   collision:=old;collision.History=[]agentchat.HistoryItem{{Type:"function_call",CallID:"new-uce",Name:"taskdeck_edit"},{Type:"function_call_output",CallID:"new-uce",Content:"{}"}}
+   if allow(x,collision){t.Fatal("run-owned call identity reused")}
+   original:=x.ToolCalls[0]
+   x.ToolCalls[0].AgentRunID="old-run"
+   if allow(x,old){t.Fatal("run-bound record admitted")}
+   x.ToolCalls[0]=original;x.ToolCalls[0].ArgumentsSHA256=strings.Repeat("a",64)
+   if allow(x,old){t.Fatal("mismatched wire hash admitted")}
+   x.ToolCalls[0]=original
+   if tc.status=="rejected"{
+    x.ToolCalls[0].Result=agentRejectedPatchFeedback("USER_REJECTED","owner refused",false)
+    if allow(x,old){t.Fatal("owner refusal admitted as machine repair")}
+    x.ToolCalls[0]=original;x.ToolCalls[0].QueuePath="unexpected-native-queue"
+    if allow(x,old){t.Fatal("native attempt admitted as raw denial")}
+    x.ToolCalls[0]=original;x.ToolCalls[0].FeedbackStatus="unknown"
+    if allow(x,old){t.Fatal("uncertain delivery admitted")}
+   }
+   x.ToolCalls[0]=original
+   x.History[len(x.History)-1].OriginRunID="old-run"
+   if allow(x,old){t.Fatal("run-owned history admitted")}
+  })
+ }
+}
