@@ -368,3 +368,654 @@ Before each batch: fetch origin/main actual HEAD; read this plan and relevant HA
 - Hợp nhất WS core, WS-T, WS-AI; thêm kiến trúc executor, lifecycle/lock/receipt, migration, compatibility, test matrix và dependency gates.
 - Status: PLANNED. Chỉ tài liệu. Chưa code/test, chưa thay đổi Docker deployment, chưa thực hiện migration hoặc cấp quyền.
 - Next: Phase 0 / WS-01 inventory, chốt schema và execution contract; xác minh current MU/executor state trước khi thay đổi code.
+
+## 14. Detailed implementation work packages — executable backlog
+
+Các checkbox dưới đây là **subtask chưa thực hiện**, không phải yêu cầu tạo module mới cho mọi dòng. Tái sử dụng code tương đương có bằng chứng; cập nhật từng checkbox chỉ khi source và tiêu chí của nó đã được xác minh. Giữ nguyên 41 parent IDs ở §5–7; suffix `.01`, `.02`… là đơn vị thực hiện và theo dõi. `Dependencies` là prerequisite contract, không bắt buộc chờ toàn bộ nhóm khác hoàn tất nếu đã chốt interface. Mọi thay đổi có ảnh hưởng permission/receipt/context cần negative regression. Tên file là điểm bắt đầu khảo sát, không phải danh sách đầy đủ.
+
+### WS-01 — Registry, identity và resolver
+
+**Dependencies:** Phase 0 → Phase 1; prerequisite cho tất cả lanes.  
+**Source anchors:** `internal/agentrun/workspace.go; internal/server/workspace_roots.go; identity/store APIs; new shared resolver`.  
+**Status:** PLANNED.
+
+- [ ] **WS-01.01** — Kiểm kê schema project identity, native project key, user ID bất biến, session IDs, path-derived workspace ID; phân biệt logical ID và physical path; lập bảng migration mapping versioned.
+- [ ] **WS-01.02** — Chốt schema Project/Repository/Workspace/Operation/Lease/Intent; foreign keys, unique constraint, tombstone, revision CAS, generation monotonic, bounded records và schema upgrade có backup.
+- [ ] **WS-01.03** — Thiết kế interface Resolve(principal, project, workspaceID, capability, expectedGeneration) trả immutable resolved binding + executor descriptor; không trả secret hoặc path cho client không đủ quyền.
+- [ ] **WS-01.04** — Thực hiện resolve theo live principal từ auth context; validate membership, owner, project, capability, lifecycle, root identity, current repo/executor; không tin owner do body/header tự khai.
+- [ ] **WS-01.05** — Persist intents tạo/rebind/archive, idempotency scope và CAS; cross-process transaction/lock, atomic write/fsync, recovery nếu crash giữa filesystem và registry.
+- [ ] **WS-01.06** — API list/get/create/inspect/reconcile pagination, bounded validation, safe errors; list chỉ scope được phép; audit request/decision trước và sau mutation.
+- [ ] **WS-01.07** — Adapter single-root local giữ semantics cũ; shared multi-source reject missing binding, không fallback primary; không dùng global mutable s.Workspace.
+- [ ] **WS-01.08** — Thêm fixtures schema corruption, stale CAS, missing path, symlink/root replacement, duplicate ID, membership revoked, restart/concurrent create; ghi route inventory §16.
+
+**Definition of Done:** Resolver được dùng bởi ít nhất một read lane và một execution lane thực; test foreign ID, stale generation, idempotent recovery và legacy mode.
+
+### WS-02 — Repository theo owner và mirror
+
+**Dependencies:** WS-01 schema + host provisioning contract.  
+**Source anchors:** `deploy/docker/taskdeck-projects.py; internal/agentrun/workspace.go; Git execution adapter`.  
+**Status:** PLANNED.
+
+- [ ] **WS-02.01** — Admin register canonical remote và allowlisted transport; reject local file path, arbitrary URL scheme, remote helper hoặc user-supplied executable; credentials không nằm trong URL/log.
+- [ ] **WS-02.02** — Mirror create/fetch/sync kiểm tra remote identity, repo lock, timeout, disk headroom, shallow/partial policy; không auto reset/delete remote refs người dùng.
+- [ ] **WS-02.03** — Provision independent repository bằng temp path + verify + atomic publish; origin trỏ đúng canonical remote; --reference/--dissociate khi phù hợp, kiểm tra alternates và object integrity.
+- [ ] **WS-02.04** — Tách Git config, index, refs, stash, author/email, credential helper theo owner; credential access qua broker scoped, không dùng Git global config quản trị.
+- [ ] **WS-02.05** — Fetch/push policy non-fast-forward, protected branch, upstream tracking; no force push mặc định; show ahead/behind và remote SHA trước tác vụ tích hợp.
+- [ ] **WS-02.06** — Kiểm tra hooks, fsmonitor, filters, aliases, external diff, pager/editor, submodule URL, LFS endpoint và executable config; chạy trong executor hoặc deny capability.
+- [ ] **WS-02.07** — Git LFS/submodule/sparse/large binary fixtures, disk/network cancellation, mirror GC; không chia sẻ writable objects/refs giữa owners.
+- [ ] **WS-02.08** — CLI/admin list/refresh/repair repository; orphan quarantine, repository backup/restore, không auto xóa local-only commits hoặc stash.
+
+**Definition of Done:** Hai owner cùng tên branch nhưng refs/index/stash khác nhau; remote push conflict được xử lý, mirror GC không làm hỏng clone.
+
+### WS-03 — Quản lý Worktree lâu dài
+
+**Dependencies:** WS-01/02; executor path contract WS-10.  
+**Source anchors:** `internal/agentrun/workspace.go; agent_run_api.go; Workspace Manager`.  
+**Status:** PLANNED.
+
+- [ ] **WS-03.01** — Tạo workspace từ local branch, tracking branch remote, new branch từ SHA/ref đã resolve hoặc detached SHA; validate ref qua Git và typed argv; branch raw không dùng làm path.
+- [ ] **WS-03.02** — Resolve branch occupancy từ git worktree list --porcelain; nếu đã checkout, trả existing workspace, hoặc explicit new branch/detached; không force checkout.
+- [ ] **WS-03.03** — Provision unique tree location, project identity adapter, runtime namespace, ownership/mode; kiểm tra git common-dir và backlink đúng repo của owner.
+- [ ] **WS-03.04** — Đăng ký existing tree chỉ khi host-managed/approved, canonical path, owner repo và lifecycle khớp; không mở arbitrary attached root trong shared.
+- [ ] **WS-03.05** — Phân biệt persistent workspace, integration, ephemeral build và detached run child; run-child lifecycle không xóa parent hoặc branch refs.
+- [ ] **WS-03.06** — Rename display không rename ID/path hoặc rebind; archive/remove review dirty, ignored data cần giữ, untracked, unpushed/stash, active refs, schedule, UNKNOWN; không xóa bắt buộc.
+- [ ] **WS-03.07** — Reconcile missing Git metadata/path, interrupted add/prune, locked worktree, admin restore; giữ dữ liệu và quarantine nếu chưa chứng minh ownership.
+- [ ] **WS-03.08** — Kiểm thử same branch collision, branch slash/Unicode, worktree path with spaces, parent/child lifecycle, restart, concurrent create; metadata host/container.
+
+**Definition of Done:** Một owner tạo 3 workspace, chuyển UI không đổi HEAD; worktree list/commit/fetch/merge/recreate hợp lệ; không mất dirty source.
+
+### WS-04 — Định tuyến mọi non-AI lane
+
+**Dependencies:** WS-01/03; WS-10 executor; WS-07 leases.  
+**Source anchors:** `internal/server/workspace_roots.go; server.go; project_mutations.go; upload.go; file_transfer_host.go; shared_sessions.go; lsp.go; remote_access_*`.  
+**Status:** PLANNED.
+
+- [ ] **WS-04.01** — Kiểm kê Files list/read/search/download/archive/upload/paste/mkdir/rename/delete/save và editor/LSP; ánh xạ virtual path trong binding, no-follow và version check; bảo toàn protected runtime exclusions.
+- [ ] **WS-04.02** — Refactor Git status/diff/log/branch/stage/unstage/commit/pull/push/switch/merge APIs: resolve workspace ở backend, use full internal status cho cleanliness, filtered view chỉ presentation.
+- [ ] **WS-04.03** — Terminal create/input/resize/stop/reconnect/history: freeze binding, process identity, cwd, live owner/project controls; không tái sử dụng terminal khác workspace.
+- [ ] **WS-04.04** — SSH profile/remote terminal/remote file transfer chỉ dùng explicit permission scope; không mặc định cho executor truy cập host/remote khác; track target binding và audit.
+- [ ] **WS-04.05** — LSP/editor process launch per workspace/toolchain, workspace URI mapping, workspace edit atomic version validation, stop/restart đúng session; không chạy config-controlled executable trong daemon.
+- [ ] **WS-04.06** — File operations và Git mutation acquire scoped leases; user shell writer policy; cross-workspace copy/import chỉ qua explicit approved action có provenance.
+- [ ] **WS-04.07** — Remote Access E2EE list/preview/paging/execute/stream/update: thêm scope negotiation và live revocation, old client deny nếu không xác định đúng binding.
+- [ ] **WS-04.08** — Task/Workflow/Schedule delegation WS-T; route matrix §16 đầy đủ cả API phụ, WebSocket, background worker và CLI; disabled backend nếu chưa chuyển.
+
+**Definition of Done:** Mỗi lane có test same relative path trên hai checkout, owner deny và executor-down; không hidden daemon exec.
+
+### WS-05 — Conversation và AI runtime integration
+
+**Dependencies:** WS-01/03/06/07/10; chi tiết WS-AI.  
+**Source anchors:** `internal/agentchat/store.go; internal/server/agent_chat_sessions.go; agent_run_routing.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-05.01** — Tách owner/project journal scope khỏi execution source; durable binding cho conversation và immutable run child binding.
+- [ ] **WS-05.02** — Thiết kế shared resolver adapter Legacy/Unified/TaskPlan/Coordination; loại bỏ default s.Workspace trong tool execution và background admission.
+- [ ] **WS-05.03** — Đồng bộ scheduler discovery, provider selection, context snapshots, Auto Patch/Feedback/Continue, retry và cancel với binding cố định.
+- [ ] **WS-05.04** — Chuyển native tools, registry/evidence và physical storage qua WS-AI03/04/12; preserve receipt identity.
+- [ ] **WS-05.05** — Hoàn thiện create/list/rename/import/rebind UI, review pending work và migration; preserve old history, no grant inheritance.
+- [ ] **WS-05.06** — Kiểm tra AI tool calls/receipt routing, provider hot-switch, shared role revocation, model repair và long-context prefix stability theo WS-AI14.
+
+**Definition of Done:** WS-AI01–14 applicable gates PASS; không còn tool hoặc scheduler fallback sang source đang mở.
+
+### WS-06 — Physical runtime storage
+
+**Dependencies:** WS-01 namespace + MU-21C phối hợp; WS-10 mount.  
+**Source anchors:** `internal/patchtool; internal/server/patch_upload.go; agent_uce_receipt.go; native Python runtime _patch_lib`.  
+**Status:** PLANNED.
+
+- [ ] **WS-06.01** — Inventory mọi runtime path: queue, archive, failed/retry aliases, report, LAST_RUN, ledger, UCE/UCM, log/cache, locks và state; phân biệt source vs internal state vs user-visible artifacts.
+- [ ] **WS-06.02** — Design server-owned namespace theo project/owner/workspace và execution/receipt; native adapter compatibility cho relative runtime path, opaque IDs và trusted registry; không Git track state.
+- [ ] **WS-06.03** — Mount/permission tách native control evidence khỏi arbitrary shell; workload chỉ nhận tối thiểu package/input/output, trusted wrapper xác minh receipt/digest; không coi marker file do workload ghi là authority.
+- [ ] **WS-06.04** — Route manual queue/History và Agent private publication/discovery/preview/export/cleanup; giữ private retry/rollback aliases, no leakage names/bytes.
+- [ ] **WS-06.05** — Preserve dependency ledger và failed predecessor safety trong cùng source lineage; isolate different workspace; không bỏ predecessor check để tránh blocking.
+- [ ] **WS-06.06** — Durable receipt maps original call/attempt/package/native session/run/digest; persist before/after side effect; UNKNOWN quarantine, exact ACK delivery, duplicate retry refusal.
+- [ ] **WS-06.07** — Migration old unmarked/shared state bằng admin inventory và proven provenance; ambiguous historical read-only, không suy diễn owner từ filename; backup/checksum and retention.
+- [ ] **WS-06.08** — Kiểm tra all native Go/Python entrypoints, checksum/release manifest cập nhật theo cơ chế hiện có nếu code Python thay đổi; tests for archive aliases/failed predecessor/foreign download.
+
+**Definition of Done:** Không foreign queue/history/receipt hoặc replay; native ledger vẫn bảo vệ dependency; old ambiguous state không bị xóa/đổi owner.
+
+### WS-07 — Locks, source generation và Git mutation
+
+**Dependencies:** WS-01 + WS-02/03; dùng chung mọi execution lane.  
+**Source anchors:** `internal/server/shared_mutation_lock.go; project_mutations.go; agentrun/workspace.go; broker lifecycle`.  
+**Status:** PLANNED.
+
+- [ ] **WS-07.01** — Chốt matrix read/write/unknown/exclusive, repo/workspace/resource/operation leases; lock order, cross-process storage, TTL heartbeat/fencing và release owner token.
+- [ ] **WS-07.02** — Admission transaction resolve live identity + generation + operation ID + lease; record intent trước dispatch; recheck trước native execution; không giữ lease auth transaction qua AI network.
+- [ ] **WS-07.03** — Switch/merge/rebase/cherry-pick workflow preview exact source/ref/index/dirty digest; drain incompatible active processes, no automatic stash/reset/clean; explicit approval.
+- [ ] **WS-07.04** — Conflict lifecycle: status, list paths, edit/resolve/stage, continue/abort; retain merge state và untracked, không tự chọn ours/theirs.
+- [ ] **WS-07.05** — Generation bump khi checkout lineage/rebind hoặc source identity discontinuity; ordinary commit/file change dùng affected-file/version proof, không reset cache toàn bộ.
+- [ ] **WS-07.06** — Detect terminal/external writer drift bằng Git HEAD/ref/index + file validation và lifecycle; unrestricted shell là writer hoặc isolated snapshot; không hứa kiểm soát host ngoài trust boundary.
+- [ ] **WS-07.07** — Stale pending approval/patch/task revalidate, invalidate hoặc mark historical; UNKNOWN native holds relevant fence until evidence/operator reconcile; không auto retry mutation.
+- [ ] **WS-07.08** — Race/fault tests: concurrent switch vs PATCH/build/terminal; expired lease holder cannot release new owner; independent workspace no global serialization; crash recovery lock.
+
+**Definition of Done:** Không mutation nhầm source, không lock giả làm kẹt khác workspace; unknown outcome không bị replay; dirty/untracked giữ nguyên.
+
+### WS-08 — Workspace Manager UI
+
+**Dependencies:** WS-01 API; WS-03/07; WS-04/AI11 integration.  
+**Source anchors:** `web/featuremods; internal/server/ui.go; existing settings/session UI`.  
+**Status:** PLANNED.
+
+- [ ] **WS-08.01** — Header selection per tab, list authorized workspaces, branch/HEAD/status/dirty badges, loading/retry/empty state; persist opaque ID, revalidate on reload.
+- [ ] **WS-08.02** — Workspace Manager create/open/new branch/detached/integration modal, remote ref search, branch occupancy feedback, disk quota and provisioning progress.
+- [ ] **WS-08.03** — Switch/merge/rebase/cherry-pick preview dialog with old/new ref, dirty/active/unknown warnings, confirm/abort; stale 409 refresh, no destructive defaults.
+- [ ] **WS-08.04** — Archive/delete/rename display/reconcile UI shows referenced conversations/tasks and unpushed/dirty state; no delete if unresolved; admin owner mapping explicit.
+- [ ] **WS-08.05** — Workspace-aware Files/editor tabs and Terminal/Task/AI session tabs; old running tabs keep badge and controls bound to original execution, no implicit switch.
+- [ ] **WS-08.06** — Show permissions/capability disabled reasons, executor unavailable, queue busy, resource lock owner information only when authorized; accessible keyboard navigation and small screens.
+- [ ] **WS-08.07** — WebSocket/SSE reconnect with binding, no stale response updates new view; concurrent tab test and in-flight request switch race.
+- [ ] **WS-08.08** — Legacy single-user UI remains existing default; shared multi-source feature gate; browser test exact payload and denied actions, no UI-only security.
+
+**Definition of Done:** UI selection changes only view; all mutation actions show target and backend handles stale/foreign IDs; existing UI smoke passes.
+
+### WS-09 — Integration & reproducible builds
+
+**Dependencies:** WS-02/03/07/10; task path WS-T.  
+**Source anchors:** `internal/agentrun/report.go; agent_task_workflows.go; Git/task adapters`.  
+**Status:** PLANNED.
+
+- [ ] **WS-09.01** — Create owner integration workspace from declared base ref; preview selected commits/branches, exact merge base/head/status; no implicit remote update.
+- [ ] **WS-09.02** — Reuse IntegrationReport bounded diff/hash including untracked; verify owner repo and current base; explicit merge/cherry-pick/rebase selection.
+- [ ] **WS-09.03** — Integrate only chosen commits; uncommitted feature changes require commit or explicit reviewed transfer; conflict continuation and abort preserve source.
+- [ ] **WS-09.04** — Build mode Current Workspace (dirty marker/source digest) versus Pinned Commit (detached clean tree); frozen task catalog and toolchain image digest.
+- [ ] **WS-09.05** — Artifact manifest source SHA, dirty/diff digest if applicable, task/config digest, run owner/workspace, toolchain and output checksums; logs/artifacts scoped.
+- [ ] **WS-09.06** — Deploy consumes approved artifact digest/target and live resource lease, not current UI branch or mutable artifact label; no auto production deploy.
+- [ ] **WS-09.07** — Cleanup temporary build workspaces after terminal confirmed and retention; retain failed build diagnostic and prevent cleanup while unknown.
+- [ ] **WS-09.08** — Test integrate two features, independent branch states, build reproducibility, same artifact label collision, deployment approval and stale source.
+
+**Definition of Done:** Two feature workspaces continue while integration build runs; release artifact tied to exact approved source and build run.
+
+### WS-10 — Docker control plane, provisioner & executor
+
+**Dependencies:** WS-01 contract; current PROJECTS-ISOLATION gate.  
+**Source anchors:** `deploy/docker/taskdeck-projects.py; Dockerfile.projects; internal/broker/{client,server,state,protocol,recover,lifecycle,external_linux}.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-10.01** — Audit existing manager/image/entrypoint and external broker capability; separate listener/control state and workload; update deployment mode config, defaults and capability manifest.
+- [ ] **WS-10.02** — Host trusted provisioner validates opaque project/repo/workspace ID, allowed image digest/profile, mount roots, UID/GID and resource limits; no arbitrary Docker args or shell.
+- [ ] **WS-10.03** — Provision executor per active workspace or equivalent namespace; stable /workspace, correct Git common-dir/backlinks, scoped runtime/temp/home; never remount running executor.
+- [ ] **WS-10.04** — Establish authenticated control channel and generation identity separate from workload filesystem/credentials; no public port, no control socket readable by user scripts.
+- [ ] **WS-10.05** — Network policy deny cross-project/control/metadata; approved Git/dependency/target access; no rootful Docker socket, privileged, host PID; least caps and resource limits.
+- [ ] **WS-10.06** — Move broker subprocess creation, task/shell/LSP/Git/native preflight and all remaining direct exec routes to executor or explicit backend deny; no local fallback.
+- [ ] **WS-10.07** — Define toolchain profiles and Docker build service/rootless adapter, scoped network/volume/Compose identity; preserve needed binaries without granting host privilege.
+- [ ] **WS-10.08** — Reconcile executor startup/loss/recreate, process reattach vs UNKNOWN, image upgrade drain, stable storage/port; no duplicate start, stop only exact generation.
+- [ ] **WS-10.09** — Host scripts list/inspect/start/stop/reconcile/health/audit; dry-run, rollback, orphan scan, verify managed labels; maintain single per-project HTTPS and identity state.
+- [ ] **WS-10.10** — Real Docker isolation tests with two users × two workspaces, negative read of control/foreign source, stopped executor tests every lane, failure injection and restart.
+
+**Definition of Done:** S02/S03 plus G06 and T08 real Docker PASS; untrusted production gate remains locked otherwise.
+
+### WS-11 — Migration cutover và rollback
+
+**Dependencies:** WS-01/06/10; all routing ready before cutover.  
+**Source anchors:** `deploy manager; store/schema migration; native storage; schedules`.  
+**Status:** PLANNED.
+
+- [ ] **WS-11.01** — Inventory source refs/index/status/untracked/ignored/LFS/submodule, accounts/roles, tasks/settings, schedules, conversation journals, approvals and receipts; checksum manifest redacted.
+- [ ] **WS-11.02** — Admin choose legacy owner and workspace mapping explicitly, other users clone approved branches; identify unknown owner records; no last-login assumption.
+- [ ] **WS-11.03** — Dry-run migration validates disk/quota, root paths, repo identity and task scripts; reports all changes/no mutation; require explicit confirmation and migration lock.
+- [ ] **WS-11.04** — Consistent backup SQLite + journals/Git/index/worktree/native state, verify restore in disposable target; private data access restricted and retention.
+- [ ] **WS-11.05** — Provision new roots beside old source, verify hashes/HEAD/project IDs, preserve dirty/untracked/stash/unpushed; never blanket chown/delete legacy directory.
+- [ ] **WS-11.06** — Drain active tasks/runs, reconcile native UNKNOWN or hold unbound read-only; no concurrent legacy and new writer; save cutover intent CAS.
+- [ ] **WS-11.07** — Migrate binding and grants only with provenance; keep historical data read-only if ambiguous; schedules and remote clients rebind explicit; provider state revalidated.
+- [ ] **WS-11.08** — Verify before/after counts/hashes/role/port/catalog and owner-safe workflows, enable canary; journal each boundary for restart recovery.
+- [ ] **WS-11.09** — Rollback preserve new changes and history, export/reconcile rather than restoring stale DB over new writes; restore old mode only after safe quiesce and explicit review.
+
+**Definition of Done:** M01/M02 including fault at every phase, dirty/untracked/unpushed and new post-cutover work preserved.
+
+### WS-12 — Quota, backup, retention, vận hành
+
+**Dependencies:** WS-01/06/10; P0 minimum capacity/backup.  
+**Source anchors:** `deploy manager; broker/runtime health; audit`.  
+**Status:** PLANNED.
+
+- [ ] **WS-12.01** — Define defaults and admin override CPU/RAM/PID/disk/inode, workspace/repo/executor count and concurrent task/AI/provider limits; enforce admission before allocation.
+- [ ] **WS-12.02** — Fair queue per owner/workspace with global bounds, cancel and retry backoff; no starvation by one user; expose queued vs running vs resource blocked.
+- [ ] **WS-12.03** — Disk reporting separate Git objects/LFS/worktrees/runtime/build/cache; warn before full, reserve capacity for receipt/journal and rollback.
+- [ ] **WS-12.04** — Idle executor policy only stop known idle and safe; no active/unknown cleanup; persistent tree and state survive.
+- [ ] **WS-12.05** — Retention per owner/workspace/artifact class, protected native evidence and audit; preview GC/prune and exclude unresolved operations.
+- [ ] **WS-12.06** — Backup/restore encrypted or access-controlled, incremental where safe; consistency of Git refs + dirty tree + identity/journal + native receipts; restore drill.
+- [ ] **WS-12.07** — Metrics scoped queue latency, failures, executor restarts, storage, cache hit, permission denials and reconciliation; safe redacted audit, no secret values.
+- [ ] **WS-12.08** — Operator runbook for disk full, executor crash, Git lock, orphan, revoke user, restore, version upgrade; tests quota and backup failure.
+
+**Definition of Done:** Mandatory disk/quota and backup/restore gates PASS; no active/unknown cleanup; optional optimizations can remain P1.
+
+### WS-13 — Final release gate
+
+**Dependencies:** WS-01–12, WS-T01–14, WS-AI01–14.  
+**Source anchors:** `CI workflows; deploy/docker docs; Master Plan`.  
+**Status:** PLANNED.
+
+- [ ] **WS-13.01** — Build coverage mapping every P0 ID/subtask and acceptance case to source SHA/test/job; verify no missing route inventory or unsupported claimed feature.
+- [ ] **WS-13.02** — Run integrated Go/Python/JS suite and race checks on exact final revision; fix failures rather than mark known issue PASS; release checksums/package versions.
+- [ ] **WS-13.03** — Build actual Docker image pinned SHA; run disposable real multi-user/workspace scenario, executor negative isolation and no-fallback checks.
+- [ ] **WS-13.04** — Run migration/rollback, schedule/remote/secret, long-running AI/cache and actual approved owner task fixtures; keep provider/host live status separate.
+- [ ] **WS-13.05** — Measure source isolation and performance baseline (disk, task start latency, concurrent throughput, cache prefix, recollect count); report evidence not assumed thresholds.
+- [ ] **WS-13.06** — Verify single-user and trusted legacy unchanged, upgrade compatibility and rollback docs; ensure no untrusted production override.
+- [ ] **WS-13.07** — Review open defects and gate sign-off owner/admin; enable opt-in only if all mandatory acceptance PASS, record exact revision/image digest and limitations.
+
+**Definition of Done:** 37 mandatory cases plus all detailed regression gates PASS; owner actual workflow accepted; no critical/high isolation/data-loss issue; no unverified production enable.
+
+### WS-T01 — Task catalog per workspace
+
+**Dependencies:** WS-01/04/10.  
+**Source anchors:** `workspace_tasks.go; internal/tasks loader`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T01.01** — Resolve root and read .vscode/tasks.json in authorized workspace, reuse JSONC parser and current feature support.
+- [ ] **WS-T01.02** — Catalog key workspace_id/generation + definition digest and root mapping, not global cache; bound size/parser errors.
+- [ ] **WS-T01.03** — Include task list metadata label/group/detail/root/branch/head hint/catalog commitment; skip missing catalog gracefully.
+- [ ] **WS-T01.04** — Invalidate cache after file edit, checkout/merge, settings change or drift; branch switch reload only affected catalog.
+- [ ] **WS-T01.05** — Handle invalid/duplicate labels and unsupported types per current parser; isolate bad catalog to affected workspace.
+- [ ] **WS-T01.06** — Test identical labels with different command/cwd across two branches, missing/invalid JSONC and stale list.
+
+**Definition of Done:** Catalog returns only correct workspace definitions; unchanged legacy tasks still load.
+
+### WS-T02 — Stable scoped task identity
+
+**Dependencies:** WS-T01 + WS-01.  
+**Source anchors:** `workspace_tasks.go; remote_access_task_pages.go; remote_access_task_prepare.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T02.01** — Define opaque composite task reference including workspace/root/definition identity, retain legacy numeric IDs only within explicit local scope.
+- [ ] **WS-T02.02** — Detect hash collisions; never use label/numeric ID alone as authority or resolve from all roots.
+- [ ] **WS-T02.03** — Bind list page/preview/selection commitment to exact definition digest and generation.
+- [ ] **WS-T02.04** — Extend start request and audit/session metadata with scoped task reference; validate current catalog before dispatch.
+- [ ] **WS-T02.05** — Reject stale card or foreign root with structured reason; no silent remap to identical label.
+- [ ] **WS-T02.06** — Test same task ID/label two workspaces, stale digest, concurrent edits and local compatibility.
+
+**Definition of Done:** Old card cannot start new definition or other branch; existing local task IDs continue.
+
+### WS-T03 — Variables, shell/process, cwd & env
+
+**Dependencies:** WS-T01/02; WS-10 namespace.  
+**Source anchors:** `internal/tasks/variables.go; task_variables.go; inputs and execution resolver`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T03.01** — Inventory current supported variables and platform/shell options; compatibility matrix existing vs new executor.
+- [ ] **WS-T03.02** — Resolve workspaceFolder/Basename/named root, relativeFile/file/dirname, editor selection/cursor and config from exact authorized root.
+- [ ] **WS-T03.03** — Resolve input values and workflow dependencies with existing validation/escaping; preserve shell vs process argv semantics and Unicode/spaces.
+- [ ] **WS-T03.04** — Translate host paths only through typed mappings; validate cwd/symlink and file scope; deny unsupported absolute host path with reason.
+- [ ] **WS-T03.05** — Build env from executor profile + task env + allowed overrides, not daemon environment; protect reserved metadata/control vars.
+- [ ] **WS-T03.06** — Run fixtures Linux shell/process, quoting/injection, relative path, env/config/input, unsupported paths; reuse existing parser tests.
+
+**Definition of Done:** Same tasks.json works without rewrite for supported relative paths/variables; no foreign editor/root or daemon env leakage.
+
+### WS-T04 — Immutable task admission & process identity
+
+**Dependencies:** WS-T02/03; WS-07/10.  
+**Source anchors:** `server.go; shared_sessions.go; broker protocol`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T04.01** — Define TaskExecutionBinding fields per §15 and immutable resolved execution spec; capture catalog/settings/approval revision and expected generation.
+- [ ] **WS-T04.02** — Start request resolves live owner/role and stale catalog, validates inputs/secret refs and lease before process launch.
+- [ ] **WS-T04.03** — Persist operation intent and idempotency key; executor receives trusted descriptor and typed spec, returns process/run identity.
+- [ ] **WS-T04.04** — Recheck binding and approval immediately before dispatch; if unknown start result do not dispatch second time.
+- [ ] **WS-T04.05** — Store process metadata with workspace, branch/head at start, log/artifact IDs; Stop/Resume exact execution and live RBAC.
+- [ ] **WS-T04.06** — Test double-click/retry, crash before/after process start, UI switch, stale generation and revoked owner.
+
+**Definition of Done:** One start per admitted operation; no redirect after UI switch, restart or changed task.
+
+### WS-T05 — Workflow/DAG semantics
+
+**Dependencies:** WS-T01–04.  
+**Source anchors:** `internal/tasks/workflow.go; workflow_execution.go; task_secrets.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T05.01** — Compile root and dependencies from same validated catalog snapshot; preserve dependsOn/order, cycle detection and input aggregation.
+- [ ] **WS-T05.02** — Propagate immutable workspace binding and per-step IDs; output refs and env values scoped to workflow run.
+- [ ] **WS-T05.03** — Maintain sequence/parallel/failure/cancel semantics, bounded logs/output and step-level permissions; no fallback to current global task list.
+- [ ] **WS-T05.04** — Aggregate secret references and external resource requirements for all DAG nodes; validate independently before sensitive step.
+- [ ] **WS-T05.05** — Handle catalog or source drift after workflow start via captured spec and safe source lease/revalidation; pause if incompatible.
+- [ ] **WS-T05.06** — Test duplicate labels in other branch, dependency failure, parallel output collision, cancel/restart and secret revocation.
+
+**Definition of Done:** Whole DAG executes intended source and outputs; no mixed branch steps or unauthorized dependency.
+
+### WS-T06 — Task UI/history/log/control
+
+**Dependencies:** WS-T02/04/05; WS-08.  
+**Source anchors:** `web/featuremods task UI; session metadata and WebSocket`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T06.01** — Display active workspace and task catalog, refresh, search/group, task inputs/preview and branch/head badge.
+- [ ] **WS-T06.02** — Running task tabs freeze original workspace; workspace selector changes view only; display queue/busy/executor/stale reasons.
+- [ ] **WS-T06.03** — List histories paginated by owner/project/workspace, exact task run and definition digest; protect output and artifacts.
+- [ ] **WS-T06.04** — Reconnect WebSocket using execution ID and live permission; resize/input/stop only exact session; revoke stops new access.
+- [ ] **WS-T06.05** — Preserve old task UI local; draft input keyed by workspace/task/catalog, invalidate incompatible stale draft.
+- [ ] **WS-T06.06** — UI tests switch mid-run, two same-label tasks, refresh, lost connection/reconnect/stop and denied foreign access.
+
+**Definition of Done:** User can run and control simultaneous tasks independently, without UI-induced routing changes.
+
+### WS-T07 — Schedules and Git triggers
+
+**Dependencies:** WS-T04/05; WS-07/10.  
+**Source anchors:** `schedule_model.go; schedule_runtime.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T07.01** — Add durable schedule owner/project/workspace/task ref, timezone, trigger policy and branch follow vs pinned commit; migrate old schedules paused until mapping.
+- [ ] **WS-T07.02** — Resolve live user/role and current executor at trigger, never last UI selection; task command/cwd from scoped source.
+- [ ] **WS-T07.03** — Git pull trigger validates declared repo/branch and safe pull conditions, uses lease and explicit policy; no unrelated workspace changes.
+- [ ] **WS-T07.04** — Persist trigger occurrence ID, attempt and execution binding; handle duplicate trigger/restart/retry without duplicate start.
+- [ ] **WS-T07.05** — Respect source drift, disabled/missing workspace, revoked owner, resource and secret policy; prohibit unauthorized unattended deploy.
+- [ ] **WS-T07.06** — Test scheduled task and command across two workspaces, OR triggers, Git trigger, timezone/restart and manual start distinction.
+
+**Definition of Done:** Schedule runs exact declared target or pauses with actionable reason, never fallback daemon.
+
+### WS-T08 — Remote task execution
+
+**Dependencies:** WS-T01–05; remote permission contract.  
+**Source anchors:** `remote_access_tasks_preview.go; remote_access_task_pages.go; remote_access_task_prepare.go; remote_access_task_run.go; remote_access_long_task.go; remote_access_task_workflow.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T08.01** — Inventory remote list/preview/short/long/DAG actions and capability versions; add workspace identity to authenticated selection.
+- [ ] **WS-T08.02** — Bind pagination/task definition digest and preparation token to owner/project/workspace/generation and exact task spec.
+- [ ] **WS-T08.03** — Route short and long runners through same executor/admission; no direct exec fallback; preserve E2EE and live Portal authorization.
+- [ ] **WS-T08.04** — Check current workspace and role/approved native key at preparation/start/step/control, no implicit authorization by preview.
+- [ ] **WS-T08.05** — Backward compatibility: negotiate scope, old clients only safe unambiguous legacy mode, reject multi-source requests missing binding.
+- [ ] **WS-T08.06** — Test stale pagination/preview, revoke during stream, wrong workspace, old client, executor down and correct cancel.
+
+**Definition of Done:** Remote tasks run same validated scope as local UI; no E2EE/permission regression.
+
+### WS-T09 — AI sử dụng task
+
+**Dependencies:** WS-T04/05 + WS-AI02/08.  
+**Source anchors:** `agent tool registry; existing approved command/task lanes`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T09.01** — Inventory actual advertised AI capabilities and task execution entrypoints; do not assume an existing task.run provider tool.
+- [ ] **WS-T09.02** — Expose supported task selection/preview under conversation workspace; typed stable task ref and digest, not label shell substitution.
+- [ ] **WS-T09.03** — Route execution through same admission/resource/secret gates and explicit owner approval as UI; no automatic elevation from COLLECT.
+- [ ] **WS-T09.04** — Canonical result records task_run_id/workspace binding/status/output digest and known/unknown distinction.
+- [ ] **WS-T09.05** — Reuse existing receipt delivery, Auto Feedback/Continue, cancellation and recovery; no replay of task with unknown side effects.
+- [ ] **WS-T09.06** — Test AI same-label selection, forbidden deploy, stale catalog, provider tool rejection and correct task receipt.
+
+**Definition of Done:** AI can invoke only authorized supported task lane on its bound workspace; if capability unavailable it is explicit.
+
+### WS-T10 — Script compatibility & toolchain
+
+**Dependencies:** WS-10; WS-T03.  
+**Source anchors:** `deploy profiles; task execution adapters`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T10.01** — Collect real tasks.json and script inventory per project; classify relative/VS Code variables, /workspace, host absolute, dependency/toolchain, Docker/SSH/deploy.
+- [ ] **WS-T10.02** — Provide stable executor /workspace, HOME/tmp and PATH profile; verify Git metadata and current tools (Python/Go/Java/Nim etc. only as project requires).
+- [ ] **WS-T10.03** — Separate build/dist/target/artifacts/temp/venv per workspace/run; approved immutable or concurrent-safe dependency download caches.
+- [ ] **WS-T10.04** — Handle Docker build via allowed builder API/profile, namespace Compose/container/volume/port, no unrestricted host socket.
+- [ ] **WS-T10.05** — Document host absolute path incompatibilities and explicit adapter or script migration; no blind rewrite or mounting foreign roots.
+- [ ] **WS-T10.06** — Run unchanged real safe build/test scripts in two workspaces, verify correct branch output and no cross-write.
+
+**Definition of Done:** Relative and supported /workspace scripts pass; each incompatible real script has tracked mitigation/owner acceptance.
+
+### WS-T11 — Resource locks and deployment
+
+**Dependencies:** WS-07/10; WS-T04/05.  
+**Source anchors:** `task policy; resource registry; deployment approvals`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T11.01** — Admin define resource IDs for shared targets (deployment, DB, service, port, mutable output); canonical identity and ACL.
+- [ ] **WS-T11.02** — Classify arbitrary scripts as potentially mutating; require trusted execution profile for resource-sensitive operations.
+- [ ] **WS-T11.03** — Bind task/step/resource lease to owner/workspace/run and exact target; ordered acquisition, timeout, fencing and UNKNOWN reconcile.
+- [ ] **WS-T11.04** — Keep existing taskdeckApproval deploy checks; task-controlled JSON cannot remove server-mandatory policy, optional resource declarations only narrow/add requirements.
+- [ ] **WS-T11.05** — Deploy references approved artifact digest and target; no auto production deploy; distinguish build vs deploy privileges.
+- [ ] **WS-T11.06** — Test conflicting deployment/resource queues, independent target parallelism, policy tampering, revoke/cancel/unknown.
+
+**Definition of Done:** Shared target safety independent of source separation; no branch-edit bypass of required approval.
+
+### WS-T12 — Task secrets
+
+**Dependencies:** WS-T04/05/11; WS-10.  
+**Source anchors:** `task_secrets.go; shared auth; executor env`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T12.01** — Map secret reference to owner/project/workspace/profile/target permissions; no plaintext in catalog, preview, journal or API.
+- [ ] **WS-T12.02** — Authorize at start and sensitive dependency dispatch; ensure independent secret use vs task execution roles.
+- [ ] **WS-T12.03** — Inject minimal secret into correct executor/run via protected channel and short lifetime; no daemon-wide env or other owner HOME.
+- [ ] **WS-T12.04** — Redact stdout/log/debug and errors where possible; document arbitrary script can read a secret it is explicitly allowed to use.
+- [ ] **WS-T12.05** — Revocation blocks new dispatch, reconcile running process, avoid promise to recall bytes already exposed; audit safe metadata.
+- [ ] **WS-T12.06** — Test denied/allowed reference, dependency secret, stale approval, other workspace/owner, env override and redaction.
+
+**Definition of Done:** No unauthorized secret delivery; existing valid local secret workflow preserved.
+
+### WS-T13 — Compatibility regression
+
+**Dependencies:** WS-T01–12.  
+**Source anchors:** `existing tasks tests; user safe fixture inventory`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T13.01** — Collect current parser/task/workflow/variables/secret/schedule/remote regression cases and map to new resolver tests.
+- [ ] **WS-T13.02** — Create representative branch-specific catalogs plus real safe task scripts, dependency output, path and toolchain cases.
+- [ ] **WS-T13.03** — Run unchanged local and trusted legacy flows, compare command/cwd/env/output; record deliberate differences.
+- [ ] **WS-T13.04** — Test existing API/UI client compatibility and missing workspace scope behavior; no silent fallback.
+- [ ] **WS-T13.05** — Document project-specific migration checklist and unsupported capabilities; get approval for script changes where required.
+
+**Definition of Done:** Existing supported tasks pass or explicit approved migration; no untracked compatibility gap.
+
+### WS-T14 — Integrated task acceptance
+
+**Dependencies:** WS-T01–13; WS-10 real Docker.  
+**Source anchors:** `CI; disposable Docker fixtures`.  
+**Status:** PLANNED.
+
+- [ ] **WS-T14.01** — Execute T01–T10 in §10 on exact image, two users × two workspaces and concurrent same-owner tasks.
+- [ ] **WS-T14.02** — Exercise integration branch build while feature tasks continue; same relative path and task label outputs prove scope.
+- [ ] **WS-T14.03** — Restart browser/broker/executor and trigger schedule/remote; verify exact task/run history and no duplicate execution.
+- [ ] **WS-T14.04** — Inject stale catalog, lease conflict, executor down, revoked access and resource conflict; inspect process and audit evidence.
+- [ ] **WS-T14.05** — Run selected actual user tasks in safe environment and record results/limitations, no production deploy.
+
+**Definition of Done:** All T cases PASS; live actual script compatibility recorded, remaining blockers prevent release.
+
+### WS-AI01 — Durable conversation binding
+
+**Dependencies:** WS-01/03; WS-05.  
+**Source anchors:** `agentchat/store.go; agent_chat_sessions.go; agent_conversations_api.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI01.01** — Add versioned immutable logical binding to session and journal index; separate legacy Workspace path from trusted workspace_id/repo_id/generation.
+- [ ] **WS-AI01.02** — New session defaults to selected authorized workspace; backend validates role and project; provider config still owner/project scoped.
+- [ ] **WS-AI01.03** — List/filter/rename/archive/restore preserve binding; same conversation open in multiple tabs with CAS; no UI-based global path mutation.
+- [ ] **WS-AI01.04** — Explicit rebind/fork endpoint checks pending run/tool/receipt/approval and target owner; transition event preserves historical binding.
+- [ ] **WS-AI01.05** — Migration old sessions explicit mapping, ambiguous unbound read-only; no automatic bind to most recently selected source.
+- [ ] **WS-AI01.06** — Test parallel conversations, stale revision, missing target, restart, imported session, pending/unknown rebind refusal.
+
+**Definition of Done:** Every executable conversation has authorized durable binding; historical source remains attributable.
+
+### WS-AI02 — Shared execution resolver
+
+**Dependencies:** WS-AI01; WS-01/10.  
+**Source anchors:** `agent_run_routing.go; agent_run_api.go; agent_chat_messages.go; scheduler entrypoints`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI02.01** — Inventory every Legacy/Unified request, tool admission, provider feedback, background scheduler, native preflight and debug path using s.Workspace/path-derived identity.
+- [ ] **WS-AI02.02** — Resolve execution from persisted binding and verified principal; freeze per operation; no request/model-controlled host path.
+- [ ] **WS-AI02.03** — Extend RunSpec/context snapshot/TaskPlan and executor routing to persistent parent workspace and isolated run child; validate correct user repo.
+- [ ] **WS-AI02.04** — Refactor stores/runtime managers/locks keyed by owner/project/workspace, avoid mutating shared Server; preserve provider config owner.
+- [ ] **WS-AI02.05** — Recheck live authority and executor generation before side effects, deny missing/unavailable/foreign, no local default fallback.
+- [ ] **WS-AI02.06** — Test Legacy + Unified identical path different branch, scheduler without UI, forged spec/snapshot, wrong repo, executor failure.
+
+**Definition of Done:** All AI lanes in inventory resolved or fail closed; no global source routing.
+
+### WS-AI03 — COLLECT/PATCH/UCE/UCC/UCR native routing
+
+**Dependencies:** WS-AI02; WS-06/07/10.  
+**Source anchors:** `agent_chat_native_collection.go; agent_chat_collection_flow.go; agent_run_collection.go; agent_run_patch.go; agent_uce_proposal.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI03.01** — Route COLLECT parse/validate/queue/run/read observation to exact executor source and scoped runtime; no daemon preflight execution.
+- [ ] **WS-AI03.02** — Bind UCC path resolution and package identity to execution scope, validate project/native identity and target relative paths.
+- [ ] **WS-AI03.03** — Route PATCH proposal/approval/publication/queue/run/receipt using same binding and workspace lease; check expected generation and file state before write.
+- [ ] **WS-AI03.04** — Retain UCE compact grammar, exact search/replace, no Python PATCH fallback; existing denial and no-execution evidence remain authoritative.
+- [ ] **WS-AI03.05** — UCR/COLLECT/PATCH feedback delivery matches original call/attempt/native run/receipt; no receipt synthesized from foreign workspace.
+- [ ] **WS-AI03.06** — Support manual and Agent native lanes under same storage/lock boundary, independent permissions and private queue visibility.
+- [ ] **WS-AI03.07** — Test identical filename content A/B, stale ref/patch, mixed action scope, lost ACK, executor down, rejected operation did not execute.
+
+**Definition of Done:** Native execution never touches other workspace; exact canonical receipt and protocol compatibility.
+
+### WS-AI04 — Evidence, Manifest and reference registry
+
+**Dependencies:** WS-AI02/03; WS-06.  
+**Source anchors:** `agent_uce.go; agent_uce_command.go; agent_uce_receipt.go; UCM/UCC resolver and Manifest`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI04.01** — Inventory reference issuers/recall/archives (C/L/F/path IDs etc. as implemented); include owner/project/workspace/generation and issuing call provenance.
+- [ ] **WS-AI04.02** — Bind Manifest runtime/tool capabilities and path mapping to actual executor, not daemon or another branch; avoid repeated help injection.
+- [ ] **WS-AI04.03** — Resolve ref only if current scope and exact evidence/file identity match; detect expired/foreign/drifted ref with actionable typed reason.
+- [ ] **WS-AI04.04** — Preserve historical evidence in journal with source provenance; distinguish read-only historical recall from authority to mutate current source.
+- [ ] **WS-AI04.05** — Invalidate affected refs on source discontinuity, targeted recollect only required ranges/files; retain unchanged refs where existing proof valid.
+- [ ] **WS-AI04.06** — Test same file across workspace, old generation, cross-owner recall, duplicate reference, ordinary commit/no unnecessary COLLECT and bounded evidence.
+
+**Definition of Done:** No stale/foreign ref grants edit; current valid evidence reused and Manifest scope correct.
+
+### WS-AI05 — Source transition & AI checkpoint
+
+**Dependencies:** WS-07; WS-AI01–04.  
+**Source anchors:** `conversation binding; Git mutation adapter; continuation journal`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI05.01** — On explicit workspace switch of UI, do nothing to conversation; verify selection event does not alter journal/cache.
+- [ ] **WS-AI05.02** — On actual checkout/merge/rebind, stop new conflicting operations at safe boundary; identify active calls, pending approvals/UNKNOWN.
+- [ ] **WS-AI05.03** — Persist old/new binding and generation transition; current provider reply with old source binding can be retained historical but not execute stale tool.
+- [ ] **WS-AI05.04** — Invalidate pending unexecuted approvals/packages as necessary, preserve original receipt and no-replay guard; review unknown before transition.
+- [ ] **WS-AI05.05** — Provide one concise source-change event with refs/affected paths/provenance to AI, preserve goals/decisions/history; request targeted verification.
+- [ ] **WS-AI05.06** — Resume only with live opt-in, same valid scope/approved target and no blocker; conflict lifecycle visible.
+- [ ] **WS-AI05.07** — Test direct terminal branch change, in-flight provider response, commit vs lineage change, stale PATCH and rebind without context loss.
+
+**Definition of Done:** No old-source mutation after switch; ordinary edits don't unnecessarily stop AI or reset cache.
+
+### WS-AI06 — Context preservation & cache
+
+**Dependencies:** WS-AI01/04/05.  
+**Source anchors:** `agent_chat_context_request.go; agent_chat_retry.go; agent_chat_cache_diagnostics.go; contextcompact; PROMPT_CACHE_AFFINITY.md`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI06.01** — Inventory affinity key and accepted window scope; preserve existing provider endpoint/model/config/owner identity and add workspace only where real source binding requires.
+- [ ] **WS-AI06.02** — Keep canonical full history and existing archive/recall/accepted window policy; no compact on UI selection, HEAD/commit, token estimate or cache miss.
+- [ ] **WS-AI06.03** — Record source transition once only when actual binding changes; retain historical observations with provenance; no per-request dynamic HEAD in stable instruction prefix.
+- [ ] **WS-AI06.04** — Keep existing hard-limit recovery and UCE/UCC/UCR projection; local serializer/provider limit only; do not lower quality by stripping evidence.
+- [ ] **WS-AI06.05** — Define affinity epoch reason for genuine workspace rebind; no cross-owner/source cache identity; maintain stable same-scope request prefix.
+- [ ] **WS-AI06.06** — Add matched synthetic wire-prefix tests, archive/recall and actual limit cases; measure bytes/token usage/recollect counts/cache usage separately, not guarantee provider cache hit.
+- [ ] **WS-AI06.07** — Run approved long-context live comparison at final gate; report provider/model-specific weighted hit and decision quality without secrets.
+
+**Definition of Done:** Unrelated user/branch/UI changes cause no prefix churn or compact; actual limit recovery still works; quality preserved.
+
+### WS-AI07 — Schedulers, AF/AC, retries and recovery
+
+**Dependencies:** WS-AI01–05; WS-06/07/10.  
+**Source anchors:** `agent_chat_continuation.go; agent_chat_auto_feedback.go; agent_chat_plan_coordinator.go; agent_run_continuation.go; agent_chat_session_automation.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI07.01** — Discover active sessions by durable binding and owner, no dependency on current browser tab or primary root; fairness/concurrency and backoff scoped.
+- [ ] **WS-AI07.02** — Revalidate Auto Continue/Feedback/Patch/Collection and current provider selection on each admission; pinned + live where required; preserve manual OFF/Cancel.
+- [ ] **WS-AI07.03** — Keep AC-06/07 acknowledged success ambiguity check and no-work policy, AF-01–09 distinct repair/unlimited and exact-repeat brakes, no generic false blocker.
+- [ ] **WS-AI07.04** — Route provider hot-switch/retry and canonical unsent feedback to original bound conversation, no duplicate native action or stale response replay.
+- [ ] **WS-AI07.05** — Recovery after browser/daemon/broker/executor restart: reconcile prepared/sending/acknowledged/unknown states, exact native/process IDs and receipt delivery.
+- [ ] **WS-AI07.06** — Executor unavailable queues/backoffs safe unsent operations; no fallback; show precise consent/scope/executor/repair reason and next retry.
+- [ ] **WS-AI07.07** — Test multi-workspace concurrent scheduler, executor loss, denied/stale admission, distinct vs repeated repair, unknown receipt and owner cancel.
+
+**Definition of Done:** AI continues automatically on own workspace; never needs Send/Resume merely because UI/source selection elsewhere changed.
+
+### WS-AI08 — Automation approval isolation
+
+**Dependencies:** WS-AI01/02/05; WS-07/10.  
+**Source anchors:** `agent_automation_permission.go; agent_chat_ask_user.go; agent_chat_session_automation.go; agent_run_database_permission.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI08.01** — Inventory permission types and lifetime (Auto Patch/Collection/Feedback/Continue, exact/all command, DB write/table, task/deploy); preserve independent rights.
+- [ ] **WS-AI08.02** — Extend approval identity with workspace and generation/source scope as applicable, current owner/project/conversation and exact operation; explicit owner confirmation, CAS.
+- [ ] **WS-AI08.03** — Keep CMD all/exact argv/cwd and current local fences; shared enable only after actual executor and auth tests, not auto-enable from plan.
+- [ ] **WS-AI08.04** — Enforce pinned AND live run scope, revocation revision and stale save protection; no provider text/choice label treated as authorization.
+- [ ] **WS-AI08.05** — Database scope profile/DB/table/effect, restart lifetime unchanged, no new conversation/import inheritance; task/deploy secrets remain separate.
+- [ ] **WS-AI08.06** — Rebind/scope discontinuity invalidates affected approvals and asks explicit review; ordinary unchanged invocation retains authorized scope.
+- [ ] **WS-AI08.07** — UI shows active grant, scope/lifetime/revoke, exact command review and native policy; test stale/foreign/old generation, revoke, same script different cwd and import.
+
+**Definition of Done:** All grants are owner/workspace scoped; no escalation or stale revival; supported current approvals work.
+
+### WS-AI09 — TaskPlan, Unified Run & Coordination
+
+**Dependencies:** WS-AI01/02/07; WS-03/09.  
+**Source anchors:** `agentrun/workspace.go; report.go; agent_task_workflows.go; agent_run_api.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI09.01** — Extend RunSpec/Snapshot immutable binding with persistent workspace and optional run child; validate parent repo and exact base SHA.
+- [ ] **WS-AI09.02** — Run Manager DAG/coordination chooses explicitly authorized child workspace, never source from current UI or another user's repo.
+- [ ] **WS-AI09.03** — Per-run provider/config, tool scope, quotas and cancellation, same parent mutation leases where applicable.
+- [ ] **WS-AI09.04** — TaskPlan acceptance criteria/evidence scoped to source; no treat successful provider text or native PASS as objective accepted without current checks.
+- [ ] **WS-AI09.05** — IntegrationReport from child to correct parent/base, review digest and exact target; no automatic merge or branch mutation.
+- [ ] **WS-AI09.06** — Persist/recover run graph, child worktree and output receipts; orphan/unknown handling; no deleting active child.
+- [ ] **WS-AI09.07** — Test parallel DAG across workspaces, correct integration diff, cancel one run, stale snapshot, restart and native result identity.
+
+**Definition of Done:** Legacy and Unified share scope rules; run child integration and task acceptance are correct.
+
+### WS-AI10 — Conversation sharing & import
+
+**Dependencies:** WS-AI01/08/12; MU sharing protections.  
+**Source anchors:** `agentchat/conversation_sharing.go; agent_conversation_shares_test.go; server share APIs`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI10.01** — Keep private/public project view and recipient import separate from execution rights; live membership and sharing visibility enforced.
+- [ ] **WS-AI10.02** — Share historical transcript/source branch metadata only as policy permits; redact secret/unsafe runtime paths and restrict artifact download.
+- [ ] **WS-AI10.03** — Import creates recipient-owned conversation and requires explicit authorized workspace (or unbound read-only until selected).
+- [ ] **WS-AI10.04** — Clear inherited provider previous-response, run/tool executable state, approval/command/DB grants, credentials and native refs; retain provenance.
+- [ ] **WS-AI10.05** — If matching branch absent, offer create/open approved ref, no access to sender tree; old source evidence not mutation authority.
+- [ ] **WS-AI10.06** — Test public/private visibility, revoked share, recipient own provider/source, forged sender workspace/receipt, artifact download and idempotent import.
+
+**Definition of Done:** Sharing content never grants access to another user's execution/source or secrets.
+
+### WS-AI11 — AI Chat UI and diagnostics
+
+**Dependencies:** WS-AI01/07/08/10.  
+**Source anchors:** `web/featuremods/agentchat.js; agent_chat_debug_report.go`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI11.01** — Show conversation-bound workspace, branch/head hint, lifecycle and runtime status independently of global selection.
+- [ ] **WS-AI11.02** — New conversation workspace picker, open workspace button, explicit rebind/fork with preview and blocked/pending/unknown explanation.
+- [ ] **WS-AI11.03** — Display bound source on tool cards, patch approval, COLLECT result, TaskPlan/Run Manager and historical receipt where known; no foreign path leak.
+- [ ] **WS-AI11.04** — Auto Continue/Feedback/Retry and approval UI show precise scope and reason; keep questionnaire/Allow all interaction compatible.
+- [ ] **WS-AI11.05** — Debug exports safe IDs/generation/run/receipt and routing decision, no absolute private path or secret; distinguish provider vs workspace failure.
+- [ ] **WS-AI11.06** — Browser tests multiple tabs, source UI switch while streaming, stale rebind/approval, reload and historical/imported card.
+
+**Definition of Done:** Users can verify where AI acts and why paused without changing binding accidentally.
+
+### WS-AI12 — Native History/artifact and exact receipts
+
+**Dependencies:** WS-06; WS-AI03/04.  
+**Source anchors:** `agent_uce_receipt.go; agent_uce_delivery.go; agent_uce_predecessor.go; native History`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI12.01** — Map canonical native package/queue/receipt/artifact IDs to owner/project/workspace/generation/conversation/run; use server-owned metadata.
+- [ ] **WS-AI12.02** — Keep manual vs private Agent visibility, rollback aliases, exact predecessor and dependency safety; no filename-only ownership.
+- [ ] **WS-AI12.03** — Archive/recall/download authorize exact record and scope, including shared transcript redaction; prevent traversal/symlink/cross-workspace.
+- [ ] **WS-AI12.04** — Reconcile durable feedback state and native result after process restart; ACK only exact matching receipt, unknown remains fenced.
+- [ ] **WS-AI12.05** — Migrate old unmarked records only with evidence; ambiguous read-only, no delete or automatic replay/retirement.
+- [ ] **WS-AI12.06** — Test two same-name archives, retry alias collision, lost ACK, private manual History access, stale/foreign evidence and cleanup.
+
+**Definition of Done:** Physical storage isolation plus canonical receipt provenance; all existing safety guards retained.
+
+### WS-AI13 — Migrate existing AI sessions
+
+**Dependencies:** WS-11; WS-AI01–12.  
+**Source anchors:** `agentchat/store.go; migration and journal adapters`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI13.01** — Inventory session owner/project/path, provider config reference, history/archive/attachment counts, tool/run states and current approvals.
+- [ ] **WS-AI13.02** — Admin/user explicit source mapping; ambiguous/foreign mappings unbound read-only, no guessing from branch name or latest UI.
+- [ ] **WS-AI13.03** — Preserve canonical transcript/receipt bytes/digests, source provenance and old evidence read-only where scope cannot be proven.
+- [ ] **WS-AI13.04** — Reconcile provider state, previous-response compatibility, outstanding native operations; do not replay UNKNOWN or resend acknowledged feedback.
+- [ ] **WS-AI13.05** — Preserve only approvals still valid under new scope and policy; require fresh consent on source change, no shared/import inheritance.
+- [ ] **WS-AI13.06** — Run dry-run and restore, check counts/digests and current session usability; record rollback retaining new conversation progress.
+
+**Definition of Done:** No history loss or incorrect scope transfer; old sessions remain readable and safely resumable where proven.
+
+### WS-AI14 — Integrated AI acceptance
+
+**Dependencies:** WS-AI01–13; WS-10/13.  
+**Source anchors:** `Go/JS/Python regression, mock providers, real approved fixture`.  
+**Status:** PLANNED.
+
+- [ ] **WS-AI14.01** — Run A01–A12 exact revision, Legacy and Unified, two users and same user across multiple workspaces.
+- [ ] **WS-AI14.02** — Reuse AF/AC/CMD/CLP regression suite, native no-execution/ACK/unknown and shared auth tests; extend scope fixtures instead of duplicating all suites.
+- [ ] **WS-AI14.03** — Verify actual source bytes and hashes before/after COLLECT/PATCH/UCE, stale refs and source transitions; no cross-owner or branch mutation.
+- [ ] **WS-AI14.04** — Exercise long-running Auto Continue/Feedback, hot-switch, browser/daemon/executor restart, sharing and rebind; record exact provider/native counts.
+- [ ] **WS-AI14.05** — Compare full-history/cache-prefix and actual hard-limit recovery, safe live provider telemetry; no preemptive compact or protocol changes.
+- [ ] **WS-AI14.06** — Document all results with SHA/image/commands/job IDs and remaining live owner blockers; no fake DONE.
+
+**Definition of Done:** All A cases PASS and live provider safe fixture accepted; no outstanding isolation/data-loss/native replay defect.
+
+**Initial subtask count:** 276; 0/276 verified. Parent total remains 41. Update counts from actual checkbox state, not estimates.
