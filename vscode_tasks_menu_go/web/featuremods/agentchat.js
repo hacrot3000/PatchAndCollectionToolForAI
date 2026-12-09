@@ -1492,10 +1492,12 @@ function renderAgentQuestionnaire(session,item,record,box){
  // argv/cwd and explicitly confirms a separate persistent grant.
  const q=questions.length===1&&questions[0].type==='single_choice'?questions[0]:null;
  const snippets=q?Array.from(String(q.prompt||'').matchAll(/\x60([^\x60\r\n]+)\x60/g),m=>m[1]):[];
- const suggested=snippets.find(v=>/\s/.test(v.trim())&&!/[\r\n]/.test(v));
- if(q&&suggested&&!agentApp.sharedMode){
-  const approvalPanel=agentEl('div','agentchat-question');
-  approvalPanel.append(agentEl('strong','','Standing command approval (optional)'),agentEl('p','agentchat-tool-summary','Select the affirmative answer above. Allow all approves eligible local COLLECT commands in this conversation. Allow all <script/command> switches to exact argv/cwd approvals and retains existing exact rules. Native validation and explicit task prohibitions still apply. No PATCH, database or SSH permission is granted.'));
+ const suggested=snippets.find(v=>/\s/.test(v.trim())&&!/[\r\n]/.test(v))||
+  snippets.find(v=>/^(?:\.\/|[A-Za-z0-9_.-]+\/)/.test(v.trim()))||'';
+ if(q&&!agentApp.sharedMode){
+  const approvalPanel=agentEl('details','agentchat-question');
+  approvalPanel.open=Boolean(suggested);
+  approvalPanel.append(agentEl('summary','','Standing command approval (optional)'),agentEl('p','agentchat-tool-summary','Select the affirmative answer above. Allow all approves eligible local COLLECT commands in this conversation. Allow all <script/command> switches to exact argv/cwd approvals and retains existing exact rules. Native validation and explicit task prohibitions still apply. No PATCH, database or SSH permission is granted.'));
   const argvLabel=agentEl('label','agentchat-question-text','Exact command argv (JSON array; review before allowing)');
   const argv=agentEl('textarea');argv.rows=2;
   // Only simple unquoted tokens are prefilled. Complex quoting must be
