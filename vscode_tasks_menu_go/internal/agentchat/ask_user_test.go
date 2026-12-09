@@ -43,3 +43,50 @@ func TestAskUserLongUTF8AnswerBounds(t *testing.T){
  answers[1].Text=strings.Repeat("x",MaxAskUserAnswerBytes)
  if _,e=EncodeAskUserResult(q,answers,false);e!=nil{t.Fatal("exact boundary rejected",e)}
 }
+
+func TestCollectStandingCommandRules(t *testing.T){
+ rule:=CollectCommandRule{Argv:[]string{"python3","docker/logic/test_logic_explicit_ini.py"},Cwd:"."}
+ rules:=[]CollectCommandRule{rule}
+ good:=`{"type":"command","execution":"run","argv":["python3","docker/logic/test_logic_explicit_ini.py"]}`
+ for _,tc:=range []struct{name,action string;want bool}{
+  {"exact",good,true},
+  {"same script mode",strings.Replace(good,`"run"`,`"script"`,1),true},
+  {"cwd change",strings.Replace(good,`"argv"`,`"cwd":"docker","argv"`,1),false},
+  {"different arguments",strings.Replace(good,`"docker/logic/test_logic_explicit_ini.py"]`,`"docker/logic/test_logic_explicit_ini.py","--deploy"]`,1),false},
+  {"different script",strings.Replace(good,"test_logic_explicit_ini.py","other.py",1),false},
+  {"remote",strings.Replace(good,`"argv"`,`"transport":"ssh","profile_name":"prod","argv"`,1),false},
+  {"mixed denied",good+`,{"type":"command","execution":"run","argv":["go","test"]}`,false},
+  {"mixed read",good+`,{"type":"file","path":"README.md"}`,true},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   raw:=[]byte(`{"actions":[`+tc.action+`]}`)
+   if got:=CollectCommandRequestAllowed(raw,false,rules);got!=tc.want{t.Fatalf("scope matched=%t want=%t",got,tc.want)}
+   if !CollectCommandRequestAllowed(raw,true,nil){t.Fatal("all-command mode must defer to native validation")}
+  })
+ }
+ if ValidCollectCommandRules([]CollectCommandRule{rule,rule})||ValidCollectCommandRule(CollectCommandRule{Argv:rule.Argv,Cwd:"../other"}){t.Fatal("invalid rules admitted")}
+ x:=Session{Owner:"local",CollectCommandApprovals:rules}
+ raw:=[]byte(`{"actions":[`+good+`]}`)
+ if !x.CollectCommandRequestAllowed(raw){t.Fatal("valid local scope refused")}
+ y:=x;y.Owner="other"
+ if y.CollectCommandRequestAllowed(raw){t.Fatal("foreign owner admitted")}
+ y=x;off:=false;y.AutoCollection=&off
+ if y.CollectCommandRequestAllowed(raw){t.Fatal("collection opt-out bypassed")}
+ y=x;y.Archived=true
+ if y.CollectCommandRequestAllowed(raw){t.Fatal("archived conversation admitted")}
+ if (Session{Owner:"local"}).CollectCommandRequestAllowed(raw){t.Fatal("other conversation inherited rules")}
+}
+
+func TestAskUserCommandApprovalReceiptValidation(t *testing.T){
+ raw:=`{"questions":[{"id":"test","prompt":"Run test?","type":"single_choice","required":true,"options":[{"id":"yes","label":"Allow once"},{"id":"no","label":"Deny"}],"allow_comment":false}]}`
+ q,e:=ParseAskUser(raw);if e!=nil{t.Fatal(e)}
+ answers:=[]AskUserAnswer{{QuestionID:"test",Selected:[]string{"yes"}}}
+ for _,a:=range []CollectCommandApproval{{Mode:"all"},{Mode:"exact",Rule:&CollectCommandRule{Argv:[]string{"python3","tests/test.py"},Cwd:"."}}}{
+  result,e:=EncodeAskUserResultWithCommandApproval(q,answers,false,&a);if e!=nil{t.Fatal(e)}
+  c:=ToolCallRecord{CallID:"q",Name:AskUserToolName,ArgumentsSHA256:BodyDigest([]byte(raw)),Status:"done",Result:result}
+  if !ValidAskUserRecord(c,[]HistoryItem{{Type:"function_call",CallID:"q",Name:AskUserToolName,Arguments:raw}}){t.Fatal("canonical approval result not recoverable")}
+  if _,e=EncodeAskUserResultWithCommandApproval(q,nil,true,&a);e==nil{t.Fatal("skip granted authority")}
+ }
+ ordinary,e:=EncodeAskUserResult(q,answers,false)
+ if e!=nil||strings.Contains(ordinary,"command_approval"){t.Fatal("ordinary answer became an approval")}
+}
