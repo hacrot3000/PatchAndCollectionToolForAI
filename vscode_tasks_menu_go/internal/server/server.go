@@ -2527,75 +2527,129 @@ func (s *Server) sessionWebSocket(w http.ResponseWriter, r *http.Request, id str
 }
 
 func (s *Server) sharedSessionWebSocket(w http.ResponseWriter, r *http.Request, id string) {
-	principal, ok := PrincipalFromContext(r.Context())
-	if !ok {
-		sharedAuthError(w, identity.ErrUnauthenticated)
-		return
-	}
-	meta, ok := s.Sessions.Metadata(id)
-	if !ok || sharedAgentNativePatch(meta) || !sharedSessionVisible(principal, meta) {
-		writePermissionDenied(w)
-		return
-	}
-	canControl := sharedSessionControlAllowed(principal, meta)
-	backlog, stream, unsubscribe, err := s.Sessions.Subscribe(id)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-	defer unsubscribe()
-	conn, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		return
-	}
-	conn.SetReadLimit(32 << 10)
-	defer conn.Close(websocket.StatusNormalClosure, "session closed")
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	if err := writeTerminalWebSocketBacklog(ctx, conn, r, backlog); err != nil {
-		return
-	}
-	readDone := make(chan bool, 1)
-	go func() {
-		for {
-			_, data, err := conn.Read(ctx)
-			if err != nil {
-				readDone <- false
-				return
-			}
-			if !canControl {
-				readDone <- true
-				return
-			}
-			if meta.Kind == tasks.SessionKindPatch && !s.sharedPatchRawInputAllowed(id) {
-				s.appendSharedAudit(r, &principal, nil, "patch.raw_input", "session", id, "denied", map[string]any{
-					"reason": "workspace_mutation_lock_required",
-				})
-				readDone <- true
-				return
-			}
-			if err := s.Sessions.Input(id, data); err != nil {
-				readDone <- false
-				return
-			}
-		}
-	}()
-	for {
-		select {
-		case controlDenied := <-readDone:
-			if controlDenied {
-				_ = conn.Close(websocket.StatusPolicyViolation, "session is read-only")
-			}
-			return
-		case data, ok := <-stream:
-			if !ok {
-				return
-			}
-			if err := conn.Write(ctx, websocket.MessageBinary, data); err != nil {
-				return
-			}
-		}
-	}
+ principal, ok := PrincipalFromContext(r.Context())
+ binding, bound := r.Context().Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding)
+ if !ok || !bound || binding.userID != principal.UserID || binding.projectID != principal.ProjectID {
+  sharedAuthError(w, identity.ErrUnauthenticated)
+  return
+ }
+ s.serveSharedSessionWebSocket(w, r, id, func(ctx context.Context) (identity.Principal, bool) {
+  return s.sharedSocketPrincipal(ctx, binding)
+ })
+}
+
+func (s *Server) serveSharedSessionWebSocket(w http.ResponseWriter, r *http.Request, id string, resolve func(context.Context) (identity.Principal, bool)) {
+ principal, ok := resolve(r.Context())
+ if !ok {
+  sharedAuthError(w, identity.ErrUnauthenticated)
+  return
+ }
+ meta, ok := s.Sessions.Metadata(id)
+ if !ok || sharedAgentNativePatch(meta) || !sharedSessionVisible(principal, meta) {
+  writePermissionDenied(w)
+  return
+ }
+ // Never silently upgrade an existing read-only connection to controller.
+ canControl := sharedSessionControlAllowed(principal, meta)
+ authorize := func(ctx context.Context, control bool) (identity.Principal, bool) {
+  current, valid := resolve(ctx)
+  if !valid || current.UserID != principal.UserID || current.ProjectID != principal.ProjectID {
+   return identity.Principal{}, false
+  }
+  target, exists := s.Sessions.Metadata(id)
+  if !exists || target.ID != meta.ID || target.ProjectID != meta.ProjectID ||
+   target.OwnerUserID != meta.OwnerUserID || target.Kind != meta.Kind ||
+   sharedAgentNativePatch(target) || !sharedSessionVisible(current, target) {
+   return identity.Principal{}, false
+  }
+  return current, !control || (canControl && sharedSessionControlAllowed(current, target))
+ }
+ backlog, stream, unsubscribe, err := s.Sessions.Subscribe(id)
+ if err != nil {
+  http.Error(w, err.Error(), http.StatusNotFound)
+  return
+ }
+ defer unsubscribe()
+ if _, allowed := authorize(r.Context(), false); !allowed {
+  writePermissionDenied(w)
+  return
+ }
+ conn, err := websocket.Accept(w, r, nil)
+ if err != nil {
+  return
+ }
+ conn.SetReadLimit(32 << 10)
+ defer conn.Close(websocket.StatusNormalClosure, "session closed")
+ ctx, cancel := context.WithCancel(r.Context())
+ defer cancel()
+
+ // Poll independently of terminal output, including idle connections and
+ // blocked writes. Revocation cancels I/O; it never stops a shared process.
+ go func() {
+  ticker := time.NewTicker(2 * time.Second)
+  defer ticker.Stop()
+  for {
+   select {
+   case <-ctx.Done():
+    return
+   case <-ticker.C:
+    if _, allowed := authorize(ctx, false); !allowed {
+     cancel()
+     return
+    }
+   }
+  }
+ }()
+ if _, allowed := authorize(ctx, false); !allowed {
+  return
+ }
+ if err := writeTerminalWebSocketBacklog(ctx, conn, r, backlog); err != nil {
+  return
+ }
+ readDone := make(chan bool, 1)
+ go func() {
+  for {
+   _, data, err := conn.Read(ctx)
+   if err != nil {
+    readDone <- false
+    return
+   }
+   current, allowed := authorize(ctx, true)
+   if !allowed {
+    readDone <- true
+    return
+   }
+   if meta.Kind == tasks.SessionKindPatch && !s.sharedPatchRawInputAllowed(id, current.UserID) {
+    s.appendSharedAudit(r, &current, nil, "patch.raw_input", "session", id, "denied", map[string]any{
+     "reason": "workspace_mutation_lock_required",
+    })
+    readDone <- true
+    return
+   }
+   if ctx.Err() != nil || s.Sessions.Input(id, data) != nil {
+    readDone <- false
+    return
+   }
+  }
+ }()
+ for {
+  select {
+  case <-ctx.Done():
+   return
+  case controlDenied := <-readDone:
+   if controlDenied {
+    _ = conn.Close(websocket.StatusPolicyViolation, "session control denied")
+   }
+   return
+  case data, ok := <-stream:
+   if !ok || ctx.Err() != nil {
+    return
+   }
+   if err := conn.Write(ctx, websocket.MessageBinary, data); err != nil {
+    return
+   }
+  }
+ }
 }
 
 func (s *Server) basicAuth(next http.Handler) http.Handler {

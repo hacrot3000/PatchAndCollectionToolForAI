@@ -174,7 +174,7 @@ func (s *Server) releaseSharedMutationForSession(sessionID string) {
 	s.sharedMutation.releaseResource("patch.run", strings.TrimSpace(sessionID))
 }
 
-func (s *Server) sharedPatchRawInputAllowed(sessionID string) bool {
+func (s *Server) sharedPatchRawInputAllowed(sessionID string, userID identity.ID) bool {
 	if !s.Config.SharedServerEnabled {
 		return true
 	}
@@ -184,7 +184,7 @@ func (s *Server) sharedPatchRawInputAllowed(sessionID string) bool {
 	}
 	s.refreshSharedMutationLock()
 	holder, ok := s.sharedMutation.snapshot()
-	return ok && holder.Operation == "patch.run" && holder.ResourceID == sessionID
+	return ok && userID != "" && holder.UserID == userID && holder.Operation == "patch.run" && holder.ResourceID == sessionID
 }
 
 func (s *Server) ensureSharedPatchMutationForSession(w http.ResponseWriter, r *http.Request, sessionID string) (sharedMutationLease, bool) {

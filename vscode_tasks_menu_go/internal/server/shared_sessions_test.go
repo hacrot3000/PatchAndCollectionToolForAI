@@ -317,8 +317,9 @@ func TestSharedSessionWebSocketSeparatesViewAndControl(t *testing.T) {
 	s := sharedSessionTestServer(t, service)
 	serve := func(principal identity.Principal) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r = r.WithContext(context.WithValue(r.Context(), sharedPrincipalContextKey{}, principal))
-			s.sessionItem(w, r)
+			// Exercise the socket protocol with an explicit synthetic resolver.
+			// Production always uses the verified live browser session binding.
+			s.serveSharedSessionWebSocket(w, r, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/sessions/"), "/ws"), func(context.Context) (identity.Principal, bool) { return principal, true })
 		}))
 	}
 
@@ -391,8 +392,9 @@ func TestSharedPatchWebSocketRawInputRequiresOwningMutationLock(t *testing.T) {
 	}
 	serve := func() *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r = r.WithContext(context.WithValue(r.Context(), sharedPrincipalContextKey{}, principal))
-			s.sessionItem(w, r)
+			// Exercise the socket protocol with an explicit synthetic resolver.
+			// Production always uses the verified live browser session binding.
+			s.serveSharedSessionWebSocket(w, r, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/sessions/"), "/ws"), func(context.Context) (identity.Principal, bool) { return principal, true })
 		}))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -573,8 +575,7 @@ func TestSharedSessionWebSocketRejectsCrossOriginHandshake(t *testing.T) {
 		Permissions: map[string]bool{identity.PermissionTasksView: true},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(context.WithValue(r.Context(), sharedPrincipalContextKey{}, principal))
-		s.sessionItem(w, r)
+		s.serveSharedSessionWebSocket(w, r, "task-origin", func(context.Context) (identity.Principal, bool) { return principal, true })
 	}))
 	defer server.Close()
 
