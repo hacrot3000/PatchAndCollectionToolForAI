@@ -251,3 +251,51 @@ func TestAgentStandaloneLegacyUnknownEvidenceNotesContinueDirectly(t *testing.T)
  s.autoContinueConversationOne(context.Background(),store,id)
  if calls!=1{t.Fatalf("reclassified legacy continuation did not run: %d",calls)}
 }
+
+func TestAgentStandaloneAmbiguousAfterAcknowledgedSuccessAtNoWorkLimit(t *testing.T){
+ s,id:=autoFeedbackReadySession(t)
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x.AutoContinueText=true
+ x.ToolCalls[0].RunID="run-auto"
+ x.ToolCalls[0].PatchSessionID="native-session"
+ x.ToolCalls[0].PackageSHA256=strings.Repeat("a",64)
+ x.ToolCalls[0].PackageSize=1
+ agentchat.RecordTurnDisposition(&x,"Previous unfinished work.")
+ x.Continuation.NoProgressTurns=agentchat.MaxContinuationNoWorkTurns
+ if _,err=store.Save(x,x.Revision);err!=nil{t.Fatal(err)}
+ calls:=0
+ report:="Đã ghi checkpoint. CLI thao tác thật vẫn bị chặn với mã 3.\nBước tiếp theo là hoàn thiện contract revision."
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  calls++
+  switch calls{
+  case 1:return agentchat.ResponsesResult{ResponseID:"native-ack",Text:report},nil
+  case 2:
+   if !strings.Contains(string(payload),agentchat.AmbiguousTurnStatusCheckPrefix){t.Fatal("wrong recovery prompt")}
+   return agentchat.ResponsesResult{ResponseID:"resolved",Text:"\x60\x60\x60taskdeck-progress\n{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect revision contract\"}\n\x60\x60\x60"},nil
+  case 3:
+   if !strings.Contains(string(payload),"Inspect revision contract"){t.Fatal("resolved action missing")}
+   return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done."},nil
+  default:t.Fatal("unexpected repeated egress");return agentchat.ResponsesResult{},nil
+  }
+ }
+ s.autoFeedbackOne(context.Background(),store,id)
+ x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if calls!=1||!agentchat.AcknowledgedSuccessAmbiguousRecheck(x)||!agentchat.StandaloneAutoContinueCandidate(x){
+  t.Fatalf("acknowledged native result stranded: calls=%d status=%s continuation=%+v",calls,x.Status,x.Continuation)
+ }
+ // A pre-egress rejection must defer this exact status check, not erase
+ // the classification needed for re-admission.
+ s.deferStandaloneAdmission(store,id,http.StatusServiceUnavailable)
+ x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if x.Continuation.Reason!="ambiguous_blocker_report"||x.Continuation.NextRetryAt==nil||agentchat.StandaloneAutoContinueCandidate(x){t.Fatal("status-check backoff lost its reason")}
+ x.Continuation.NextRetryAt=nil
+ if _,err=store.Save(x,x.Revision);err!=nil{t.Fatal(err)}
+ s.autoContinueConversationOne(context.Background(),store,id)
+ s.autoContinueConversationOne(context.Background(),store,id)
+ s.autoContinueConversationOne(context.Background(),store,id)
+ x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ outputs:=0
+ for _,item:=range x.History{if item.Type=="function_call_output"&&item.CallID=="call_agent_001"{outputs++}}
+ if calls!=3||outputs!=1||!x.AutoContinueText||x.Continuation.Disposition!=agentchat.TurnClaimedComplete{t.Fatalf("wrong recovery: calls=%d outputs=%d progress=%+v",calls,outputs,x.Continuation)}
+}

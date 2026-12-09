@@ -139,6 +139,9 @@ func TestAgentSharedConversationIsolationThroughAuthenticatedHTTP(t *testing.T){
  name:="approved-download.zip"
  if e=os.MkdirAll(filepath.Join(s.Workspace,"patchs"),0700);e!=nil{t.Fatal(e)}
  if e=os.WriteFile(filepath.Join(s.Workspace,"patchs",name),pkg,0600);e!=nil{t.Fatal(e)}
+ // Keep the synthetic download receipt bound to its canonical source.
+ // This tests package authorization, not admission of orphan tool records.
+ a.History=append(a.History,agentchat.HistoryItem{Type:"function_call",CallID:"download-test",Name:"taskdeck_submit_patch",Arguments:"{}"})
  a.ToolCalls=append(a.ToolCalls,agentchat.ToolCallRecord{CallID:"download-test",Name:"taskdeck_submit_patch",Status:"done",QueuePath:"patchs/"+name,PackageSHA256:hex.EncodeToString(digest[:]),PackageSize:int64(len(pkg)),Result:"synthetic receipt"})
  a,e=store.Save(a,a.Revision);if e!=nil{t.Fatal(e)}
  endpoint:="/api/agent/sessions/"+a.ID+"/tools/download-test/package"
