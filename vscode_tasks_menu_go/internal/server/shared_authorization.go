@@ -254,6 +254,7 @@ func sharedRoutePermissions(r *http.Request) []string {
 		}
 		return nil
 	case strings.HasPrefix(path, "/api/agent/sessions/"):
+        if r.Method==http.MethodGet&&strings.Contains(path,"/tools/")&&strings.HasSuffix(path,"/package"){return []string{identity.PermissionSettingsRead,identity.PermissionPatchView,identity.PermissionFilesRead}}
 		if r.Method == http.MethodGet && (strings.HasSuffix(path, "/pack-preview") || strings.HasSuffix(path, "/execution")) {
 			return []string{identity.PermissionSettingsRead, identity.PermissionPatchView}
 		}

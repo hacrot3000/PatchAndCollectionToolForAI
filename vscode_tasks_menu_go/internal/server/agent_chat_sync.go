@@ -277,6 +277,7 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
 		"patch_session_id": record.PatchSessionID, "run_id": record.RunID,
 		"queue_path": record.QueuePath, "execution_started": false,
 	}
+	if agentDownloadablePatchReceipt(*record){view["package_download_available"]=true}
 	if (record.Status == "done" || record.Status == "error" || record.Status == "unknown") && record.Result != "" {
 		// Durable, already-bounded and sanitized result. This stays readable
 		// even after the native Patch PTY has exited or been removed.

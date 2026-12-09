@@ -423,7 +423,9 @@ const agentExecutionHeading=agentEl('strong','','Native Patch console / executio
 const agentExecutionRefresh=agentButton('Refresh console',()=>{if(agentExecutionTarget)showAgentExecution(agentExecutionTarget.sessionID,agentExecutionTarget.callID).catch(showAgentError);});
 const agentExecutionCopy=agentButton('Copy',()=>{if(navigator.clipboard)navigator.clipboard.writeText(agentExecutionText).catch(showAgentError);});
 const agentExecutionClose=agentButton('Close',()=>{agentExecutionPanel.classList.remove('visible');agentExecutionTarget=null;});
-agentExecutionHeader.append(agentExecutionHeading,agentExecutionRefresh,agentExecutionCopy,agentExecutionClose);
+const agentExecutionDownload=agentButton('Download package',()=>downloadAgentExecutionPackage().catch(showAgentError));
+agentExecutionDownload.disabled=true;
+agentExecutionHeader.append(agentExecutionHeading,agentExecutionRefresh,agentExecutionCopy,agentExecutionDownload,agentExecutionClose);
 const agentExecutionContent=agentEl('pre','agentchat-execution-content','');
 agentExecutionPanel.append(agentExecutionHeader,agentExecutionContent);
 const agentTaskPlanPanel=agentEl('section','agentchat-execution-panel agentchat-taskplan-panel');
@@ -3248,9 +3250,22 @@ async function showAgentExecution(sessionID,callID){
  if(exec.stdout_tail)lines.push('--- output tail ---\n'+String(exec.stdout_tail));
  if(exec.verified_result)lines.push('--- verified native result ---\n'+String(exec.verified_result));
  agentExecutionTarget={sessionID,callID};
+ agentExecutionDownload.disabled=!exec.package_download_available;
  agentExecutionText=lines.join('\n');
  agentExecutionContent.textContent=agentExecutionText;
  agentExecutionPanel.classList.add('visible');
+}
+async function downloadAgentExecutionPackage(){
+ const target=agentExecutionTarget;
+ if(!target||agentActive!==target.sessionID)return;
+ const endpoint='/api/agent/sessions/'+encodeURIComponent(target.sessionID)+'/tools/'+encodeURIComponent(target.callID)+'/package';
+ const response=await agentApp.fetchWithLease(endpoint,{credentials:'same-origin',cache:'no-store'});
+ if(!response.ok)throw new Error('Verified package unavailable (HTTP '+response.status+').');
+ const blob=await response.blob();
+ if(agentExecutionTarget!==target||agentActive!==target.sessionID)return;
+ if(blob.size>2*1024*1024)throw new Error('Package exceeds download limit.');
+ const link=document.createElement('a');link.href=URL.createObjectURL(blob);
+ link.download='approved-patch.zip';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),0);
 }
 // POST /sync writes a reconciled result and needs the exclusive turn lock.
 // An AI provider request or Auto-feedback continuation can hold that lock

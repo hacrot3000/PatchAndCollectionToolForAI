@@ -118,12 +118,12 @@ func (s *Server) agentChatPatchRecoveryAPI(w http.ResponseWriter, r *http.Reques
 		call = x.ToolCalls[idx]
 	}
 	if call.Status == "running" || call.Status == "dispatching" || call.Status == "unknown" {
-		view := agentToolReconcileView{Record: call}
+		view := agentToolReconcileView{Record: call,Owner:owner,SessionID:sessionID}
 		s.agentReconcilePatchRecord(&view)
 		// Legacy native terminals may have multiple failed History records for
 		// the same immutable package. Only a user-initiated recovery may choose
 		// the latest matching timestamped record; background sync stays strict.
-		if view.Record.Status != "done" && view.Record.Status != "error" && !s.agentNativePatchActive(call) {
+		if !s.Config.SharedServerEnabled && view.Record.Status != "done" && view.Record.Status != "error" && !s.agentNativePatchActive(call) {
 			st, res, run, ok := s.agentLatestResultFromHistory(call)
 			if ok {
 				view.Record.Status = st

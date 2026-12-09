@@ -105,6 +105,7 @@ const agentHistoryReconcileMaxEntries = 20000
 const agentHistoryReconcileMaxBytes int64 = 256 << 20
 
 func (s *Server) agentHistoryResultFromHistory(call agentchat.ToolCallRecord,latest bool, fullProof ...**ucePostState) (string,string,string,bool) {
+ if s.Config.SharedServerEnabled{return "","","",false} // Raw native History lacks tenant provenance.
  if len(fullProof)>1{return "","","",false}
  if len(fullProof)==1&&fullProof[0]!=nil{*fullProof[0]=nil}
  if call.Status!="running" && call.Status!="unknown" && call.Status!="dispatching" {

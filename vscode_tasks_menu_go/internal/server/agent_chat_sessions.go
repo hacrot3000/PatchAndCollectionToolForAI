@@ -303,6 +303,9 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 		s.agentChatSessionCancelAPI(w, r, segments[0])
 		return
 	}
+	if len(segments)==4&&segments[0]!=""&&segments[1]=="tools"&&segments[2]!=""&&segments[3]=="package" {
+        s.agentChatPackageDownloadAPI(w,r,segments[0],segments[2]);return
+    }
 	if len(segments) == 4 && segments[0] != "" && segments[1] == "tools" && segments[3] == "execution" {
 		s.agentChatExecutionAPI(w, r, segments[0], segments[2])
 		return

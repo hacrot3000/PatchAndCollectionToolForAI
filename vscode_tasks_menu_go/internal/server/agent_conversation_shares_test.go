@@ -3,6 +3,10 @@ package server
 import (
  "bytes"
  "context"
+ "crypto/sha256"
+ "encoding/hex"
+ "os"
+ "path/filepath"
  "encoding/json"
  "net/http"
  "net/http/httptest"
@@ -128,4 +132,23 @@ func TestAgentSharedConversationIsolationThroughAuthenticatedHTTP(t *testing.T){
  want(call(h,cb,http.MethodGet,sharePath,nil),404)
  want(call(h,cb,http.MethodPost,sharePath,importBody),404)
  if _,e=store.Get(copied.ID,b.Owner);e!=nil{t.Fatal("revocation destroyed independent recipient journal")}
+ // Synthetic canonical receipt: no native worker or provider invocation.
+ a,e=store.Get(a.ID,a.Owner);if e!=nil{t.Fatal(e)}
+ pkg:=[]byte("synthetic owner-bound package")
+ digest:=sha256.Sum256(pkg)
+ name:="approved-download.zip"
+ if e=os.MkdirAll(filepath.Join(s.Workspace,"patchs"),0700);e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(filepath.Join(s.Workspace,"patchs",name),pkg,0600);e!=nil{t.Fatal(e)}
+ a.ToolCalls=append(a.ToolCalls,agentchat.ToolCallRecord{CallID:"download-test",Name:"taskdeck_submit_patch",Status:"done",QueuePath:"patchs/"+name,PackageSHA256:hex.EncodeToString(digest[:]),PackageSize:int64(len(pkg)),Result:"synthetic receipt"})
+ a,e=store.Save(a,a.Revision);if e!=nil{t.Fatal(e)}
+ endpoint:="/api/agent/sessions/"+a.ID+"/tools/download-test/package"
+ download:=call(h,ca,http.MethodGet,endpoint,nil);want(download,200)
+ if !bytes.Equal(download.Body.Bytes(),pkg)||download.Header().Get("Cache-Control")!="no-store"{t.Fatal("verified bytes or headers differ")}
+ want(call(h,cb,http.MethodGet,endpoint,nil),404)
+ want(call(oh,co,http.MethodGet,endpoint,nil),404)
+ want(call(h,nil,http.MethodGet,endpoint,nil),401)
+ want(call(h,cb,http.MethodGet,"/api/agent/sessions/"+copied.ID+"/tools/download-test/package",nil),404)
+ if e=os.WriteFile(filepath.Join(s.Workspace,"patchs",name),bytes.Repeat([]byte("x"),len(pkg)),0600);e!=nil{t.Fatal(e)}
+ want(call(h,ca,http.MethodGet,endpoint,nil),404)
+
 }
