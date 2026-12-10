@@ -405,6 +405,9 @@ func (s *Server) agentChatRunCollection(
 			consecutiveRepairs = 0
 			manifestRounds=0
 		}
+		// Only the new pre-execution denial is annotated; canonical history and
+		// native repair budgets remain unchanged.
+		if typed && !dbWrite { observed = agentEscalateRepairReceipt(x.History,callID,observed,x.ProviderID,x.ModelID) }
 		var next agentchat.HistoryItem
 		if typed {
 			next = agentchat.HistoryItem{Type: "function_call_output", CallID: callID, Content: observed}

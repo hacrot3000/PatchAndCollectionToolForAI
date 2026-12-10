@@ -539,3 +539,27 @@ func TestAgentAutoFeedbackRejectsInconsistentSiblingBeforeScheduling(t *testing.
  x.History=append([]agentchat.HistoryItem{{Type:"function_call",CallID:"b",Name:b.Name},{Type:"assistant",Content:"other turn"}},x.History[:1]...)
  if _,reason:=agentAutoFeedbackAdmission(x);reason!="historical_feedback_not_current"{t.Fatalf("historical sibling admitted: %s",reason)}
 }
+
+func TestAgentNestedCollectionDenialFingerprintAndEscalation(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ for _,tc:=range []struct{name,code,args,equivalent,distinct string}{
+  {"taskdeck_collect_workspace","INVALID_COLLECTION_REQUEST",`{"c":"read"}`,`{ "c" : "read" }`,`{"c":"read a.go"}`},
+  {agentchat.AIManifestToolName,"AI_MANIFEST_INVALID",`{"name":"bad","part":2}`,`{"part":2,"name":"bad"}`,`{"name":"bad","part":1}`},
+ }{
+  raw:=agentCollectionRepairFeedback(tc.code,"invalid operand",1)
+  var history []agentchat.HistoryItem
+  for _,id:=range []string{"a","b"}{
+   history=append(history,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:tc.name,Arguments:tc.args},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:raw})
+  }
+  history=append(history,agentchat.HistoryItem{Type:"function_call",CallID:"next",Name:tc.name,Arguments:tc.equivalent})
+  if w:=agentScopedDenialWindow(history,"next",raw,"","");w.Count!=2||w.Repeats!=2||w.Unmatched!=0{t.Fatalf("wrong nested denial window: %+v",w)}
+  got:=agentEscalateRepairReceipt(history,"next",raw,"","")
+  if !agentReliabilityRepairable(got)||agentReliabilityReason(got)!=tc.code||!strings.Contains(got,"Repair escalation:")||!strings.Contains(got,"same arguments and denial"){t.Fatal(got)}
+  if got!=agentEscalateRepairReceipt(history,"next",got,"","")||history[1].Content!=raw{t.Fatal("non-idempotent escalation")}
+  projected,ok:=agentchat.CompactCollectionDiagnostic(got);if !ok||!strings.Contains(projected,"Repair escalation:"){t.Fatal(projected)}
+  history[len(history)-1].Arguments=tc.distinct
+  if w:=agentScopedDenialWindow(history,"next",raw,"","");w.Repeats!=0||w.Unmatched!=0{t.Fatal(w)}
+  noProof:=agentCollectionRepairFeedback("COLLECTION_NO_PROGRESS","already read",1)
+  if agentEscalateRepairReceipt(history,"next",noProof,"","")!=noProof{t.Fatal("no-progress receipt treated as pre-execution proof")}
+ }
+}

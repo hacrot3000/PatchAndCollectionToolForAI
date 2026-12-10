@@ -93,9 +93,10 @@ type agentDenialWindow struct {
 func agentDenialFingerprint(name,args,receipt string)string{
  if name==""{return ""}
  var v struct{Reason string `json:"reason_code"`;NoChange string `json:"no_change_sha256"`}
- if json.Unmarshal([]byte(receipt),&v)!=nil||v.Reason==""{return ""}
+ if json.Unmarshal([]byte(receipt),&v)!=nil{return ""}
  reason:=v.Reason
  if code:=agentReliabilityReason(receipt);code!=""{reason=code}
+ if reason==""{return ""}
  if validUCENoChangeSHA(v.NoChange){return agentchat.BodyDigest([]byte(name+"\n"+reason+"\n"+v.NoChange))}
  var canonical bytes.Buffer
  if json.Compact(&canonical,[]byte(args))==nil{
@@ -146,7 +147,8 @@ func agentScopedDenialWindow(history []agentchat.HistoryItem,callID,receipt,prov
    // do not charge it to the mutation lane's unidentified-repeat brake.
    if !found||ambiguous[item.CallID]||seen[item.CallID]||key==""||
     (prior.Name!="taskdeck_collect_workspace"&&prior.Name!=agentchat.AIManifestToolName)||
-    !agentReliabilityRepairable(item.Content){w.Unmatched++}
+    !agentReliabilityRepairable(item.Content){w.Unmatched++
+   }else if agentDenialFingerprint(prior.Name,prior.Arguments,item.Content)==key{w.Repeats++}
    seen[item.CallID]=true
    continue
   }
@@ -196,8 +198,23 @@ func agentEscalateRepairReceipt(history []agentchat.HistoryItem,callID,raw,provi
  var obj map[string]json.RawMessage
  if json.Unmarshal([]byte(raw),&obj)!=nil{return raw}
  var message string
- if json.Unmarshal(obj["message"],&message)!=nil{return raw}
- advice:=" Repair escalation: change the failed construction, not just the call ID. Use one minimal valid operation and the advertised schema. Reuse verified evidence; request targeted COLLECT only if a required ref/coverage is missing. Do not repeat manifest help or the rejected operation. If no permitted correction remains, state the precise blocker."
+ if json.Unmarshal(obj["message"],&message)!=nil{
+  // Native COLLECT/Manifest uses a nested error object. Keep the original
+  // reason, example, attempt and explicit no-dispatch evidence unchanged.
+  var nested map[string]json.RawMessage
+  if json.Unmarshal(obj["error"],&nested)!=nil||nested==nil{return raw}
+  var action string
+  if json.Unmarshal(nested["action"],&action)!=nil||strings.Contains(action,"Repair escalation:"){return raw}
+  advice:=" Repair escalation: repair only the rejected argument using its exact current grammar. Keep valid operands and existing verified evidence; do not substitute an unrelated read. Use one distinct correction; do not repeat unchanged requests or already delivered help."
+  if code:=agentReliabilityReason(raw);code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{
+   advice=" Repair escalation: correct the exact document name or part; use the catalog once if missing. Do not request unrelated grammar or repeat unavailable help."
+  }
+  if w.Repeats>0{advice+=" The same arguments and denial were already observed; changing only the call ID or JSON formatting is not a correction."}
+  nested["action"],_=json.Marshal(action+advice)
+  obj["error"],_=json.Marshal(nested)
+  b,err:=json.Marshal(obj);if err!=nil||len(b)>agentPatchFeedbackLimit{return raw};return string(b)
+ }
+ advice:" Repair escalation: change the failed construction, not just the call ID. Use one minimal valid operation and the advertised schema. Reuse verified evidence; request targeted COLLECT only if a required ref/coverage is missing. Do not repeat manifest help or the rejected operation. If no permitted correction remains, state the precise blocker."
  if strings.Contains(message,"UCE_SYNTAX")||strings.Contains(message,"UCE_ENVELOPE_")||strings.Contains(message,"UCE_UNKNOWN_OP"){
   advice=" Repair escalation: isolate one smallest edit with exact current ref, range and required literal body; validate the e envelope and operation grammar before submitting. Syntax-only errors do not require new source reads. Do not repeat the same malformed operation or manifest help; report a precise blocker only if no permitted correction remains."
  }

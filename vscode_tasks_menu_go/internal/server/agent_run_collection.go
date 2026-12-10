@@ -194,6 +194,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			if err!=nil{return nil,"",err}
 			if repair{code,message,ok:=agentCollectionRepairError(observed);if !ok{return nil,"",errors.New("invalid manifest repair diagnostic")};observed=agentCollectionRepairFeedback(code,message,repairCount+1)}
 		}
+		observed=agentEscalateRepairReceipt(run.History,call.CallID,observed,run.Spec.ProviderID,run.Spec.ModelID)
 		result:=agentchat.HistoryItem{Type:"function_call_output",CallID:call.CallID,Content:observed,OriginRunID:run.Spec.RunID,ProviderID:run.Spec.ProviderID,ModelID:run.Spec.ModelID,ParentTurnID:run.Spec.ParentTurnID}
 		history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
 		store,err:=s.agentContextSnapshotStore(e.owner);if err!=nil{return nil,"",err}
@@ -297,6 +298,7 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		nativeRead = false
 		observed = runCollectionDiagnostic("COLLECTION_RESULT_UNAVAILABLE", "No bounded verified native observation was returned. Inspect native history; do not claim success or replay an ambiguous operation.", false)
 	}
+	observed=agentEscalateRepairReceipt(run.History,call.CallID,observed,run.Spec.ProviderID,run.Spec.ModelID)
 	result := agentchat.HistoryItem{Type: "function_call_output", CallID: call.CallID, Content: observed,
 		OriginRunID: run.Spec.RunID, ProviderID: run.Spec.ProviderID, ModelID: run.Spec.ModelID, ParentTurnID: run.Spec.ParentTurnID}
 	history := append(append([]agentchat.HistoryItem(nil), run.History...), result)
