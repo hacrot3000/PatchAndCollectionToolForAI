@@ -70,7 +70,10 @@ func(s *Server) readSharedAgentHistory(i sharedAgentPatchIntent,final sharedAgen
 // existing durable final receipt with one exact, digest-bound PATCH row.
 func(s *Server) captureSharedAgentHistory(i sharedAgentPatchIntent,final sharedAgentPatchFinal)bool{
  if !s.Config.SharedServerEnabled||!final.valid(i)||!agentFailureRunID.MatchString(final.RunID){return false}
- if _,ok:=s.readSharedAgentHistory(i,final);ok{return true}
+ _,historyExists:=s.readSharedAgentHistory(i,final)
+ if historyExists{
+  if _,ok:=s.readSharedAgentArtifacts(i,final);ok{return true}
+ }
  stored,ok:=s.readSharedAgentPatchFinal(i);if !ok||sharedAgentHistoryFinalSHA(stored)!=sharedAgentHistoryFinalSHA(final){return false}
  var result struct{Status string `json:"status"`;RC *int `json:"rc"`}
  if json.Unmarshal([]byte(final.Result),&result)!=nil||result.RC==nil{return false}
@@ -105,6 +108,10 @@ func(s *Server) captureSharedAgentHistory(i sharedAgentPatchIntent,final sharedA
  if row.Name!=name||row.Kind!="PATCH"||row.Status!=result.Status||row.RC==nil||*row.RC!=*result.RC||
  json.Unmarshal(row.PatchResult,&patch)!=nil||patch.SHA256!=i.SHA256{return false}
  finished,e:=time.Parse(time.RFC3339Nano,report.FinishedAt);if e!=nil{return false}
+ // Separate projection; failure to capture supplemental artifacts cannot
+ // invalidate the already proven terminal result or History.
+ s.captureSharedAgentArtifacts(i,final,row,project)
+ if historyExists{return true}
  diagnosis:=row.DiagnosisKind;if diagnosis==""{diagnosis=row.Diagnosis.Kind};if diagnosis==""{diagnosis=patch.Diagnosis.Kind}
  reason:=row.Reason;if reason==""{reason=row.Diagnosis.Message};if reason==""{reason=patch.Diagnosis.Message}
  f:=sharedAgentHistory{Version:1,Intent:i,FinalSHA256:sharedAgentHistoryFinalSHA(final),Details:sharedAgentHistoryDetails{

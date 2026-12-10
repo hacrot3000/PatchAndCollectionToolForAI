@@ -304,6 +304,7 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
             view["durable_native_result"]=json.RawMessage(final.Result)
             view["durable_observed_at"]=final.ObservedAt
             if history,ok:=s.readSharedAgentHistory(intent,final);ok{view["private_history"]=history.Details}
+            if artifacts,ok:=s.readSharedAgentArtifacts(intent,final);ok{view["private_artifacts"]=artifacts.Details}
         }
     }
 	// Reuse the authoritative reconciliation read to describe item evidence.

@@ -3288,6 +3288,26 @@ async function showAgentExecution(sessionID,callID){
  if((exec.artifacts||[]).length)lines.push('Artifacts: '+exec.artifacts.map(a=>String(a.kind)+(a.primary?'*':'')).join(', '));
  if(exec.stdout_tail)lines.push('--- output tail ---\n'+String(exec.stdout_tail));
  if(exec.verified_result)lines.push('--- verified native result ---\n'+String(exec.verified_result));
+ if(exec.private_history){
+  const h=exec.private_history;
+  lines.push('--- private History ---');
+  if(h.stage)lines.push('Stage: '+String(h.stage));
+  if(h.diagnosis_kind)lines.push('Diagnosis: '+String(h.diagnosis_kind));
+  if(h.failure_reason)lines.push(String(h.failure_reason));
+  if(h.partial_modification_detected!==undefined)lines.push('Partial modification reported: '+String(h.partial_modification_detected));
+  if(h.batch_rolled_back)lines.push('Batch rollback reported');
+  if(h.requeued)lines.push('Requeue reported (not execution approval)');
+  if(h.diagnostic_excerpt)lines.push(String(h.diagnostic_excerpt));
+ }
+ if(exec.private_artifacts){
+  const a=exec.private_artifacts;
+  lines.push('--- private artifact evidence ---');
+  if(a.failure_handoff_verified)lines.push('Failure handoff summary matched native History.');
+  for(const log of (a.command_logs||[])){
+   lines.push('Command '+String(log.index)+' '+String(log.stage||'')+' '+String(log.status||'')+(log.rc!==undefined?' rc='+log.rc:''));
+   lines.push(String(log.excerpt||''));
+  }
+ }
  agentExecutionTarget={sessionID,callID};
  agentExecutionDownload.disabled=!exec.package_download_available;
  agentExecutionText=lines.join('\n');
