@@ -86,7 +86,7 @@ func (s *Server) autoContinueTaskPlanOne(ctx context.Context,store *agentchat.St
  if p.LastContinuationKey==""{prior=""}
  reference:=agentchat.ContinuationWorkReference(original,current,prior,p.LastWorkSignatureVersion)
  if after==reference {
-  p.NoProgressTurns++
+  if p.NoProgressTurns<100{p.NoProgressTurns++}
  }else{
   p.NoProgressTurns=0
  }
@@ -96,15 +96,11 @@ func (s *Server) autoContinueTaskPlanOne(ctx context.Context,store *agentchat.St
  p.RetryStreak=0
  p.NextRetryAt=nil
  if current.Continuation!=nil{current.Continuation.NoProgressTurns=p.NoProgressTurns}
- if p.NoProgressTurns>=agentchat.MaxContinuationNoWorkTurns{
-  // This is a safety brake against recurring billable text-only answers,
-  // not a limit on legitimate thousands of Collection/Patch operations.
-  p.State="paused"
-  p.AutoContinue=false
-  current.AppendEvent("plan_stalled",current.Status,"","no_verified_work_after_recovery")
- }else{
-  current.AppendEvent("plan_continued",current.Status,"",step.ID)
+ // Saturation is a storage bound, not a scheduling limit.
+ if p.NoProgressTurns==agentchat.MaxContinuationNoWorkTurns&&original.TaskPlan.NoProgressTurns<p.NoProgressTurns{
+  current.AppendEvent("plan_no_progress",current.Status,"","continuing_under_owner_grant")
  }
+ current.AppendEvent("plan_continued",current.Status,"",step.ID)
  p.UpdatedAt=time.Now().UTC()
  _,_=store.Save(current,current.Revision)
 }

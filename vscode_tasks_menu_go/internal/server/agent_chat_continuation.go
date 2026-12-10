@@ -120,7 +120,7 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
  if c.Disposition==agentchat.TurnBlocked&&!agentchat.RetiredPatchBlockerRecheck(current)&&!agentchat.StatusCheckCollectionRecovery(current){
   current.AppendEvent("continuation_blocked",current.Status,"","model_reported_blocker_requires_review")
  }else{
-  // The no-work count is diagnostic only for an explicit unfinished turn.
+  // The no-work count is diagnostic only for every eligible turn.
   // Never stop or rewrite consent merely because the count reached five.
   if c.NoProgressTurns==agentchat.MaxContinuationNoWorkTurns&&original.Continuation.NoProgressTurns<c.NoProgressTurns{
    current.AppendEvent("continuation_no_progress",current.Status,"","continuing_under_owner_grant")

@@ -143,7 +143,7 @@ func TestAgentTaskPlanPausePreservesGoalAndStopsScheduler(t *testing.T) {
 	}
 }
 
-func TestAgentAutoTaskPlanContinuationStallsWithoutVerifiedWork(t *testing.T){
+func TestAgentAutoTaskPlanContinuationUnlimitedWithoutVerifiedWork(t *testing.T){
  s,id:=newAgentConversationFixture(t,"stateless")
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  plan,err:=agentchat.NewTaskPlan("Fix all issues and verify source code",[]agentchat.TaskPlanStep{
@@ -162,19 +162,22 @@ func TestAgentAutoTaskPlanContinuationStallsWithoutVerifiedWork(t *testing.T){
   return agentchat.ResponsesResult{ResponseID:fmt.Sprintf("resp-%d",calls),
    Text:"No verified change yet. I will continue."},nil
  }
- for i:=0;i<agentchat.MaxContinuationNoWorkTurns;i++{
+ for i:=0;i<agentchat.MaxContinuationNoWorkTurns+3;i++{
   s.autoContinueTaskPlanOne(context.Background(),store,id)
  }
  got,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
- if calls!=agentchat.MaxContinuationNoWorkTurns||got.TaskPlan.State!="paused"||got.TaskPlan.AutoContinue||
-  got.TaskPlan.NoProgressTurns!=agentchat.MaxContinuationNoWorkTurns {
-  t.Fatalf("no-progress guard failed, calls=%d plan=%+v",calls,got.TaskPlan)
- }
+ if calls!=agentchat.MaxContinuationNoWorkTurns+3||got.TaskPlan.State!="active"||!got.TaskPlan.AutoContinue||
+  got.TaskPlan.NoProgressTurns!=calls{t.Fatalf("plan stopped at diagnostic threshold: calls=%d plan=%+v",calls,got.TaskPlan)}
+ got.TaskPlan.NoProgressTurns=100
+ got,err=store.Save(got,got.Revision);if err!=nil{t.Fatal(err)}
  s.autoContinueTaskPlanOne(context.Background(),store,id)
- if calls!=agentchat.MaxContinuationNoWorkTurns{t.Fatal("paused plan continued without renewed consent")}
- var stalled bool
- for _,ev:=range got.Events{if ev.Kind=="plan_stalled"{stalled=true}}
- if !stalled{t.Fatal("stalled plan did not persist a visible recovery event")}
+ got,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if calls!=agentchat.MaxContinuationNoWorkTurns+4||got.TaskPlan.NoProgressTurns!=100||!got.TaskPlan.AutoContinue||got.TaskPlan.State!="active"{t.Fatal("saturated diagnostic counter stopped plan")}
+ got.TaskPlan.AutoContinue=false
+ got,err=store.Save(got,got.Revision);if err!=nil{t.Fatal(err)}
+ s.autoContinueTaskPlanOne(context.Background(),store,id)
+ if calls!=agentchat.MaxContinuationNoWorkTurns+4{t.Fatal("opt-out was bypassed")}
+
 }
 func TestAgentAutoPlanNeverReplaysAmbiguousProviderTurn(t *testing.T){
  plan,err:=agentchat.NewTaskPlan("Goal",[]agentchat.TaskPlanStep{

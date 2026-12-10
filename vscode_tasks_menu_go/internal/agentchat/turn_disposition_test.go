@@ -153,7 +153,7 @@ func TestUnknownCollectionProgressRecheckBounded(t *testing.T){
  if StandaloneAutoContinueCandidate(x){t.Fatal("mismatched receipt")}
  x.History[2].CallID="read"
  x.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns
- if StandaloneAutoContinueCandidate(x){t.Fatal("no-progress brake bypassed")}
+ if !StandaloneAutoContinueCandidate(x){t.Fatal("diagnostic count stopped eligible COLLECT recheck")}
  x.Continuation.NoProgressTurns=0
  RecordTurnDisposition(&x,"Task complete: all work done.")
  if StandaloneAutoContinueCandidate(x){t.Fatal("completed task should not recheck")}
@@ -203,7 +203,6 @@ func TestUnknownPatchCorrectionRequiresExactAcknowledgedFailure(t *testing.T){
   func(y *Session){y.ToolCalls[0].Status="done"},
   func(y *Session){y.History[2].Content="different"},
   func(y *Session){y.History[1].Arguments="different"},
-  func(y *Session){y.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns},
   func(y *Session){y.Continuation.Disposition=TurnBlocked},
  }{
   y:=x;r:=*x.ProviderRun;y.ProviderRun=&r;d:=*x.Continuation;y.Continuation=&d
@@ -257,7 +256,7 @@ func TestRetiredPatchBlockerRecheckIsOneFreshTurn(t *testing.T){
  if TaskPlanAutoContinueCandidate(p)||StandaloneAutoContinueCandidate(p){t.Fatal("unrelated blocker triggered continuation")}
  if !p.TaskPlan.AutoContinue{t.Fatal("blocker revoked owner setting")}
  p=fixture();p.TaskPlan=plan;p.TaskPlan.NoProgressTurns=MaxContinuationNoWorkTurns
- if TaskPlanAutoContinueCandidate(p){t.Fatal("plan no-progress brake bypassed")}
+ if !TaskPlanAutoContinueCandidate(p){t.Fatal("diagnostic count stopped eligible plan recovery")}
  p.TaskPlan.NoProgressTurns=0;p.TaskPlan.AutoContinue=false
  if TaskPlanAutoContinueCandidate(p){t.Fatal("revoked plan consent bypassed")}
 
@@ -288,7 +287,6 @@ func TestRetiredPatchBlockerRecheckIsOneFreshTurn(t *testing.T){
   {"stale response",func(y *Session){y.History[3].Content+=" stale"}},
   {"different output",func(y *Session){y.History[2].Content="other"}},
   {"different proposal",func(y *Session){y.History[1].Arguments="other"}},
-  {"no progress",func(y *Session){y.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns}},
   {"pending user question",func(y *Session){y.Status="waiting_tool"}},
  }{
   t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")}})
@@ -448,7 +446,6 @@ func TestTurnDispositionReportedTestsAndAmbiguousBlockers(t *testing.T){
   func(z *Session){z.ProviderRun.Phase="unknown"},
   func(z *Session){z.ProviderRun.Phase="blocked"},
   func(z *Session){z.History[len(z.History)-1].Content+=" stale"},
-  func(z *Session){z.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns},
   func(z *Session){z.ToolCalls=[]ToolCallRecord{{CallID:"pending-feedback",Status:"done",FeedbackStatus:"unknown"}}},
  }{
   z:=y;r:=*y.ProviderRun;z.ProviderRun=&r;d:=*y.Continuation;z.Continuation=&d;z.History=append([]HistoryItem(nil),y.History...)
@@ -489,7 +486,7 @@ func TestAcknowledgedSuccessAmbiguousRecheckAtNoProgressLimit(t *testing.T){
  if !StandaloneAutoContinueCandidate(compact){t.Fatal("compact UCE receipt stranded")}
  for _,bad:=range []string{`{"s":"FAIL"}`,`{"s":"PASS","x":false}`,`{"s":"PASS","status":"FAIL"}`,`{"s":"PASS","j":"FAIL"}`,`{"s":"PASS","f":"failed operation"}`}{
   compact.ToolCalls[0].Result=bad;compact.History[2].Content=bad
-  if StandaloneAutoContinueCandidate(compact){t.Fatalf("failed compact receipt admitted: %s",bad)}
+  if AcknowledgedSuccessAmbiguousRecheck(compact){t.Fatalf("failed compact receipt counted as verified success: %s",bad)}
  }
  for _,tc:=range []struct{name string;mutate func(*Session)}{
   {"missing success",func(y *Session){y.ToolCalls[0].Result=`{"status":"FAIL"}`}},
@@ -500,7 +497,6 @@ func TestAcknowledgedSuccessAmbiguousRecheckAtNoProgressLimit(t *testing.T){
   {"run ownership",func(y *Session){y.ToolCalls[0].AgentRunID="other-run"}},
   {"stale response",func(y *Session){y.History[3].Content+=" changed"}},
   {"missing next action",func(y *Session){y.Continuation.NextAction=""}},
-  {"repeated turn",func(y *Session){y.Continuation.RepeatedTurns=1}},
   {"opt out",func(y *Session){y.AutoContinueText=false}},
   {"cancel",func(y *Session){y.Status="cancelled"}},
  }{
@@ -508,7 +504,7 @@ func TestAcknowledgedSuccessAmbiguousRecheckAtNoProgressLimit(t *testing.T){
    y:=x;run:=*x.ProviderRun;y.ProviderRun=&run;cont:=*x.Continuation;y.Continuation=&cont
    y.History=append([]HistoryItem(nil),x.History...);y.ToolCalls=append([]ToolCallRecord(nil),x.ToolCalls...)
    tc.mutate(&y)
-   if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe status check admitted")}
+   if tc.name=="opt out"||tc.name=="cancel"||tc.name=="unknown provider"||tc.name=="unknown feedback"||tc.name=="stale response"{if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe status check admitted")}}else if AcknowledgedSuccessAmbiguousRecheck(y){t.Fatal("invalid exact native success proof admitted")}
   })
  }
  y:=x;y.History=append(append([]HistoryItem(nil),x.History...),HistoryItem{Type:"user",Content:AmbiguousTurnStatusCheckMessage},HistoryItem{Type:"assistant",Content:report})
@@ -623,10 +619,9 @@ func TestNativeObservationAmbiguousRecheckWithoutNextAction(t *testing.T){
   {"unknown egress",func(y *Session){y.ProviderRun.Phase="unknown"}},
   {"foreign owner",func(y *Session){y.Owner="other"}},
   {"opt out",func(y *Session){y.AutoContinueText=false}},
-  {"repeated",func(y *Session){y.Continuation.RepeatedTurns=1}},
   {"pending native work",func(y *Session){y.ToolCalls=[]ToolCallRecord{{CallID:"pending",Name:"taskdeck_submit_patch",Status:"running"}}}},
   {"already checked",func(y *Session){y.History[0].Content=AmbiguousTurnStatusCheckMessage}},
- }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")}})}
+ }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);switch tc.name{case "opt out","pending native work":if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")};default:if NativeObservationAmbiguousRecheck(y){t.Fatal("invalid native observation proof admitted")}}})}
  y:=fixture()
  y.History=append(y.History,HistoryItem{Type:"user",Content:AmbiguousTurnStatusCheckMessage},HistoryItem{Type:"assistant",Content:report})
  y.ProviderRun=&ProviderRun{Kind:"message",Phase:"completed"}
@@ -685,12 +680,12 @@ func TestVerifiedNativeSourceChangeAmbiguousRecovery(t *testing.T){
   ToolCalls:[]ToolCallRecord{{Name:"taskdeck_submit_patch",CallID:"edit",Status:"done",FeedbackSent:true,FeedbackStatus:"acknowledged",RunID:"native-run",PatchSessionID:"native-session",PackageSHA256:strings.Repeat("a",64),Result:result}}}
  RecordTurnDisposition(&x,report)
  x.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns
- if StandaloneAutoContinueCandidate(x){t.Fatal("wrapper PASS alone admitted missing next action")}
+ if AcknowledgedSuccessAmbiguousRecheck(x){t.Fatal("wrapper PASS alone admitted missing next action")}
  x.AppendEvent("native_source_change_verified","done","edit",NativeSourceChangeBinding(x.ToolCalls[0]))
- if !StandaloneAutoContinueCandidate(x){t.Fatalf("verified native change did not enable one clarification: %+v",x.Continuation)}
+ if !AcknowledgedSuccessAmbiguousRecheck(x)||!StandaloneAutoContinueCandidate(x){t.Fatalf("verified native change did not enable one clarification: %+v",x.Continuation)}
  if x.Continuation.NoProgressTurns!=MaxContinuationNoWorkTurns{t.Fatal("source change fabricated objective acceptance")}
  x.ToolCalls[0].RunID="different"
- if StandaloneAutoContinueCandidate(x){t.Fatal("different native run reused source proof")}
+ if AcknowledgedSuccessAmbiguousRecheck(x){t.Fatal("different native run reused source proof")}
 }
 
 // Regression: a real native COLLECT was delivered, then the advisory
@@ -762,7 +757,7 @@ func TestNativeObservationUnknownRecheckAtNoProgressLimit(t *testing.T){
   {"opt out",func(y *Session){y.AutoContinueText=false}},
   {"foreign owner",func(y *Session){y.Owner="foreign"}},
   {"archived",func(y *Session){y.Archived=true}},
- }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")}})}
+ }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);switch tc.name{case "no native event","wrong event call","duplicate native event","wrong order":if NativeObservationUnknownRecheck(y){t.Fatal("invalid observation proof admitted")};default:if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")}}})}
  x.History=append(x.History,HistoryItem{Type:"user",Content:UnknownCollectionStatusCheckMessage},HistoryItem{Type:"assistant",Content:report})
  x.ProviderRun=&ProviderRun{Kind:"message",Phase:"completed"}
  RecordTurnDisposition(&x,report)

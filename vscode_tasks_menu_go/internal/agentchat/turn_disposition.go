@@ -19,8 +19,8 @@ const (
  TurnBlocked = "BLOCKED"
  TurnClaimedComplete = "CLAIMED_COMPLETE"
  TurnUnknown = "UNKNOWN"
- // Threshold for diagnostics, TaskPlan braking and ambiguous status-only rechecks;
- // not a limit on explicit no-plan continuation.
+ // Diagnostic warning threshold only; never use for scheduling or admission.
+ // The old exported name is retained for source compatibility.
  MaxContinuationNoWorkTurns = 5
  // Bound persisted advisory text independently from the status enum.
  MaxTurnNextActionBytes = 4096
@@ -165,7 +165,7 @@ func AfterAmbiguousTurnStatusCheck(history []HistoryItem)bool{
 
 func AmbiguousTurnStatusCheckAllowed(c *TurnContinuation,history []HistoryItem)bool{
  return c!=nil&&c.Disposition==TurnUnknown&&c.Reason=="ambiguous_blocker_report"&&
-  c.NoProgressTurns<MaxContinuationNoWorkTurns&&!AfterAmbiguousTurnStatusCheck(history)
+  !AfterAmbiguousTurnStatusCheck(history)
 }
 
 // Only the exact latest completed canonical assistant turn may qualify.
@@ -186,8 +186,7 @@ func AmbiguousBlockerRecheck(x Session)bool{
 func NativeObservationAmbiguousRecheck(x Session)bool{
  c:=EffectiveTurnContinuation(x)
  if x.TaskPlan!=nil||x.Owner!="local"||x.Archived||x.Status!="completed"||
-  c==nil||c.Disposition!=TurnUnknown||c.Reason!="ambiguous_blocker_report"||
-  c.NoProgressTurns<MaxContinuationNoWorkTurns||c.RepeatedTurns!=0{return false}
+  c==nil||c.Disposition!=TurnUnknown||c.Reason!="ambiguous_blocker_report"{return false}
  return exactCompletedNativeCollectionObservation(x,c)
 }
 
@@ -235,7 +234,6 @@ func AcknowledgedSuccessAmbiguousRecheck(x Session)bool{
  r:=x.ProviderRun
  if x.TaskPlan!=nil||x.Owner!="local"||x.Archived||x.Status!="completed"||
   c==nil||c.Disposition!=TurnUnknown||c.Reason!="ambiguous_blocker_report"||
-  c.NoProgressTurns<MaxContinuationNoWorkTurns||c.RepeatedTurns!=0||
   AfterAmbiguousTurnStatusCheck(x.History)||r==nil||r.Phase!="completed"||r.CallID==""||
   len(x.History)<3{return false}
  n:=len(x.History)
@@ -559,9 +557,16 @@ func UnknownCollectionProgressRecheck(x Session)bool{
   len(x.History)<3||AfterAmbiguousTurnStatusCheck(x.History){return false}
  n:=len(x.History)
  last,output,call:=x.History[n-1],x.History[n-2],x.History[n-3]
- return last.Type=="assistant"&&last.OriginRunID==""&&turnHash(last.Content)==c.ResponseDigest&&
-  output.Type=="function_call_output"&&output.CallID==r.CallID&&output.Content!=""&&
-  call.Type=="function_call"&&call.Name=="taskdeck_collect_workspace"&&call.CallID==r.CallID
+ if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=c.ResponseDigest||
+  output.Type!="function_call_output"||output.OriginRunID!=""||output.CallID!=r.CallID||output.Content==""||
+  call.Type!="function_call"||call.OriginRunID!=""||call.Name!="taskdeck_collect_workspace"||call.CallID!=r.CallID{return false}
+ sources,outputs:=0,0
+ for _,item:=range x.History{
+  if item.CallID!=r.CallID{continue}
+  if item.OriginRunID!=""{return false}
+  switch item.Type{case "function_call":sources++;case "function_call_output":outputs++;default:return false}
+ }
+ return sources==1&&outputs==1
 }
 
 // NativeObservationUnknownRecheck permits the existing one-shot status
@@ -573,7 +578,7 @@ func UnknownCollectionProgressRecheck(x Session)bool{
 func NativeObservationUnknownRecheck(x Session)bool{
  if x.Owner!="local"||x.Archived||x.TaskPlan!=nil||!UnknownCollectionProgressRecheck(x){return false}
  c:=EffectiveTurnContinuation(x)
- return c!=nil&&c.NoProgressTurns>=MaxContinuationNoWorkTurns&&exactCompletedNativeCollectionObservation(x,c)
+ return c!=nil&&exactCompletedNativeCollectionObservation(x,c)
 }
 
 // PatchCorrectionRequired classifies verified, terminal feedback that asks
@@ -756,9 +761,8 @@ func StandaloneAutoContinueCandidate(x Session)bool{
   x.Status!="completed"||c==nil||
   (c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!UnknownCollectionProgressRecheck(x)&&!UnknownPatchCorrectionRecheck(x)&&!RetiredPatchBlockerRecheck(x)&&!AmbiguousBlockerRecheck(x)&&!StatusCheckCollectionRecovery(x))||
   x.PendingUserTurn!=nil||HasUnresolvedWork(x){return false}
- // An explicit unfinished turn has no no-work limit. Status-only checks
- // are different: do not keep asking a model that has not requested continuation.
- if c.NoProgressTurns>=MaxContinuationNoWorkTurns&&c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!AcknowledgedSuccessAmbiguousRecheck(x)&&!NativeObservationAmbiguousRecheck(x)&&!NativeObservationUnknownRecheck(x)&&!StatusCheckCollectionRecovery(x){return false}
+ // Progress counters are diagnostic only. Eligibility depends on current
+ // disposition, canonical receipt identity, consent and unresolved work.
  if c.NextRetryAt!=nil&&time.Now().UTC().Before(*c.NextRetryAt){return false}
  if x.ProviderRun!=nil{
   switch x.ProviderRun.Phase{case "prepared","sending","unknown","blocked":return false}

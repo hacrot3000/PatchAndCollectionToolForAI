@@ -163,11 +163,6 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 			if progress.RepeatedTurns>100 { progress.RepeatedTurns=100 }
 		}
 	}
-	if mode == "plan" && progress.NoProgressTurns >= agentchat.MaxContinuationNoWorkTurns {
-		progress.NoProgressTurns = agentchat.MaxContinuationNoWorkTurns
-		progress.Reason = "stalled_without_verified_work"
-		return decision,nil
-	}
 	if mode == "" {
 		progress.Reason = "automatic_run_continuation_not_authorized"
 		return decision,nil
@@ -182,8 +177,7 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 	}
 	retiredRecheck := false
 	if progress.Disposition == agentchat.TurnBlocked {
-		// Preserve live/pinned consent and the existing TaskPlan no-progress
-		// brake above. Only a just-acknowledged exact retired failure can
+		// Preserve live/pinned consent. Only a just-acknowledged exact retired failure can
 		// authorize a fresh status-only recheck, not another native run.
 		if (progress.Reason!="model_progress_metadata_unverified"&&progress.Reason!="model_blocker_unverified")||
 			!s.runRetiredFailureRecheck(x,run,inputs,text){return decision,nil}

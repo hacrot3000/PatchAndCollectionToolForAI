@@ -303,7 +303,6 @@ func TaskPlanAutoContinueCandidate(x Session)bool{
    if AfterAmbiguousTurnStatusCheck(x.History){return false}
   }
  }
- if p.NoProgressTurns>=MaxContinuationNoWorkTurns{return false}
  if p.NextRetryAt!=nil&&time.Now().UTC().Before(*p.NextRetryAt){return false}
  if x.ProviderRun!=nil && (x.ProviderRun.Phase=="sending"||
   x.ProviderRun.Phase=="unknown"||x.ProviderRun.Phase=="prepared"||x.ProviderRun.Phase=="blocked"){return false}
@@ -318,8 +317,8 @@ func TaskPlanAutoContinueCandidate(x Session)bool{
 
 // VerifiedWorkSignature changes only when new read-only tool observations,
 // native final receipts, or human-attested plan milestones exist. Model-only
-// narration / repeated generic answers cannot indefinitely reset the
-// no-progress guard and spend provider tokens without observable work.
+// narration / repeated generic answers cannot reset the diagnostic counters
+// or prove objective acceptance. Counters never limit continuation.
 func VerifiedWorkSignature(x Session)string{
  var b strings.Builder
  done,total:=TaskPlanProgress(x.TaskPlan)

@@ -129,8 +129,7 @@ func CollectionResumeReceipt(x Session)(string,bool){
 func CollectionAutoResumeAllowed(x Session) bool {
  if _,ok:=CollectionResumeReceipt(x);!ok{return false}
  if x.TaskPlan!=nil{
-  return x.TaskPlan.State=="active"&&x.TaskPlan.AutoContinue&&TaskPlanNext(x.TaskPlan)!=nil&&
-   x.TaskPlan.NoProgressTurns<MaxContinuationNoWorkTurns
+  return x.TaskPlan.State=="active"&&x.TaskPlan.AutoContinue&&TaskPlanNext(x.TaskPlan)!=nil
  }
  return StandaloneContinuationGranted(x)
 }

@@ -281,8 +281,7 @@ func agentDenialAutoContinueGranted(x agentchat.Session, call agentchat.ToolCall
 	if x.Owner != "local" || x.Archived || !agentRepairableToolDenial(call) { return false }
 	if x.TaskPlan != nil {
 		p := x.TaskPlan
-		return p.State == "active" && p.AutoContinue && agentchat.TaskPlanNext(p) != nil &&
-			p.NoProgressTurns < agentchat.MaxContinuationNoWorkTurns
+		return p.State == "active" && p.AutoContinue && agentchat.TaskPlanNext(p) != nil
 	}
 	return agentchat.StandaloneContinuationGranted(x)
 }

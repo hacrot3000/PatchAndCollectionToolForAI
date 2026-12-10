@@ -198,7 +198,7 @@ func FeedbackAutoResumeAllowed(x Session)bool{
 // of the previous run's proof/receipt. Used at admission, SENDING and retry.
 func CollectionAutoResumeConsent(x Session)bool{
  if !CollectionReplanAllowed(x){return false}
- if x.TaskPlan!=nil{return x.TaskPlan.State=="active"&&x.TaskPlan.NoProgressTurns<MaxContinuationNoWorkTurns}
+ if x.TaskPlan!=nil{return x.TaskPlan.State=="active"}
  return true
 }
 
