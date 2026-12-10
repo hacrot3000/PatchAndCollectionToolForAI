@@ -45,3 +45,15 @@ func TestOMPUCEPredecessorExactNativeEvidenceLifecycleCache(t *testing.T) {
 	bad.Result="{\"status\":\"PASS\",\"run_id\":\"run\",\"mutation_state\":\"UNCHANGED\"}"
 	if _,err:=agentBoundUCELifecycleOutcome(got,bad);err==nil{t.Fatal("contradictory terminal mutation accepted")}
 }
+
+
+func TestUCEPredecessorEvidenceRefusalCodes(t *testing.T){
+ for _,tc:=range []struct{e agentFailureEvidence;want string}{
+  {agentFailureEvidence{PredecessorSource:"native_transaction_recovery_required"},"native_transaction_recovery_required"},
+  {agentFailureEvidence{Integrity:"receipt_only"},"native_history_or_package_unverified"},
+  {agentFailureEvidence{Integrity:"native_history_sha_bound",Availability:"handoff_integrity_or_limit_refused"},"native_handoff_unverified"},
+  {agentFailureEvidence{Integrity:"native_history_sha_bound",Predecessor:"retained"},"native_retirement_unconfirmed"},
+  {agentFailureEvidence{Integrity:"native_history_sha_bound",Predecessor:"retired",MutationState:"UNKNOWN"},"mutation_not_proven_unchanged_collect_fresh_source"},
+  {agentFailureEvidence{Integrity:"native_history_sha_bound",Predecessor:"retired",MutationState:"UNCHANGED",NativeStatus:"INCOMPLETE"},"native_failure_status_not_revision_eligible"},
+ }{if got:=ucePredecessorEvidenceRefusal(tc.e);got!=tc.want{t.Fatalf("got %s want %s",got,tc.want)}}
+}
