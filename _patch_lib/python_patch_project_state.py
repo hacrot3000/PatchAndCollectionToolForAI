@@ -10,6 +10,7 @@ import tempfile
 import uuid
 import time
 import re
+import stat
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -435,6 +436,87 @@ def resolve_effective_validation_profiles(root: Path, manifest: dict[str, Any], 
         "diagnostic_rerun": policy["diagnostic_rerun"],
     }
     return final_rows, report
+
+# TASKDECK_PRIVATE_CRASH_FENCE_V1
+def _private_crash_fence_path(root: Path, *, create: bool = False) -> Path | None:
+    folder = root.resolve(strict=True)
+    for part in ("artifacts", "patch_tool"):
+        parent = folder
+        folder = folder / part
+        try:
+            info = folder.lstat()
+        except FileNotFoundError:
+            if not create:
+                return None
+            folder.mkdir(mode=0o700, exist_ok=True)
+            info = folder.lstat()
+            _sync_private_fence_directory(parent)
+        if (not stat.S_ISDIR(info.st_mode) or
+                getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+            raise ProjectStateError("unsafe private crash fence directory")
+    return folder / "PRIVATE_EXECUTION_PENDING"
+
+
+def _sync_private_fence_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _private_fence_identity(token: str) -> bytes:
+    if not re.fullmatch(r"[0-9a-f]{48}", token):
+        raise ProjectStateError("invalid private execution fence binding")
+    return hashlib.sha256(token.encode("ascii")).hexdigest().encode("ascii") + b"\n"
+
+
+def check_private_crash_fence(root: Path, *, token: str | None = None) -> None:
+    path = _private_crash_fence_path(root)
+    try:
+        info = path.lstat() if path is not None else None
+    except FileNotFoundError:
+        info = None
+    if info is None:
+        if token is not None:
+            raise ProjectStateError("private execution fence missing")
+        return
+    if token is None:
+        raise ProjectStateError("private execution interrupted; workspace mutation requires explicit recovery review",
+                                kind="private_execution_review_required")
+    if (not stat.S_ISREG(info.st_mode) or info.st_size != 65
+            or info.st_mode & 0o077):
+        raise ProjectStateError("unsafe private execution fence")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        opened = os.fstat(fd)
+        if ((opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)
+                or os.read(fd, 66) != _private_fence_identity(token)):
+            raise ProjectStateError("private execution fence identity changed")
+    finally:
+        os.close(fd)
+
+
+def begin_private_crash_fence(root: Path, token: str) -> None:
+    path = _private_crash_fence_path(root, create=True)
+    data = _private_fence_identity(token)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        if os.write(fd, data) != len(data):
+            raise ProjectStateError("private execution fence write incomplete")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    _sync_private_fence_directory(path.parent)
+
+
+def finish_private_crash_fence(root: Path, token: str) -> None:
+    # Only the still-locked dispatcher may clear its own completed fence.
+    check_private_crash_fence(root, token=token)
+    path = _private_crash_fence_path(root)
+    path.unlink()
+    _sync_private_fence_directory(path.parent)
+
 
 def artifact_state_file(root: Path, name: str) -> Path:
     return root / "artifacts" / "patch_tool" / name

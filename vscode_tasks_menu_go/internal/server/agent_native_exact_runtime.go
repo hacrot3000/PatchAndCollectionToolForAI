@@ -30,12 +30,15 @@ func requireAgentPrivateRuntime(workspace string)error{
  exe,err:=os.Executable();if err!=nil{return err}
  runtime,err:=patchtool.Resolve(workspace,exe);if err!=nil{return err}
  lib:=filepath.Join(filepath.Dir(runtime.Path),"_patch_lib")
+ state,err:=os.ReadFile(filepath.Join(lib,"python_patch_project_state.py"));if err!=nil{return err}
+ if !strings.Contains(string(state),"TASKDECK_PRIVATE_CRASH_FENCE_V1"){return errors.New("private crash fence state unavailable")}
  batch,err:=os.ReadFile(filepath.Join(lib,"python_patch_batch.py"));if err!=nil{return err}
  if !strings.Contains(string(batch),"TASKDECK_AGENT_PRIVATE_RUNTIME_QUEUE_V1"){return errors.New("runtime lacks private execution directory")}
  for _,name:=range []string{"python_patch_queue_dispatcher.py","python_patch_runner.py"}{
   raw,e:=os.ReadFile(filepath.Join(lib,name));if e!=nil{return e}
   if !strings.Contains(string(raw),"exact_agent_runtime_queue"){return errors.New("private runtime adapter incomplete")}
   if !strings.Contains(string(raw),"TASKDECK_PRIVATE_MUTATION_FD_V1"){return errors.New("private runtime inherited mutation lease unavailable")}
+  if !strings.Contains(string(raw),"check_private_crash_fence"){return errors.New("private runtime crash fence unavailable")}
   if name=="python_patch_queue_dispatcher.py"&&!strings.Contains(string(raw),"TASKDECK_PRIVATE_SUCCESSOR_V1"){return errors.New("private successor support unavailable")}
   if name=="python_patch_runner.py"&&!strings.Contains(string(raw),"TASKDECK_PRIVATE_RUNTIME_DUPLICATE_GUARD_V1"){return errors.New("private runtime duplicate protection unavailable")}
  }

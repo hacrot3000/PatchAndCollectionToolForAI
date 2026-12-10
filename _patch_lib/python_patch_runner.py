@@ -27,6 +27,7 @@ from python_patch_utils import PatchFailure, diagnose_ops, finish_failure, run_o
 from python_patch_package_schema import PatchSchemaError, path_is_link_or_reparse, resolve_project_path, run_preflight, sha256_file
 from python_patch_script_guard import ScriptOriginGuard
 from python_patch_batch import exact_agent_runtime_queue, native_queue_display_path
+from python_patch_project_state import check_private_crash_fence
 
 try:
     from python_patch_version import VERSION
@@ -42,6 +43,7 @@ _ACTIVE_TERMINATION_SIGNAL: int | None = None
 _ACTIVE_SCRIPT_ORIGIN_GUARD: ScriptOriginGuard | None = None
 _ACTIVE_COMMAND_EVIDENCE: list[dict[str, object]] = []
 _ACTIVE_COMMAND_LOG_DIR: Path | None = None
+_PRIVATE_CHILD_SCOPE_UNCONFIRMED = False
 MAX_ARCHIVE_ENTRIES = 10000
 MAX_ARCHIVE_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024
@@ -505,6 +507,14 @@ def _external_command_env(*, base: dict[str, str] | None = None) -> dict[str, st
     return env
 
 
+def _record_private_group_quiescence(proc: subprocess.Popen) -> None:
+    global _PRIVATE_CHILD_SCOPE_UNCONFIRMED
+    if not os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE"):
+        return
+    if proc.poll() is None or _managed_group_alive(proc):
+        _PRIVATE_CHILD_SCOPE_UNCONFIRMED = True
+
+
 def _run_managed_process(argv: list[str], *, cwd: Path, env: dict[str, str] | None = None, timeout: int) -> ManagedProcessResult:
     """Run one executable in an isolated process group and distinguish timeout from rc=124.
 
@@ -544,6 +554,8 @@ def _run_managed_process(argv: list[str], *, cwd: Path, env: dict[str, str] | No
         signum = _ACTIVE_TERMINATION_SIGNAL or signal.SIGINT
         _quiesce_managed_group(proc, signum, grace_seconds=1.0)
         raise
+    finally:
+        _record_private_group_quiescence(proc)
 
 
 def _resolve_command_cwd(root: Path, cwd_raw: str, *, label: str) -> Path:
@@ -661,6 +673,7 @@ def _run_managed_command_logged(argv: list[str], *, cwd: Path, timeout: int,
             _quiesce_managed_group(proc, _ACTIVE_TERMINATION_SIGNAL or signal.SIGINT, grace_seconds=1)
             raise
         finally:
+            _record_private_group_quiescence(proc)
             worker.join(timeout=3)
             if proc.stdout is not None:
                 proc.stdout.close()
@@ -1975,6 +1988,8 @@ def _finish_result(result: dict[str, object], *, status: str, rc: int, stage: st
     result["rc"] = int(rc)
     result["stage"] = stage
     result["finished_at"] = _utc_now()
+    if os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE"):
+        result["private_child_scope_confirmed"] = not _PRIVATE_CHILD_SCOPE_UNCONFIRMED
     if diagnosis is not None:
         result["diagnosis"] = diagnosis
     if partial is not None:
@@ -2501,6 +2516,8 @@ def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> 
             # Selection/package snapshotting may run concurrently, but preflight +
             # source mutation is serialized per project to prevent lost updates.
             mutation_lock = _acquire_project_mutation_lock(root)
+            check_private_crash_fence(root, token=os.environ.get("PTV_PARENT_MUTATION_LOCK_TOKEN", "")
+                                      if exact_agent_runtime_queue(root) is not None else None)
             _private_digest_exclusion(root, input_sha)
             temp_dir, _extracted, manifest, kind, payload, ops_data, preflight = _prepare_package(root, execution_source, skip_validation=no_validation)
             result["preflight"] = preflight

@@ -31,6 +31,7 @@ from python_patch_health import print_health
 from python_patch_project_state import (
     update_patch_ledger, ledger_id_reuse, disk_preflight, load_project_config,
     ensure_project_identity, identity_ai_instructions,
+    check_private_crash_fence, begin_private_crash_fence, finish_private_crash_fence,
 )
 from python_patch_batch import (
     BatchPlanError, PatchMeta, load_patch_meta, topo_order,
@@ -1384,6 +1385,9 @@ def _run_patch_child(
         child_kwargs["pass_fds"] = tuple(sorted(set((*child_kwargs.get("pass_fds", ()), lease_fd))))
     else:
         env.pop("PTV_PRIVATE_MUTATION_LOCK_FD", None)
+    if exact_agent_runtime_queue(root) is not None:
+        # TASKDECK_PRIVATE_CRASH_FENCE_V1: durable before any mutable child.
+        begin_private_crash_fence(root, env.get("PTV_PARENT_MUTATION_LOCK_TOKEN", ""))
     proc = subprocess.Popen(cmd, **child_kwargs)
     assert proc.stdout is not None
     chunks: list[str] = []
@@ -1476,6 +1480,17 @@ def _run_patch_child(
     if truncated:
         chunks.append("\n[PTV: console capture truncated at 8 MiB]\n")
     result = _load_json(result_path)
+    if exact_agent_runtime_queue(root) is not None:
+        # Never manufacture a terminal FAIL/PASS for a crashed private child.
+        # Leave the fence and any result bytes in place for explicit review.
+        if (interrupted_sig is not None or raw_rc < 0 or not isinstance(result, dict)
+                or result.get("format") != "python-patch-tool-patch-result"
+                or result.get("patch_file") != item.name
+                or result.get("patch_sha256") != spawn_patch_sha
+                or result.get("rc") != raw_rc
+                or result.get("status") != ("PASS" if raw_rc == 0 else "FAIL")
+                or result.get("private_child_scope_confirmed") is not True):
+            raise QueueSafetyError("private child outcome or containment unconfirmed; workspace mutation fenced")
     try: result_path.unlink()
     except OSError: pass
     if result is None and raw_rc != 0:
@@ -9744,7 +9759,12 @@ def _run_queue_impl(
                         or deferred_terminal[0].get("rc") != rc
                         or (status == "PASS") != (deferred_terminal[0].get("status") == "PASS")):
                     raise QueueSafetyError("private terminal evidence mismatch; manual review required")
-                _emit_protocol_event("item_finished", **deferred_terminal[0])
+                # Actual private child must have returned exact structured
+                # evidence and all observed managed groups must be quiescent.
+                # If event delivery fails, retain the fence for review.
+                if not _emit_protocol_event("item_finished", **deferred_terminal[0]):
+                    raise QueueSafetyError("private terminal event unavailable; workspace mutation fenced")
+                finish_private_crash_fence(root, os.environ.get("PTV_PARENT_MUTATION_LOCK_TOKEN", ""))
             elif status != "PASS" and len(chosen) == 1 and chosen[0].name == exact_name:
                 rows = [dict(row) for row in _LAST_EXECUTION_DETAILS if row.get("name") == exact_name]
                 if len(rows) == 1 and rows[0].get("status") == "PREFLIGHT_FAIL":
@@ -9935,6 +9955,7 @@ def _run_queue_impl(
         os.environ["PTV_PARENT_MUTATION_LOCK_TOKEN"] = token
         # Selection can wait arbitrarily long; refresh failure state only
         # once the source mutation lease is held, before planning.
+        check_private_crash_fence(root)
         previous = _load_previous_run(root)
         meaningful_previous = previous if _is_meaningful_run(previous) else None
 
@@ -10105,6 +10126,7 @@ def _run_queue_impl(
     if transaction_policy == "batch":
         try:
             batch_mutation_lock, batch_lock_key, batch_lock_token = _acquire_batch_mutation_lock(root)
+            check_private_crash_fence(root)
             os.environ["PTV_PARENT_MUTATION_LOCK_KEY"] = batch_lock_key
             os.environ["PTV_PARENT_MUTATION_LOCK_TOKEN"] = batch_lock_token
             tx_root = _batch_run_dir(root, run_id) / "transaction"
