@@ -214,7 +214,7 @@ func agentEscalateRepairReceipt(history []agentchat.HistoryItem,callID,raw,provi
   obj["error"],_=json.Marshal(nested)
   b,err:=json.Marshal(obj);if err!=nil||len(b)>agentPatchFeedbackLimit{return raw};return string(b)
  }
- advice:" Repair escalation: change the failed construction, not just the call ID. Use one minimal valid operation and the advertised schema. Reuse verified evidence; request targeted COLLECT only if a required ref/coverage is missing. Do not repeat manifest help or the rejected operation. If no permitted correction remains, state the precise blocker."
+ advice:=" Repair escalation: change the failed construction, not just the call ID. Use one minimal valid operation and the advertised schema. Reuse verified evidence; request targeted COLLECT only if a required ref/coverage is missing. Do not repeat manifest help or the rejected operation. If no permitted correction remains, state the precise blocker."
  if strings.Contains(message,"UCE_SYNTAX")||strings.Contains(message,"UCE_ENVELOPE_")||strings.Contains(message,"UCE_UNKNOWN_OP"){
   advice=" Repair escalation: isolate one smallest edit with exact current ref, range and required literal body; validate the e envelope and operation grammar before submitting. Syntax-only errors do not require new source reads. Do not repeat the same malformed operation or manifest help; report a precise blocker only if no permitted correction remains."
  }
