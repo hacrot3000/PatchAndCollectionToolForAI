@@ -2,6 +2,7 @@ package server
 
 import (
  "context"
+ "encoding/json"
  "fmt"
  "net/http"
  "strings"
@@ -322,4 +323,48 @@ func TestAgentStandaloneStatusOnlyMessageToolFence(t *testing.T){
    if !unexpected&&got.Continuation.Disposition!=agentchat.TurnNeedsContinuation{t.Fatal("verified next action lost")}
   })
  }
+}
+
+func TestAgentRestoresCollectAfterToolFreeStatusBlocker(t *testing.T){
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ calls:=0
+ const report="\x60\x60\x60taskdeck-progress\n{\"status\":\"BLOCKED\",\"next_action\":\"taskdeck_collect_workspace unavailable; restore COLLECT to inspect source\"}\n\x60\x60\x60"
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  calls++
+  switch calls{
+  case 1:
+   return agentchat.ResponsesResult{ResponseID:"native-read",Calls:[]agentchat.FunctionCall{{CallID:"restore-read",Name:"taskdeck_collect_workspace",Arguments:`{"actions":[{"type":"ls","path":"."}]}`}}},nil
+  case 2:
+   return agentchat.ResponsesResult{ResponseID:"native-answer",Text:"Source inspected; further inspection remains."},nil
+  case 3:
+   if !agentStatusCheckWireHasNoTools(payload){t.Fatal("advisory status question must remain tool-free")}
+   if !strings.Contains(string(payload),"Tools are deliberately omitted ONLY"){t.Fatal("missing temporary tool suppression explanation")}
+   return agentchat.ResponsesResult{ResponseID:"status-blocked",Text:report},nil
+  case 4:
+   var wire struct{Tools []struct{Name string `json:"name"`} `json:"tools"`}
+   if err:=json.Unmarshal(payload,&wire);err!=nil{t.Fatal(err)}
+   found:=false;for _,tool:=range wire.Tools{if tool.Name=="taskdeck_collect_workspace"{found=true}}
+   if !found||!strings.Contains(string(payload),"temporary tool-free status check"){t.Fatal("ordinary recovery did not restore COLLECT schema")}
+   return agentchat.ResponsesResult{ResponseID:"real-blocker",Text:"\x60\x60\x60taskdeck-progress\n{\"status\":\"BLOCKED\",\"next_action\":\"Need owner approval for missing prerequisite\"}\n\x60\x60\x60"},nil
+  default:t.Fatal("unexpected extra provider call")
+  }
+  return agentchat.ResponsesResult{},nil
+ }
+ endpoint:="/api/agent/sessions/"+id+"/messages"
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint,map[string]any{"message":"Inspect project root","confirm_external":true,"expected_revision":1})
+ if w.Code!=200||calls!=2{t.Fatalf("initial native read: %d calls=%d %s",w.Code,calls,w.Body)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x,err=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,"continue",true,"");if err!=nil{t.Fatal(err)}
+ w=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint,map[string]any{"message":agentchat.UnknownCollectionStatusCheckMessage,"confirm_external":true,"expected_revision":x.Revision})
+ if w.Code!=200||calls!=3{t.Fatalf("status check: %d calls=%d %s",w.Code,calls,w.Body)}
+ x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if !agentchat.StatusCheckCollectionRecovery(x){t.Fatalf("recovery not eligible: %+v",x.Continuation)}
+ s.autoContinueConversationOne(context.Background(),store,id)
+ s.autoContinueConversationOne(context.Background(),store,id)
+ if calls!=4{t.Fatalf("expected one normal recovery, got %d provider calls",calls)}
+ x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if agentchat.StatusCheckCollectionRecovery(x)||agentchat.StandaloneAutoContinueCandidate(x){t.Fatal("genuine blocker was rearmed")}
+ observed:=0;for _,event:=range x.Events{if event.Kind=="native_collect_observed"{observed++}}
+ if observed!=1{t.Fatalf("prior native read replayed: %d observations",observed)}
 }
