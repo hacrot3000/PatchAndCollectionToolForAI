@@ -16,7 +16,7 @@ import (
 // source reader. Only historical unchanged lines can carry; unseen, shifted,
 // duplicate, new or deleted lines must be collected again. A catalog is not
 // delivery authority until its exact provider response has been observed.
-func (s *Server) agentPrepareUCEPostState(owner, sessionID string, call agentchat.ToolCallRecord) string {
+func (s *Server) agentPrepareUCEPostState(owner, sessionID string, call agentchat.ToolCallRecord, onVerified ...func(*ucePostState)) string {
 	original := call.Result
 	if !agentUCEToolEnabled() || call.Status != "done" || call.FeedbackSent || call.FeedbackStatus != "" || call.RunID == "" || call.TextFallback {
 		return original
@@ -32,6 +32,7 @@ func (s *Server) agentPrepareUCEPostState(owner, sessionID string, call agentcha
 	// Re-read the exact trusted History when protocol finalization did not yet
 	// see it. A different run or an ambiguous receipt cannot promote coverage.
 	raw,proof,ok:=s.agentReadUCEPostState(call);if !ok{return original}
+	if len(onVerified)==1&&onVerified[0]!=nil{onVerified[0](proof)}
 
 	reg, scope, err := s.agentUCERegistry(owner, sessionID)
 	if err != nil {
