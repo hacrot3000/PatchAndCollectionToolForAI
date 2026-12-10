@@ -670,6 +670,10 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "cannot build bounded AI context: "+err.Error(), 413)
 		return
 	}
+	if statusCheck&&!agentStatusCheckWireHasNoTools(payload){
+		http.Error(w,"status-only request unexpectedly contains tools; not sent",409)
+		return
+	}
 	oldRevision := session.Revision
 	if autoRecoveredCollection {
 		session.AppendEvent("collection_resume_attempted", session.Status, session.ProviderRun.CallID, session.ProviderRun.ID)
