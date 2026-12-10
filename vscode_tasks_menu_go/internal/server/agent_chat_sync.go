@@ -173,6 +173,10 @@ func (s *Server) agentReconcileOneStartupSession(ctx context.Context, store *age
 	changed := agentRecoverConfirmedMessageRejection(store, &sess)
 	if agentRecoverAcknowledgedCollection(&sess){changed=true}
 	if !s.agentConversationRequiresRunContinuation("local", id) {
+		if !s.Config.SharedServerEnabled && !agentDBUnconfirmedSinceOwnerMessage(sess) && agentchat.RecoverRejectedStatusCheck(&sess){
+			sess.AppendEvent("status_check_format_recovered",sess.Status,"","startup_canonical_zero_call")
+			changed=true
+		}
 		if !s.Config.SharedServerEnabled && agentRestoreStrandedToolStatus(&sess){changed=true}
 		if agentRestoreRejectedSession(&sess, "") {
 			changed = true

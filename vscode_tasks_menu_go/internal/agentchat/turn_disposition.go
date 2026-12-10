@@ -864,32 +864,40 @@ func StatusCheckCollectionRecovery(x Session)bool{
  // metadata. Only a completed provider turn with a durable zero-call
  // rejection marker may be repaired; a real tool call or later failure
  // must never be inferred away. No provider or native execution occurs.
-func RecoverRejectedStatusCheck(x *Session)bool{
- if x==nil||x.Owner!="local"||x.Archived||x.TaskPlan!=nil||!x.AutoContinueText||
-  x.Status!="failed"||x.PendingUserTurn!=nil||HasUnresolvedWork(*x)||!StandaloneStatusCheckTurn(*x)||
-  x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||len(x.History)<2{return false}
+func StatusCheckFormatRecoveryReason(x Session)string{
+ if x.Status!="failed"{return "not_failed"}
+ if x.Owner!="local"||x.Archived||x.TaskPlan!=nil{return "wrong_owner_or_plan"}
+ if !x.AutoContinueText{return "auto_continue_off"}
+ if x.PendingUserTurn!=nil||HasUnresolvedWork(x){return "unresolved_work"}
+ if x.ProviderRun==nil||x.ProviderRun.Kind!="message"||x.ProviderRun.Phase!="completed"{return "provider_not_completed"}
+ if len(x.History)<2||!StandaloneStatusCheckTurn(x){return "missing_status_marker"}
  n:=len(x.History)
  marker,last:=x.History[n-2],x.History[n-1]
  if marker.Type!="user"||marker.OriginRunID!=""||!IsStandaloneStatusCheckMessage(marker.Content)||
-  last.Type!="assistant"||last.OriginRunID!=""{return false}
+  last.Type!="assistant"||last.OriginRunID!=""{return "noncanonical_status_tail"}
  d,ok:=parseStandaloneStatusCheckResponse(last.Content)
- if !ok||(d.Status!=TurnInProgress&&d.Status!=TurnNeedsContinuation){return false}
+ if !ok{return "invalid_status_response"}
+ if d.Status!=TurnInProgress&&d.Status!=TurnNeedsContinuation{return "not_unfinished"}
  for _,call:=range x.ToolCalls{
   if (call.Status=="done"||call.Status=="error"||call.Status=="rejected")&&
-   (!call.FeedbackSent||call.FeedbackStatus!="acknowledged"){return false}
+   (!call.FeedbackSent||call.FeedbackStatus!="acknowledged"){return "unacknowledged_feedback"}
  }
  // The event belongs to the current completed provider run. Later
  // telemetry is allowed; later lifecycle transitions are not.
- found:=false
  for i:=len(x.Events)-1;i>=0;i--{
   ev:=x.Events[i]
   if ev.Kind=="clp_http_attempt"{continue}
-  if ev.Kind!="status_check_rejected"||ev.Status!="failed"||ev.CallID!=""||
-   ev.At.Before(x.ProviderRun.CreatedAt)||ev.At.After(x.ProviderRun.UpdatedAt)||
-   (ev.Detail!="calls=0;sha256="+turnHash("null")&&ev.Detail!="calls=0;sha256="+turnHash("[]")){return false}
-  found=true;break
+  if ev.Kind!="status_check_rejected"||ev.Status!="failed"||ev.CallID!=""{return "different_latest_transition"}
+  if ev.At.Before(x.ProviderRun.CreatedAt)||ev.At.After(x.ProviderRun.UpdatedAt){return "rejection_outside_current_run"}
+  if ev.Detail!="calls=0;sha256="+turnHash("null")&&ev.Detail!="calls=0;sha256="+turnHash("[]"){return "zero_call_proof_missing"}
+  return "ready"
  }
- if !found{return false}
+ return "rejection_event_missing"
+}
+
+func RecoverRejectedStatusCheck(x *Session)bool{
+ if x==nil||StatusCheckFormatRecoveryReason(*x)!="ready"{return false}
+ last:=x.History[len(x.History)-1]
  oldRepeated:=0
  if x.Continuation!=nil{oldRepeated=x.Continuation.RepeatedTurns}
  if !RecordStandaloneStatusCheckDisposition(x,last.Content){return false}

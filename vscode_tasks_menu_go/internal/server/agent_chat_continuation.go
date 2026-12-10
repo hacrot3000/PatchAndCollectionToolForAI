@@ -59,7 +59,11 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
   fresh.AppendEvent("status_check_format_recovered",fresh.Status,"","canonical_zero_call_response")
   original,err=store.Save(fresh,fresh.Revision)
   release()
-  if err!=nil||!agentchat.StandaloneAutoContinueCandidate(original){return}
+  if err!=nil{
+   s.recordAgentDebugEvent("local",id,"","continuation","continuation.status_recovery_save_failed","STATUS_RECOVERY_SAVE_FAILED","Local status recovery journal save failed; no provider request sent")
+   return
+  }
+  if !agentchat.StandaloneAutoContinueCandidate(original){return}
  }
  original.Continuation=agentchat.EffectiveTurnContinuation(original)
  c:=original.Continuation

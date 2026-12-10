@@ -390,3 +390,38 @@ func TestAgentStatusOnlyJSONResumesOrdinaryTools(t *testing.T){
  s.autoContinueConversationOne(context.Background(),store,id)
  if calls!=2{t.Fatal("wrong continuation count",calls)}
 }
+
+func TestAgentStartupRestoresOldFailedStatusAndSchedulerContinues(t *testing.T){
+ s,store,id:=newStandaloneAutoContinueFixture(t)
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x.AutoContinueText=true
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ const report="\x60\x60\x60json\n{\"status\":\"IN_PROGRESS\",\"next_action\":\"Tiếp tục WS-01.04: COLLECT đúng card\"}\n\x60\x60\x60"
+ calls:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  calls++
+  if calls==1{if !agentStatusCheckWireHasNoTools(payload){t.Fatal("status tools enabled")};return agentchat.ResponsesResult{ResponseID:"status",Text:report},nil}
+  if calls!=2||agentStatusCheckWireHasNoTools(payload)||!strings.Contains(string(payload),"taskdeck_collect_workspace"){t.Fatal("bad recovery egress",calls)}
+  return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done."},nil
+ }
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":agentchat.UnknownCollectionStatusCheckMessage,"confirm_external":true,"expected_revision":x.Revision})
+ if w.Code!=200{t.Fatal(w.Code,w.Body)}
+ x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ // Simulate the exact persisted legacy failure, including later telemetry.
+ x.Status="failed"
+ agentchat.RecordTurnDisposition(&x,"Earlier report without a recognized next action")
+ x.AppendEvent("status_check_rejected","failed","","calls=0;sha256="+agentchat.ProviderPayloadDigest([]byte("null")))
+ markAgentProviderOutcome(&x,"completed")
+ x.AppendEvent("clp_http_attempt","failed","","telemetry")
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ reopened,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ before,err:=reopened.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if !agentAutoFeedbackNeedsWork(before)||agentchat.StatusCheckFormatRecoveryReason(before)!="ready"{t.Fatal("persisted journal not scheduled",agentchat.StatusCheckFormatRecoveryReason(before))}
+ s.agentReconcileOneStartupSession(context.Background(),reopened,id)
+ got,err:=reopened.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if calls!=1||got.Status!="completed"||got.Continuation.Disposition!=agentchat.TurnInProgress||!agentchat.StandaloneAutoContinueCandidate(got){t.Fatalf("startup recovery missing: calls=%d status=%s continuation=%+v",calls,got.Status,got.Continuation)}
+ s.processAgentAutoFeedbackSession(context.Background(),reopened,id)
+ s.processAgentAutoFeedbackSession(context.Background(),reopened,id)
+ got,err=reopened.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if calls!=2||got.Continuation.Disposition!=agentchat.TurnClaimedComplete{t.Fatal("scheduler did not continue exactly once",calls,got.Continuation)}
+}

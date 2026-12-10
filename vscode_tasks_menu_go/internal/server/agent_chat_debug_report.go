@@ -116,6 +116,10 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
    out:=make([]map[string]any,0,limit)
    for _,sess:=range visible[:limit] {
     continuationDiagnostic:=agentSafeContinuationDiagnostic(sess)
+    continuationDiagnostic["shared_server_mode"]=s.Config.SharedServerEnabled
+    continuationDiagnostic["workspace_matches"]=sess.Workspace==s.Workspace
+    continuationDiagnostic["run_history_fence"]=s.agentConversationRequiresRunContinuation(sess.Owner,sess.ID)
+    continuationDiagnostic["database_unknown_fence"]=agentDBUnconfirmedSinceOwnerMessage(sess)
     feedbackDiagnostic:=agentAutoFeedbackDiagnostic(sess)
     // Current objective counters are cumulative; do not expose a pre-clear
     // aggregate as if it were fresh debug data.
@@ -252,7 +256,8 @@ func agentSafeContinuationDiagnostic(x agentchat.Session)map[string]any{
   "unknown_collection_recheck":agentchat.UnknownCollectionProgressRecheck(x),
   "native_observation_unknown_recheck":agentchat.NativeObservationUnknownRecheck(x),
   "status_check_collection_recovery":agentchat.StatusCheckCollectionRecovery(x),
-  "status_check_format_recovery":func()bool{candidate:=x;return agentchat.RecoverRejectedStatusCheck(&candidate)}(),
+  "status_check_format_recovery":agentchat.StatusCheckFormatRecoveryReason(x)=="ready",
+  "status_check_format_recovery_reason":agentchat.StatusCheckFormatRecoveryReason(x),
   "unknown_patch_correction_recheck":agentchat.UnknownPatchCorrectionRecheck(x),
   "retired_patch_blocker_recheck":agentchat.RetiredPatchBlockerRecheck(x),
   "ambiguous_blocker_recheck":agentchat.AmbiguousBlockerRecheck(x),
