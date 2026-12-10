@@ -188,7 +188,13 @@ func (s *Server) recordAgentDebugEvent(owner, sessionID, callID, stage, event, c
 		o.Traces = append(o.Traces, trace)
 		store.pruneLocked(o, now)
 	}
-	store.addLocked(o, trace, agentDebugEvent{At: time.Now().UTC(), Level: map[bool]string{true: "error", false: "info"}[code != ""], Stage: stage, Event: event, Code: code, SafeMessage: scrubAIContext(agentchat.SafeProviderText(message), 900), ToolCallID: callID, Redacted: true})
+	store.addLocked(o, trace, agentDebugEvent{At: time.Now().UTC(), Level: agentLocalDebugLevel(stage,event,code), Stage: stage, Event: event, Code: code, SafeMessage: scrubAIContext(agentchat.SafeProviderText(message), 900), ToolCallID: callID, Redacted: true})
+}
+func agentLocalDebugLevel(stage,event,code string)string{
+ if stage=="tool"&&event=="tool.final"&&code=="done"{return "info"}
+ if stage=="uce_coverage"&&event=="wire.exact_input"&&code=="legacy_committed"{return "info"}
+ if code!=""{return "error"}
+ return "info"
 }
 func (d *agentDebugStore) pruneLocked(o *agentDebugOwner, now time.Time) {
 	if !now.Before(o.State.RawUntil) {
