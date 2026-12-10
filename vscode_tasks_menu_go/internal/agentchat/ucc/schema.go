@@ -1,6 +1,8 @@
 package ucc
 
 import (
+ "encoding/json"
+ "fmt"
  "sort"
  "strings"
 )
@@ -76,7 +78,7 @@ func ValidateNativeActions(actions []map[string]any) error {
 		typ, _ := action["type"].(string)
 		fields, ok := NativeActionFields[typ]
 		if !ok {
-			return newError(CodeUnknown, i, i, "native action type "+typ+" is not in the installed schema")
+			return newError(CodeUnknown, 0, i+1, "native action type "+typ+" is not in the installed schema")
 		}
 		allowed := make(map[string]bool, len(fields)+3)
 		for _, key := range fields {
@@ -85,12 +87,14 @@ func ValidateNativeActions(actions []map[string]any) error {
 		allowed["id"], allowed["title"], allowed["type"] = true, true, true
 		for key := range action {
 			if !allowed[key] {
-				return newError(CodeUnsupported, i, i, "unsupported native field "+key+" for "+typ)
+				return newError(CodeUnsupported, 0, i+1, "unsupported native field "+key+" for "+typ)
 			}
 		}
 		if err := validateRequired(action, typ, i); err != nil {
 			return err
 		}
+		if err:=validateRequiredShapes(action,typ,i);err!=nil{return err}
+		if typ=="git"{if err:=validateGitShape(action,i);err!=nil{return err}}
 		if typ == "command" {if err:=validateCommandRoute(action,0,i);err!=nil{return err}}
 		if typ == "database_select" {
 			if err := validateDatabaseAST(action, i); err != nil {
@@ -180,7 +184,7 @@ func validateRequired(action map[string]any, typ string, index int) error {
 	for _, key := range requiredFields(typ) {
 		value, ok := action[key]
 		if !ok || value == nil || value == "" {
-			return newError(CodeSyntax, 0, index, typ+" requires "+key)
+			return newError(CodeSyntax, 0, index+1, typ+" requires "+key)
 		}
 	}
 	return nil
@@ -292,10 +296,92 @@ func asInt(value any) (int, bool) {
 	case int:
 		return v, true
 	case int64:
-		return int(v), true
+		return int(v), int64(int(v))==v
+	case json.Number:
+		n,err:=v.Int64();return int(n),err==nil&&int64(int(n))==n
 	case float64:
 		return int(v), float64(int(v)) == v
 	default:
 		return 0, false
 	}
 }
+
+ // Check only unambiguous required shapes. Optional compatibility defaults and
+ // full value/path/permission checks belong to the authoritative native runtime.
+ func validateRequiredShapes(a map[string]any,typ string,index int)error{
+  bad:=func(field,shape string)error{return newError(CodeSyntax,0,index+1,typ+"."+field+" must be "+shape)}
+  for _,field:=range requiredFields(typ){
+   v:=a[field]
+   switch field{
+   case "paths","patterns","symbols","argv":
+    if !nonemptyStringArray(v,field=="argv"){return bad(field,"a non-empty array of strings")}
+   case "select":
+    arr,ok:=v.([]any);if !ok||len(arr)==0{return bad(field,"a non-empty array of SELECT expression objects")}
+    for _,item:=range arr{
+     entry,ok:=item.(map[string]any);if !ok{return bad(field,"a non-empty array of SELECT expression objects")}
+     if _,ok:=entry["expr"].(map[string]any);!ok{return bad(field,"an array of objects with expr object")}
+    }
+   case "from":
+    if _,ok:=v.(map[string]any);!ok{return bad(field,"a structured table/subquery object")}
+   case "start_line","end_line":
+    n,ok:=asInt(v);if !ok||n<1{return bad(field,"a positive integer")}
+   default:
+    s,ok:=v.(string)
+    if !ok||s==""||(field!="query"&&strings.TrimSpace(s)==""){return bad(field,"a non-empty string")}
+   }
+  }
+  if typ=="range"{start,_:=asInt(a["start_line"]);end,_:=asInt(a["end_line"]);if end<start{return bad("end_line","greater than or equal to start_line")}}
+  // Paths on optional native scopes, when present, are always nonempty arrays.
+  if v,ok:=a["paths"];ok&&!nonemptyStringArray(v,false){return bad("paths","a non-empty array of project-relative strings")}
+  return nil
+ }
+ func nonemptyStringArray(v any,argv bool)bool{
+  valid:=func(s string)bool{if argv{return s!=""};return strings.TrimSpace(s)!=""}
+  switch items:=v.(type){
+  case []string:
+   if len(items)==0{return false};for _,s:=range items{if !valid(s){return false}};return true
+  case []any:
+   if len(items)==0{return false};for _,item:=range items{s,ok:=item.(string);if !ok||!valid(s){return false}};return true
+  }
+  return false
+ }
+ // Mirror native Git operation shapes, not Git execution or ref validity.
+ // Legacy sections remain native-owned; guarded switch still needs all existing
+ // native approval and clean-worktree checks. No inferred refs or branch.
+ func validateGitShape(a map[string]any,index int)error{
+  bad:=func(message string)error{return newError(CodeSyntax,0,index+1,message+"; use ext with native git operations objects")}
+  v:=a["operations"]
+  if v==nil{
+   if a["sections"]!=nil{return nil}
+   return bad("git.operations must be a non-empty array")
+  }
+  var ops []map[string]any
+  switch arr:=v.(type){
+  case []map[string]any:ops=arr
+  case []any:
+   for _,item:=range arr{m,ok:=item.(map[string]any);if !ok{return bad("git.operations must contain objects")};ops=append(ops,m)}
+  default:return bad("git.operations must be an array")
+  }
+  if len(ops)==0{return bad("git.operations must be a non-empty array")}
+  allowed:=map[string][]string{
+   "status":{},"current_branch":{},"branches":{},
+   "log":{"ref","max_entries","paths"},"show":{"ref","paths"},
+   "diff_worktree":{"paths","stat_only"},"diff_staged":{"paths","stat_only"},
+   "diff_refs":{"from","to","paths","stat_only"},"diff_ref_worktree":{"ref","paths","stat_only"},
+   "switch":{"branch"},
+  }
+  required:=map[string][]string{"show":{"ref"},"diff_refs":{"from","to"},"diff_ref_worktree":{"ref"},"switch":{"branch"}}
+  for j,m:=range ops{
+   label:=fmt.Sprintf("git.operations[%d]",j+1)
+   raw,ok:=m["op"].(string);if !ok{return bad(label+".op must be a string")}
+   op:=strings.ToLower(strings.TrimSpace(raw))
+   fields,ok:=allowed[op];if !ok{return bad(label+".op not allowlisted")}
+   keys:=map[string]bool{"op":true};for _,k:=range fields{keys[k]=true}
+   for k:=range m{if !keys[k]{return bad(label+" contains unsupported field for operation "+op)}}
+   for _,k:=range required[op]{s,ok:=m[k].(string);if !ok||strings.TrimSpace(s)==""{return bad(label+"."+k+" required for "+op)}}
+   if v,ok:=m["stat_only"];ok{if _,valid:=v.(bool);!valid{return bad(label+".stat_only must be boolean")}}
+   if v,ok:=m["max_entries"];ok{n,valid:=asInt(v);if !valid||n<1||n>500{return bad(label+".max_entries must be integer 1..500")}}
+   if v,ok:=m["ref"];ok{s,valid:=v.(string);if !valid||strings.TrimSpace(s)==""{return bad(label+".ref must be a non-empty string")}}
+  }
+  return nil
+ }

@@ -37,7 +37,7 @@ func DefaultCapabilities() []CapabilityEntry {
 		{NativeType: "search", Verbs: []string{"search", "search-r", "search_files", "content"}, Notes: "query on next line; search-r defaults to regex"},
 		{NativeType: "find", Verbs: []string{"find"}, Notes: "patterns and collect flag"},
 		{NativeType: "command", Verbs: []string{"cmd", "command"}, Notes: "argv tail; execution=run for local command (script for strict existing script) with native execution grant; tail=N and grep=literal filter console; transport/profile_name/cwd/timeout/bytes options; native authority"},
-		{NativeType: "git", Verbs: []string{"git"}, Notes: "read-only allowlisted operation tokens only"},
+		{NativeType: "git", Verbs: []string{"git"}, Notes: "status/current_branch/branches/log/diff_worktree/diff_staged; parameterized operations use ext native objects"},
 		{NativeType: "database_select", Verbs: []string{"db", "database_select"}, Notes: "db + single-line native SELECT AST JSON; see DatabaseSelectExample"},
 		{NativeType: "overview", Verbs: []string{"overview"}},
 		{NativeType: "ls", Verbs: []string{"ls"}},
@@ -61,5 +61,5 @@ func CompactCatalog() string {
 	for _, e := range entries {
 		parts = append(parts, e.NativeType+"="+strings.Join(e.Verbs, ","))
 	}
-	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " PACK block: one path per line; JSON-quote paths when needed; end closes block. " + SearchGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
+	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + GitGuidance + " PACK block: one path per line; JSON-quote paths when needed; end closes block. " + SearchGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
 }

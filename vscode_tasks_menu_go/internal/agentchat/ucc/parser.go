@@ -547,7 +547,9 @@ func Parse(raw string) (*Program, error) {
 				}
 				depPaths = append(depPaths, p)
 			}
-			actions = append(actions, map[string]any{"type": "dependencies", "paths": depPaths})
+			act:=map[string]any{"type":"dependencies"}
+			if len(depPaths)>0{act["paths"]=depPaths}
+			actions=append(actions,act)
 			actionCount++
 		case "current":
 			if len(tokens) != 2 {

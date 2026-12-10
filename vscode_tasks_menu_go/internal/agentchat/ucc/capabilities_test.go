@@ -159,3 +159,23 @@ func TestUCCNativeOptionTypes(t *testing.T){
  if _,err:=CompileRequest("search . filesystem=maybe\nneedle");err==nil{t.Fatal("invalid boolean accepted")}
  if _,err:=CompileRequest("refs name regex .");err==nil{t.Fatal("native REFERENCES does not accept regex")}
 }
+
+func TestUCCRequiredShapesAndGitOperands(t *testing.T){
+ for _,raw:=range []string{
+  `ext {"type":"pack","paths":[]}`,
+  `ext {"type":"file","path":123}`,
+  `ext {"type":"command","argv":[12]}`,
+  `ext {"type":"search","query":"x","paths":"src"}`,
+  `graph {"symbols":[]}`,
+  `db {"profile":"p","select":[],"from":{"table":"t"}}`,
+  `db {"profile":"p","select":[{"expr":{"column":"id"}}],"from":"t"}`,
+  `ext {"type":"range","path":"a.go","start_line":4,"end_line":2}`,
+  "git show","git diff_refs","git switch",
+  `ext {"type":"git","operations":[]}`,
+  `ext {"type":"git","operations":[{"op":"status","ref":"HEAD"}]}`,
+  `ext {"type":"git","operations":[{"op":"log","max_entries":true}]}`,
+ }{if _,err:=CompileRequest(raw);err==nil{t.Fatal("invalid native shape",raw)}}
+ for _,raw:=range []string{"git status log diff_worktree",GitReadExample,"deps",`ext {"type":"git","sections":["status"]}`,`ext {"type":"range","path":"a.go","start_line":1,"end_line":2}`}{
+  if _,err:=CompileRequest(raw);err!=nil{t.Fatal(raw,err)}
+ }
+}
