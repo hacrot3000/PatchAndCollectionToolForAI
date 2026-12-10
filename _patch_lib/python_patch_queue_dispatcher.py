@@ -18,6 +18,7 @@ import time
 import shutil
 from itertools import islice
 from functools import wraps
+from contextlib import ExitStack
 from datetime import datetime, timezone, timedelta
 import unicodedata
 import zipfile
@@ -195,14 +196,28 @@ def _safe_slug(value: str, limit: int = 80) -> str:
     return text[:limit] or "run"
 
 
+def _sync_state_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _atomic_json(path: Path, data: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=".ptv-json-", suffix=".tmp", dir=path.parent)
     os.close(fd)
     temp = Path(name)
     try:
-        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        with temp.open("w", encoding="utf-8") as stream:
+            stream.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+            if _agent_exact_queue_name().endswith("_vault3.zip"):
+                stream.flush()
+                os.fsync(stream.fileno())
         os.replace(temp, path)
+        if _agent_exact_queue_name().endswith("_vault3.zip"):
+            _sync_state_directory(path.parent)
     finally:
         try: temp.unlink()
         except FileNotFoundError: pass
@@ -1042,6 +1057,8 @@ def _write_run_report(root: Path, report: dict[str, object]) -> None:
             _atomic_json(history / f"{stamp}_{run_id}.json", report)
             _cleanup_history(root)
     except Exception as exc:
+        if _agent_exact_queue_name().endswith("_vault3.zip"):
+            raise
         print(f"[PTV v{VERSION} WARNING] could not write LAST_RUN/history: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
@@ -7754,6 +7771,7 @@ def execute_items(
     history_replay_sha: dict[str, str] | None = None,
     preflight_failure_details: dict[str, dict[str, object]] | None = None,
     no_validation: bool = False,
+    deferred_terminal: list[dict[str, object]] | None = None,
 ):
     """Execute a validated batch with controlled continuation and dependency blocking."""
     global _LAST_EXECUTION_DETAILS
@@ -8156,7 +8174,10 @@ def execute_items(
             command_list = _protocol_command_evidence(root, {"commands": detail["commands"]})
             if command_list:
                 finished_payload["commands"] = command_list
-        _emit_protocol_event("item_finished", **finished_payload)
+        if deferred_terminal is None:
+            _emit_protocol_event("item_finished", **finished_payload)
+        else:
+            deferred_terminal.append(finished_payload)
         if meta is not None:
             patch_status_by_id[meta.patch_id] = str(detail["status"])
             if rc and item.kind == "PATCH":
@@ -9467,15 +9488,26 @@ def _plan_queue(
 def _persist_queue_report_side_effects(root: Path, report: dict[str, object]) -> None:
     """Persist/report one completed queue run; execution policy stays in _run_queue."""
     _finalize_batch_artifacts(root, report)
+    strict = exact_agent_runtime_queue(root) is not None
+    if strict:
+        report["private_runtime_v3"] = True
     _write_run_report(root, report)
     try:
         _update_unresolved_registry(root, report)
     except Exception as exc:
+        if strict:
+            raise
         print(f"[PTV v{VERSION} WARNING] could not update unresolved-failure registry: {type(exc).__name__}: {exc}", file=sys.stderr)
     try:
         _serialized_state_write(update_patch_ledger)(root, report)
     except Exception as exc:
+        if strict:
+            raise
         print(f"[PTV v{VERSION} WARNING] could not update PATCH ledger: {type(exc).__name__}: {exc}", file=sys.stderr)
+    if strict:
+        _sync_state_directory(root / "artifacts" / "patch_tool")
+        _sync_state_directory(root / "artifacts")
+        _sync_state_directory(root)
     if len(report.get("selected") or []) > 1:
         status = str(report.get("status") or "")
         # Native runs must terminate after publishing their final result.
@@ -9488,8 +9520,15 @@ def _persist_queue_report_side_effects(root: Path, report: dict[str, object]) ->
             _print_batch_overview(root, report, stream=sys.stderr if status == "FAIL" else sys.stdout)
 
 
-def _run_queue(
-    root: Path, *, failure_policy_override: str | None = None, transaction_policy_override: str | None = None,
+def _run_queue(root: Path, **kwargs):
+    # Acquire the private lease only after native selection, then keep it
+    # across planning, child execution, strict publication and terminal event.
+    with ExitStack() as private_stack:
+        return _run_queue_impl(root, private_stack=private_stack, **kwargs)
+
+
+def _run_queue_impl(
+    root: Path, *, private_stack: ExitStack, failure_policy_override: str | None = None, transaction_policy_override: str | None = None,
     force_resume: bool = False, resume_mode: str | None = None, recipe_path: str | None = None,
     zero_argument_invocation: bool = False, explicit_patch_specs: list[str] | None = None,
     select_all: bool = False, select_spec: str | None = None, no_validation: bool = False,
@@ -9497,6 +9536,7 @@ def _run_queue(
     global _ACTIVE_RUN_ID, _LAST_EXECUTION_DETAILS
     exact_name = _agent_exact_queue_name()
     private = exact_agent_runtime_queue(root)
+    deferred_terminal: list[dict[str, object]] = []
     if private is not None and not exact_name:
         raise QueueSafetyError("private runtime requires exact native selection")
     if exact_name and (force_resume or recipe_path is not None or explicit_patch_specs or select_all or select_spec is not None):
@@ -9672,8 +9712,31 @@ def _run_queue(
             "previous_resume_items": resume_items if status != "IDLE" else [],
             "previous_failed_item": (public_previous.get("failed_item") or public_previous.get("previous_failed_item")) if isinstance(public_previous, dict) else None,
         }
-        _emit_preexecution_failure_details(list(_LAST_EXECUTION_DETAILS))
-        _persist_queue_report_side_effects(root, report)
+        if private is None:
+            _emit_preexecution_failure_details(list(_LAST_EXECUTION_DETAILS))
+            _persist_queue_report_side_effects(root, report)
+        else:
+            # Never publish authoritative terminal proof on a partial state
+            # write. The source may already have changed; leave it UNKNOWN,
+            # not a fabricated failure or a replay instruction.
+            try:
+                _persist_queue_report_side_effects(root, report)
+            except Exception as exc:
+                raise QueueSafetyError("private terminal publication incomplete; preserve input and evidence for review") from exc
+            if deferred_terminal:
+                if (len(deferred_terminal) != 1 or len(chosen) != 1
+                        or deferred_terminal[0].get("name") != exact_name
+                        or deferred_terminal[0].get("run_id") != run_id
+                        or deferred_terminal[0].get("rc") != rc
+                        or (status == "PASS") != (deferred_terminal[0].get("status") == "PASS")):
+                    raise QueueSafetyError("private terminal evidence mismatch; manual review required")
+                _emit_protocol_event("item_finished", **deferred_terminal[0])
+            elif status != "PASS" and len(chosen) == 1 and chosen[0].name == exact_name:
+                rows = [dict(row) for row in _LAST_EXECUTION_DETAILS if row.get("name") == exact_name]
+                if len(rows) == 1 and rows[0].get("status") == "PREFLIGHT_FAIL":
+                    rows[0].pop("started_at", None)
+                if len(rows) == 1:
+                    _emit_preexecution_failure_details(rows)
         return rc
 
     if recipe_error is not None:
@@ -9834,6 +9897,19 @@ def _run_queue(
 
     if any(_agent_private_queue_name(item.name) and item.name != exact_name for item in chosen):
         raise QueueSafetyError("private Agent package requires exact approved selection")
+
+    if private is not None:
+        old_env = (os.environ.get("PTV_PARENT_MUTATION_LOCK_KEY"),
+                   os.environ.get("PTV_PARENT_MUTATION_LOCK_TOKEN"))
+        lease, key, token = _acquire_batch_mutation_lock(root)
+        private_stack.callback(_release_batch_mutation_lock, lease)
+        private_stack.callback(_restore_batch_mutation_env, old_env)
+        os.environ["PTV_PARENT_MUTATION_LOCK_KEY"] = key
+        os.environ["PTV_PARENT_MUTATION_LOCK_TOKEN"] = token
+        # Selection can wait arbitrarily long; refresh failure state only
+        # once the source mutation lease is held, before planning.
+        previous = _load_previous_run(root)
+        meaningful_previous = previous if _is_meaningful_run(previous) else None
 
     # Resolve dependency order and enforce unresolved-predecessor handling before source changes.
     planner_observed_meta: dict[str, PatchMeta] = {}
@@ -10035,6 +10111,7 @@ def _run_queue(
             root, chosen, failure_policy=failure_policy, metas=metas, history_replay_sha=history_replay_sha,
             preflight_failure_details=preflight_failure_details,
             no_validation=no_validation,
+            **({"deferred_terminal": deferred_terminal} if private is not None else {}),
         )
         local_duplicates = [*local_duplicates, *late_duplicates]
         for warning in late_duplicate_warnings:

@@ -440,7 +440,7 @@ def artifact_state_file(root: Path, name: str) -> Path:
     return root / "artifacts" / "patch_tool" / name
 
 
-def _atomic_json(path: Path, data: dict[str, Any]) -> None:
+def _atomic_json(path: Path, data: dict[str, Any], *, strict: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     tmp = Path(tmp_name)
@@ -450,8 +450,16 @@ def _atomic_json(path: Path, data: dict[str, Any]) -> None:
             fh.write("\n")
             fh.flush()
             try: os.fsync(fh.fileno())
-            except OSError: pass
+            except OSError:
+                if strict:
+                    raise
         os.replace(tmp, path)
+        if strict:
+            dirfd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(dirfd)
+            finally:
+                os.close(dirfd)
     finally:
         try: tmp.unlink()
         except FileNotFoundError: pass
@@ -469,7 +477,17 @@ def load_json_state(path: Path, default: dict[str, Any]) -> dict[str, Any]:
 
 def update_patch_ledger(root: Path, report: dict[str, Any]) -> dict[str, Any]:
     path = artifact_state_file(root, "PATCH_LEDGER.json")
-    ledger = load_json_state(path, {"format": "python-patch-tool-ledger", "format_version": 1, "entries": {}})
+    strict = report.get("private_runtime_v3") is True
+    default = {"format": "python-patch-tool-ledger", "format_version": 1, "entries": {}}
+    if strict and (path.exists() or path.is_symlink()):
+        if path.is_symlink() or not path.is_file():
+            raise ProjectStateError("unsafe PATCH ledger")
+        ledger = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_json_pairs)
+        if (not isinstance(ledger, dict) or ledger.get("format") != default["format"]
+                or ledger.get("format_version") != 1 or not isinstance(ledger.get("entries"), dict)):
+            raise ProjectStateError("invalid PATCH ledger; preserve existing evidence")
+    else:
+        ledger = load_json_state(path, default)
     entries = ledger.get("entries")
     if not isinstance(entries, dict): entries = {}; ledger["entries"] = entries
     run_id = str(report.get("run_id") or "")
@@ -496,7 +514,7 @@ def update_patch_ledger(root: Path, report: dict[str, Any]) -> dict[str, Any]:
             "run_count": int(old.get("run_count") or 0) + 1,
         }
     ledger["updated_at"] = now
-    _atomic_json(path, ledger)
+    _atomic_json(path, ledger, strict=strict)
     return ledger
 
 
