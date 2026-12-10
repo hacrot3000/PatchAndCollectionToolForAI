@@ -115,9 +115,14 @@ func agentFailureReceipt(call agentchat.ToolCallRecord) agentFailureEvidence {
   Reason string `json:"failure_reason"`
   Diagnosis string `json:"diagnosis_kind"`
  }
- if json.Unmarshal([]byte(call.Result),&receipt)==nil && agentFailureStatus(receipt.Status) &&
-  (receipt.RunID=="" || receipt.RunID==call.RunID) && (receipt.Name=="" || receipt.Name==out.PackageName) {
-  out.NativeStatus=receipt.Status
+ if json.Unmarshal([]byte(call.Result),&receipt)==nil {
+  // Compact feedback intentionally omits transport run/name. The exact
+  // ledger supplies identity; independent History still proves the outcome.
+  status:=agentFailedQueueReceiptStatus(call.Result)
+  if status==""||(receipt.RunID!=""&&receipt.RunID!=call.RunID)||(receipt.Name!=""&&receipt.Name!=out.PackageName){
+   out.Availability="receipt_status_or_identity_unverified";return out
+  }
+  out.NativeStatus=status
   out.RC=receipt.RC
   out.Reason=scrubAIContext(receipt.Reason,400)
   out.Diagnosis=scrubAIContext(receipt.Diagnosis,128)
@@ -301,6 +306,9 @@ func (s *Server) agentResolveFailedPatchObservation(store *agentchat.Store,x age
 // to the authenticated ledger and the receiver's verified execution root.
 func(s *Server) agentObserveBoundNativeFailure(call agentchat.ToolCallRecord,projectID string)agentFailureEvidence{
  out:=agentFailureReceipt(call)
+ // Preserve legacy result-limit recovery, but never allow conflicting
+ // compact/verbose status or identity to be silently replaced by History.
+ if out.Availability=="receipt_status_or_identity_unverified"&&!agentFailureLegacySizeFallback(call.Result){return out}
  identity,err:=patchtool.ReadProjectIdentity(s.Workspace)
  if err!=nil||identity.ID!=projectID||!s.agentFailureVerifyPackage(call) {
   out.Availability="project_or_package_unverified";return out
