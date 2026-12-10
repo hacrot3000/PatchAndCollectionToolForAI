@@ -348,9 +348,16 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   if ctx.Err()!=nil{return agentchat.ResponsesResult{},ctx.Err(),trace}
   if err==nil{
    if attemptStore!=nil && agentUCEToolEnabled(){
-    if current,e:=attemptStore.Get(sessionID,owner);e==nil && current.ProviderRun!=nil && current.ProviderRun.ID==runID{
-     projection:=agentchat.ProjectUCEWire(current.ProjectID,current.History,runID,runAttempt,replayPayload)
+    projection,proofErr:=attemptStore.SuccessfulUCEAttemptProjection(sessionID,owner,runID,runAttempt,digest)
+    if proofErr==nil&&projection!=nil{
      s.agentRecordUCEWireDelivery(owner,sessionID,projection)
+    }else{
+     // Preserve existing live-response confirmation of retained pairs
+     // when optional sidecar evidence could not be persisted. No archived
+     // authority is reconstructed from an unverified attempt.
+     if current,e:=attemptStore.Get(sessionID,owner);e==nil&&current.ProviderRun!=nil&&current.ProviderRun.ID==runID{
+      s.agentRecordUCEWireDelivery(owner,sessionID,agentchat.ProjectUCEWire(current.ProjectID,current.History,runID,runAttempt,replayPayload))
+     }
     }
    }
    if contextRecoveries>0{
