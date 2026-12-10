@@ -11,7 +11,7 @@ const PRESETS={
   cyan:{label:'Cyan',bg:'#164e63',fg:'#cffafe'},
   lime:{label:'Lime',bg:'#365314',fg:'#ecfccb'}
 };
-const MODE_LABELS={none:'None',all:'All',group:'Group'};
+const MODE_LABELS={none:'None',all:'All',group:'Group',split:'Split group'};
 let state={version:1,mode:'none',groups:[],assignments:{}};
 let stateFingerprint='';
 // Serialize reads and writes; an older poll cannot overwrite a completed assignment.
@@ -103,12 +103,12 @@ function renderHeaderMenu(){
   const label=MODE_LABELS[state.mode]||'None';
   headerTrigger.textContent='Broadcast: '+label+' ▾';
   headerTrigger.title='Keyboard broadcast mode: '+label;
-  headerTrigger.classList.toggle('broadcast-enabled',state.mode==='group');
+  headerTrigger.classList.toggle('broadcast-enabled',state.mode==='group'||state.mode==='split');
   headerTrigger.classList.toggle('broadcast-all',state.mode==='all');
   headerPop.replaceChildren();
 
   addHeaderLabel('MODE');
-  for(const mode of ['none','all','group']){
+  for(const mode of ['none','all','group','split']){
     const button=makeHeaderButton((state.mode===mode?'✓ ':'○ ')+(MODE_LABELS[mode]||mode),async()=>{
       await mutate({action:'set_mode',mode});
       closeHeaderMenu();
@@ -117,7 +117,7 @@ function renderHeaderMenu(){
       ?'Send each typed key to every running session'
       :mode==='group'
         ?'Send each typed key to running sessions in the source tab group'
-        :'Only the active source session receives typed input';
+        :mode==='split'?'Send each typed key only to writable running peers in the source split tree':'Only the active source session receives typed input';
   }
 
   addHeaderLabel('GROUPS');
@@ -185,7 +185,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape')closeHeaderM
 function applyState(next){
   const normalized={
     version:Number(next?.version||1),
-    mode:['none','all','group'].includes(next?.mode)?next.mode:'none',
+    mode:['none','all','group','split'].includes(next?.mode)?next.mode:'none',
     groups:Array.isArray(next?.groups)?next.groups.map(group=>({...group,environment:normalizeGroupEnvironment(group?.environment)})):[],
     assignments:next?.assignments&&typeof next.assignments==='object'?next.assignments:{}
   };
@@ -336,9 +336,15 @@ function warnInput(error){
   const now=Date.now();if(now-lastInputWarningAt<3000)return;lastInputWarningAt=now;
   console.warn('Broadcast input failed',error);
 }
+function splitBroadcastTargets(sourceID){
+  const ids=globalThis.TaskMenuSplit?.groupMemberIDs?.(sourceID)||[];
+  if(!ids.includes(sourceID))return [];
+  return ids.filter(id=>{const peer=app.views.get(id);return id!==sourceID&&peer&&!peer.closed&&!peer.tabReadOnly&&peer.canControl!==false&&peer.meta?.id===id&&peer.meta.status==='running';}).sort();
+}
 function broadcastTargetCount(view){
   if(state.mode==='none')return 0;
   const source=String(view?.meta?.id||'');
+  if(state.mode==='split')return splitBroadcastTargets(source).length;
   const groupID=state.assignments?.[source]||'';
   let count=0;
   for(const candidate of app.views.values()){
@@ -361,7 +367,7 @@ function confirmBroadcastInput(view,data){
   const lineCount=(String(data).match(/[\r\n]/g)||[]).length+1;
   const summary=String(data).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g,'').replace(/[\r\n]+/g,' ↵ ').slice(0,180);
   return window.confirm(
-    'Broadcast '+(state.mode==='all'?'All':'Group')+' will send this paste/input to '+targets+' other terminal'+(targets===1?'':'s')+'.\n\n'+
+    'Broadcast '+(MODE_LABELS[state.mode]||'None')+' will send this paste/input to '+targets+' other terminal'+(targets===1?'':'s')+'.\n\n'+
     lineCount+' line(s) · '+String(data).length+' characters\n'+summary+'\n\nSend to broadcast targets?'
   );
 }
@@ -386,14 +392,17 @@ function queueBroadcast(view,data,confirmed=false){
   if(!view||view.closed||view.tabReadOnly||view.canControl===false||app.browserLeaseLost||view.meta.status!=='running'||!data||state.mode==='none')return false;
   const sourceID=view.meta.id,mode=state.mode,groupID=state.assignments?.[sourceID]||'';
   if(mode==='group'&&!groupID)return false;
+  const splitTargets=mode==='split'?splitBroadcastTargets(sourceID):[];
+  if(mode==='split'&&(!splitTargets.length||splitTargets.length>128))return false;
   if(!confirmed&&!confirmBroadcastInput(view,data))return false;
   const previous=inputQueues.get(sourceID)||Promise.resolve();
   const next=previous.catch(()=>{}).then(()=>{
     // Never deliver queued keystrokes to a retargeted session or a new group.
     if(view.closed||view.tabReadOnly||view.canControl===false||app.browserLeaseLost||view.meta.id!==sourceID||view.meta.status!=='running'||state.mode!==mode||(mode==='group'&&state.assignments?.[sourceID]!==groupID))return;
+    if(mode==='split'&&JSON.stringify(splitBroadcastTargets(sourceID))!==JSON.stringify(splitTargets))return;
     return app.jsonFetch('/api/broadcast',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'input',source_id:sourceID,data,expected_mode:mode,expected_group_id:mode==='group'?groupID:''})
+      body:JSON.stringify({action:'input',source_id:sourceID,data,expected_mode:mode,expected_group_id:mode==='group'?groupID:'',...(mode==='split'?{split_target_ids:splitTargets}:{})})
     });
   }).catch(warnInput);
   inputQueues.set(sourceID,next);
@@ -405,6 +414,7 @@ function forwardCompletion(view,data,{replacesLine=false}={}){
   if(!view||view.closed||view.tabReadOnly||view.canControl===false||app.browserLeaseLost||view.meta.status!=='running')return false;
   if(app.sharedMode||state.mode==='none'||(state.mode==='group'&&!state.assignments?.[view.meta.id]))return true;
   if(!data)return true;
+  if(state.mode==='split'&&!splitBroadcastTargets(view.meta.id).length)return true;
   const targets=broadcastTargetCount(view);
   if(replacesLine&&targets>0&&!window.confirm(
     'This suggestion replaces the current command line on '+targets+
