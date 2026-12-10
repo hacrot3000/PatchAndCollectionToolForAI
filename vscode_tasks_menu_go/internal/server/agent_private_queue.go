@@ -28,11 +28,17 @@ func isAgentPrivateQueueName(name string)bool{
 func(s *Server) agentPrivateQueueName(ctx context.Context,o agentPrivateQueueOrigin)(string,error){
  if !s.Config.SharedServerEnabled||o.sessionID==""{return "",errors.New("private queue origin unavailable")}
  if e:=s.agentNativeQueueAdmission(ctx,o.owner);e!=nil{return "",e}
- scope,e:=s.agentArtifactOwnerScope(o.owner);if e!=nil{return "",e}
- ns:=sha256.Sum256([]byte("taskdeck-private-queue-v1\x00"+scope+"\x00"+o.sessionID))
+ prefix,e:=s.agentPrivateQueueConversationPrefix(o);if e!=nil{return "",e}
  var salt [16]byte
  if _,e=rand.Read(salt[:]);e!=nil{return "",e}
- return agentPrivateQueuePrefix+hex.EncodeToString(ns[:16])+"_"+hex.EncodeToString(salt[:])+".zip",nil
+ return prefix+hex.EncodeToString(salt[:])+agentPrivatePackageVaultSuffix,nil
+}
+
+func(s *Server) agentPrivateQueueConversationPrefix(o agentPrivateQueueOrigin)(string,error){
+ if !s.Config.SharedServerEnabled||o.sessionID==""{return "",errors.New("private queue origin unavailable")}
+ scope,e:=s.agentArtifactOwnerScope(o.owner);if e!=nil{return "",e}
+ ns:=sha256.Sum256([]byte("taskdeck-private-queue-v1\x00"+scope+"\x00"+o.sessionID))
+ return agentPrivateQueuePrefix+hex.EncodeToString(ns[:16])+"_",nil
 }
 
 // Never publish a new private item into a queue observed by a pre-upgrade

@@ -1,0 +1,79 @@
+package server
+
+import (
+ "crypto/sha256"
+ "encoding/hex"
+ "encoding/json"
+ "errors"
+ "io"
+ "os"
+ "path/filepath"
+ "strings"
+
+ "bletonfc/vscode_tasks_menu/internal/agentchat"
+)
+
+// Version marker distinguishes new vault-backed receipts from legacy
+// native copies. All names retain the existing private queue prefix.
+const agentPrivatePackageVaultSuffix="_vault1.zip"
+
+func agentPrivatePackageVaultName(name string)bool{
+ return isAgentPrivateQueueName(name)&&strings.HasSuffix(name,agentPrivatePackageVaultSuffix)
+}
+
+func(s *Server) agentPrivatePackagePath(origin agentPrivateQueueOrigin,name string,create bool)(string,error){
+ prefix,e:=s.agentPrivateQueueConversationPrefix(origin);if e!=nil{return "",e}
+ nonce,ok:=strings.CutPrefix(name,prefix)
+ if !ok||!strings.HasSuffix(nonce,agentPrivatePackageVaultSuffix)||filepath.Base(name)!=name{return "",errors.New("private package owner mismatch")}
+ nonce=strings.TrimSuffix(nonce,agentPrivatePackageVaultSuffix)
+ decoded,e:=hex.DecodeString(nonce);if e!=nil||len(decoded)!=16||hex.EncodeToString(decoded)!=nonce{return "",errors.New("invalid private package name")}
+ scope,e:=s.agentArtifactOwnerScope(origin.owner);if e!=nil{return "",e}
+ private,e:=aiPrivatePath(s.agentOwnerWorkspace());if e!=nil{return "",e}
+ raw,_:=json.Marshal([]string{"taskdeck-private-package-vault-v1",scope,origin.sessionID})
+ digest:=sha256.Sum256(raw)
+ base:=filepath.Dir(private)
+ // Never create state inside source or follow a replaced vault directory.
+ if create{if e=os.MkdirAll(base,0700);e!=nil{return "",e}}
+ info,e:=os.Lstat(base);if e!=nil||!info.IsDir()||info.Mode().Perm()&0077!=0{return "",errors.New("unsafe private package base")}
+ dir:=filepath.Join(base,"agent-package-vault-"+hex.EncodeToString(digest[:]))
+ if create{
+  if e=os.MkdirAll(dir,0700);e!=nil{return "",e}
+  // Ensure the newly created directory entry is itself durable.
+  parent,e:=os.Open(base);if e!=nil{return "",e}
+  e=parent.Sync();parent.Close();if e!=nil{return "",e}
+ }
+ info,e=os.Lstat(dir);if e!=nil||!info.IsDir()||info.Mode().Perm()&0077!=0{return "",errors.New("unsafe private package vault")}
+ return filepath.Join(dir,name),nil
+}
+
+func(s *Server) storeAgentPrivatePackage(origin agentPrivateQueueOrigin,name string,data []byte)error{
+ if len(data)==0||int64(len(data))>agentPackageDownloadMax{return errors.New("private package size out of bounds")}
+ path,e:=s.agentPrivatePackagePath(origin,name,true);if e!=nil{return e}
+ tmp,e:=os.CreateTemp(filepath.Dir(path),".package-");if e!=nil{return e}
+ defer os.Remove(tmp.Name())
+ if _,e=tmp.Write(data);e!=nil{tmp.Close();return e}
+ if e=tmp.Sync();e!=nil{tmp.Close();return e}
+ if e=tmp.Close();e!=nil{return e}
+ // A separate inode from the native queue/archives. No replace, no
+ // cross-owner digest deduplication, no write through hardlink aliases.
+ if e=os.Link(tmp.Name(),path);e!=nil{return e}
+ dir,e:=os.Open(filepath.Dir(path));if e!=nil{return e}
+ e=dir.Sync();dir.Close();return e
+}
+
+// Requires the canonical owner-scoped conversation receipt, not just a
+// package name/digest. The immutable copy is for download/evidence only;
+// it is never used for native dispatch or automatic requeue.
+func(s *Server) readAgentPrivatePackage(origin agentPrivateQueueOrigin,c agentchat.ToolCallRecord)([]byte,string,error){
+ if !agentDownloadablePatchReceipt(c){return nil,"",errors.New("invalid private package receipt")}
+ name:=filepath.Base(c.QueuePath)
+ path,e:=s.agentPrivatePackagePath(origin,name,false);if e!=nil{return nil,"",e}
+ st,e:=os.Lstat(path);if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()!=c.PackageSize{return nil,"",errors.New("private package unavailable")}
+ f,e:=os.Open(path);if e!=nil{return nil,"",e};defer f.Close()
+ opened,e:=f.Stat();if e!=nil||!os.SameFile(st,opened)||opened.Size()!=c.PackageSize{return nil,"",errors.New("private package changed")}
+ data,e:=io.ReadAll(io.LimitReader(f,c.PackageSize+1))
+ if e!=nil||int64(len(data))!=c.PackageSize{return nil,"",errors.New("private package read failed")}
+ digest:=sha256.Sum256(data)
+ if hex.EncodeToString(digest[:])!=c.PackageSHA256{return nil,"",errors.New("private package digest mismatch")}
+ return data,name,nil
+}

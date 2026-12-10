@@ -34,7 +34,9 @@ func(s *Server) agentReadDownloadPackage(c agentchat.ToolCallRecord)([]byte,stri
  if !agentDownloadablePatchReceipt(c){return nil,"",errors.New("package receipt unavailable")}
  name:=filepath.Base(c.QueuePath)
  candidates:=[][]string{{"patchs",name},{"patchs","patched",name}}
- if c.Status=="error"{candidates=append(candidates,[]string{"patchs","ignore","agent-failed-"+c.PackageSHA256+".zip"})}
+ // Shared private runs must not resolve digest-only aliases belonging
+ // to another user. Local failed retirement retains its old behavior.
+ if c.Status=="error"&&!s.Config.SharedServerEnabled{candidates=append(candidates,[]string{"patchs","ignore","agent-failed-"+c.PackageSHA256+".zip"})}
  for _,parts:=range candidates{
   root:=s.Workspace
   safe:=true
@@ -76,7 +78,16 @@ func(s *Server) agentChatPackageDownloadAPI(w http.ResponseWriter,r *http.Reques
  var record *agentchat.ToolCallRecord
  for i:=range x.ToolCalls{if x.ToolCalls[i].CallID==callID{if record!=nil{http.Error(w,"package not found",404);return};record=&x.ToolCalls[i]}}
  if record==nil{http.Error(w,"package not found",404);return}
- data,name,e:=s.agentReadDownloadPackage(*record);if e!=nil{http.Error(w,"verified package unavailable",404);return}
+ var data []byte
+ var name string
+ if s.Config.SharedServerEnabled&&agentPrivatePackageVaultName(filepath.Base(record.QueuePath)){
+  data,name,e=s.readAgentPrivatePackage(agentPrivateQueueOrigin{owner,id},*record)
+ }else{
+  // Legacy receipts keep exact-name workspace lookup; never migrate or
+  // infer a vault owner from a bare digest or a caller-supplied path.
+  data,name,e=s.agentReadDownloadPackage(*record)
+ }
+ if e!=nil{http.Error(w,"verified package unavailable",404);return}
  // Recheck live authorization immediately before releasing bytes.
  if e=s.agentLivePermissionAdmission(r.Context(),owner,identity.PermissionSettingsRead,identity.PermissionPatchView,identity.PermissionFilesRead);e!=nil{http.Error(w,"package access denied",403);return}
  w.Header().Set("Content-Type","application/zip")
