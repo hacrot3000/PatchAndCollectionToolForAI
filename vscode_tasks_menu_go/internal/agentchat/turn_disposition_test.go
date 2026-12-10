@@ -520,3 +520,74 @@ func TestAcknowledgedSuccessAmbiguousRecheckAtNoProgressLimit(t *testing.T){
  y.History=append(y.History,HistoryItem{Type:"assistant",Content:answer});RecordTurnDisposition(&y,answer)
  if !StandaloneAutoContinueCandidate(y)||y.Continuation.NoProgressTurns!=MaxContinuationNoWorkTurns{t.Fatal("explicit unfinished action did not resume")}
 }
+
+
+// Regression: Composer returned a successful checkpoint but omitted the
+// progress fence and used a standalone Markdown NEXT label.
+func TestTurnDispositionTerminalNextCheckpoint(t *testing.T){
+ report:="## Verified checkpoint (COLLECT C201)\n\n"+
+  "| Field | Value |\n|---|---|\n"+
+  "| CURRENT_CARD / NEXT_CARD | **AUD-11** |\n"+
+  "| AUDIT_DONE | **10/27** |\n"+
+  "| LOCAL_COMMIT_PENDING | **YES** |\n\n"+
+  "## AUD-10 evidence\nHandbook: AUD-10 = INVENTORIED. Native UCE: s=PASS.\n\n"+
+  "**NEXT:** AUD-11 — COLLECT "+ "\x60schedule_model.go\x60, \x60schedule_runtime.go\x60 (per card). Owner still needs **git commit** for handbook deltas."
+ x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+  ProviderRun:&ProviderRun{Kind:"feedback",Phase:"completed"},
+  History:[]HistoryItem{{Type:"user",Content:"Finish the audit."},{Type:"assistant",Content:report}}}
+ RecordTurnDisposition(&x,report)
+ if x.Continuation.Disposition!=TurnNeedsContinuation||
+  x.Continuation.Reason!="next_action_in_report"||
+  !strings.HasPrefix(x.Continuation.NextAction,"AUD-11 — COLLECT")||
+  !StandaloneAutoContinueCandidate(x){
+  t.Fatalf("unfinished checkpoint stranded: %+v",x.Continuation)
+ }
+ // A previously persisted UNKNOWN turn must recover without resending its
+ // acknowledged tool receipt or resetting independent scheduler counters.
+ x.Continuation=&TurnContinuation{Disposition:TurnUnknown,Reason:"unknown_model_turn",
+  ResponseDigest:turnHash(report),NoProgressTurns:2,RepeatedTurns:2}
+ got:=EffectiveTurnContinuation(x)
+ if got.Disposition!=TurnNeedsContinuation||got.NoProgressTurns!=2||got.RepeatedTurns!=2||
+  !StandaloneAutoContinueCandidate(x)||x.Continuation.Disposition!=TurnUnknown{
+  t.Fatalf("legacy checkpoint not recovered: %+v",got)
+ }
+ for _,mutate:=range []func(*Session){
+  func(z *Session){z.AutoContinueText=false},
+  func(z *Session){z.Status="cancelled"},
+  func(z *Session){z.ProviderRun.Phase="unknown"},
+  func(z *Session){z.History[len(z.History)-1].Content+=" changed"},
+  func(z *Session){z.ToolCalls=[]ToolCallRecord{{CallID:"unacknowledged",Status:"done",FeedbackStatus:"unknown"}}},
+ }{
+  z:=x;r:=*x.ProviderRun;z.ProviderRun=&r;z.History=append([]HistoryItem(nil),x.History...)
+  mutate(&z)
+  if StandaloneAutoContinueCandidate(z){t.Fatal("checkpoint recovery bypassed a safety fence")}
+ }
+}
+
+func TestTerminalNextReportActionBoundaries(t *testing.T){
+ for _,report:=range []string{
+  "Checkpoint saved.\nNEXT: COLLECT schedule_model.go",
+  "Checkpoint saved.\n**NEXT**: AUD-11: inspect schedule_runtime.go",
+  "Checkpoint saved.\n- **NEXT:** AUD-11 — COLLECT schedule_runtime.go",
+  "Checkpoint saved.\n__NEXT:__ đọc schedule_runtime.go",
+ }{
+  c:=AnalyzeTurnText(report)
+  if c.Disposition!=TurnNeedsContinuation||c.NextAction==""{t.Fatalf("lost next action: %q %+v",report,c)}
+ }
+ for _,report:=range []string{
+  "NEXT: none",
+  "NEXT: AUD-11 — wait for approval",
+  "NEXT:",
+  "Here is a sample: NEXT: COLLECT source.go",
+  "Example:\n> NEXT: COLLECT source.go",
+  "Example:\n\x60\x60\x60\nNEXT: COLLECT source.go\n\x60\x60\x60",
+  "Example:\n\x60\x60\x60\nNEXT: COLLECT source.go",
+  "Task complete. All work done.\nNEXT: COLLECT optional.go",
+  "I cannot proceed without your approval.\nNEXT: COLLECT source.go",
+ }{
+  c:=AnalyzeTurnText(report)
+  if c.Disposition==TurnNeedsContinuation||c.Disposition==TurnInProgress{
+   t.Fatalf("non-action or terminal report unexpectedly resumed: %q %+v",report,c)
+  }
+ }
+}
