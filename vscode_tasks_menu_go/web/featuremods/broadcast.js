@@ -14,6 +14,9 @@ const PRESETS={
 const MODE_LABELS={none:'None',all:'All',group:'Group'};
 let state={version:1,mode:'none',groups:[],assignments:{}};
 let stateFingerprint='';
+// Serialize reads and writes; an older poll cannot overwrite a completed assignment.
+let stateOperations=Promise.resolve();
+let refreshPending=null;
 let headerMenu=null;
 let headerTrigger=null;
 let headerPop=null;
@@ -58,7 +61,7 @@ function parseEnvironmentText(value){
   const out={};for(const raw of String(value||'').split(/\r?\n/)){if(!raw.trim()||raw.trimStart().startsWith('#'))continue;const index=raw.indexOf('=');if(index<1)throw new Error('Environment lines must use NAME=VALUE');const key=raw.slice(0,index).trim();if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))throw new Error('Invalid environment variable name: '+key);const item=raw.slice(index+1);if(item.includes('\0'))throw new Error('Environment value contains NUL: '+key);out[key]=item;}return out;
 }
 function groupByID(id){return (state.groups||[]).find(group=>group.id===id)||null;}
-function groupForSession(id){return groupByID(state.assignments?.[id]||'');}
+function groupForSession(id){return id&&Object.prototype.hasOwnProperty.call(state.assignments,id)?groupByID(state.assignments[id]):null;}
 function presetFor(group){return PRESETS[group?.preset]||PRESETS.slate;}
 function assignedCount(groupID){return Object.values(state.assignments||{}).filter(id=>id===groupID).length;}
 
@@ -186,6 +189,8 @@ function applyState(next){
     groups:Array.isArray(next?.groups)?next.groups.map(group=>({...group,environment:normalizeGroupEnvironment(group?.environment)})):[],
     assignments:next?.assignments&&typeof next.assignments==='object'?next.assignments:{}
   };
+  const validGroups=new Set(normalized.groups.map(group=>group.id));
+  normalized.assignments=Object.fromEntries(Object.entries(normalized.assignments).filter(([id,group])=>id&&validGroups.has(group)));
   const fingerprint=JSON.stringify(normalized);
   if(fingerprint===stateFingerprint)return;
   state=normalized;stateFingerprint=fingerprint;
@@ -193,16 +198,27 @@ function applyState(next){
   window.dispatchEvent(new CustomEvent('taskmenu:broadcast-state',{detail:{state}}));
 }
 
+function serializeStateOperation(operation){
+  const result=stateOperations.then(operation);
+  stateOperations=result.catch(()=>{});
+  return result;
+}
 async function refreshState(){
   if(app.sharedMode)return state;
-  applyState(await app.jsonFetch('/api/broadcast'));return state;
+  if(refreshPending)return refreshPending;
+  refreshPending=serializeStateOperation(async()=>{
+    applyState(await app.jsonFetch('/api/broadcast'));return state;
+  });
+  try{return await refreshPending;}finally{refreshPending=null;}
 }
 async function mutate(payload){
   if(app.sharedMode)throw new Error('Broadcast is unavailable in shared-server mode');
-  const next=await app.jsonFetch('/api/broadcast',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+  return serializeStateOperation(async()=>{
+    const next=await app.jsonFetch('/api/broadcast',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+    });
+    applyState(next);return state;
   });
-  applyState(next);return state;
 }
 
 function closeDialog(result,resolve){
@@ -281,8 +297,9 @@ async function editGroup(group){
   else await mutate({action:'update_group',group_id:group.id,name:result.name,preset:result.preset,environment:result.environment});
 }
 async function assign(view,groupID){
-  if(!view||view.closed)return;
+  if(!view||view.closed||!view.meta?.id)return;
   await mutate({action:'assign',session_id:view.meta.id,group_id:groupID||''});
+  if(!view.closed)applyTabStyle(view);
 }
 async function removeFromGroup(view){return assign(view,'');}
 async function startGroupTerminal(group){
@@ -299,8 +316,8 @@ async function startGroupTerminal(group){
 }
 
 function contextActions(view){
-  const current=state.assignments?.[view.meta.id]||'';
-  const actions=[];
+  const current=groupForSession(view.meta.id)?.id||'';
+  const actions=[{label:current?'○ No group':'✓ No group',title:'Leave this terminal ungrouped (no Group broadcast)',run:()=>removeFromGroup(view)}];
   for(const group of state.groups||[]){
     const preset=presetFor(group);
     actions.push({
@@ -348,56 +365,7 @@ function confirmBroadcastInput(view,data){
     lineCount+' line(s) · '+String(data).length+' characters\n'+summary+'\n\nSend to broadcast targets?'
   );
 }
-function queueBroadcast(view,data,confirmed=false){
-  if(!view||view.closed||view.meta.status!=='running'||!data||state.mode==='none')return false;
-  if(state.mode==='group'&&!state.assignments?.[view.meta.id])return false;
-  if(!confirmed&&!confirmBroadcastInput(view,data))return false;
-  const previous=inputQueues.get(view.meta.id)||Promise.resolve();
-  const next=previous.catch(()=>{}).then(()=>app.jsonFetch('/api/broadcast',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({action:'input',source_id:view.meta.id,data})
-  })).catch(warnInput);
-  inputQueues.set(view.meta.id,next);
-  return true;
-}
-// Programmatic autocomplete writes bypass term.onData. They must traverse the
-// same per-source queue as ordinary keys, before any subsequent broadcast Enter.
-function forwardCompletion(view,data,{replacesLine=false}={}){
-  if(!view||view.closed||view.meta.status!=='running')return false;
-  if(app.sharedMode||state.mode==='none'||(state.mode==='group'&&!state.assignments?.[view.meta.id]))return true;
-  if(!data)return true;
-  const targets=broadcastTargetCount(view);
-  if(replacesLine&&targets>0&&!window.confirm(
-    'This suggestion replaces the current command line on '+targets+
-    ' other broadcast terminal(s). Their prompt and cursor may differ. Continue?'
-  ))return false;
-  // A rejected broadcast paste must reject the local completion as well.
-  // Do not send either stream when confirmation is declined.
-  return queueBroadcast(view,data);
-}
-function installInputHook(view){
-  const old=inputHooks.get(view.meta.id);
-  if(old?.view===view)return;
-  try{old?.disposable?.dispose();}catch{}
-  const disposable=view.term.onData(data=>{
-    // The core input interceptor runs before this handler. Agent directives
-    // and other reserved input are deliberately local to TaskDeck.
-    if(view.smartTerminalInputIntercepted)return;
-    queueBroadcast(view,data);
-  });
-  inputHooks.set(view.meta.id,{view,disposable});
-  applyTabStyle(view);
-}
-
-if(!app.sharedMode){
-  window.addEventListener('taskmenu:session',event=>{const view=event.detail?.view;if(view)installInputHook(view);});
-  for(const view of app.views.values())installInputHook(view);
-  if(!installHeaderMenu()){
-    window.addEventListener('taskmenu:tasks',()=>installHeaderMenu(),{once:true});
-  }
-  await refreshState().catch(error=>console.warn('Cannot load broadcast state',error));
-  setInterval(()=>refreshState().catch(()=>{}),2000);
-}
+// Publish before the initial refresh dispatches taskmenu:broadcast-state.
 
 globalThis.TaskMenuBroadcast={
   get state(){return state;},
@@ -413,3 +381,69 @@ globalThis.TaskMenuBroadcast={
   groupForSession,
   forwardCompletion
 };
+
+function queueBroadcast(view,data,confirmed=false){
+  if(!view||view.closed||view.tabReadOnly||view.canControl===false||app.browserLeaseLost||view.meta.status!=='running'||!data||state.mode==='none')return false;
+  const sourceID=view.meta.id,mode=state.mode,groupID=state.assignments?.[sourceID]||'';
+  if(mode==='group'&&!groupID)return false;
+  if(!confirmed&&!confirmBroadcastInput(view,data))return false;
+  const previous=inputQueues.get(sourceID)||Promise.resolve();
+  const next=previous.catch(()=>{}).then(()=>{
+    // Never deliver queued keystrokes to a retargeted session or a new group.
+    if(view.closed||view.tabReadOnly||view.canControl===false||app.browserLeaseLost||view.meta.id!==sourceID||view.meta.status!=='running'||state.mode!==mode||(mode==='group'&&state.assignments?.[sourceID]!==groupID))return;
+    return app.jsonFetch('/api/broadcast',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'input',source_id:sourceID,data,expected_mode:mode,expected_group_id:mode==='group'?groupID:''})
+    });
+  }).catch(warnInput);
+  inputQueues.set(sourceID,next);
+  return true;
+}
+// Programmatic autocomplete writes bypass term.onData. They must traverse the
+// same per-source queue as ordinary keys, before any subsequent broadcast Enter.
+function forwardCompletion(view,data,{replacesLine=false}={}){
+  if(!view||view.closed||view.tabReadOnly||view.canControl===false||app.browserLeaseLost||view.meta.status!=='running')return false;
+  if(app.sharedMode||state.mode==='none'||(state.mode==='group'&&!state.assignments?.[view.meta.id]))return true;
+  if(!data)return true;
+  const targets=broadcastTargetCount(view);
+  if(replacesLine&&targets>0&&!window.confirm(
+    'This suggestion replaces the current command line on '+targets+
+    ' other broadcast terminal(s). Their prompt and cursor may differ. Continue?'
+  ))return false;
+  // A rejected broadcast paste must reject the local completion as well.
+  // Do not send either stream when confirmation is declined.
+  return queueBroadcast(view,data);
+}
+function installInputHook(view){
+  const old=inputHooks.get(view.meta.id);
+  if(old?.view===view){applyTabStyle(view);return;}
+  // In-place task restarts reuse xterm but change the backend session ID.
+  for(const [id,hook] of inputHooks){
+    if(hook.view===view&&id!==view.meta.id){
+      try{hook.disposable?.dispose();}catch{}
+      inputHooks.delete(id);inputQueues.delete(id);
+    }
+  }
+  try{old?.disposable?.dispose();}catch{}
+  const disposable=view.term.onData(data=>{
+    // The core input interceptor runs before this handler. Agent directives
+    // and other reserved input are deliberately local to TaskDeck.
+    if(view.smartTerminalInputIntercepted)return;
+    queueBroadcast(view,data);
+  });
+  inputHooks.set(view.meta.id,{view,disposable});
+  applyTabStyle(view);
+}
+
+if(!app.sharedMode){
+  window.addEventListener('taskmenu:session',event=>{const view=event.detail?.view;if(view)installInputHook(view);});
+  window.addEventListener('taskmenu:session-retargeted',event=>{
+    const view=event.detail?.view;if(view){installInputHook(view);refreshState().catch(()=>{});}
+  });
+  for(const view of app.views.values())installInputHook(view);
+  if(!installHeaderMenu()){
+    window.addEventListener('taskmenu:tasks',()=>installHeaderMenu(),{once:true});
+  }
+  await refreshState().catch(error=>console.warn('Cannot load broadcast state',error));
+  setInterval(()=>refreshState().catch(()=>{}),2000);
+}
