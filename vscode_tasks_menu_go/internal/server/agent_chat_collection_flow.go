@@ -363,6 +363,12 @@ func (s *Server) agentChatRunCollection(
 			if json.Unmarshal([]byte(observed), &probe) == nil && strings.EqualFold(probe.Status, "PASS") && probe.ResultZip != "" {
 				if catalog, refErr := s.agentProjectUCECollectRefs(x.Owner, x.ID, identity, probe.ResultZip, observed); refErr == nil && catalog != "" {
 					observed = withUCECatalog(observed, catalog)
+				} else {
+					observed=agentUCECollectWithoutCatalog(observed,refErr)
+					if refErr!=nil{
+						x.AppendEvent("uce_catalog_failed","requesting_ai",callID,"CATALOG_UNAVAILABLE")
+						s.recordAgentDebugEvent(x.Owner,x.ID,callID,"uce_coverage","catalog.unavailable","CATALOG_UNAVAILABLE","Native read succeeded; UCE catalog registration or binding failed")
+					}
 				}
 			}
 		}
