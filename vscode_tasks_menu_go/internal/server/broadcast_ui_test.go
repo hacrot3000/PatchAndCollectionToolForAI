@@ -19,7 +19,7 @@ func TestBroadcastFeatureModule(t *testing.T) {
 		"if(!host)return false;",
 		"window.addEventListener('taskmenu:tasks',()=>installHeaderMenu(),{once:true})",
 		"const existing=host.querySelector('.broadcast-menu')",
-		"for(const mode of ['none','all','group'])",
+		"for(const mode of ['none','all','group','split'])",
 		"const disposable=view.term.onData(data=>{",
 		"if(view.smartTerminalInputIntercepted)return",
 		"function forwardCompletion(view,data,{replacesLine=false}={})",
