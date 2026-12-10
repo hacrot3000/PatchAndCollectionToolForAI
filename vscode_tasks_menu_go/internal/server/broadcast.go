@@ -20,6 +20,7 @@ type broadcastRequest struct {
 	Data        string            `json:"data,omitempty"`
 	ExpectedMode string           `json:"expected_mode,omitempty"`
 	ExpectedGroupID string        `json:"expected_group_id,omitempty"`
+	SplitTargetIDs []string        `json:"split_target_ids,omitempty"`
 }
 
 func (s *Server) broadcastStateAPI(w http.ResponseWriter, r *http.Request) {
@@ -252,6 +253,32 @@ func (s *Server) broadcastInput(w http.ResponseWriter, req broadcastRequest) {
 		return
 	}
 
+	// Split trees belong to the controlling browser. Never expand its explicit
+	// peer snapshot to All or a named group, even for old clients.
+	var splitTargets map[string]bool
+	if state.Mode == broadcastModeSplit {
+		if s.Config.SharedServerEnabled || req.ExpectedMode != broadcastModeSplit || len(req.SplitTargetIDs) == 0 || len(req.SplitTargetIDs) > 128 {
+			http.Error(w, "explicit split peers required", http.StatusBadRequest)
+			return
+		}
+		splitTargets = make(map[string]bool, len(req.SplitTargetIDs))
+		for _, id := range req.SplitTargetIDs {
+			if id == "" || id != strings.TrimSpace(id) || id == sourceID || splitTargets[id] {
+				http.Error(w, "invalid split peer", http.StatusBadRequest)
+				return
+			}
+			meta, ok := s.Sessions.Metadata(id)
+			if !ok || meta.Status != "running" {
+				http.Error(w, "split peer no longer running; input not forwarded", http.StatusConflict)
+				return
+			}
+			splitTargets[id] = true
+		}
+	} else if len(req.SplitTargetIDs) != 0 {
+		http.Error(w, "split peers outside split mode", http.StatusConflict)
+		return
+	}
+
 	sourceGroup := ""
 	if state.Mode == broadcastModeGroup {
 		group, assigned := broadcastGroupForSession(state, sourceID)
@@ -266,6 +293,9 @@ func (s *Server) broadcastInput(w http.ResponseWriter, req broadcastRequest) {
 	failed := make([]string, 0)
 	for _, meta := range s.Sessions.List() {
 		if meta.ID == sourceID || meta.Status != "running" {
+			continue
+		}
+		if state.Mode == broadcastModeSplit && !splitTargets[meta.ID] {
 			continue
 		}
 		if state.Mode == broadcastModeGroup && state.Assignments[meta.ID] != sourceGroup {
