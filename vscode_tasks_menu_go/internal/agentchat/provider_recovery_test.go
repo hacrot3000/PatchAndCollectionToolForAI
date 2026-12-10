@@ -36,14 +36,14 @@ func TestConfiguredAdapterCLP20BoundedRecovery(t *testing.T){
  for _,api:=range []string{"responses","chat_completions"}{
   for _,tc:=range []struct{name string; mode RetryMode;initial int;seq []*ProviderError;want []int;success bool}{
    {"progressive",RetryUnlimited,65536,[]*ProviderError{contextErr,contextErr,contextErr},[]int{65536,32768,16384,8192},true},
-   {"bounded",RetryUnlimited,65536,[]*ProviderError{contextErr,contextErr,contextErr,contextErr},[]int{65536,32768,16384,8192},false},
+   {"bounded_rewrite_unlimited_retry",RetryUnlimited,65536,[]*ProviderError{contextErr,contextErr,contextErr,contextErr},[]int{65536,32768,16384,8192,8192},true},
    {"off",RetryOff,65536,[]*ProviderError{contextErr},[]int{65536},false},
    {"unset_mode","",65536,[]*ProviderError{contextErr},[]int{65536},false},
-   {"minimum",RetryUnlimited,8192,[]*ProviderError{contextErr},[]int{8192},false},
-   {"generic",RetryUnlimited,65536,[]*ProviderError{generic},[]int{65536},false},
-   {"ambiguous",RetryUnlimited,65536,[]*ProviderError{ambiguous},[]int{65536},false},
+   {"minimum",RetryUnlimited,8192,[]*ProviderError{contextErr},[]int{8192,8192},true},
+   {"generic",RetryUnlimited,65536,[]*ProviderError{generic},[]int{65536,65536},true},
+   {"ambiguous",RetryUnlimited,65536,[]*ProviderError{ambiguous},[]int{65536,65536},true},
    {"incomplete",RetryLimited,8192,[]*ProviderError{incomplete,timeout},[]int{8192,16384,16384},true},
-   {"incomplete_twice",RetryUnlimited,8192,[]*ProviderError{incomplete,incomplete},[]int{8192,16384},false},
+   {"incomplete_twice",RetryUnlimited,8192,[]*ProviderError{incomplete,incomplete},[]int{8192,16384,16384},true},
   }{
    t.Run(api+"/"+tc.name,func(t *testing.T){
     provider:=ProviderConfig{ID:"gpt",APIType:api,Models:[]ModelConfig{{ID:"gpt-model",MaxOutputTokens:65536}}}

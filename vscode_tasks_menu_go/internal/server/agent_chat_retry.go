@@ -89,8 +89,7 @@ func agentRetryCode(err error)string{
 // in) with both more headroom and a succinct, explicit completion budget.
 // No untrusted partial output is inserted into history, no tool call from an
 // incomplete response is executed, and the durable canonical payload is kept.
-// The next incomplete error is terminal EVEN for RetryUnlimited: rerunning
-// the same enormous task indefinitely wastes tokens and never makes progress.
+// Further errors in Unlimited retry the last safe payload without rewriting it.
 const agentMaxContextRecoveries = agentchat.MaxContextRecoveries
 
 func agentContextLimitRejected(err error) bool { return agentchat.ContextLimitRejected(err) }
@@ -194,8 +193,7 @@ func agentRetryContextPayloadWithPins(payload []byte,pins map[string]string)([]b
 // agentChatProviderWithRetry runs one 600-second-scoped provider attempt at a
 // time. A limited retry means ONE initial attempt + FIVE retries 10s apart.
 // Unlimited transport retries stop on success, Stop or shutdown. A repeated
-// max_output_tokens error is different: at most one guided recovery request
-// is allowed, even in unlimited mode. Native Patch execution is NEVER replayed.
+// max_output_tokens error permits one guided payload rewrite; Unlimited keeps retrying. Native Patch execution is NEVER replayed.
 func (s *Server) agentChatProviderWithRetry(ctx context.Context,owner,sessionID string,p agentchat.ProviderConfig,key string,payload []byte)(agentchat.ResponsesResult,error,string){
  return s.agentChatProviderWithRetryUsingWait(ctx,owner,sessionID,p,key,payload,waitLegacyProviderRetry)
 }
@@ -249,6 +247,8 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   if attempt>1&&attemptStore!=nil{
    current,e:=attemptStore.Get(sessionID,owner)
    if e!=nil{return agentchat.ResponsesResult{},e,""}
+   mode=current.RetryMode
+   if mode!=agentchat.RetryUnlimited&&mode!=agentchat.RetryLimited{return agentchat.ResponsesResult{},context.Canceled,""}
    if current.ProviderRun!=nil&&current.ProviderRun.ID==runID&&current.ProviderRun.CollectionAutoResume&&!agentchat.CollectionAutoResumeConsent(current){
     return agentchat.ResponsesResult{},agentchat.ErrCollectionReplanRevoked,""
    }
@@ -377,9 +377,10 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   if mode==agentchat.RetryOff||(mode==agentchat.RetryLimited&&attempt>=6)||ctx.Err()!=nil{
    return result,err,trace
   }
+  var pe *agentchat.ProviderError
   if agentContextLimitRejected(err){
    if contextRecoveries>=agentMaxContextRecoveries{
-    s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","context_budget.exhausted",agentRetryFailureDetail(err),"Stopped after three progressively reduced stateless requests were rejected; inspect model limits and mandatory current input. Native tool receipt preserved.")
+    if mode==agentchat.RetryUnlimited{goto retryWait}
     return result,err,trace
    }
    // Full Context First: after the first confirmed length rejection,
@@ -399,9 +400,10 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    }
    if !ok{
     s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","context_budget.minimum",agentRetryFailureDetail(err),"No safely smaller stateless request remains; mandatory current input and receipt cannot be discarded. Check provider limits or use a narrower next task.")
+    if mode==agentchat.RetryUnlimited{goto retryWait}
     return result,err,trace
    }
-   if _,e:=agentchat.MeasureProviderPayload(p.APIType,reduced);e!=nil{return result,err,trace}
+   if _,e:=agentchat.MeasureProviderPayload(p.APIType,reduced);e!=nil{if mode==agentchat.RetryUnlimited{goto retryWait};return result,err,trace}
    // Distinguish output-only recovery from actual input projection changes.
    // Compare the exact serialized input, not token estimates or cache hits.
    var previousWire,nextWire struct{Input json.RawMessage}
@@ -418,21 +420,19 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
   }else if !agentchat.ProviderRetryAllowed(mode,err){
    return result,err,trace
   }
-  var pe *agentchat.ProviderError
   if errors.As(err,&pe)&&pe.Code=="RESPONSE_INCOMPLETE"&&pe.ProviderErrorCode=="max_output_tokens"{
    if incompleteRecoverySent{
-    pe.Retryable=false
-    pe.Message="Provider exhausted max_output_tokens again after one bounded recovery attempt; split the task into smaller steps or check the model output limit"
-    s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","output_budget.exhausted","RESPONSE_INCOMPLETE",pe.Message)
+    if mode==agentchat.RetryUnlimited{goto retryWait}
     return result,err,trace
    }
    constrained,nextLimit,ok:=agentRetryConstrainedOutputPayload(replayPayload,p)
-   if !ok{return result,err,trace}
-   if _,e:=agentchat.MeasureProviderPayload(p.APIType,constrained);e!=nil{return result,err,trace}
+   if !ok{if mode==agentchat.RetryUnlimited{goto retryWait};return result,err,trace}
+   if _,e:=agentchat.MeasureProviderPayload(p.APIType,constrained);e!=nil{if mode==agentchat.RetryUnlimited{goto retryWait};return result,err,trace}
    replayPayload=constrained
    incompleteRecoverySent=true
    s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","output_budget.recovery","","Retrying one bounded response with output budget "+strconv.Itoa(nextLimit)+" and concise completion guidance; no incomplete tool result was executed")
   }
+ retryWait:
   next:=time.Now().UTC().Add(agentRetryDelay)
   agentRetryPublish(runtimeScope,owner,sessionID,agentRetryProgress{
    Mode:mode,Attempt:attempt,Remaining:remaining,Phase:"waiting",

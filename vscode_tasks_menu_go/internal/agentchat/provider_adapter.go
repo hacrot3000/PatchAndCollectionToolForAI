@@ -396,23 +396,26 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 		recovery:=""
 		nextPayload:=payload
 		if ContextLimitRejected(err){
-			if contextRecoveries>=MaxContextRecoveries{return result,streamedText,publishedCalls,err}
 			reduced,ok:=RetryReducedOutputReservation(payload)
-			if !ok{return result,streamedText,publishedCalls,err}
-			if _,e:=MeasureProviderPayload(resolved.Config.APIType,reduced);e!=nil{return result,streamedText,publishedCalls,err}
-			nextPayload=reduced
-			contextRecoveries++
-			recovery="context_output_reservation"
+			if contextRecoveries>=MaxContextRecoveries{ok=false}
+			if ok{_,e:=MeasureProviderPayload(resolved.Config.APIType,reduced);ok=e==nil}
+			if ok{
+				nextPayload=reduced
+				contextRecoveries++
+				recovery="context_output_reservation"
+			}else if spec.RetryMode!=RetryUnlimited{return result,streamedText,publishedCalls,err}
 		}else{
 			var pe *ProviderError
 			if errors.As(err,&pe)&&pe.Code=="RESPONSE_INCOMPLETE"&&pe.ProviderErrorCode=="max_output_tokens"{
-				if incompleteRecoverySent||!runProviderRetryAllowed(spec.RetryMode,attempt,err){return result,streamedText,publishedCalls,err}
+				if !runProviderRetryAllowed(spec.RetryMode,attempt,err){return result,streamedText,publishedCalls,err}
 				constrained,_,ok:=RetryConstrainedOutputPayload(payload,resolved.Config)
-				if !ok{return result,streamedText,publishedCalls,err}
-				if _,e:=MeasureProviderPayload(resolved.Config.APIType,constrained);e!=nil{return result,streamedText,publishedCalls,err}
-				nextPayload=constrained
-				incompleteRecoverySent=true
-				recovery="bounded_output"
+				if incompleteRecoverySent{ok=false}
+				if ok{_,e:=MeasureProviderPayload(resolved.Config.APIType,constrained);ok=e==nil}
+				if ok{
+					nextPayload=constrained
+					incompleteRecoverySent=true
+					recovery="bounded_output"
+				}else if spec.RetryMode!=RetryUnlimited{return result,streamedText,publishedCalls,err}
 			}else if !runProviderRetryAllowed(spec.RetryMode,attempt,err){
 				return result,streamedText,publishedCalls,err
 			}

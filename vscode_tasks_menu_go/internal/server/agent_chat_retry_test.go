@@ -147,7 +147,7 @@ func TestAgentUnlimitedRetriesIncompleteByExpandingOutputBudget(t *testing.T){
  if agentRetrySnapshot(s.Workspace,"local",id)!=nil{t.Fatal("progress state leaked")}
 }
 
-func TestAgentUnlimitedStopsAtConfiguredOutputCap(t *testing.T){
+func TestAgentUnlimitedRetriesAtConfiguredOutputCap(t *testing.T){
  s,id:=newAgentConversationFixture(t,"stateless")
  store,err:=s.agentChatStore()
  if err!=nil{t.Fatal(err)}
@@ -159,13 +159,14 @@ func TestAgentUnlimitedStopsAtConfiguredOutputCap(t *testing.T){
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
   calls++
   if calls==2&&!strings.Contains(string(payload),"OUTPUT-BOUND RECOVERY"){t.Fatal("recovery request must have explicit bounded-output guidance")}
-  if calls>2{t.Fatalf("identical max_output_tokens failure retried indefinitely: %d",calls)}
+  if calls==3{return agentchat.ResponsesResult{Text:"Recovered"},nil}
+  if calls>3{t.Fatal("unexpected attempt")}
   return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"RESPONSE_INCOMPLETE",ProviderErrorCode:"max_output_tokens",Retryable:true}
  }
  _,err,_=s.agentChatCallForOwner(context.Background(),"local",id,
   agentchat.ProviderConfig{ID:"fake",APIType:"responses",Models:[]agentchat.ModelConfig{{ID:"model",MaxOutputTokens:4096}}},
   "key",[]byte(`{"model":"model","store":false,"input":[{"role":"user","content":"original task"}],"max_output_tokens":4096}`))
- if err==nil||calls!=2{t.Fatalf("hard output cap must stop after one guided recovery: calls=%d err=%v",calls,err)}
+ if err!=nil||calls!=3{t.Fatalf("hard output cap must not stop retry: calls=%d err=%v",calls,err)}
 }
 
 func agentContextRecoveryFixture(t *testing.T) []byte {
@@ -213,9 +214,9 @@ func TestAgentContextRecoveryIsBoundedAndOptIn(t *testing.T){
  for _,tc:=range []struct{name string;mode agentchat.RetryMode;code string;rejects int;alwaysFail bool;want int}{
   {"success",agentchat.RetryUnlimited,"context_length_exceeded",1,false,2},
   {"progressive",agentchat.RetryUnlimited,"context_length_exceeded",2,false,3},
-  {"bounded",agentchat.RetryUnlimited,"context_window_exceeded",4,true,4},
+  {"bounded_rewrites",agentchat.RetryUnlimited,"context_window_exceeded",4,false,5},
   {"off",agentchat.RetryOff,"context_length_exceeded",1,true,1},
-  {"generic_400",agentchat.RetryUnlimited,"invalid_request_error",1,true,1},
+  {"generic_400",agentchat.RetryUnlimited,"invalid_request_error",1,false,2},
  }{
   t.Run(tc.name,func(t *testing.T){
    s,id:=newAgentConversationFixture(t,"stateless")
@@ -237,8 +238,8 @@ func TestAgentContextRecoveryIsBoundedAndOptIn(t *testing.T){
     if calls>tc.want{t.Fatalf("unexpected attempt %d",calls)}
     var wire struct{Input json.RawMessage `json:"input"`;Output int `json:"max_output_tokens"`}
     if err:=json.Unmarshal(payload,&wire);err!=nil{t.Fatal(err)}
-    if calls>1&&(len(wire.Input)>previousInput||wire.Output>previousOutput||(len(wire.Input)==previousInput&&wire.Output==previousOutput)){t.Fatal("recovery did not strictly reduce input or output")}
-    if calls==2 {
+    if calls>1&&calls<=4&&tc.code!="invalid_request_error"&&(len(wire.Input)>previousInput||wire.Output>previousOutput||(len(wire.Input)==previousInput&&wire.Output==previousOutput)){t.Fatal("recovery did not strictly reduce input or output")}
+    if calls==2&&tc.code!="invalid_request_error" {
      var first struct{Input json.RawMessage;Output int `json:"max_output_tokens"`}
      if json.Unmarshal(original,&first)!=nil||string(first.Input)!=string(wire.Input)||wire.Output!=first.Output/2{
       t.Fatal("first length rejection must reduce reservation without compacting input")

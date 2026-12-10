@@ -185,6 +185,7 @@ func TestAgentCLP20CrossPipelineRetryMatrix(t *testing.T) {
 						if mode == agentchat.RetryOff || ((tc.name == "forbidden" || tc.name == "forbidden_stop") && mode != agentchat.RetryUnlimited) {
 							want, success = 1, false
 						}
+						if mode==agentchat.RetryUnlimited&&(tc.name=="permanent"||tc.name=="ambiguous_forbidden"){want,success=2,true}
 						if mode == agentchat.RetryLimited && want > 6 {
 							want, success = 6, false
 						}

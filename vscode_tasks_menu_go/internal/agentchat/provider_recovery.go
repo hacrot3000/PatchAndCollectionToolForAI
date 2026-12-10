@@ -125,18 +125,16 @@ func ProviderTransportRetryable(err error)bool{
 }
 
 
-// ProviderRetryAllowed applies the owner's explicit retry mode to a transport
-// outcome. A real HTTP 403 can be temporary when the gateway changes the
-// model entitlement of the same token. Unlimited means keep waiting for that
-// entitlement, not bypass it: retain the original provider, credential,
-// model and payload. Never treat a local permission denial, a model refusal
-// in a successful HTTP response, or an ambiguous outcome as this exception.
+// Unlimited retries any provider invocation failure under the same live
+// authority. Local admission is not a provider error and cannot be bypassed.
+// Retrying inference does not authorize replay of a native side effect.
 func ProviderRetryAllowed(mode RetryMode, err error) bool {
  if mode!=RetryLimited && mode!=RetryUnlimited{return false}
  if err==nil||errors.Is(err,context.Canceled){return false}
  if mode==RetryUnlimited {
   var pe *ProviderError
-  if errors.As(err,&pe)&&pe.Code=="PROVIDER_HTTP_403"&&pe.Stage=="provider_http"&&pe.HTTPStatus==403&&!pe.Ambiguous{return true}
+  if errors.As(err,&pe)&&(pe.Stage=="provider_admission"||pe.Stage=="provider_prepare"){return false}
+  return true
  }
  return ProviderTransportRetryable(err)
 }
