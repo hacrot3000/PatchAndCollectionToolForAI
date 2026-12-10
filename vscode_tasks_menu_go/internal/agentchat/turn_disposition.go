@@ -132,7 +132,44 @@ func AmbiguousBlockerRecheck(x Session)bool{
  if c==nil||x.Status!="completed"||x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||len(x.History)==0{return false}
  last:=x.History[len(x.History)-1]
  if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=c.ResponseDigest{return false}
- return AmbiguousTurnStatusCheckAllowed(c,x.History)||AcknowledgedSuccessAmbiguousRecheck(x)
+ return AmbiguousTurnStatusCheckAllowed(c,x.History)||AcknowledgedSuccessAmbiguousRecheck(x)||NativeObservationAmbiguousRecheck(x)
+}
+
+// A completed native COLLECT observation may be unsuccessful, partial or
+// compact; it is still a delivered observation, not an objective-progress
+// receipt. Permit one status-only clarification at the historical no-work
+// limit even when the model omitted next_action. Require the exact current
+// canonical pair and server journal transitions, never a model claim.
+func NativeObservationAmbiguousRecheck(x Session)bool{
+ c:=EffectiveTurnContinuation(x)
+ r:=x.ProviderRun
+ if x.TaskPlan!=nil||x.Owner!="local"||x.Archived||x.Status!="completed"||
+  c==nil||c.Disposition!=TurnUnknown||c.Reason!="ambiguous_blocker_report"||
+  c.NoProgressTurns<MaxContinuationNoWorkTurns||c.RepeatedTurns!=0||
+  AfterAmbiguousTurnStatusCheck(x.History)||r==nil||r.Kind!="collection"||r.Phase!="completed"||r.CallID==""||len(x.History)<3{return false}
+ n:=len(x.History)
+ last,out,source:=x.History[n-1],x.History[n-2],x.History[n-3]
+ if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=c.ResponseDigest||
+  out.Type!="function_call_output"||out.OriginRunID!=""||out.CallID!=r.CallID||out.Content==""||
+  source.Type!="function_call"||source.Name!="taskdeck_collect_workspace"||source.OriginRunID!=""||source.CallID!=r.CallID{return false}
+ sources,outputs:=0,0
+ for _,item:=range x.History{
+  if item.CallID!=r.CallID{continue}
+  if item.OriginRunID!=""{return false}
+  switch item.Type{case "function_call":sources++;case "function_call_output":outputs++;default:return false}
+ }
+ if sources!=1||outputs!=1{return false}
+ // The native observation event explicitly excludes recall, validation
+ // denials and database writes. Do not treat its result as a successful read.
+ var nativeSeq,observedSeq uint64
+ for _,event:=range x.Events{
+  if event.CallID!=r.CallID{continue}
+  switch event.Kind{
+  case "native_collect_observed": if nativeSeq!=0{return false};nativeSeq=event.Seq
+  case "collect_observed": if observedSeq!=0{return false};observedSeq=event.Seq
+  }
+ }
+ return nativeSeq>0&&observedSeq>nativeSeq
 }
 
 // A successful native operation does not prove that the original objective
@@ -615,7 +652,7 @@ func StandaloneAutoContinueCandidate(x Session)bool{
   x.PendingUserTurn!=nil||HasUnresolvedWork(x){return false}
  // An explicit unfinished turn has no no-work limit. Status-only checks
  // are different: do not keep asking a model that has not requested continuation.
- if c.NoProgressTurns>=MaxContinuationNoWorkTurns&&c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!AcknowledgedSuccessAmbiguousRecheck(x){return false}
+ if c.NoProgressTurns>=MaxContinuationNoWorkTurns&&c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!AcknowledgedSuccessAmbiguousRecheck(x)&&!NativeObservationAmbiguousRecheck(x){return false}
  if c.NextRetryAt!=nil&&time.Now().UTC().Before(*c.NextRetryAt){return false}
  if x.ProviderRun!=nil{
   switch x.ProviderRun.Phase{case "prepared","sending","unknown","blocked":return false}
