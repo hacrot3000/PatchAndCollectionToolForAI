@@ -643,8 +643,15 @@ func TestCompactRetiredUCEFeedbackAdvisory(t *testing.T){
   History:[]HistoryItem{{Type:"user",Content:"Repair"},{Type:"function_call",Name:"taskdeck_edit",CallID:"patch",Arguments:"{\"e\":\"r F1:1\\n+new\"}"},{Type:"function_call_output",CallID:"patch",Content:result},{Type:"assistant",Content:report}},
   ToolCalls:[]ToolCallRecord{{Name:"taskdeck_submit_patch",CallID:"patch",Status:"error",Result:result,RunID:"native-run",ArgumentsSHA256:strings.Repeat("b",64),PackageSHA256:digest,FeedbackSent:true,FeedbackStatus:"acknowledged",
    FailedQueueRetirement:&FailedQueueRetirement{Status:"retired",RunID:"native-run",PackageSHA256:digest,Archive:"patchs/ignore/agent-failed-"+digest+".zip"}}}}
+ _,normalized,err:=NormalizeUCEApprovalArguments(x.History[1].Arguments)
+ if err!=nil{t.Fatal(err)}
+ x.ToolCalls[0].ArgumentsSHA256=ProviderPayloadDigest(normalized)
  RecordTurnDisposition(&x,report)
  if !RetiredPatchBlockerRecheck(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("compact retired UCE feedback stranded")}
+ original:=x.History[1].Arguments
+ x.History[1].Arguments="{\"e\":\"r F1:1\\n+other\"}"
+ if RetiredPatchBlockerRecheck(x){t.Fatal("different normalized UCE accepted")}
+ x.History[1].Arguments=original
  for _,bad:=range []string{"{\"s\":\"FAIL\",\"N\":\"PASS\"}","{\"s\":\"PASS\"}","{\"s\":\"FAIL\",\"run_id\":\"other\"}","{\"status\":\"FAIL\"}"}{
   x.ToolCalls[0].Result=bad;x.History[2].Content=bad
   if RetiredPatchBlockerRecheck(x){t.Fatalf("invalid failure admitted: %s",bad)}
