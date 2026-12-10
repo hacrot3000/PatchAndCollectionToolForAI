@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -317,4 +318,39 @@ func TestAgentCLP20CrossPipelineRetryMatrix(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestAgentUnifiedRetryHealthPingRetainsMandatorySnapshot(t *testing.T){
+ for _,pongOK:=range []bool{true,false}{
+  provider:=agentchat.ProviderConfig{ID:"p",APIType:"responses",Models:[]agentchat.ModelConfig{{ID:"m",MaxOutputTokens:32768}}}
+  history:=[]agentchat.HistoryItem{{Type:"user",Content:"mandatory original objective"},{Type:"function_call",CallID:"read",Name:"taskdeck_collect_workspace",Arguments:"{}"},{Type:"function_call_output",CallID:"read",Content:"mandatory exact native receipt"}}
+  body,e:=agentchat.BuildResponsesRequest(agentchat.RequestConfig{Model:"m",Mode:agentchat.Stateless,Instructions:"policy",History:history[:2],Next:history[2:],MaxOutputTokens:32768})
+  if e!=nil{t.Fatal(e)}
+  tasks,pings:=0,0
+  inv:=clp20MatrixInvoker{call:func(_ context.Context,p agentchat.ProviderConfig,key string,b []byte)(agentchat.ResponsesResult,error){
+   if p.ID!="p"||key!="fixture-key"{t.Fatal("probe changed binding")}
+   if strings.Contains(string(b),"\"content\":\"PING\""){
+    pings++
+    if tasks!=10*pings||strings.Contains(string(b),"mandatory")||strings.Contains(string(b),"\"tools\""){t.Fatal("probe leaked context or incorrect cadence")}
+    if pongOK{return agentchat.ResponsesResult{Text:"PONG"},nil}
+    return agentchat.ResponsesResult{},errors.New("ping failed")
+   }
+   tasks++
+   var original,current struct{Input json.RawMessage `json:"input"`; Output int `json:"max_output_tokens"`}
+   if json.Unmarshal(body,&original)!=nil||json.Unmarshal(b,&current)!=nil||string(original.Input)!=string(current.Input){t.Fatal("mandatory snapshot changed")}
+   want:=32768
+   if pongOK&&tasks>10{want=16384}
+   if pongOK&&tasks>20{want=8192}
+   if current.Output!=want{t.Fatal("wrong output recovery",tasks,current.Output,want)}
+   if tasks==21{return agentchat.ResponsesResult{Text:"completed"},nil}
+   if tasks%2==0{return agentchat.ResponsesResult{},errors.New("generic provider failure")}
+   return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"PROVIDER_HTTP_400",HTTPStatus:400}
+  }}
+  adapter:=agentchat.ConfiguredProviderAdapter{ProviderID:"p",Resolver:clp20MatrixResolver{provider},Builder:clp20MatrixBuilder{body},Invoker:inv,Wait:func(context.Context,time.Duration)error{return nil}}
+  spec:=agentchat.RunSpec{ProviderID:"p",ModelID:"m",ProviderConfigVersion:"fixture-version",RetryMode:agentchat.RetryUnlimited}
+  sink:=&clp20MatrixSink{}
+  if e:=adapter.Execute(context.Background(),spec,history,sink);e!=nil{t.Fatal(e)}
+  if tasks!=21||pings!=2{t.Fatal("wrong cadence",tasks,pings)}
+  for _,event:=range sink.events{if event.Type==agentchat.RunEventToolCall||event.Type==agentchat.RunEventTextDelta&&strings.Contains(string(event.Payload),"PONG"){t.Fatal("probe entered canonical run events")}}
+ }
 }
