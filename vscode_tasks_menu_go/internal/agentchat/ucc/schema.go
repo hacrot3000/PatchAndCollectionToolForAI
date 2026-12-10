@@ -227,13 +227,26 @@ func validateDatabaseAST(action map[string]any, index int) error {
 			return newError(CodeUnsupported, 0, index, "raw SQL is not accepted by database_select")
 		}
 	}
-	for _, key := range []string{"where", "joins", "group_by", "having", "order_by"} {
-		if value, ok := action[key]; ok {
-			if !isJSONStructure(value) {
-				return newError(CodeSyntax, 0, index, key+" must be a structured AST object/array")
-			}
+	bad:=func(field,shape string)error{return newError(CodeSyntax,0,index+1,"database_select."+field+" "+shape)}
+	for _,field:=range []string{"where","having"}{
+		if value,ok:=action[field];ok{if _,valid:=value.(map[string]any);!valid{return bad(field,"must be a condition object")}}
+	}
+	for _,spec:=range []struct{field string;max int}{{"select",256},{"joins",64},{"group_by",128},{"order_by",128}}{
+		if value,ok:=action[spec.field];ok{
+			items,valid:=value.([]any)
+			if !valid||len(items)>spec.max{return bad(spec.field,fmt.Sprintf("must be an array of at most %d objects",spec.max))}
+			for _,item:=range items{if _,ok:=item.(map[string]any);!ok{return bad(spec.field,"must contain objects")}}
 		}
 	}
+	if _,ok:=action["having"];ok{group,_:=action["group_by"].([]any);if len(group)==0{return bad("having","requires group_by")}}
+	if _,ok:=action["offset"];ok{if _,present:=action["limit"];!present{return bad("offset","requires limit")}}
+	for _,field:=range []string{"distinct","must_return_rows"}{
+		if v,ok:=action[field];ok{if _,valid:=v.(bool);!valid{return bad(field,"must be boolean")}}
+	}
+	for _,bound:=range []struct{field string;lo,hi int}{{"limit",1,1000000},{"offset",0,2147483647},{"max_rows",1,1000000},{"max_bytes",1024,268435456},{"timeout_sec",1,600},{"chunk_rows",1,100000}}{
+		if v,ok:=action[bound.field];ok{n,valid:=asInt(v);if !valid||n<bound.lo||n>bound.hi{return bad(bound.field,fmt.Sprintf("must be an integer %d..%d",bound.lo,bound.hi))}}
+	}
+	if v,ok:=action["format"];ok{s,valid:=v.(string);if !valid||(strings.ToLower(s)!="csv"&&strings.ToLower(s)!="jsonl"){return bad("format","must be csv or jsonl")}}
 	if depth := jsonDepth(action); depth > 32 {
 		return newError(CodeLimit, 0, index, "database_select AST is too deeply nested")
 	}
@@ -418,6 +431,18 @@ func asInt(value any) (int, bool) {
   case "directory":
    for _,field:=range []string{"include","exclude"}{
     if v:=a[field];v!=nil&&!stringArrayAllowEmpty(v){return bad(field,"an array of non-empty glob strings")}
+   }
+  case "decompile","ida","ghidra":
+   source:=a["path"];if v,ok:=a["source"];ok{source=v}
+   if s,ok:=source.(string);!ok||strings.TrimSpace(s)==""{return bad("source","a non-empty project-relative path (source or path)")}
+   name:=a["symbol"];if v,ok:=a["name"];ok{name=v}
+   address:=a["address"]
+   if address==nil&&name==nil{return newError(CodeSyntax,0,index+1,typ+" requires address or name/symbol")}
+   if name!=nil{if s,ok:=name.(string);!ok||strings.TrimSpace(s)==""{return bad("name/symbol","a non-empty string")}}
+   if address!=nil{if _,ok:=address.(string);!ok{if _,valid:=asInt(address);!valid{return bad("address","a hexadecimal string or integer")}}}
+   if v,ok:=a["match"];ok&&v!="exact"&&v!="contains"&&v!="regex"{return bad("match","exact, contains or regex")}
+   for _,field:=range []string{"case_sensitive","include_references","references"}{
+    if v,ok:=a[field];ok{if _,valid:=v.(bool);!valid{return bad(field,"boolean")}}
    }
   case "command":
    argvCount:=0

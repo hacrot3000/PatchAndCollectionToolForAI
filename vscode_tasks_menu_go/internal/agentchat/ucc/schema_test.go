@@ -117,3 +117,16 @@ func TestUCCOptionalNativeShapes(t *testing.T){
   "cmd timeout=120 bytes=65536 pwd",
  }{if _,err:=CompileRequest(raw);err!=nil{t.Fatal(raw,err)}}
 }
+
+func TestUCCDecompileAndSelectShapes(t *testing.T){
+ for _,raw:=range []string{
+  "dec a.bin", "dec a.bin match=unknown name",
+  `ext {"type":"ida","name":"S"}`,
+  `ext {"type":"ghidra","source":"a.bin","address":[]}`,
+  `db {"profile":"p","select":[{"expr":{"column":"id"}}],"from":{"table":"t"},"offset":1}`,
+  `db {"profile":"p","select":[{"expr":{"column":"id"}}],"from":{"table":"t"},"where":[]}`,
+  `db {"profile":"p","select":[{"expr":{"column":"id"}}],"from":{"table":"t"},"joins":{}}`,
+  `db {"profile":"p","select":[{"expr":{"column":"id"}}],"from":{"table":"t"},"having":{"compare":{}}}`,
+ }{if _,err:=CompileRequest(raw);err==nil{t.Fatal("invalid shape accepted",raw)}}
+ for _,raw:=range []string{"dec a.bin name=S","dec a.bin addr=0x1234","dec a.bin references S",DatabaseSelectExample,`ext {"type":"ida","source":"a.bin","symbol":"S"}`}{if _,err:=CompileRequest(raw);err!=nil{t.Fatal(raw,err)}}
+}

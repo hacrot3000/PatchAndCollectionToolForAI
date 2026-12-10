@@ -82,7 +82,7 @@ var booleanOptions = map[string]bool{
 	"must_find": true, "regex": true, "respect_gitignore": true, "follow_symlinks": true,
 	"diagnose_on_zero": true, "fallback_search": true, "verify_nonzero_with_fallback": true,
 	"report_skipped_dirs": true, "module_discovery": true, "case_sensitive": true,
-	"include_references": true, "include_callers": true, "include_callees": true,
+	"include_references": true, "references": true, "include_callers": true, "include_callees": true,
 	"include_dependencies": true, "distinct": true, "must_return_rows": true,
 }
 
@@ -156,7 +156,7 @@ func canonicalFlag(key string) (string, bool) {
 func knownStringOption(key string) bool {
 	switch key {
 	case "backend", "source_scope", "profile_name", "source", "format",
-		"include", "exclude", "transport", "match", "reference_term", "symbol", "address", "repo", "execution", "grep", "cwd":
+		"include", "exclude", "transport", "match", "reference_term", "name", "symbol", "address", "repo", "execution", "grep", "cwd":
 		return true
 	default:
 		return false
