@@ -127,6 +127,13 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
  _,_=store.Save(current,current.Revision)
 }
 
+// Check the serialized request too, so a stale PREPARED payload or a
+// provider selection cannot re-enable function tools for a status check.
+func agentStatusCheckWireHasNoTools(payload []byte)bool{
+ var wire struct{ Tools []json.RawMessage `json:"tools"` }
+ return json.Unmarshal(payload,&wire)==nil&&len(wire.Tools)==0
+}
+
 // This path is deliberately separate from all Collection and Patch
 // dispatchers. Unexpected function calls are recorded as bounded digests
 // (never executable history or a pending proposal); retain the actual text.
