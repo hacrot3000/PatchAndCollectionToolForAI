@@ -10,7 +10,9 @@ style.textContent=`
 #tabs>[data-taskdeck-tab-type]::before{content:'';position:absolute;left:2px;top:5px;bottom:5px;width:3px;border-radius:3px;background:var(--taskdeck-type-accent);opacity:.85;pointer-events:none}
 #tabs>[data-taskdeck-tab-type]:not(.broadcast-grouped){background-image:linear-gradient(90deg,color-mix(in srgb,var(--taskdeck-type-accent) 10%,transparent),transparent 76%)}
 #tabs>[data-taskdeck-tab-type].active:not(.broadcast-grouped){background-image:linear-gradient(90deg,color-mix(in srgb,var(--taskdeck-type-accent) 17%,transparent),transparent 80%)}
-#tabs>[data-taskdeck-tab-type="terminal"]{--taskdeck-type-accent:#69bea2}
+#tabs>[data-taskdeck-tab-type="terminal"]{--taskdeck-type-accent:#9da8b8}
+/* An unassigned shell has a neutral background, not a Live-group look. */
+#tabs>[data-taskdeck-tab-type="terminal"]:not(.broadcast-grouped){background-image:none}
 #tabs>[data-taskdeck-tab-type="ssh"]{--taskdeck-type-accent:#63c3c9}
 #tabs>[data-taskdeck-tab-type="task"]{--taskdeck-type-accent:#a3a9b6}
 #tabs>[data-taskdeck-tab-type="editor"]{--taskdeck-type-accent:#83a8ef}
