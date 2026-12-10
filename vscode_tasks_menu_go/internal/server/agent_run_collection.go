@@ -310,6 +310,9 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			if catalog, refErr := s.agentExecutionServer(inputs.ExecutionWorkspacePath).agentProjectUCECollectRefs(e.owner, run.Spec.ConversationID, identity, probe.ResultZip, observed); refErr == nil && catalog != "" {
 				result.Content = withUCECatalog(result.Content, catalog)
 				history[len(history)-1] = result
+			} else {
+				result.Content=agentUCECollectWithoutCatalog(result.Content,refErr)
+				history[len(history)-1]=result
 			}
 		}
 	}
