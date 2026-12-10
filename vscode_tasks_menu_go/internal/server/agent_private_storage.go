@@ -134,6 +134,9 @@ func(s *Server) agentPrivateStorageAPI(w http.ResponseWriter,r *http.Request,id 
  v:=s.privateTempInventory(r.Context(),x)
  if !check(){http.Error(w,"private storage access denied",403);return}
  result:=map[string]any{"revision":x.Revision,"retention_days":7,"eligible_files":len(v.candidates),"eligible_bytes":v.bytes(),"truncated":v.truncated,"incomplete":v.incomplete,"execution_evidence_preserved":true}
+ if r.Method==http.MethodGet{
+  result["durable"]=s.agentPrivateEvidenceInventory(r.Context(),store,x)
+ }
  if r.Method==http.MethodPost{
   count:=0;var size int64
   cutoff:=time.Now().Add(-privateTempRetention)

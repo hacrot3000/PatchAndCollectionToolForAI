@@ -4903,8 +4903,13 @@ async function cleanAgentPrivateStorage(){
  if(agentActive!==id)return;
  const count=Number(preview.eligible_files||0);
  const bytes=Number(preview.eligible_bytes||0);
- if(!count){setAgentStatusNotice('No eligible old private temporary files in this bounded scan. Evidence retained.');return;}
- if(!window.confirm('Remove '+count+' abandoned private temporary file(s), '+bytes+' bytes, older than 7 days? Original ZIPs, receipts, claims, History and archives are preserved.'+(preview.truncated?' Scan is bounded; more files may remain.':'')))return;
+ const durable=preview.durable||{};
+ const rows=Object.entries(durable.categories||{}).map(([key,v])=>key.replaceAll('_',' ')+': '+Number(v.files||0)+' files, '+Number(v.bytes||0).toLocaleString()+' bytes');
+ const summary='Verified private storage (logical file bytes; not allocated disk space):\n'+(rows.join('\n')||'No verified durable files in this scan.')+'\nTotal: '+Number(durable.total_bytes||0).toLocaleString()+' bytes.\n'+
+  (durable.truncated||durable.incomplete?'Partial inventory; older or unverifiable records not included.\n':'')+
+  'Durable data and possible redundant copies are retained; not approved for deletion.';
+ if(!count){window.alert(summary+'\nNo eligible temporary files in this bounded scan.');return;}
+ if(!window.confirm(summary+'\n\nRemove '+count+' abandoned private temporary file(s), '+bytes+' bytes, older than 7 days? Original ZIPs, receipts, claims, History and archives are preserved.'+(preview.truncated||preview.incomplete?' Temporary scan is partial; more files may remain.':'')))return;
  const result=await agentApp.jsonFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_revision:preview.revision,confirm_cleanup:true})});
  if(agentActive===id)setAgentStatusNotice('Private cleanup: '+String(result.removed_files||0)+' files, '+String(result.removed_bytes||0)+' bytes removed. '+(result.incomplete?'Some cleanup could not be confirmed; review again.':'All execution evidence retained.'));
 }
