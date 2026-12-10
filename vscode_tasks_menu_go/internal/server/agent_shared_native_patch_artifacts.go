@@ -11,6 +11,7 @@ import (
  "unicode/utf8"
 
  "bletonfc/vscode_tasks_menu/internal/patchtool"
+ "bletonfc/vscode_tasks_menu/internal/session"
 )
 
 const sharedAgentArtifactLimit=128<<10
@@ -85,13 +86,19 @@ func sharedAgentLogPath(run string,item,index int,rel string)bool{
 func(s *Server) captureSharedAgentArtifacts(i sharedAgentPatchIntent,final sharedAgentPatchFinal,row agentFailureHistoryRow,project patchtool.ProjectIdentity){
  if !final.valid(i)||!agentFailureRunID.MatchString(final.RunID){return}
  if _,ok:=s.readSharedAgentArtifacts(i,final);ok{return}
+ evidenceRoot:=s.Workspace
+ if agentPrivatePackageRuntimeName(filepath.Base(i.QueuePath)){
+  var e error
+  evidenceRoot,e=session.PrivateNativeRuntimeDir(i.Workspace,string(i.ProjectID),string(i.UserID),filepath.Base(i.QueuePath),false)
+  if e!=nil{return}
+ }
  var native struct{Commands []sharedAgentLogCandidate `json:"commands"`}
  var patch struct{Commands []sharedAgentLogCandidate `json:"commands"`}
  if json.Unmarshal([]byte(final.Result),&native)!=nil||json.Unmarshal(row.PatchResult,&patch)!=nil||len(native.Commands)>24||len(patch.Commands)>64{return}
  f:=sharedAgentArtifacts{Version:1,Intent:i,FinalSHA256:sharedAgentHistoryFinalSHA(final),
  Details:sharedAgentArtifactDetails{RunID:final.RunID}}
  if final.Status=="error"&&row.Handoff!=""{
-  f.Details.FailureHandoffVerified=safeSharedAgentHandoff(s.Workspace,row,project)
+  f.Details.FailureHandoffVerified=safeSharedAgentHandoff(evidenceRoot,row,project)
  }
  byIndex:=map[int]sharedAgentLogCandidate{}
  duplicate:=map[int]bool{}
@@ -107,7 +114,7 @@ func(s *Server) captureSharedAgentArtifacts(i sharedAgentPatchIntent,final share
   candidate,ok:=byIndex[cmd.Index]
   if !ok||!sharedAgentSameCommand(cmd,candidate)||!sharedAgentLogPath(final.RunID,i.Index,cmd.Index,candidate.LogPath){continue}
   switch cmd.Status{case "PASS","FAIL","INTERRUPTED":default:continue}
-  raw,e:=agentFailureReadFile(s.Workspace,candidate.LogPath,256<<10)
+  raw,e:=agentFailureReadFile(evidenceRoot,candidate.LogPath,256<<10)
   if e!=nil||!utf8.Valid(raw){continue}
   // Existing conservative scrubber plus bounded tail, never raw argv or
   // source ZIP. This is a diagnostic excerpt, not full command proof.

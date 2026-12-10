@@ -496,6 +496,7 @@ _INTERNAL_CONTROL_ENV_VARS = frozenset({
     "PTV_PARENT_MUTATION_LOCK_TOKEN",
     "PTV_PRIVATE_MUTATION_LOCK_FD",
     "PTV_PRIVATE_RESULT_NONCE",
+    "PTV_PRIVATE_PREFLIGHT_RESULT",
     "TASKDECK_PATCH_AGENT_RUNTIME_QUEUE",
     "TASKDECK_PATCH_AGENT_EXACT_NAME",
     "TASKDECK_PATCH_AGENT_EXACT_SHA256",
@@ -594,7 +595,7 @@ def _command_log_directory(root: Path) -> Path | None:
         return None
     candidate = Path(raw)
     try:
-        relative = candidate.resolve().relative_to(root.resolve())
+        relative = candidate.resolve().relative_to(exact_agent_runtime_queue(root) or root.resolve())
     except (OSError, ValueError):
         return None
     parts = relative.parts
@@ -614,7 +615,7 @@ def _command_log_path(root: Path, stage: str) -> tuple[Path | None, str]:
     index = len(_ACTIVE_COMMAND_EVIDENCE) + 1
     slug = re.sub(r"[^a-z0-9_-]+", "_", stage.lower())[:32]
     target = _ACTIVE_COMMAND_LOG_DIR / f"{index:03d}_{slug}.log"
-    return target, target.relative_to(root).as_posix()
+    return target, target.relative_to(exact_agent_runtime_queue(root) or root).as_posix()
 
 
 def _run_managed_command_logged(argv: list[str], *, cwd: Path, timeout: int,
@@ -749,7 +750,7 @@ def _live_command_event(*, index: int, stage: str, name: str, argv: list[str],
     from python_patch_protocol import emit_command_state
     command: dict[str, object] = {
         "index": index, "name": name[:256], "stage": stage[:64],
-        "argv": [("[REDACTED]" if re.search(
+        "argv": [] if os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE") else [("[REDACTED]" if re.search(
             r"(?i)(password|passwd|token|secret|api[_-]?key|authorization|bearer|cookie|credential)\s*[:=]",
             part) else part[:512]) for part in argv[:24]],
         "status": status, "log_path": log_path,
@@ -1600,7 +1601,18 @@ def _write_patch_result(result: dict[str, object]) -> None:
         # TASKDECK_PRIVATE_RESULT_V1: immutable owner-private execution evidence.
         private = exact_agent_runtime_queue(Path.cwd().resolve())
         nonce = os.environ.get("PTV_PRIVATE_RESULT_NONCE", "")
-        if (private is None or path != private / "runner-result.json"
+        # TASKDECK_PRIVATE_HISTORY_V1: read-only validation has a separate
+        # immutable result path, never the execution result slot.
+        preflight = os.environ.get("PTV_PRIVATE_PREFLIGHT_RESULT", "")
+        valid_preflight = False
+        if private is not None and preflight == str(path):
+            try:
+                parts = path.resolve().relative_to(private).parts
+                valid_preflight = (len(parts) == 6 and parts[:3] == ("artifacts", "patch_tool", "runs")
+                                   and parts[4] == "preflight" and parts[-1].endswith(".result.json"))
+            except (OSError, ValueError):
+                pass
+        if (private is None or (path != private / "runner-result.json" and not valid_preflight)
                 or not re.fullmatch(r"[0-9a-f]{48}", nonce)):
             raise RuntimeError("private runner result binding unavailable")
         result = dict(result, private_result_nonce=nonce)
@@ -1614,7 +1626,7 @@ def _write_patch_result(result: dict[str, object]) -> None:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.link(temp_name, path, follow_symlinks=False)
-            _sync_private_archive_directory(private)
+            _sync_private_archive_directory(path.parent)
         finally:
             Path(temp_name).unlink(missing_ok=True)
         return
@@ -2250,6 +2262,8 @@ def _inspect_patch(root: Path, source: Path, *, verb: str = "INSPECT") -> int:
     try:
         input_temp, execution_source, input_sha = _snapshot_patch_input(source)
         result["patch_sha256"] = input_sha
+        if exact_agent_runtime_queue(root) is not None and input_sha != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256"):
+            raise ValueError("private preflight input digest changed")
         temp_dir, _extracted, manifest, kind, _payload, ops_data, preflight = _prepare_package(root, execution_source)
         result["preflight"] = preflight
         result["manifest_patch"] = manifest.get("patch") if isinstance(manifest, dict) else None
@@ -2587,7 +2601,7 @@ def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> 
             return _finish_result(result, status="FAIL", rc=2, stage="preflight", diagnosis=diagnosis, partial={"detected": False, "changed_paths": [], "evidence": "preflight_failed_before_payload"})
 
         target_paths = list(preflight.get("target_paths") or [])
-        if isinstance(manifest.get("manual_execution"), dict) and not sys.stdin.isatty():
+        if isinstance(manifest.get("manual_execution"), dict) and (exact_agent_runtime_queue(root) is not None or not sys.stdin.isatty()):
             diagnosis = {"kind":"manual_execution_requires_tty","message":"manual_execution requires an interactive terminal; refusing before payload mutation","affected_paths":[]}
             print("PREFLIGHT FAIL — project unchanged | manual_execution requires interactive TTY", file=sys.stderr)
             return _finish_result(result, status="FAIL", rc=2, stage="preflight", diagnosis=diagnosis, partial={"detected":False,"changed_paths":[],"evidence":"manual_interaction_required_before_payload"})

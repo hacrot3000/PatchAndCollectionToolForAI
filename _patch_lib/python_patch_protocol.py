@@ -173,6 +173,11 @@ def _write_command_status_journal(command: dict[str, Any]) -> None:
     try:
         folder = Path(raw).resolve(strict=False)
         root = Path.cwd().resolve(strict=True)
+        if os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE"):
+            from python_patch_batch import exact_agent_runtime_queue
+            root = exact_agent_runtime_queue(root)
+            if root is None:
+                return
         relative = folder.relative_to(root)
         parts = relative.parts
         if (len(parts) != 7 or parts[:3] != ("artifacts", "patch_tool", "runs")

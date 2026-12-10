@@ -12,6 +12,7 @@ import (
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
+ "bletonfc/vscode_tasks_menu/internal/session"
 )
 
 // Supplemental immutable projection, never an execution grant or a
@@ -80,7 +81,12 @@ func(s *Server) captureSharedAgentHistory(i sharedAgentPatchIntent,final sharedA
  var result struct{Status string `json:"status"`;RC *int `json:"rc"`}
  if json.Unmarshal([]byte(final.Result),&result)!=nil||result.RC==nil{return false}
  project,e:=patchtool.ReadProjectIdentity(s.Workspace);if e!=nil||project.ID==""{return false}
- dir:=s.Workspace
+ evidenceRoot:=s.Workspace
+ if agentPrivatePackageRuntimeName(filepath.Base(i.QueuePath)){
+  evidenceRoot,e=session.PrivateNativeRuntimeDir(i.Workspace,string(i.ProjectID),string(i.UserID),filepath.Base(i.QueuePath),false)
+  if e!=nil{return false}
+ }
+ dir:=evidenceRoot
  for _,part:=range []string{"artifacts","patch_tool","history"}{
   dir=filepath.Join(dir,part)
   st,e:=os.Lstat(dir);if e!=nil||!st.IsDir(){return false}
@@ -96,7 +102,7 @@ func(s *Server) captureSharedAgentHistory(i sharedAgentPatchIntent,final sharedA
   }
  }
  if filename==""{return false}
- raw,e:=agentFailureReadFile(s.Workspace,"artifacts/patch_tool/history/"+filename,agentFailureHistoryLimit)
+ raw,e:=agentFailureReadFile(evidenceRoot,"artifacts/patch_tool/history/"+filename,agentFailureHistoryLimit)
  if e!=nil{return false}
  var report agentFailureHistoryReport
  name:=filepath.Base(i.QueuePath)

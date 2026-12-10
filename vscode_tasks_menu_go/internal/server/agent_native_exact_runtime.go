@@ -41,6 +41,7 @@ func requireAgentPrivateRuntime(workspace string)error{
   if !strings.Contains(string(raw),"check_private_crash_fence"){return errors.New("private runtime crash fence unavailable")}
   if !strings.Contains(string(raw),"TASKDECK_PRIVATE_RESULT_V1"){return errors.New("private runner result binding unavailable")}
   if !strings.Contains(string(raw),"TASKDECK_PRIVATE_TERMINAL_PROOF_V1"){return errors.New("private terminal proof unavailable")}
+  if !strings.Contains(string(raw),"TASKDECK_PRIVATE_HISTORY_V1"){return errors.New("private History isolation unavailable")}
   if name=="python_patch_queue_dispatcher.py"&&!strings.Contains(string(raw),"TASKDECK_PRIVATE_SUCCESSOR_V1"){return errors.New("private successor support unavailable")}
   if name=="python_patch_runner.py"&&!strings.Contains(string(raw),"TASKDECK_PRIVATE_RUNTIME_DUPLICATE_GUARD_V1"){return errors.New("private runtime duplicate protection unavailable")}
  }

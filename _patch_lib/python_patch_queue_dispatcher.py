@@ -400,8 +400,22 @@ def _existing_artifact_subdir_readonly(root: Path, *parts: str) -> Path | None:
     return cur
 
 
+# TASKDECK_PRIVATE_HISTORY_V1
+def _run_evidence_root(root: Path) -> Path:
+    return exact_agent_runtime_queue(root) or root
+
+
+def _artifact_reference(root: Path, path: Path) -> str:
+    return path.relative_to(_run_evidence_root(root)).as_posix()
+
+
 def _artifact_subdir(root: Path, *parts: str) -> Path:
-    cur = _artifact_run_root(root)
+    private = exact_agent_runtime_queue(root)
+    if private is not None and parts and parts[0] in {"runs", "history", "fail_handoffs"}:
+        cur = private
+        parts = ("artifacts", "patch_tool", *parts)
+    else:
+        cur = _artifact_run_root(root)
     for part in parts:
         if not part or part in {".", ".."} or "/" in part or "\\" in part:
             raise QueueSafetyError(f"unsafe artifact subdirectory name: {part!r}")
@@ -702,6 +716,19 @@ def _update_unresolved_registry(root: Path, report: dict[str, object]) -> None:
                 existing = entry
                 break
         frozen = dict(row)
+        if exact_agent_runtime_queue(root) is not None:
+            # Shared planner needs only identity and target relations, never
+            # private console, command argv, source snapshots or diagnostics.
+            pr = row.get("patch_result") if isinstance(row.get("patch_result"), dict) else {}
+            partial = pr.get("partial_modification") if isinstance(pr.get("partial_modification"), dict) else {}
+            frozen = {key: row[key] for key in ("name", "kind", "status", "rc", "patch_id",
+                      "depends_on", "batch_rolled_back", "requeued_as") if key in row}
+            frozen["patch_result"] = {
+                "patch_sha256": pr.get("patch_sha256"),
+                "manifest_patch": {"id": ident[1]},
+                "preflight": {"target_paths": sorted(_failure_relation_targets(row))},
+                "partial_modification": {"detected": partial.get("detected")},
+            }
         if existing is None:
             entries.append({
                 "first_failed_at": now, "last_failed_at": now,
@@ -1045,6 +1072,18 @@ def _cleanup_history(root: Path) -> dict[str, int]:
 
 def _write_run_report(root: Path, report: dict[str, object]) -> None:
     report["project_identity"] = ensure_project_identity(root)
+    if exact_agent_runtime_queue(root) is not None:
+        report["private_agent_queue"] = True
+        if _is_meaningful_run(report):
+            history = _artifact_subdir(root, "history")
+            path = history / (_safe_slug(str(report.get("run_id") or ""), 64) + ".json")
+            if path.exists() or path.is_symlink():
+                raise QueueSafetyError("private History already published")
+            _atomic_json(path, report)
+            for directory in (history.parent, history.parent.parent, _run_evidence_root(root)):
+                _sync_state_directory(directory)
+        # Global LAST_RUN is a manual queue projection, never a private log.
+        return
     if _agent_private_queue_name(_agent_exact_queue_name()):
         report["private_agent_queue"] = True
     out = _artifact_run_root(root)
@@ -2252,6 +2291,9 @@ def _print_upload_action_block(path: Path | str, *, patch_failure: bool = False,
     stays byte-for-byte plain apart from the terminal-width-bounded rule rows.
     """
     out = stream if stream is not None else sys.stdout
+    if root is not None and exact_agent_runtime_queue(root) is not None:
+        print("Private PATCH diagnostic saved in owner runtime; no shared upload alias created.", file=out)
+        return
     display_zip = Path(path).absolute()
     display_text = Path(companion_path).absolute() if companion_path is not None else None
     alias_used = False
@@ -2355,6 +2397,8 @@ def _create_fail_handoff(
         except Exception as dir_exc:
             # A broken/symlinked optional subdirectory must not crash the PATCH
             # failure path. Fall back to the already-hardened artifact root.
+            if exact_agent_runtime_queue(root) is not None:
+                raise QueueSafetyError("private handoff directory unavailable") from dir_exc
             out = _artifact_run_root(root)
             summary.setdefault("attachment_warnings", []).append(
                 f"fail_handoffs directory unavailable; used artifact-root fallback: {type(dir_exc).__name__}"
@@ -2583,7 +2627,7 @@ def _create_fail_handoff(
             print("FAIL HANDOFF LOG: bounded DETAIL.log includes beginning + end of oversized log")
         if ai_sync_decision.attach:
             print(f"[PTV v{VERSION}] AI TOOL UPDATE INCLUDED — upload this FAIL_HANDOFF to AI before the next PATCH/COLLECT request")
-        if companion is not None:
+        if companion is not None and exact_agent_runtime_queue(root) is None:
             try:
                 from python_patch_ai_sync import mark_sync_delivered
                 mark_sync_delivered(root, ai_sync_decision, artifact=final.relative_to(root).as_posix())
@@ -4348,15 +4392,15 @@ def _finalize_batch_artifacts(root: Path, report: dict[str, object]) -> None:
                 out.write(f"SUMMARY: {_row_summary(row)}\n")
                 out.write("=" * 78 + "\n")
                 rel = row.get("log_path")
-                log_path = root / str(rel) if isinstance(rel, str) else None
+                log_path = _run_evidence_root(root) / str(rel) if isinstance(rel, str) else None
                 if log_path is not None and log_path.is_file():
                     with log_path.open("r", encoding="utf-8", errors="replace") as src:
                         shutil.copyfileobj(src, out)
                 else:
                     out.write("[no execution log: item was not executed or log capture was unavailable]\n")
-        report["batch_report_dir"] = run_dir.relative_to(root).as_posix()
-        report["batch_summary"] = summary_path.relative_to(root).as_posix()
-        report["batch_log"] = aggregate_path.relative_to(root).as_posix()
+        report["batch_report_dir"] = _artifact_reference(root, run_dir)
+        report["batch_summary"] = _artifact_reference(root, summary_path)
+        report["batch_log"] = _artifact_reference(root, aggregate_path)
     except Exception as exc:
         report.setdefault("report_warnings", []).append(f"batch report artifacts unavailable: {type(exc).__name__}: {exc}")
 
@@ -4945,7 +4989,7 @@ def _protocol_command_evidence(root: Path, patch_result: dict[str, object] | Non
         if not isinstance(item, dict):
             continue
         raw = item.get("log_path")
-        rel = _protocol_project_file_rel(root, raw)
+        rel = _protocol_project_file_rel(_run_evidence_root(root), raw)
         if not rel or not rel.startswith("artifacts/patch_tool/runs/"):
             continue
         if "/command_items/" not in rel or "/command_logs/" not in rel:
@@ -4963,7 +5007,7 @@ def _protocol_command_evidence(root: Path, patch_result: dict[str, object] | Non
             "index": len(out) + 1,
             "name": _protocol_history_text(item.get("name") or "Command", 256),
             "stage": _protocol_history_text(item.get("stage") or "", 64),
-            "argv": [_protocol_history_text(x, 512) for x in argv[:24] if isinstance(x, str)],
+            "argv": [] if exact_agent_runtime_queue(root) is not None else [_protocol_history_text(x, 512) for x in argv[:24] if isinstance(x, str)],
             "status": _protocol_history_text(status, 64),
             "rc": rc if isinstance(rc, int) and not isinstance(rc, bool) else None,
             "log_path": rel,
@@ -7406,6 +7450,9 @@ def _batch_preflight(root: Path, chosen: list[QueueItem], metas: dict[str, Patch
         result_path = out_dir / f"{index:03d}_{_safe_slug(item.name,96)}.result.json"
         env = os.environ.copy()
         env["PTV_PATCH_RESULT_FILE"] = str(result_path)
+        if exact_agent_runtime_queue(root) is not None:
+            env["PTV_PRIVATE_PREFLIGHT_RESULT"] = str(result_path)
+            env["PTV_PRIVATE_RESULT_NONCE"] = os.urandom(24).hex()
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         try:
             validate_rc, text, validate_timed_out = _run_runner_captured(
@@ -7426,6 +7473,14 @@ def _batch_preflight(root: Path, chosen: list[QueueItem], metas: dict[str, Patch
             except Exception:
                 patch_result = None
         rc = 2 if cp is None else int(validate_rc)
+        if exact_agent_runtime_queue(root) is not None:
+            if (not isinstance(patch_result, dict)
+                    or patch_result.pop("private_result_nonce", None) != env["PTV_PRIVATE_RESULT_NONCE"]
+                    or patch_result.get("patch_file") != item.name
+                    or patch_result.get("patch_sha256") != meta.package_sha256
+                    or patch_result.get("rc") != rc
+                    or patch_result.get("status") != ("PASS" if rc == 0 else "FAIL")):
+                raise QueueSafetyError("private read-only preflight result unconfirmed")
         classification = "READY_TO_APPLY" if rc == 0 else ("TOOL_ERROR" if validate_timed_out else "UNKNOWN")
         for candidate in ("PATCH_INVALID", "SOURCE_DRIFT", "TOOL_ERROR", "READY_TO_APPLY"):
             if candidate in text:
@@ -7444,8 +7499,8 @@ def _batch_preflight(root: Path, chosen: list[QueueItem], metas: dict[str, Patch
         rows.append({
             "name": item.name, "patch_id": meta.patch_id, "status": status,
             "classification": classification, "rc": rc,
-            "log_path": log_path.relative_to(root).as_posix(),
-            "result_path": result_path.relative_to(root).as_posix() if result_path.is_file() else None,
+            "log_path": _artifact_reference(root, log_path),
+            "result_path": _artifact_reference(root, result_path) if result_path.is_file() else None,
             "patch_result": patch_result,
             "depends_on": list(meta.depends_on),
         })
@@ -7485,7 +7540,7 @@ def _materialize_batch_preflight_failure(
     log_text = ""
     detail_log_path = None
     if isinstance(row.get("log_path"), str):
-        detail_log_path = root / str(row["log_path"])
+        detail_log_path = _run_evidence_root(root) / str(row["log_path"])
         try:
             log_text = detail_log_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -7499,7 +7554,7 @@ def _materialize_batch_preflight_failure(
         "diagnosis": diagnosis, "patch_result": patch_result,
         "preflight_log_path": row.get("log_path"),
         "recovery_collect_request": recovery_request.relative_to(root).as_posix() if recovery_request is not None else None,
-        "fail_handoff": fail_handoff.relative_to(root).as_posix() if fail_handoff is not None else None,
+        "fail_handoff": _artifact_reference(root, fail_handoff) if fail_handoff is not None else None,
         "output_tail": _bounded_failure_output_tail(log_text),
         "continue_decision": {"allowed": True, "reason": "read_only_preflight_failure_project_unchanged"},
     }
@@ -7605,7 +7660,7 @@ def _capture_item_compare_after(root: Path, captured, meta: PatchMeta | None):
     diff_path = base / "source.diff"
     info = build_diff_artifact(root, before, after, before_dir, after_dir, diff_path)
     try:
-        info["diff_path"] = diff_path.relative_to(root).as_posix()
+        info["diff_path"] = _artifact_reference(root, diff_path)
     except ValueError:
         pass
     return info
@@ -7754,7 +7809,7 @@ def _write_success_patch_changes_report(root: Path, item: QueueItem, detail: dic
             discovered.add(value)
     base = _batch_run_dir(root, _ACTIVE_RUN_ID or "run") / "source_compare" / f"{index:03d}_{_safe_slug(item.name,72)}"
     output = base / "changed_files.json"
-    root_real = root.resolve(strict=True)
+    root_real = _run_evidence_root(root).resolve(strict=True)
     rows: list[dict[str, object]] = []
     skipped = 0
     for rel in sorted(discovered):
@@ -7867,6 +7922,8 @@ def _emit_detail_artifacts(
     index: int | None = None,
     total: int | None = None,
 ) -> None:
+    if exact_agent_runtime_queue(root) is not None:
+        return  # generic workspace download paths never address private artifacts
     for row in _detail_artifact_rows(root, detail):
         payload: dict[str, object] = {
             "run_id": _ACTIVE_RUN_ID,
@@ -8143,7 +8200,7 @@ def execute_items(
             detail["patch_id"] = meta.patch_id
             detail["depends_on"] = list(meta.depends_on)
         if detail_log_path is not None and detail_log_path.is_file():
-            try: detail["log_path"] = detail_log_path.relative_to(root).as_posix()
+            try: detail["log_path"] = _artifact_reference(root, detail_log_path)
             except ValueError: detail["log_path"] = str(detail_log_path)
         if patch_result is not None:
             detail["patch_result"] = patch_result
@@ -8178,7 +8235,7 @@ def execute_items(
         # A successful PATCH has no normal handoff ZIP. If the request was made
         # against an older/unknown AI tool context, publish a one-shot AI sync
         # result so the next AI turn learns the current schemas/contracts too.
-        if rc == 0 and item.kind == "PATCH":
+        if rc == 0 and item.kind == "PATCH" and exact_agent_runtime_queue(root) is None:
             try:
                 from python_patch_ai_sync import decide_sync, create_standalone_sync_result
                 manifest = meta.manifest if meta is not None and isinstance(meta.manifest, dict) else {}
@@ -8211,11 +8268,11 @@ def execute_items(
             recovery_request = None  # explicit failed-item COLLECT remains user-triggered
             handoff = _create_fail_handoff(root, item, rc, console_log, patch_result, recovery_request, detail_log_path=detail_log_path)
             if handoff is not None:
-                try: detail["fail_handoff"] = handoff.relative_to(root).as_posix()
+                try: detail["fail_handoff"] = _artifact_reference(root, handoff)
                 except ValueError: detail["fail_handoff"] = str(handoff)
                 handoff_text = handoff.with_suffix(".txt")
                 if handoff_text.is_file() and not handoff_text.is_symlink():
-                    try: detail["fail_handoff_text"] = handoff_text.relative_to(root).as_posix()
+                    try: detail["fail_handoff_text"] = _artifact_reference(root, handoff_text)
                     except ValueError: detail["fail_handoff_text"] = str(handoff_text)
         if rc == 0 and item.kind == "PATCH":
             try:
@@ -10135,6 +10192,7 @@ def _run_queue_impl(
         # execute_items using the normal relationship state machine.
         must_abort_whole_batch = (
             global_preflight_failure
+            or private is not None
             or transaction_policy == "batch"
             or failure_policy != "continue_independent"
         )
