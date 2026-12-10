@@ -607,6 +607,14 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		currentInstructions += " The previous read-only Collection provider delivery is UNKNOWN. This is a new user request, not a replay. Follow the latest actual user message. Local verified receipts are historical evidence only; do not claim prior provider acknowledgement, resend old feedback, or re-execute an earlier Patch. Request fresh native COLLECT only if necessary."
 	}
 	failureProjection := s.agentFailureContextProjection(store, session, "", req.Message)
+	// A one-shot internal status check may follow independent successful
+	// edits and COLLECT. Preserve older active failed-writer evidence on
+	// this bounded recovery only; do not inject it into ordinary turns.
+	if digest, ok := r.Context().Value(standaloneContinuationContextKey{}).(string); ok &&
+		agentchat.NativeObservationAmbiguousRecheck(session) && session.Continuation.ResponseDigest == digest &&
+		req.Message == agentchat.AmbiguousTurnStatusCheckMessage && len(failureProjection.History) == len(session.History) {
+		failureProjection = s.agentLifecycleStatusFailureProjection(store, session)
+	}
 	limit := agentInitialOutputBudget(model, reasoning, patchToolAvailable)
 	// Conversations mode is only trusted with verified evidence for this exact
 	// endpoint/model. Otherwise replay canonical history statelessly; the stored
