@@ -224,6 +224,11 @@ func agentEscalateRepairReceipt(history []agentchat.HistoryItem,callID,raw,provi
  if strings.Contains(message,"UCE_SCOPE"){
   advice=" Repair escalation: verify the required ref scope and coverage. Never borrow a ref from another conversation or owner; use a current scoped ref and a smaller covered operation, or report the missing authorization."
  }
+ if agentReliabilityReason(raw)=="UCE_PREDECESSOR"{
+  // The typed native refusal already gives the relevant lifecycle action.
+  // A generic retry/recollect suggestion can be impossible or misleading.
+  advice=" Repair escalation: do not repeat rev against the refused predecessor without new authoritative evidence. Follow the exact predecessor action above; unrelated COLLECT cannot resolve native transaction or delivery uncertainty."
+ }
  if strings.Contains(message,"Repair escalation:"){return raw}
  obj["message"],_=json.Marshal(message+advice)
  b,err:=json.Marshal(obj)
