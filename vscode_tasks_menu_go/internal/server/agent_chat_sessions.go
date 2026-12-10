@@ -228,6 +228,9 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 		s.agentChatMessageAPI(w, r, segments[0])
 		return
 	}
+    if len(segments)==2&&segments[0]!=""&&segments[1]=="private-storage"{
+        s.agentPrivateStorageAPI(w,r,segments[0]);return
+    }
 	if len(segments) == 2 && segments[0] != "" && segments[1] == "sync" {
 		s.agentChatSyncAPI(w, r, segments[0])
 		return

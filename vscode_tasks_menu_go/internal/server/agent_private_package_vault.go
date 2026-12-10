@@ -36,6 +36,15 @@ func(s *Server) agentPrivatePackagePath(origin agentPrivateQueueOrigin,name stri
  if !ok||!agentPrivatePackageVaultName(name)||filepath.Base(name)!=name{return "",errors.New("private package owner mismatch")}
  if agentPrivatePackageRuntimeName(name){nonce=strings.TrimSuffix(nonce,agentPrivatePackageRuntimeSuffix)}else if agentPrivatePackageStagedName(name){nonce=strings.TrimSuffix(nonce,agentPrivatePackageStagedSuffix)}else{nonce=strings.TrimSuffix(nonce,agentPrivatePackageVaultSuffix)}
  decoded,e:=hex.DecodeString(nonce);if e!=nil||len(decoded)!=16||hex.EncodeToString(decoded)!=nonce{return "",errors.New("invalid private package name")}
+ dir,e:=s.agentPrivatePackageDirectory(origin,create)
+ if e!=nil{return "",e}
+ return filepath.Join(dir,name),nil
+}
+
+// Directory identity is independent of a particular receipt, permitting
+// cleanup of abandoned staging temporaries even before receipt publication.
+func(s *Server) agentPrivatePackageDirectory(origin agentPrivateQueueOrigin,create bool)(string,error){
+ if !s.Config.SharedServerEnabled||origin.sessionID==""{return "",errors.New("private package scope unavailable")}
  scope,e:=s.agentArtifactOwnerScope(origin.owner);if e!=nil{return "",e}
  private,e:=aiPrivatePath(s.agentOwnerWorkspace());if e!=nil{return "",e}
  raw,_:=json.Marshal([]string{"taskdeck-private-package-vault-v1",scope,origin.sessionID})
@@ -52,7 +61,7 @@ func(s *Server) agentPrivatePackagePath(origin agentPrivateQueueOrigin,name stri
   e=parent.Sync();parent.Close();if e!=nil{return "",e}
  }
  info,e=os.Lstat(dir);if e!=nil||!info.IsDir()||info.Mode().Perm()&0077!=0{return "",errors.New("unsafe private package vault")}
- return filepath.Join(dir,name),nil
+ return dir,nil
 }
 
 func(s *Server) storeAgentPrivatePackage(origin agentPrivateQueueOrigin,name string,data []byte)error{

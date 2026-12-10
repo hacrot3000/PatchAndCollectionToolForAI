@@ -568,6 +568,9 @@ const preview=agentButton('Preview context',()=>previewAgentContext().catch(show
 const rename=agentButton('Rename',()=>renameAgentSession().catch(showAgentError));
 const archive=agentButton('Archive',()=>archiveAgentSession().catch(showAgentError));
 const deleteChat=agentButton('Delete conversation',()=>deleteAgentSession(agentActive).catch(showAgentError));
+const privateStorage=agentButton('Clean private temporary files',()=>cleanAgentPrivateStorage().catch(showAgentError));
+privateStorage.hidden=!agentApp.sharedMode;
+privateStorage.disabled=true;
 const autoPatch=agentButton('Auto apply Patch: OFF',()=>toggleAgentAutomation('patch').catch(showAgentError));
 const autoExecuteCollection=agentButton('Auto execute COLLECT commands: OFF',()=>toggleAgentAutomation('collect_execute').catch(showAgentError));
 const autoCollection=agentButton('Auto Collection: ON',()=>toggleAgentAutomation('collection').catch(showAgentError));
@@ -640,7 +643,7 @@ function makeAgentHeaderGroup(label,items){
  });
  return group;
 }
-const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,rename,archive,deleteChat,refresh]);
+const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,rename,archive,deleteChat,privateStorage,refresh]);
 const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,autoExecuteCollection,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
 const toolsGroup=makeAgentHeaderGroup('Tools',[attachButton,preview,planButton,agentTaskPlanButton,agentHandoffButton]);
 const layoutGroup=makeAgentHeaderGroup('Layout',[dockPositionButton,autoHideButton]);
@@ -4214,6 +4217,8 @@ function pickAgentAttachment(targetSessionID=agentSelectedChatSession()){
 function renderAgentAutomationControls(session){
  const exists=Boolean(session);
  rename.disabled=!exists;archive.disabled=!exists;deleteChat.disabled=!exists||agentConversationUnresolved(session);
+  privateStorage.hidden=!agentApp.sharedMode;
+  privateStorage.disabled=!exists||!agentApp.hasPermission?.('patch.run')||!agentApp.hasPermission?.('patch.view');
  autoPatch.disabled=!exists;autoExecuteCollection.disabled=!exists||Boolean(session?.archived)||agentApp.sharedMode;autoCollection.disabled=!exists;autoFeedback.disabled=!exists;
  databasePermissions.disabled=!exists||Boolean(session?.archived)||agentApp.sharedMode;
  autoContinueText.disabled=!exists||(Boolean(session?.task_plan)&&!session?.auto_continue_text);
@@ -4889,6 +4894,19 @@ async function saveAgentRename(){
  }finally{
   agentRenameSave.disabled=false;agentRenameInput.disabled=false;
  }
+}
+async function cleanAgentPrivateStorage(){
+ const id=agentActive;
+ if(!id||agentBusy||agentSessionBusy(id))return;
+ const url='/api/agent/sessions/'+encodeURIComponent(id)+'/private-storage';
+ const preview=await agentApp.jsonFetch(url);
+ if(agentActive!==id)return;
+ const count=Number(preview.eligible_files||0);
+ const bytes=Number(preview.eligible_bytes||0);
+ if(!count){setAgentStatusNotice('No eligible old private temporary files in this bounded scan. Evidence retained.');return;}
+ if(!window.confirm('Remove '+count+' abandoned private temporary file(s), '+bytes+' bytes, older than 7 days? Original ZIPs, receipts, claims, History and archives are preserved.'+(preview.truncated?' Scan is bounded; more files may remain.':'')))return;
+ const result=await agentApp.jsonFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_revision:preview.revision,confirm_cleanup:true})});
+ if(agentActive===id)setAgentStatusNotice('Private cleanup: '+String(result.removed_files||0)+' files, '+String(result.removed_bytes||0)+' bytes removed. '+(result.incomplete?'Some cleanup could not be confirmed; review again.':'All execution evidence retained.'));
 }
 async function archiveAgentSession(){
  if(!agentActive)return;
