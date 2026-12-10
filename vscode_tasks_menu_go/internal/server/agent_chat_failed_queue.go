@@ -113,14 +113,25 @@ func agentRecordFailedRetirement(call *agentchat.ToolCallRecord,status,archive s
 // the result. For an explicit fresh message, also reconcile acknowledged
 // failures from earlier turns (including a previously BLOCKED conversation).
 // The canonical result itself is immutable; the receipt is a separate note.
-func(s *Server)agentRetireKnownFailedPatches(ctx context.Context,x *agentchat.Session,identity patchtool.ProjectIdentity,currentCall string)string{
+func(s *Server)agentRetireKnownFailedPatches(ctx context.Context,x *agentchat.Session,identity patchtool.ProjectIdentity,currentCall string,allowHistoricalUnknown ...bool)string{
  if x.Owner!="local"||x.Archived||s.Config.SharedServerEnabled||x.ProjectID!=identity.ID{return ""}
  var notes []string
  attempts:=0
  for i:=len(x.ToolCalls)-1;i>=0&&attempts<3;i--{
   if ctx.Err()!=nil{break}
   call:=x.ToolCalls[i]
-  if !agentFailedPatchRetirementEligible(call)||!(call.CallID==currentCall||(call.FeedbackSent&&call.FeedbackStatus=="acknowledged")){continue}
+  if !agentFailedPatchRetirementEligible(call){continue}
+  historical:=len(allowHistoricalUnknown)==1&&allowHistoricalUnknown[0]&&currentCall==""&&agentchat.HistoricalUnconfirmedFeedback(*x,call)
+  if !(call.CallID==currentCall||(call.FeedbackSent&&call.FeedbackStatus=="acknowledged")||historical){continue}
+  if historical{
+   // A later actual owner turn superseded ambiguous provider delivery.
+   // Native terminal evidence is independently verifiable; ACK is not.
+   // Require exact current History/package and preserve transaction fences.
+   if !agentFailureCallCandidate(call)||call.TextFallback||x.Workspace!=s.agentOwnerWorkspace(){continue}
+   e:=s.agentObserveBoundNativeFailure(call,identity.ID)
+   if (e.Integrity!="native_history_sha_bound"&&e.Integrity!="native_history_and_handoff_sha_bound")||
+    e.Availability=="handoff_integrity_or_limit_refused"||e.PredecessorSource=="native_transaction_recovery_required"{continue}
+  }
   name:=filepath.Base(call.QueuePath)
   if call.QueuePath!="patchs/"+name{continue}
   if _,err:=os.Lstat(filepath.Join(s.Workspace,"patchs",name));os.IsNotExist(err){
@@ -161,7 +172,9 @@ func(s *Server)agentRetireKnownFailedPatches(ctx context.Context,x *agentchat.Se
     continue
    }
    x.AppendEvent("predecessor_reconciled",x.Status,call.CallID,source)
-   notes=append(notes,fmt.Sprintf("Native run %s: retired from runnable queue into %s; current predecessor verified retired (%s). This is not rollback or proof of source integrity. Inspect failure and current source before successor.",call.RunID,out.Archive,source))
+   note:=fmt.Sprintf("Native run %s: retired from runnable queue into %s; current predecessor verified retired (%s). This is not rollback or proof of source integrity. Inspect failure and current source before successor.",call.RunID,out.Archive,source)
+   if historical{note+=" Provider feedback remains UNKNOWN; do not resend it or reuse its revision. Use fresh current-source COLLECT and a new proposal if eligible."}
+   notes=append(notes,note)
   }
  }
  if len(notes)==0{return ""}
