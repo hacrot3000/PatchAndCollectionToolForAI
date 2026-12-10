@@ -50,13 +50,16 @@ func privateNativeDigestInDir(dir,name,expected string,archived bool)(int64,bool
  if !validPrivateNativeName(name){return 0,false}
  digest,e:=hex.DecodeString(expected);if e!=nil||len(digest)!=sha256.Size{return 0,false}
  info,e:=os.Lstat(dir);if e!=nil||!info.IsDir(){return 0,false}
+ strict:=PrivateNativeRuntimeName(name)
+ if strict&&info.Mode().Perm()&0077!=0{return 0,false}
  if archived{
   dir=filepath.Join(dir,"patched")
   info,e=os.Lstat(dir);if e!=nil||!info.IsDir(){return 0,false}
+  if strict&&info.Mode().Perm()&0077!=0{return 0,false}
  }
  path:=filepath.Join(dir,name)
  info,e=os.Lstat(path)
- if e!=nil||!info.Mode().IsRegular()||info.Size()<1||info.Size()>2<<20{return 0,false}
+ if e!=nil||!info.Mode().IsRegular()||info.Size()<1||info.Size()>2<<20||(strict&&info.Mode().Perm()&0077!=0){return 0,false}
  f,e:=os.Open(path);if e!=nil{return 0,false};defer f.Close()
  opened,e:=f.Stat();if e!=nil||!os.SameFile(info,opened)||opened.Size()!=info.Size(){return 0,false}
  h:=sha256.New()

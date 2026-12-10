@@ -3387,6 +3387,11 @@ def _split_local_duplicate_patches(root: Path, items: list[QueueItem], *, histor
     same skipped input is reported once and cannot be offered again on the
     next zero-argument run.
     """
+    # The legacy duplicate skip moves inputs into ignore/ and can emit a
+    # synthetic PASS-like result. Private exact workers must instead use
+    # the runner's locked digest exclusion/claim and retain the input.
+    if exact_agent_runtime_queue(root) is not None:
+        return list(items), [], []
     queue_dir = root / "patchs"
     history_dir = queue_dir / "patched"
 

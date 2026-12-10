@@ -135,9 +135,11 @@ def _safe_json_archive_member(path: Path, member: str, *, required: bool = True,
 # exactly one approved package, and is never searched by manual Queue.
 def exact_agent_runtime_queue(root: Path) -> Path | None:
     raw = os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE", "")
-    if not raw:
-        return None
     name = os.environ.get("TASKDECK_PATCH_AGENT_EXACT_NAME", "")
+    if not raw:
+        if name.upper().startswith("PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_") and name.lower().endswith("_vault3.zip"):
+            raise BatchPlanError("private runtime directory binding missing", kind="private_queue_binding")
+        return None
     digest = os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256", "")
     prefix = "PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_"
     suffix = "_vault3.zip"

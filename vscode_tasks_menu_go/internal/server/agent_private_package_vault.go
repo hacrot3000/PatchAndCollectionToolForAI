@@ -50,9 +50,19 @@ func(s *Server) agentPrivatePackageDirectory(origin agentPrivateQueueOrigin,crea
  raw,_:=json.Marshal([]string{"taskdeck-private-package-vault-v1",scope,origin.sessionID})
  digest:=sha256.Sum256(raw)
  base:=filepath.Dir(private)
- // Never create state inside source or follow a replaced vault directory.
+ // Validate the canonical base against both execution and owner roots.
+ // A custom XDG_CONFIG_HOME inside source must not turn private bytes
+ // into ordinary project files.
  if create{if e=os.MkdirAll(base,0700);e!=nil{return "",e}}
  info,e:=os.Lstat(base);if e!=nil||!info.IsDir()||info.Mode().Perm()&0077!=0{return "",errors.New("unsafe private package base")}
+ base,e=filepath.EvalSymlinks(base);if e!=nil{return "",e}
+ base,e=filepath.Abs(base);if e!=nil{return "",e}
+ for _,workspace:=range []string{s.Workspace,s.agentOwnerWorkspace()}{
+  root,e:=filepath.EvalSymlinks(workspace);if e!=nil{return "",e}
+  root,e=filepath.Abs(root);if e!=nil{return "",e}
+  rel,e:=filepath.Rel(root,base)
+  if e!=nil||rel=="."||(rel!=".."&&!strings.HasPrefix(rel,".."+string(os.PathSeparator))){return "",errors.New("private package base inside project")}
+ }
  dir:=filepath.Join(base,"agent-package-vault-"+hex.EncodeToString(digest[:]))
  if create{
   if e=os.MkdirAll(dir,0700);e!=nil{return "",e}

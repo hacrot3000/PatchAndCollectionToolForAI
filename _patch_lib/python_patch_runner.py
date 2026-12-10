@@ -1235,6 +1235,14 @@ def _snapshot_patch_input(source: Path) -> tuple[tempfile.TemporaryDirectory[str
             except OSError: pass
 
 
+def _sync_private_archive_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _queue_dirs(root: Path) -> tuple[Path, Path]:
     resolved_root = root.resolve(strict=True)
     private = exact_agent_runtime_queue(root)
@@ -1253,7 +1261,13 @@ def _queue_dirs(root: Path) -> tuple[Path, Path]:
         if history.is_symlink() or not history.is_dir():
             raise ValueError("unsafe archive destination: patchs/patched/ must be a real directory")
     else:
-        history.mkdir(parents=False, exist_ok=False)
+        history.mkdir(mode=0o700 if private is not None else 0o777, parents=False, exist_ok=False)
+        if private is not None:
+            _sync_private_archive_directory(queue)
+    if private is not None and os.name != "nt":
+        info = history.lstat()
+        if info.st_mode & 0o077 or info.st_uid != os.geteuid():
+            raise ValueError("unsafe private archive directory")
     if history.resolve(strict=True).parent != queue.resolve(strict=True):
         raise ValueError("unsafe archive destination: patchs/patched/ escapes project queue")
     return queue, history
@@ -1367,7 +1381,25 @@ def _archive_success(root: Path, source: Path, executed_snapshot: Path, expected
         raise ValueError("private runtime archive requires the exact approved package")
     dst = out_dir / source.name
     _publish_executed_patch(executed_snapshot, dst, expected_sha)
+    private = exact_agent_runtime_queue(root)
+    if private is not None:
+        # The generic archive helper tolerates fsync failures for legacy
+        # removable filesystems. A private PASS requires durable bytes.
+        fd = os.open(dst, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or (os.name != "nt" and
+                    (info.st_mode & 0o077 or info.st_uid != os.geteuid())):
+                raise ValueError("unsafe private archive file")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        _sync_private_archive_directory(out_dir)
     lifecycle = _remove_queue_input_if_executed(source, expected_sha)
+    if private is not None:
+        _sync_private_archive_directory(queue)
+        if lifecycle not in {"removed_executed_input", "already_absent"}:
+            raise ValueError("private archive input replacement requires explicit review")
     return dst, lifecycle
 
 
@@ -3015,6 +3047,9 @@ def main(argv: list[str] | None = None) -> int:
     private = exact_agent_runtime_queue(root)
     if private is not None and source != private / os.environ.get("TASKDECK_PATCH_AGENT_EXACT_NAME"):
         print("ERROR: private runtime requires exact approved input", file=sys.stderr)
+        return 2
+    if private is None and source.name.upper().startswith("PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_") and source.name.lower().endswith("_vault3.zip"):
+        print("ERROR: vault3 cannot execute through a legacy queue", file=sys.stderr)
         return 2
     if inspect_mode:
         return _inspect_patch(root, source, verb="INSPECT")

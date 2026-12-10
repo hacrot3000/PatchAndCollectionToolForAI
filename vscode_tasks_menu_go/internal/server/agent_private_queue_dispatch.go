@@ -51,6 +51,11 @@ func(s *Server) agentPrepareNativeQueue(r *http.Request,store *agentchat.Store,x
  if e=s.agentNativeQueueAdmission(ctx,x.Owner);e!=nil{return e}
  if !s.agentPrivateQueuePublicationReady(){return errors.New("old native worker may observe private queue")}
  if e=s.agentVerifyApprovalAfterOwnQueue(ctx,call,receipt.QueuePath,own);e!=nil{return e}
+ // Unsupported broker/runtime is not an ambiguous publication. Reject
+ // before consuming the one-shot dispatch marker.
+ if agentPrivatePackageRuntimeName(name){
+  if e=s.requirePrivateNativeRuntimeAdmission();e!=nil{return e}
+ }
  vault,e:=s.agentPrivatePackagePath(origin,name,false);if e!=nil{return e}
  // Claim BEFORE publishing any runnable copy. Even an ambiguous I/O
  // failure consumes the one-shot claim: never republish from the vault.
