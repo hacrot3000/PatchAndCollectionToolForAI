@@ -13,9 +13,15 @@ import (
 // outside provider error/retry authority. Missing proof never widens scope.
 func(s *Server) agentRecordUCEWireDelivery(owner,sessionID string,p *agentchat.UCEWireProjection){
  if p==nil||!agentUCEToolEnabled(){return}
- reg,scope,err:=s.agentUCERegistry(owner,sessionID);if err!=nil{return}
+ reg,scope,err:=s.agentUCERegistry(owner,sessionID)
+ if err!=nil{
+  s.recordAgentDebugEvent(owner,sessionID,"","uce_coverage","wire.confirm_failed","UCE_DELIVERY_REGISTRY_UNAVAILABLE","Exact successful provider response observed; local UCE registry unavailable; no authority granted or request replayed")
+  return
+ }
  rows:=uceWireDeliveryRows(p)
- _,_ = reg.ConfirmHistoricalDelivery(scope,rows)
+ if _,err=reg.ConfirmHistoricalDelivery(scope,rows);err!=nil{
+  s.recordAgentDebugEvent(owner,sessionID,"","uce_coverage","wire.confirm_failed","UCE_DELIVERY_CONFIRM_FAILED","Exact successful provider response observed; UCE delivery bookkeeping failed; no authority granted or request replayed")
+ }
 }
 
 func uceWireDeliveryRows(p *agentchat.UCEWireProjection)[]uce.DeliveryEvidence{
