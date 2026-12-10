@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 from typing import Any, Iterable
 from urllib.parse import quote
 
@@ -38,7 +39,17 @@ PROFILE_CANDIDATES = (
 )
 
 IDENT_PART_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
-PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,96}$")
+def _valid_profile_selector(value: Any) -> bool:
+    # Exact saved key/name, not a path, command argument or SQL identifier.
+    # Keep punctuation bounded; use the saved ID for other display names.
+    if not isinstance(value, str) or not value or value.startswith(" ") or value.endswith(" "):
+        return False
+    try:
+        if len(value.encode("utf-8")) > 128:
+            return False
+    except UnicodeEncodeError:
+        return False
+    return all(c in " _.-:" or unicodedata.category(c)[0] in ("L", "M") or unicodedata.category(c) == "Nd" for c in value)
 SAFE_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 COMMON_FUNCTIONS = {
@@ -469,8 +480,8 @@ def validate_database_select_action(action: dict[str, Any], label: str = "databa
         if field not in action:
             raise DatabaseSelectError(f"{label}: missing required field: {field}")
     profile = action.get("profile")
-    if not isinstance(profile, str) or not PROFILE_NAME_RE.fullmatch(profile):
-        raise DatabaseSelectError(f"{label}.profile must match {PROFILE_NAME_RE.pattern}")
+    if not _valid_profile_selector(profile):
+        raise DatabaseSelectError(f"{label}.profile requires exact saved name/ID, 1..128 UTF-8 bytes; letters, digits, combining marks, internal spaces, _.-: only; use saved ID for other names")
     select_spec = {k: action[k] for k in ("select", "from", "joins", "where", "group_by", "having", "order_by", "distinct", "limit", "offset") if k in action}
     budget = _AstBudget()
     normalized = _validate_select_spec(select_spec, label, budget, 0)

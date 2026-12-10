@@ -150,3 +150,18 @@ func TestLegacyCollectFallbackTriggeredOnlyByTransactionVariable1193(t *testing.
         t.Fatal("nil error must not trigger legacy fallback")
     }
 }
+
+func TestCollectDBSelectorUnicodeAndExactResolution(t *testing.T) {
+    for _, good := range []string{"Hải Tặc Local", "DB: 01", strings.Repeat("é",64), "a\u0301"} {
+        req := collectDBInput{Profile:good, SQL:"SELECT id FROM t",MaxRows:1,TimeoutSeconds:1}
+        if err:=validateCollectDBInput(req);err!=nil{t.Fatal(good,err)}
+    }
+    for _, bad := range []string{" profile","profile ","profile;rm","a/b","a\nnext",strings.Repeat("é",65)} {
+        if validCollectProfileSelector(bad){t.Fatal("invalid selector",bad)}
+    }
+    store,err:=dbprofile.NewStore(filepath.Join(t.TempDir(),"db_profiles.json"));if err!=nil{t.Fatal(err)}
+    p:=dbprofile.Profile{ID:"p1",Name:"Hải Tặc Local",AdapterID:"mysql-cli",Host:"127.0.0.1",Port:3306}
+    if err=store.Save([]dbprofile.Profile{p});err!=nil{t.Fatal(err)}
+    if got,err:=findGlobalCollectProfile(p.Name,store);err!=nil||got.ID!=p.ID{t.Fatal(got,err)}
+    if _,err:=findGlobalCollectProfile("hai tac local",store);err==nil{t.Fatal("approximate profile resolution")}
+}

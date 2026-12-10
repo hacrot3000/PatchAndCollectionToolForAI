@@ -11,6 +11,8 @@ import (
     "regexp"
     "strings"
     "time"
+    "unicode"
+    "unicode/utf8"
 
     "bletonfc/vscode_tasks_menu/internal/config"
     "bletonfc/vscode_tasks_menu/internal/dbadapter"
@@ -46,12 +48,19 @@ type collectDBOutput struct {
     DatabaseSource string `json:"database_source"`
 }
 
-var collectProfileName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,96}$`)
+func validCollectProfileSelector(s string) bool {
+    if s == "" || len(s) > 128 || !utf8.ValidString(s) || strings.Trim(s, " ") != s { return false }
+    for _, ch := range s {
+        if unicode.IsLetter(ch) || unicode.IsMark(ch) || unicode.IsDigit(ch) || strings.ContainsRune(" _.-:", ch) { continue }
+        return false
+    }
+    return true
+}
 var collectSelectPattern = regexp.MustCompile(`(?is)^SELECT\s`)
 
 func validateCollectDBInput(req collectDBInput) error {
-    if !collectProfileName.MatchString(req.Profile) {
-        return errors.New("COLLECT database profile name is invalid")
+    if !validCollectProfileSelector(req.Profile) {
+        return errors.New("COLLECT requires exact saved database profile name/ID (1..128 UTF-8 bytes, letters/digits/marks/internal spaces/_.-:); use saved ID for other names")
     }
     if req.MaxRows < 1 || req.MaxRows > 1000000 {
         return errors.New("COLLECT max_rows must be 1..1000000")
@@ -271,7 +280,9 @@ func runCollectDBSelect(workspace string, input io.Reader, output io.Writer) err
     if err != nil { return fmt.Errorf("execute read-only COLLECT SELECT: %w", err) }
     if reply.Error != nil { return fmt.Errorf("COLLECT SELECT failed: %s", reply.Error.Code) }
     var result dbadapter.ExecuteResult
-    if err := json.Unmarshal(reply.Payload, &result); err != nil {
+    resultDecoder := json.NewDecoder(strings.NewReader(string(reply.Payload)))
+    resultDecoder.UseNumber()
+    if err := resultDecoder.Decode(&result); err != nil {
         return errors.New("COLLECT MySQL result cannot be decoded")
     }
     if err := dbadapter.ValidateExecuteResult(result); err != nil { return err }

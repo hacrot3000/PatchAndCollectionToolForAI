@@ -30,12 +30,13 @@ with tempfile.TemporaryDirectory() as tmp:
         'import json,sys\n'
         'assert sys.argv[1:3]==["collect-db-select","--workspace"],sys.argv\n'
         'req=json.load(sys.stdin)\n'
-        'assert req["profile"]=="HaiTacLocal"\n'
+        'assert req["profile"]=="Hải Tặc Local"\n'
         'assert req["sql"].startswith("SELECT ") and "ep00_buff_columns" in req["sql"]\n'
         'assert req["max_rows"]==200 and req["timeout_sec"]==30\n'
+        'assert "9007199254740993" in req["sql"] and "9007199254740992" not in req["sql"]\n'
         'assert req["source_tables"]==["ep00_buff_columns"], req\n'
         'print(json.dumps({"engine":"mysql","transport":"direct","columns":["id","csv_index"],'
-        '"rows":[["1","0"],["2","1"]],"truncated":False,'
+        '"rows":[["9007199254740993","0"],["18446744073709551615","1"]],"truncated":False,'
         '"read_only_enforcement":"server_transaction",'
         '"resolved_database":"haitac",'
         '"database_source":"information_schema_unique"}))\n',
@@ -47,14 +48,22 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ["PTV_TASKDECK_EXECUTABLE"] = str(fake)
     request = {
         "type": "database_select", "id": "buff_columns_ep00",
-        "profile": "HaiTacLocal",
+        "profile": "Hải Tặc Local",
         "select": [{"expr": {"column": "id"}}, {"expr": {"column": "csv_index"}}],
         "from": {"table": "ep00_buff_columns"},
+        "where": {"compare":{"left":{"column":"id"},"op":"=","right":{"value":9007199254740993}}},
         "order_by": [{"expr": {"column": "id"}, "direction": "ASC"}],
         "limit": 200, "max_rows": 200, "max_bytes": 800000,
         "timeout_sec": 30, "format": "jsonl",
     }
     cfg = validate_database_select_action(request)
+    for bad in (" profile", "profile ", "profile;rm", "profile\nnext", "é"*65, "a/b"):
+        try:
+            validate_database_select_action(dict(request, profile=bad))
+        except DatabaseSelectError:
+            pass
+        else:
+            raise AssertionError("invalid selector accepted")
     assert _unqualified_source_tables(cfg) == ["ep00_buff_columns"]
     nested = dict(cfg)
     nested["from"] = {"table": "haitac.ep00_buff_columns"}
@@ -73,7 +82,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert meta["safety"]["mysql_read_only_enforcement"] == "server_transaction", meta
         assert meta["safety"]["mysql_auth"] == "taskdeck-global-secretstore", meta
         values = (root / "out" / "database_select" / "result" / "result_0001.jsonl").read_text()
-        assert '"id"' in values and '"1"' in values, values
+        rows = [json.loads(line) for line in values.splitlines()]
+        assert [row["id"] for row in rows] == ["9007199254740993", "18446744073709551615"], values
         assert (root / ".python_patch_tool.json").read_bytes() == original_bytes
         assert not (root / "tools" / "db_profiles.local.json").exists()
 

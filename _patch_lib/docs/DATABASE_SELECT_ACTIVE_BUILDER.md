@@ -22,6 +22,10 @@ For a COLLECT `database_select` action, `profile` can now be the **exact name**
 DATABASES / Database Connections**, for example `"profile": "HaiTacLocal"`.
 These connections live in the current OS user's global TaskDeck profile store,
 not under `<project>/tools/`.
+The selector accepts 1–128 UTF-8 bytes: Unicode letters, digits, combining
+marks, internal ASCII spaces, and `_ . - :` (without surrounding spaces).
+Use the exact saved ID when a display name contains other punctuation.
+No case folding, Unicode normalization, or approximate name matching is done.
 
 Resolution order is deliberately fail-closed:
 
