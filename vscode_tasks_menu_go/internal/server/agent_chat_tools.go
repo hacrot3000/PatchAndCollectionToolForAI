@@ -718,10 +718,11 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 	}
 	status := "queued"
 	note := "Native Patch Tool queue received the package; execution has not started."
+    if s.Config.SharedServerEnabled&&agentPrivatePackageStagedName(receipt.Name){note="Private package staged; native queue not published."}
 	if s.Sessions != nil {
   if err:=s.agentLivePatchAdmission(waitCtx,owner);err!=nil{
    note="Patch authority revoked after queue handoff; execution not started. Package remains for manual review."
-  } else if err := s.agentVerifyQueuedPackage(receipt); err != nil {
+  } else if err := s.agentPrepareNativeQueue(r,store,x,callID,receipt,ownUCEArtifact); err != nil {
 			x.ToolCalls[idx].Status = "unknown"
 			x.ToolCalls[idx].Result = "Queued package changed before native dispatch. No execution started."
 			x.Status = "tool_unknown"

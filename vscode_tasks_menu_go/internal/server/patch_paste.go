@@ -318,11 +318,6 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	dir, err := s.patchUploadDir()
-	if err != nil {
-		http.Error(w, "patchs queue directory unavailable or unsafe", http.StatusConflict)
-		return
-	}
 	var salt [4]byte
 	if _, err := rand.Read(salt[:]); err != nil {
 		http.Error(w, "cannot generate unique queue name", http.StatusInternalServerError)
@@ -349,15 +344,20 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 	defer s.releaseSharedMutation(lease)
     if private{
         origin:=r.Context().Value(agentPrivateQueueOriginKey{}).(agentPrivateQueueOrigin)
-        if e:=s.agentNativeQueueAdmission(r.Context(),origin.owner);e!=nil||!s.agentPrivateQueuePublicationReady(){http.Error(w,"private Agent publication refused; close old native Patch sessions",409);return}
-        // Store independent immutable bytes before exposing the disposable
-        // native queue copy. Never hardlink the vault to mutable workspace.
+        if e:=s.agentNativeQueueAdmission(r.Context(),origin.owner);e!=nil{http.Error(w,"private Agent staging refused",403);return}
+        // Only immutable staging here. Do not touch patchs/ until the
+        // canonical queued receipt has been committed and launch admitted.
         if e:=s.storeAgentPrivatePackage(origin,filename,body);e!=nil{
             http.Error(w,"private Agent package storage unavailable; queue not published",409);return
         }
-        if e:=s.agentNativeQueueAdmission(r.Context(),origin.owner);e!=nil{http.Error(w,"private Agent authority expired before queue publication",403);return}
+        digest:=sha256.Sum256(body)
+        s.auditSharedSuccess(r,"patch.upload","patch_package",resourceID,map[string]any{"input_mode":"private_stage","kind":request.Kind,"size":len(body)})
+        writeJSON(w,http.StatusCreated,patchUploadResult{Name:filename,QueuePath:resourceID,Size:int64(len(body)),SHA256:hex.EncodeToString(digest[:])})
+        return
     }
-	 target := filepath.Join(dir, filename)
+    dir,err:=s.patchUploadDir()
+    if err!=nil{http.Error(w,"patchs queue directory unavailable or unsafe",409);return}
+    target:=filepath.Join(dir,filename)
 	// Publish only a completely written ZIP. A queue refresh must never
 	// discover a partially written manifest or Python payload.
 	file, err := os.CreateTemp(dir, ".taskdeck-patch-paste-*")
@@ -377,9 +377,7 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "queue sync failed", http.StatusInternalServerError)
 		return
 	}
-	mode:=os.FileMode(0o644)
-    if private{mode=0o600}
-    if err = file.Chmod(mode); err != nil {
+	if err = file.Chmod(0o644); err != nil {
 		file.Close()
 		http.Error(w, "queue chmod failed", http.StatusInternalServerError)
 		return
@@ -395,18 +393,8 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "queue target unavailable", http.StatusConflict)
 		return
 	}
-    if private {
-        // Atomic no-replace publication; an improbable name collision
-        // must never overwrite an earlier approved package.
-        err=os.Link(tempName,target)
-    }else{err=os.Rename(tempName,target)}
-    if err!=nil{
+    if err=os.Rename(tempName,target);err!=nil{
         http.Error(w,"queue publish failed",http.StatusInternalServerError);return
-    }
-    if private{
-        queueDir,e:=os.Open(dir)
-        if e==nil{e=queueDir.Sync();queueDir.Close()}
-        if e!=nil{http.Error(w,"private queue publication durability unconfirmed",409);return}
     }
 	digest := sha256.Sum256(body)
 	s.auditSharedSuccess(r, "patch.upload", "patch_package", resourceID, map[string]any{"input_mode": "paste", "kind": request.Kind, "size": len(body)})

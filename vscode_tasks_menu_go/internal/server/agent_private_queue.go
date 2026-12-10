@@ -31,7 +31,7 @@ func(s *Server) agentPrivateQueueName(ctx context.Context,o agentPrivateQueueOri
  prefix,e:=s.agentPrivateQueueConversationPrefix(o);if e!=nil{return "",e}
  var salt [16]byte
  if _,e=rand.Read(salt[:]);e!=nil{return "",e}
- return prefix+hex.EncodeToString(salt[:])+agentPrivatePackageVaultSuffix,nil
+ return prefix+hex.EncodeToString(salt[:])+agentPrivatePackageStagedSuffix,nil
 }
 
 func(s *Server) agentPrivateQueueConversationPrefix(o agentPrivateQueueOrigin)(string,error){

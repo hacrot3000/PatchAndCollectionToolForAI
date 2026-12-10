@@ -44,7 +44,11 @@ func TestSharedNativeUCEQueueRetainsAuthenticatedPrincipal(t *testing.T){
   a,e:=s.agentPrivateQueueName(ctx,agentPrivateQueueOrigin{owner,"shared-queue-test"});if e!=nil{t.Fatal(e)}
   b,e:=s.agentPrivateQueueName(ctx,agentPrivateQueueOrigin{owner,"other-conversation"});if e!=nil{t.Fatal(e)}
   if a==b||a[:len(agentPrivateQueuePrefix)+32]==b[:len(agentPrivateQueuePrefix)+32]{t.Fatal("conversation namespaces collided")}
-  if e=s.agentVerifyQueuedPackage(queued.Receipt);e!=nil{t.Fatal(e)}
+  if !agentPrivatePackageStagedName(queued.Receipt.Name){t.Fatal("expected vault-only staging")}
+  if _,e=os.Lstat(filepath.Join(s.Workspace,queued.Receipt.QueuePath));!os.IsNotExist(e){t.Fatalf("staged package leaked to queue: %v",e)}
+  record:=agentchat.ToolCallRecord{Name:"taskdeck_submit_patch",QueuePath:queued.Receipt.QueuePath,PackageSize:queued.Receipt.Size,PackageSHA256:queued.Receipt.SHA256}
+  if _,_,e=s.readAgentPrivatePackage(agentPrivateQueueOrigin{owner,"shared-queue-test"},record);e!=nil{t.Fatal(e)}
+  if _,_,e=s.readAgentPrivatePackage(agentPrivateQueueOrigin{owner,"other-conversation"},record);e==nil{t.Fatal("foreign conversation read admitted")}
   w.WriteHeader(http.StatusNoContent)
  }))
  req:=httptest.NewRequest(http.MethodGet,"https://taskdeck.test/api/agent/sessions",nil);req.AddCookie(cookie)

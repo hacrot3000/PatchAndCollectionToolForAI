@@ -28,7 +28,7 @@ func (s *Server) agentVerifyFinalPackage(record agentchat.ToolCallRecord) error 
  // A failed input can have been retired before a consented feedback send
  // failed to build. Preserve the existing explicit reapply workflow while
  // never treating the ignore archive as PASS or as a dispatchable queue file.
- if record.Status=="error" {
+ if record.Status=="error" && !s.Config.SharedServerEnabled {
   if digest,e:=hex.DecodeString(record.PackageSHA256);e==nil&&len(digest)==32{
    ignore:=filepath.Join(s.Workspace,"patchs","ignore")
    queueInfo,qe:=os.Lstat(filepath.Join(s.Workspace,"patchs"))

@@ -16,16 +16,20 @@ import (
 // Version marker distinguishes new vault-backed receipts from legacy
 // native copies. All names retain the existing private queue prefix.
 const agentPrivatePackageVaultSuffix="_vault1.zip"
+const agentPrivatePackageStagedSuffix="_vault2.zip"
 
+func agentPrivatePackageStagedName(name string)bool{
+ return isAgentPrivateQueueName(name)&&strings.HasSuffix(name,agentPrivatePackageStagedSuffix)
+}
 func agentPrivatePackageVaultName(name string)bool{
- return isAgentPrivateQueueName(name)&&strings.HasSuffix(name,agentPrivatePackageVaultSuffix)
+ return isAgentPrivateQueueName(name)&&(strings.HasSuffix(name,agentPrivatePackageVaultSuffix)||strings.HasSuffix(name,agentPrivatePackageStagedSuffix))
 }
 
 func(s *Server) agentPrivatePackagePath(origin agentPrivateQueueOrigin,name string,create bool)(string,error){
  prefix,e:=s.agentPrivateQueueConversationPrefix(origin);if e!=nil{return "",e}
  nonce,ok:=strings.CutPrefix(name,prefix)
- if !ok||!strings.HasSuffix(nonce,agentPrivatePackageVaultSuffix)||filepath.Base(name)!=name{return "",errors.New("private package owner mismatch")}
- nonce=strings.TrimSuffix(nonce,agentPrivatePackageVaultSuffix)
+ if !ok||!agentPrivatePackageVaultName(name)||filepath.Base(name)!=name{return "",errors.New("private package owner mismatch")}
+ if agentPrivatePackageStagedName(name){nonce=strings.TrimSuffix(nonce,agentPrivatePackageStagedSuffix)}else{nonce=strings.TrimSuffix(nonce,agentPrivatePackageVaultSuffix)}
  decoded,e:=hex.DecodeString(nonce);if e!=nil||len(decoded)!=16||hex.EncodeToString(decoded)!=nonce{return "",errors.New("invalid private package name")}
  scope,e:=s.agentArtifactOwnerScope(origin.owner);if e!=nil{return "",e}
  private,e:=aiPrivatePath(s.agentOwnerWorkspace());if e!=nil{return "",e}
@@ -62,8 +66,8 @@ func(s *Server) storeAgentPrivatePackage(origin agentPrivateQueueOrigin,name str
 }
 
 // Requires the canonical owner-scoped conversation receipt, not just a
-// package name/digest. The immutable copy is for download/evidence only;
-// it is never used for native dispatch or automatic requeue.
+// package name/digest. The vault may supply the initial one-shot native
+// publication for v2 staged packages, never recovery or automatic requeue.
 func(s *Server) readAgentPrivatePackage(origin agentPrivateQueueOrigin,c agentchat.ToolCallRecord)([]byte,string,error){
  if !agentDownloadablePatchReceipt(c){return nil,"",errors.New("invalid private package receipt")}
  name:=filepath.Base(c.QueuePath)
