@@ -146,7 +146,7 @@ func (s *Store) SetSegmentTaskPlanStepDoneNative(
  offset,limit int,verify func(Session)(TaskPlanEvidence,error),
 )(TaskPlanPageResult,error){
  if (kind!="task_run"&&kind!="go_test_case"&&kind!="go_test_suite"&&
-  !(kind=="collection"&&strings.HasPrefix(ref,"run:")))||verify==nil{
+  !(kind=="collection"&&strings.HasPrefix(ref,"run:"))&&kind!="patch")||verify==nil{
   return TaskPlanPageResult{},ErrTaskPlanSegmentWriteUnsupported
  }
  return s.setSegmentTaskPlanStep(id,owner,expectedRevision,stepID,"done",kind,ref,"",

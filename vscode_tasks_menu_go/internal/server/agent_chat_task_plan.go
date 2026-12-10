@@ -104,13 +104,16 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
   (req.EvidenceKind=="task_run"||req.EvidenceKind=="go_test_case"||req.EvidenceKind=="go_test_suite")
  qualifiedCollection:=r.Method==http.MethodPost&&req.Action=="set_step"&&req.Status=="done"&&req.EvidenceKind=="collection"&&strings.HasPrefix(req.EvidenceRef,"run:")
  qualifiedAuto:=r.Method==http.MethodPost&&req.Action=="set_auto_check"&&req.Enabled&&strings.HasPrefix(req.AutoCallID,"run:")
+ sharedPatchDone:=s.Config.SharedServerEnabled&&r.Method==http.MethodPost&&req.Action=="set_step"&&req.Status=="done"&&req.EvidenceKind=="patch"
+ sharedCollectionDone:=s.Config.SharedServerEnabled&&r.Method==http.MethodPost&&req.Action=="set_step"&&req.Status=="done"&&req.EvidenceKind=="collection"
+ sharedAuto:=s.Config.SharedServerEnabled&&r.Method==http.MethodPost&&req.Action=="set_auto_check"&&req.Enabled
  checkNativeEvidence:=func()error{
   if !s.Config.SharedServerEnabled{return nil}
-  if !nativeEvidence&&!qualifiedCollection&&!qualifiedAuto{return nil}
+  if !nativeEvidence&&!qualifiedCollection&&!qualifiedAuto&&!sharedPatchDone&&!sharedCollectionDone&&!sharedAuto{return nil}
   if _,ok:=r.Context().Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding);!ok{return identity.ErrUnauthenticated}
-  if qualifiedCollection||(qualifiedAuto&&req.AutoKind=="full_file_read"){return errors.New("shared Unified Collection evidence unavailable")}
+  if qualifiedCollection||sharedCollectionDone||(sharedAuto&&req.AutoKind=="full_file_read"){return errors.New("shared native Collection completion evidence unavailable")}
   permission:=identity.PermissionTasksView
-  if qualifiedAuto{permission=identity.PermissionPatchView}
+  if qualifiedAuto||sharedPatchDone||sharedAuto{permission=identity.PermissionPatchView}
   return s.agentLivePermissionAdmission(r.Context(),owner,identity.PermissionSettingsRead,permission)
  }
  if checkNativeEvidence()!=nil{http.Error(w,"native Task evidence access denied",403);return}
@@ -173,9 +176,19 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
   runCollectionProof,err=s.resolveRunCollectionEvidence(owner,id,req.EvidenceRef,req.EvidenceNote)
   if err!=nil{http.Error(w,"run Collection completion evidence not verified",409);return}
  }
+ // Read archived evidence before the segment CAS callback (which may not
+ // re-enter Store). Bind the resulting proof to the exact journal revision.
+ var sharedPatchProof verifiedSharedPlanPatch
+ if sharedPatchDone{
+  snapshot,e:=store.Get(id,owner)
+  if e!=nil{http.NotFound(w,r);return}
+  if snapshot.Revision!=req.ExpectedRevision{http.Error(w,"stale task plan revision",409);return}
+  sharedPatchProof,e=s.resolveSharedPlanPatch(store,snapshot,req.EvidenceRef,req.EvidenceNote,false)
+  if e!=nil{http.Error(w,"owner-bound final Patch evidence not verified",409);return}
+ }
  eligiblePagedNativeDone:=req.Action=="set_step"&&req.Status=="done"&&
   (req.EvidenceKind=="task_run"||req.EvidenceKind=="go_test_case"||
-   req.EvidenceKind=="go_test_suite"||runCollectionDone)
+   req.EvidenceKind=="go_test_suite"||runCollectionDone||sharedPatchDone)
  eligiblePagedStep:=req.Action=="set_step"&&
   (req.Status=="pending"||req.Status=="active"||req.Status=="blocked"||
    (req.Status=="done"&&(req.EvidenceKind=="manual"||
@@ -203,6 +216,8 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
       if e:=checkNativeEvidence();e!=nil{return agentchat.TaskPlanEvidence{},e}
       defer func(){if err==nil{if e:=checkNativeEvidence();e!=nil{proof=agentchat.TaskPlanEvidence{};err=e}}}()
       switch req.EvidenceKind{
+      case "patch":
+       return sharedPatchProof.forSession(snapshot)
       case "collection":
        return runCollectionProof.forSession(snapshot)
       case "task_run":
@@ -365,6 +380,8 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
    var e error
    if runCollectionDone{
     verified,e=runCollectionProof.forSession(x)
+   }else if sharedPatchDone{
+    verified,e=sharedPatchProof.forSession(x)
    }else if req.EvidenceKind=="task_run"{
     if checkNativeEvidence()!=nil{http.Error(w,"native Task evidence access revoked",403);return}
     verified,e=s.verifyNativeTaskRunEvidence(x,req.EvidenceRef,req.EvidenceTaskID,req.EvidenceNote,req.StepID)
@@ -567,6 +584,10 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
       proofErr=err
       if proofErr==nil{evidence,proofErr=proof.forSession(x)}
      }
+    }else if s.Config.SharedServerEnabled{
+     proof,e:=s.resolveSharedPlanPatch(store,x,rule.CallID,"",true)
+     proofErr=e
+     if e==nil{evidence,proofErr=proof.forSession(x)}
     }else{
      evidence,proofErr=agentchat.VerifyArchivedTaskAutoCheck(store,x,rule)
     }

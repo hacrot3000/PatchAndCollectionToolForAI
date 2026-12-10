@@ -12,7 +12,7 @@ import (
 // Model text, event summaries, task titles and acceptance prose cannot
 // authorize an automatic status transition.
 func (s *Server) autoCheckTaskPlanOne(ctx context.Context,store *agentchat.Store,id string){
- if s==nil||store==nil||ctx.Err()!=nil{return}
+ if s==nil||store==nil||ctx.Err()!=nil||s.Config.SharedServerEnabled{return}
  release,ok:=s.lockAgentTurn("local",id)
  if !ok{return}
  defer release()

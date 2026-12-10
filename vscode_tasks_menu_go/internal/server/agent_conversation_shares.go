@@ -17,11 +17,17 @@ func(s *Server) agentConversationSharesAPI(w http.ResponseWriter,r *http.Request
  if !s.Config.SharedServerEnabled{http.NotFound(w,r);return}
  if !s.agentSharedChatPrincipalAllowed(w,r){return}
  owner:=aiPlanOwner(r)
+ check:=func(permission string)bool{
+  if _,ok:=r.Context().Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding);!ok{return false}
+  return s.agentLivePermissionAdmission(r.Context(),owner,permission)==nil
+ }
+ if !check(identity.PermissionSettingsRead){http.Error(w,"shared transcript access denied",403);return}
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"conversation storage unavailable",503);return}
  path:=strings.TrimPrefix(r.URL.Path,"/api/agent/shares")
  if path==""||path=="/"{
   if r.Method!=http.MethodGet{http.Error(w,"method not allowed",405);return}
   items,err:=store.ListSharedConversations(owner);if err!=nil{http.Error(w,"shared conversation list unavailable",503);return}
+  if !check(identity.PermissionSettingsRead){http.Error(w,"shared transcript access revoked",403);return}
   writeJSON(w,200,map[string]any{"conversations":items});return
  }
  id:=strings.TrimPrefix(path,"/")
@@ -48,6 +54,7 @@ func(s *Server) agentConversationSharesAPI(w http.ResponseWriter,r *http.Request
    if e!=nil||!member.Enabled||user.ID==principal.UserID{http.Error(w,"recipient is not another active project member",400);return}
    recipients=append(recipients,"user:"+string(user.ID))
   }
+  if !check(identity.PermissionSettingsWrite){http.Error(w,"sharing authority revoked",403);return}
   share,e:=store.SetConversationSharing(id,owner,req.ExpectedRevision,req.Public,recipients)
   if errors.Is(e,agentchat.ErrNotFound){http.NotFound(w,r);return}
   if e!=nil{http.Error(w,"sharing change rejected; refresh and retry",409);return}
@@ -78,6 +85,7 @@ func(s *Server) agentConversationSharesAPI(w http.ResponseWriter,r *http.Request
  canContinue:=complete&&source.Owner!=owner&&!agentchat.HasUnresolvedWork(source)&&source.PendingUserTurn==nil
  if source.ProviderRun!=nil{switch source.ProviderRun.Phase{case "completed","acknowledged","failed","cancelled":default:canContinue=false}}
  if r.Method==http.MethodGet{
+  if !check(identity.PermissionSettingsRead){http.Error(w,"shared transcript access revoked",403);return}
   writeJSON(w,200,map[string]any{"id":source.ID,"title":source.Title,"owner":source.Owner,"revision":source.Revision,"sharing_revision":source.Sharing.Revision,"public":source.Sharing.Public,"history_complete":complete,"can_continue":canContinue,"history":agentchat.SharedTranscript(history),"read_only":true})
   return
  }
@@ -102,6 +110,7 @@ func(s *Server) agentConversationSharesAPI(w http.ResponseWriter,r *http.Request
  key,e:=s.agentProviderGetKey(owner,p.ID);if e!=nil||len(key)==0{http.Error(w,"configure your own API key first",409);return}
  for i:=range key{key[i]=0}
  // ACL and source revision are rechecked atomically with recipient creation.
+ if !check(identity.PermissionSettingsRead)||!check(identity.PermissionSettingsWrite){http.Error(w,"shared import authority revoked",403);return}
  x,e:=store.AcceptSharedContinuation(source,history,owner,p.ID,req.ModelID,agentSessionLimit)
  if e!=nil{http.Error(w,"cannot import complete transcript; share may have changed or recipient limit reached; original retained",409);return}
  writeJSON(w,201,map[string]any{"conversation_id":x.ID,"source_id":source.ID,"source_retained":true,"execution_enabled":false})
