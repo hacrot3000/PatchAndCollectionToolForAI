@@ -11,6 +11,7 @@ import uuid
 import time
 import re
 import stat
+import sys
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -471,35 +472,76 @@ def _private_fence_identity(token: str) -> bytes:
     return hashlib.sha256(token.encode("ascii")).hexdigest().encode("ascii") + b"\n"
 
 
-def check_private_crash_fence(root: Path, *, token: str | None = None) -> None:
-    path = _private_crash_fence_path(root)
+def _private_linux_host_identity() -> tuple[str, str] | None:
+    # No inference from PID absence, timestamps or an empty process listing.
+    # A changed kernel boot ID on the same installed host is stronger evidence.
+    if not sys.platform.startswith("linux"):
+        return None
     try:
-        info = path.lstat() if path is not None else None
+        machine = Path("/etc/machine-id").read_text(encoding="ascii").strip()
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        if not re.fullmatch(r"[0-9a-f]{32}", machine) or not re.fullmatch(r"[0-9a-f-]{36}", boot):
+            return None
+        return hashlib.sha256(machine.encode("ascii")).hexdigest(), boot
+    except (OSError, UnicodeError):
+        return None
+
+
+def _private_fence_v2(root: Path, token: str) -> bytes:
+    identity = _private_linux_host_identity()
+    if identity is None:
+        return _private_fence_identity(token)
+    project = load_project_config(root).get("project", {})
+    pid = project.get("id") if isinstance(project, dict) else None
+    if not isinstance(pid, str) or not re.fullmatch(r"[0-9a-f-]{36}", pid):
+        raise ProjectStateError("private fence requires existing project identity")
+    return (json.dumps({
+        "version": 2, "token_sha256": _private_fence_identity(token).decode("ascii").strip(),
+        "host_sha256": identity[0], "boot_id": identity[1],
+        "uid": os.geteuid(), "project_id": pid,
+        "workspace_sha256": hashlib.sha256(os.fsencode(root.resolve(strict=True))).hexdigest(),
+    }, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def _read_private_crash_fence(root: Path):
+    path = _private_crash_fence_path(root)
+    if path is None:
+        return None
+    try:
+        info = path.lstat()
     except FileNotFoundError:
-        info = None
-    if info is None:
+        return None
+    if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 1024
+            or info.st_mode & 0o077 or (hasattr(os, "geteuid") and info.st_uid != os.geteuid())):
+        raise ProjectStateError("unsafe private execution fence")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        opened = os.fstat(fd)
+        data = os.read(fd, 1025)
+        if ((opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)
+                or len(data) != info.st_size or opened.st_size != info.st_size):
+            raise ProjectStateError("private execution fence identity changed")
+        return path, info, data
+    finally:
+        os.close(fd)
+
+
+def check_private_crash_fence(root: Path, *, token: str | None = None) -> None:
+    observed = _read_private_crash_fence(root)
+    if observed is None:
         if token is not None:
             raise ProjectStateError("private execution fence missing")
         return
     if token is None:
         raise ProjectStateError("private execution interrupted; workspace mutation requires explicit recovery review",
                                 kind="private_execution_review_required")
-    if (not stat.S_ISREG(info.st_mode) or info.st_size != 65
-            or info.st_mode & 0o077):
-        raise ProjectStateError("unsafe private execution fence")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    try:
-        opened = os.fstat(fd)
-        if ((opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)
-                or os.read(fd, 66) != _private_fence_identity(token)):
-            raise ProjectStateError("private execution fence identity changed")
-    finally:
-        os.close(fd)
+    if observed[2] not in (_private_fence_identity(token), _private_fence_v2(root, token)):
+        raise ProjectStateError("private execution fence identity changed")
 
 
 def begin_private_crash_fence(root: Path, token: str) -> None:
     path = _private_crash_fence_path(root, create=True)
-    data = _private_fence_identity(token)
+    data = _private_fence_v2(root, token)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         if os.write(fd, data) != len(data):
@@ -516,6 +558,71 @@ def finish_private_crash_fence(root: Path, token: str) -> None:
     path = _private_crash_fence_path(root)
     path.unlink()
     _sync_private_fence_directory(path.parent)
+
+
+def private_crash_fence_review(root: Path) -> dict[str, Any]:
+    observed = _read_private_crash_fence(root)
+    if observed is None:
+        return {"status": "clear"}
+    data = observed[2]
+    result = {"status": "pending", "review_sha256": hashlib.sha256(data).hexdigest(),
+              "reboot_verified": False, "release_eligible": False}
+    try:
+        record = json.loads(data.decode("ascii"), object_pairs_hook=_reject_duplicate_json_pairs)
+    except (UnicodeError, ValueError):
+        return result
+    if not isinstance(record, dict) or record.get("version") != 2:
+        return result
+    identity = _private_linux_host_identity()
+    project = load_project_config(root).get("project", {})
+    if (identity is None or not isinstance(project, dict)
+            or record.get("project_id") != project.get("id")
+            or record.get("workspace_sha256") != hashlib.sha256(os.fsencode(root.resolve(strict=True))).hexdigest()
+            or record.get("uid") != os.geteuid() or record.get("host_sha256") != identity[0]
+            or not re.fullmatch(r"[0-9a-f-]{36}", str(record.get("boot_id") or ""))
+            or not re.fullmatch(r"[0-9a-f]{64}", str(record.get("token_sha256") or ""))):
+        return result
+    reboot = record["boot_id"] != identity[1]
+    result.update(reboot_verified=reboot, release_eligible=reboot)
+    return result
+
+
+def release_reviewed_private_crash_fence(root: Path, review_sha256: str) -> dict[str, Any]:
+    """Caller holds native mutation lease, offline maintenance only.
+
+    A reboot proves old local processes are gone, not that source changes
+    were committed or rolled back. Preserve the exact fence as a review
+    artifact and never manufacture terminal evidence or clear digest claims.
+    """
+    review = private_crash_fence_review(root)
+    if not review.get("release_eligible") or review.get("review_sha256") != review_sha256:
+        raise ProjectStateError("private fence release requires matching review and verified host reboot")
+    observed = _read_private_crash_fence(root)
+    if observed is None or hashlib.sha256(observed[2]).hexdigest() != review_sha256:
+        raise ProjectStateError("private fence changed during review")
+    path, info, _ = observed
+    archive = path.with_name("PRIVATE_EXECUTION_REVIEWED_" + review_sha256)
+    try:
+        os.link(path, archive, follow_symlinks=False)
+    except FileExistsError:
+        pass
+    archived = archive.lstat()
+    current = path.lstat()
+    if (not stat.S_ISREG(archived.st_mode) or not os.path.samestat(info, archived)
+            or not os.path.samestat(info, current)):
+        raise ProjectStateError("private fence review archive identity mismatch")
+    fd = os.open(archive, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if not os.path.samestat(info, os.fstat(fd)):
+            raise ProjectStateError("private fence review archive changed")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    _sync_private_fence_directory(path.parent)
+    path.unlink()
+    _sync_private_fence_directory(path.parent)
+    return {"status": "released_for_reviewed_workspace", "review_sha256": review_sha256,
+            "terminal_result_changed": False, "replay_authorized": False}
 
 
 def artifact_state_file(root: Path, name: str) -> Path:

@@ -32,6 +32,7 @@ from python_patch_project_state import (
     update_patch_ledger, ledger_id_reuse, disk_preflight, load_project_config,
     ensure_project_identity, identity_ai_instructions,
     check_private_crash_fence, begin_private_crash_fence, finish_private_crash_fence,
+    private_crash_fence_review, release_reviewed_private_crash_fence, ProjectStateError,
 )
 from python_patch_batch import (
     BatchPlanError, PatchMeta, load_patch_meta, topo_order,
@@ -291,7 +292,7 @@ def _open_mutation_lock_file(path: Path):
         raise
 
 
-def _acquire_batch_mutation_lock(root: Path, *, lock_name: str = "mutation.lock"):
+def _acquire_batch_mutation_lock(root: Path, *, lock_name: str = "mutation.lock", nonblocking: bool = False):
     """Own the runner mutation lock or the independent short state-write lock."""
     path = _project_mutation_lock_path(root, lock_name=lock_name)
     fh = _open_mutation_lock_file(path)
@@ -308,7 +309,7 @@ def _acquire_batch_mutation_lock(root: Path, *, lock_name: str = "mutation.lock"
             msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
         else:
             import fcntl
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | (fcntl.LOCK_NB if nonblocking else 0))
         token = os.urandom(24).hex()
         fh.seek(0)
         fh.truncate(0)
@@ -10467,7 +10468,7 @@ def main(argv=None):
     zero_argument_invocation = _is_zero_argument_dispatch(raw_argv)
     ap = argparse.ArgumentParser()
     ap.add_argument("--project-root", required=True)
-    ap.add_argument("command", nargs="?", choices=["run", "resume", "history", "report", "plan", "health", "retire-failed"], default="run")
+    ap.add_argument("command", nargs="?", choices=["run", "resume", "history", "report", "plan", "health", "retire-failed", "private-fence-status", "private-fence-release"], default="run")
     ap.add_argument("--failure-policy", choices=["fail_fast", "continue_independent"])
     ap.add_argument("--transaction-policy", choices=["patch", "batch"])
     ap.add_argument("--resume-mode", choices=["all", "failed", "remaining"])
@@ -10496,11 +10497,41 @@ def main(argv=None):
     ap.add_argument("--failed-sha256")
     ap.add_argument("--project-key")
     ap.add_argument("--project-id")
+    ap.add_argument("--review-sha256")
     ns = ap.parse_args(raw_argv)
     root = Path(ns.project_root).resolve()
     try:
         if _agent_exact_queue_name() and ns.command != "run":
             raise QueueSafetyError("exact Agent queue does not permit History or Resume")
+        if ns.command in {"private-fence-status", "private-fence-release"}:
+            # Host maintenance CLI only: intentionally not routed via the
+            # public entrypoint, browser, machine protocol or agent APIs.
+            if any(os.environ.get(key) for key in ("TASKDECK_PATCH_EVENT_FD",
+                   "TASKDECK_PATCH_COMMAND_FD", "TASKDECK_PATCH_AGENT_RUNTIME_QUEUE")):
+                raise QueueSafetyError("private fence maintenance unavailable in native session")
+            if ns.command == "private-fence-status":
+                print(json.dumps(private_crash_fence_review(root), sort_keys=True))
+                return 0
+            if not sys.platform.startswith("linux") or not sys.stdin.isatty():
+                raise QueueSafetyError("private fence release requires interactive Linux host maintenance")
+            if not re.fullmatch(r"[0-9a-f]{64}", ns.review_sha256 or ""):
+                raise QueueSafetyError("exact --review-sha256 from status required")
+            if not private_crash_fence_review(root).get("release_eligible"):
+                raise QueueSafetyError("private fence release not eligible; preserve evidence")
+            print("Stop all TaskDeck/legacy writers. Review and reconcile source, native History, "
+                  "ledger, registry and affected external systems. A reboot does not establish PASS.")
+            if input("Type REVIEWED AND OFFLINE to release only the fence: ").strip() != "REVIEWED AND OFFLINE":
+                raise QueueSafetyError("private fence review not confirmed")
+            try:
+                lock, _, _ = _acquire_batch_mutation_lock(root, nonblocking=True)
+            except BlockingIOError as exc:
+                raise QueueSafetyError("workspace mutation lease busy") from exc
+            try:
+                result = release_reviewed_private_crash_fence(root, ns.review_sha256)
+                print(json.dumps(result, sort_keys=True))
+                return 0
+            finally:
+                _release_batch_mutation_lock(lock)
         if ns.command in {"run", "resume", "plan"}:
             try:
                 ensure_project_identity(root)
@@ -10554,7 +10585,7 @@ def main(argv=None):
             zero_argument_invocation=zero_argument_invocation, explicit_patch_specs=ns.patch_specs,
             select_all=ns.select_all, select_spec=ns.select, no_validation=ns.no_validation,
         )
-    except QueueSafetyError as exc:
+    except (QueueSafetyError, ProjectStateError) as exc:
         # Fail closed without a Python traceback when the queue/artifact/lock
         # filesystem boundary itself is unsafe.  We intentionally do not try to
         # write LAST_RUN here because its artifact root may be the unsafe object.
