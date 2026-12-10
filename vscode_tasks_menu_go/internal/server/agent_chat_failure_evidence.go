@@ -573,6 +573,26 @@ func (s *Server) agentFailureContextProjection(store *agentchat.Store,x agentcha
  return s.agentFailureAppendEvidence(store,x,call)
 }
 
+// Only called on a fresh scheduler-authorized status check, never an
+// ordinary provider retry. A later independent PASS is not proof that an
+// older failed writer has been repaired. Project at most three exact active
+// failure records; the catalog conveys evidence, not a successor approval.
+func(s *Server) agentLifecycleStatusFailureProjection(store *agentchat.Store,x agentchat.Session)agentchat.Session{
+ if s==nil||store==nil||x.Owner!="local"||s.Config.SharedServerEnabled||x.Workspace!=s.agentOwnerWorkspace(){return x}
+ projected:=x
+ emitted:=0
+ seen:=map[string]bool{}
+ for i:=len(x.ToolCalls)-1;i>=0&&emitted<3;i--{
+  call:=x.ToolCalls[i]
+  if !agentFailureCallCandidate(call)||!call.FeedbackSent||call.FeedbackStatus!="acknowledged"||seen[call.RunID]{continue}
+  seen[call.RunID]=true
+  next:=s.agentFailureAppendEvidence(store,projected,call)
+  if len(next.History)>len(projected.History){emitted++}
+  projected=next
+ }
+ return projected
+}
+
 func (s *Server) agentFailureAppendEvidence(store *agentchat.Store,x agentchat.Session,call agentchat.ToolCallRecord)agentchat.Session{
  evidence:=s.agentResolveFailedPatchEvidence(store,x,call)
  note,ok:=agentFailureEvidenceNote(evidence)
