@@ -212,3 +212,39 @@ func TestProviderAttemptArchivedUCEProofSurvivesContextRecovery(t *testing.T){
   })
  }
 }
+
+
+func TestProviderAttemptLongRetryPreservesLatestUCEProjection(t *testing.T){
+ store,x,_:=sendingAttemptFixture(t)
+ run:=x.ProviderRun.ID
+ digest:=ProviderPayloadDigest([]byte("exact final attempt"))
+ now:=time.Now().UTC()
+ record:=providerAttemptSidecar{Version:1,RunID:run,Total:maxProviderAttemptRecords}
+ for i:=uint64(1);i<=record.Total;i++{
+  record.Attempts=append(record.Attempts,ProviderAttempt{
+   Attempt:i,ClientRequestID:providerAttemptClientID(x.ID,run,i,digest),PayloadSHA256:digest,
+   RecordedAt:now,RetryMode:RetryUnlimited,PayloadBytes:583170,EstimatedInputTokens:291589,OutputBudget:8192,
+   RecoveryGeneration:1,Outcome:AttemptHTTPRejected,HTTPStatus:429,DefiniteRejection:true,
+  })
+ }
+ last:=&record.Attempts[len(record.Attempts)-1]
+ last.Outcome=AttemptResponse;last.HTTPStatus=200;last.DefiniteRejection=false
+ projection:=UCEWireProjection{Version:1,RunID:run,Attempt:record.Total,PayloadSHA256:digest}
+ for i:=0;i<maxUCEWireReceipts;i++{
+  projection.Receipts=append(projection.Receipts,UCEWireReceipt{
+   CallID:fmt.Sprintf("%04d",i)+strings.Repeat("x",252),
+   ObservationSHA256:ProviderPayloadDigest([]byte(fmt.Sprintf("observation-%d",i))),
+   CatalogSHA256:ProviderPayloadDigest([]byte(fmt.Sprintf("catalog-%d",i))),
+  })
+ }
+ projection.SHA256=uceWireDigest(projection)
+ record.UCEProjection=&projection
+ if err:=store.withLock(func()error{return store.writeProviderAttemptsLocked(x.ID,record)});err!=nil{t.Fatal(err)}
+ info,err:=os.Stat(store.providerAttemptsPath(x.ID));if err!=nil{t.Fatal(err)}
+ if info.Size()<=int64(maxProviderAttemptAuditBytes)||info.Size()>int64(maxProviderAttemptSidecarBytes){t.Fatalf("old shared size limit not reproduced: %d",info.Size())}
+ reopened,err:=NewStore(store.dir);if err!=nil{t.Fatal(err)}
+ got,err:=reopened.SuccessfulUCEAttemptProjection(x.ID,x.Owner,run,record.Total,digest)
+ if err!=nil||got==nil||got.SHA256!=projection.SHA256||len(got.Receipts)!=maxUCEWireReceipts{t.Fatalf("latest exact projection lost: %v",err)}
+ audit,err:=reopened.ProviderAttempts(x.ID,x.Owner)
+ if err!=nil||audit.Total!=record.Total||len(audit.Attempts)!=maxProviderAttemptRecords||audit.UCEProjection!=nil{t.Fatalf("attempt correlation or sending fence lost: %v",err)}
+}
