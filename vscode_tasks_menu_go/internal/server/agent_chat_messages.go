@@ -601,7 +601,8 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		currentInstructions += " STATUS-ONLY CHECK: No function tool, text fallback, queue retirement, command, database operation, or proposal is allowed in this turn. Return only the requested status block."
 	}
 	if !statusCheck && !manualReceiptResend {
-		currentInstructions += s.agentRetireKnownFailedPatches(r.Context(), &session, identity, "")
+		currentInstructions += s.agentRetireKnownFailedPatches(r.Context(), &session, identity, "",
+			!resumeCollection && !autoResumeCollection && !autoRecoveredCollection && !autoResumePatchFeedback && len(runRecords)==0)
 		// Only fresh authorized requests may reconcile an exact archived
 		// predecessor; never change a prepared/replayed request's meaning.
 		if !resumeCollection && !autoResumeCollection && !autoRecoveredCollection && !autoResumePatchFeedback {
