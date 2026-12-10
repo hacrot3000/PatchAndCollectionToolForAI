@@ -116,6 +116,7 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
    out:=make([]map[string]any,0,limit)
    for _,sess:=range visible[:limit] {
     continuationDiagnostic:=agentSafeContinuationDiagnostic(sess)
+    feedbackDiagnostic:=agentAutoFeedbackDiagnostic(sess)
     // Current objective counters are cumulative; do not expose a pre-clear
     // aggregate as if it were fresh debug data.
     _,preClear:=marker.Sessions[sess.ID]
@@ -147,19 +148,7 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
      // Existing sessions remain operational after clear. Expose only the
      // new journal tail; earlier history/tool metadata stays in the
      // canonical file, but no longer clutters this debug report.
-     historyStart:=cursor.HistoryItems
-     if historyStart>len(sess.History){historyStart=len(sess.History)}
-     sess.History=sess.History[historyStart:]
-     toolStart:=cursor.ToolCalls
-     if toolStart>len(sess.ToolCalls){toolStart=len(sess.ToolCalls)}
-     sess.ToolCalls=sess.ToolCalls[toolStart:]
-     events:=sess.Events[:0:0]
-     for _,event:=range sess.Events {
-      if event.Seq>cursor.EventSeq && event.At.After(marker.At){
-       events=append(events,event)
-      }
-     }
-     sess.Events=events
+     sess=agentDebugAfterClearSession(sess,cursor,marker.At)
     }
     // Transcript summaries preserve ordering and tool IDs without sending
     // potentially sensitive prompts or generated source code to clipboard.
@@ -199,7 +188,6 @@ func (s *Server) agentChatDebugReportAPI(w http.ResponseWriter, r *http.Request)
      }
      calls=append(calls,item)
     }
-    feedbackDiagnostic:=agentAutoFeedbackDiagnostic(sess)
     // Scope aggregates can include pre-clear usage; do not present them
     // as fresh observations after a Clear. Bounded journal/trace metrics
     // below use the already-filtered window.
@@ -298,6 +286,31 @@ func agentSafeContinuationDiagnostic(x agentchat.Session)map[string]any{
 // Details in old journals may contain arbitrary native error text or
 // provider-generated content. Export only exact known transition reasons,
 // plus byte count/digest for everything else; preserve the canonical entry.
+// History/ToolCalls use rolling archives: their current slice indices are
+// not monotonic across Clear Debug. New journal events have monotonic
+// sequence numbers and bind exact call IDs. Keep the existing suffix for
+// non-call entries and union exact after-clear call activity; never restore
+// arbitrary archived content or expose a call without fresh activity.
+func agentDebugAfterClearSession(sess agentchat.Session,cursor agentDebugClearCursor,at time.Time)agentchat.Session{
+ events:=make([]agentchat.SessionEvent,0,len(sess.Events))
+ active:=map[string]bool{}
+ for _,event:=range sess.Events{
+  if event.Seq<=cursor.EventSeq||!event.At.After(at){continue}
+  events=append(events,event)
+  if event.CallID!=""{active[event.CallID]=true}
+ }
+ history:=make([]agentchat.HistoryItem,0,len(sess.History))
+ for i,h:=range sess.History{
+  if i>=cursor.HistoryItems||(h.CallID!=""&&active[h.CallID]){history=append(history,h)}
+ }
+ calls:=make([]agentchat.ToolCallRecord,0,len(sess.ToolCalls))
+ for i,c:=range sess.ToolCalls{
+  if i>=cursor.ToolCalls||active[c.CallID]{calls=append(calls,c)}
+ }
+ sess.Events=events;sess.History=history;sess.ToolCalls=calls
+ return sess
+}
+
 func agentSafeDebugJournalEvents(events []agentchat.SessionEvent)[]map[string]any{
  out:=make([]map[string]any,0,len(events))
  for _,e:=range events{
