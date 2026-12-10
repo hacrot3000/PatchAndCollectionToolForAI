@@ -15,9 +15,9 @@ func TestValidateAllNativeActionTypes(t *testing.T) {
 		{"type": "head", "path": "a"}, {"type": "tail", "path": "a"}, {"type": "symbol", "path": "a", "symbol": "S"},
 		{"type": "references", "symbol": "S"}, {"type": "callgraph", "symbol": "S"},
 		{"type": "dependencies", "paths": []string{"a"}}, {"type": "directory", "path": "."},
-		{"type": "symbol_graph", "symbols": []string{"S"}}, {"type": "decompile", "path": "a"},
-		{"type": "ida", "path": "a"}, {"type": "ghidra", "path": "a"},
-		{"type": "database_select", "profile": "p", "select": []string{"id"}, "from": map[string]any{"table": "t"}},
+		{"type": "symbol_graph", "symbols": []string{"S"}}, {"type": "decompile", "path": "a", "name": "S"},
+		{"type": "ida", "path": "a", "name": "S"}, {"type": "ghidra", "path": "a", "name": "S"},
+		{"type": "database_select", "profile": "p", "select": []any{map[string]any{"expr": map[string]any{"column": "id"}}}, "from": map[string]any{"table": "t"}},
 		{"type": "git", "operations": []map[string]any{{"op": "status"}}}, {"type": "command", "argv": []string{"pwd"}},
 	}
 	if len(actions) != len(NativeActionFields) {
