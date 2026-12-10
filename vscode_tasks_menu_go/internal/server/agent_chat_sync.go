@@ -10,6 +10,9 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/identity"
+ "bletonfc/vscode_tasks_menu/internal/patchtool"
+ "encoding/json"
 	"bletonfc/vscode_tasks_menu/internal/session"
 )
 
@@ -71,6 +74,11 @@ func (s *Server) agentChatSyncAPI(w http.ResponseWriter, r *http.Request, id str
 		changed = true
 	}
 	for i, record := range x.ToolCalls {
+        if s.Config.SharedServerEnabled && (record.Status=="done"||record.Status=="error"){
+            if intent,final,ok:=s.boundSharedAgentFinal(owner,id,record);ok{
+                s.captureSharedAgentHistory(intent,final)
+            }
+        }
 		if (record.Status != "running" && record.Status != "unknown" && record.Status != "dispatching") || record.PatchSessionID == "" {
 			continue
 		}
@@ -242,6 +250,10 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	owner := aiPlanOwner(r)
+    if s.Config.SharedServerEnabled {
+        if _,ok:=r.Context().Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding);!ok{http.Error(w,"verified login required",403);return}
+        if e:=s.agentLivePermissionAdmission(r.Context(),owner,identity.PermissionSettingsRead,identity.PermissionPatchView);e!=nil{http.Error(w,"execution evidence access denied",403);return}
+    }
 	store, err := s.agentChatStore()
 	if err != nil {
 		http.Error(w, "agent journal unavailable", 500)
@@ -260,11 +272,15 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
 		http.Error(w, "workspace mismatch", 403)
 		return
 	}
+	if s.Config.SharedServerEnabled {
+        project,e:=patchtool.ReadProjectIdentity(s.Workspace)
+        if e!=nil||project.ID!=x.ProjectID{http.Error(w,"execution evidence not found",404);return}
+    }
 	var record *agentchat.ToolCallRecord
 	for i := range x.ToolCalls {
 		if x.ToolCalls[i].CallID == callID {
-			record = &x.ToolCalls[i]
-			break
+			if record!=nil{http.Error(w,"ambiguous tool call",409);return}
+            record = &x.ToolCalls[i]
 		}
 	}
 	if record == nil {
@@ -283,6 +299,13 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
 		// even after the native Patch PTY has exited or been removed.
 		view["verified_result"] = scrubAIContext(record.Result, 4000)
 	}
+	if s.Config.SharedServerEnabled{
+        if intent,final,ok:=s.boundSharedAgentFinal(owner,id,*record);ok{
+            view["durable_native_result"]=json.RawMessage(final.Result)
+            view["durable_observed_at"]=final.ObservedAt
+            if history,ok:=s.readSharedAgentHistory(intent,final);ok{view["private_history"]=history.Details}
+        }
+    }
 	// Reuse the authoritative reconciliation read to describe item evidence.
 	if s.Sessions != nil && record.PatchSessionID != "" && record.Status != "unknown" {
   meta,exists:=s.Sessions.Metadata(record.PatchSessionID)
@@ -312,6 +335,9 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
 			}
 		}
 	}
+	if s.Config.SharedServerEnabled{
+        if e:=s.agentLivePermissionAdmission(r.Context(),owner,identity.PermissionSettingsRead,identity.PermissionPatchView);e!=nil{http.Error(w,"execution evidence access denied",403);return}
+    }
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"execution": view, "execution_enabled": false})
 }

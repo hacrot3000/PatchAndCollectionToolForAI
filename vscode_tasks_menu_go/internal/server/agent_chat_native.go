@@ -414,6 +414,7 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
   if final,ok:=s.readSharedAgentPatchFinal(intent);ok&&(x.Record.RunID==""||x.Record.RunID==final.RunID){
    status,result,runID,complete=final.Status,final.Result,final.RunID,true
    durable=true
+   s.captureSharedAgentHistory(intent,final)
   }
  } else if s.Sessions != nil {
 		if meta, ok := s.Sessions.Metadata(x.Record.PatchSessionID); !ok {
