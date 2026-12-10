@@ -54,11 +54,45 @@ func withUCECatalog(observed, catalog string) string {
 		return observed
 	}
 	body["uce_catalog"] = raw
+	// The catalog producer binds the bytes returned by this same helper.
+	// A clipped wrapper is not full coverage; complete individually
+	// verified entries already admitted by the producer remain usable
+	// only over their own rows, after exact historical delivery.
+	if string(body["text_excerpt_truncated"])=="true"{
+		body["uce_coverage_status"],_=json.Marshal("PARTIAL_CATALOG")
+		body["uce_next"],_=json.Marshal("Clipped observation: use only the explicitly returned F/H/Q and their verified rows after delivery; omitted rows remain unseen. For missing rows request one narrower native COLLECT; never assume whole-file coverage.")
+	}
 	out, err := json.Marshal(body)
 	if err != nil {
 		return observed
 	}
 	return string(out)
+}
+
+// A successful native read does not imply a usable UCE catalog. Preserve
+// the real receipt and use the existing compact g/h advisory fields; never
+// create a reference, fake a delivery binding or alter PASS. Apply only
+// when the producer did not return a catalog.
+func agentUCECollectWithoutCatalog(observed string,projectionErr error)string{
+ var body map[string]json.RawMessage
+ if json.Unmarshal([]byte(observed),&body)!=nil||body==nil||
+  string(body["source"])!="\"native_patch_tool_collect\""||
+  string(body["status"])!="\"PASS\""||string(body["evidence_verified"])!="true"{return observed}
+ if len(body["uce_catalog"])>0{return observed}
+ status:="NO_VERIFIED_REFS"
+ advice:="No new editable F/H/Q in this result. A command/search-only result or unmatched source proof is not an edit reference. Reuse existing verified current refs if covered; otherwise request one targeted native read of the exact file and rows. If the same targeted read still returns no ref, report missing UCE evidence rather than guessing IDs or repeating the read."
+ if string(body["text_excerpt_truncated"])=="true"{
+  status="UNSEEN_TRUNCATED"
+  advice="No new editable refs in this clipped result. Request only missing file rows; do not repeat the broad COLLECT. Existing verified current refs retain their own coverage."
+ }
+ if projectionErr!=nil{
+  status="CATALOG_UNAVAILABLE"
+  advice="Native COLLECT succeeded, but TaskDeck could not build or bind its UCE catalog. Do not guess refs or repeat the same EDIT/COLLECT. Reuse another already verified current ref if it covers the edit; otherwise report the local catalog failure for diagnosis."
+ }
+ body["uce_coverage_status"],_=json.Marshal(status)
+ body["uce_next"],_=json.Marshal(advice)
+ b,err:=json.Marshal(body);if err!=nil||len(b)>512<<10{return observed}
+ return string(b)
 }
 
 // Only an actual untruncated model-facing companion entry can prove delivery.
