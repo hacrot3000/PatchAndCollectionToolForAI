@@ -157,6 +157,24 @@ func agentFinishStandaloneStatusCheck(x *agentchat.Session,result agentchat.Resp
  return result
 }
 
+// Called only with independently verified native History + approved archive
+// proof. Source mutation is not milestone acceptance or a new permission.
+func agentRecordNativeSourceChange(x *agentchat.Session,call agentchat.ToolCallRecord,proof *ucePostState){
+ if x==nil||x.Owner!="local"||x.Archived||call.AgentRunID!=""||call.TextFallback||call.Status!="done"||
+  call.Name!="taskdeck_submit_patch"||call.CallID==""||call.RunID==""||!ucePostDigest(call.PackageSHA256)||
+  proof==nil||proof.PackageSHA256!=call.PackageSHA256||proof.Scope!="declared_uce_targets"{return}
+ changed:=false
+ for _,row:=range proof.Files{
+  if row.Before.Kind!=row.After.Kind||row.Before.SHA256!=row.After.SHA256{changed=true;break}
+ }
+ if !changed{return}
+ digest:=agentchat.NativeSourceChangeBinding(call)
+ for _,event:=range x.Events{
+  if event.Kind=="native_source_change_verified"&&event.CallID==call.CallID&&event.Detail==digest{return}
+ }
+ x.AppendEvent("native_source_change_verified","done",call.CallID,digest)
+}
+
 type standaloneContinuationContextKey struct{}
 
 // A scheduler admission failure may be retried only while the prior request
