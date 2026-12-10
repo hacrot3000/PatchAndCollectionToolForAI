@@ -657,3 +657,38 @@ func TestCompactRetiredUCEFeedbackAdvisory(t *testing.T){
   if RetiredPatchBlockerRecheck(x){t.Fatalf("invalid failure admitted: %s",bad)}
  }
 }
+
+
+func TestStandaloneStatusCheckResponseContract(t *testing.T){
+ block:=func(raw string)string{return "\x60\x60\x60taskdeck-progress\n"+raw+"\n\x60\x60\x60"}
+ for _,raw:=range []string{
+  "{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect source\"}",
+  "{\"status\":\"BLOCKED\",\"next_action\":\"Exact native evidence unavailable\"}",
+  "{\"status\":\"CLAIMED_COMPLETE\",\"next_action\":\"\"}",
+ }{if !ValidStandaloneStatusCheckResponse(block(raw)){t.Fatalf("valid status denied: %s",raw)}}
+ for _,raw:=range []string{
+  "{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"\"}",
+  "{\"status\":\"WAITING_TOOL\",\"next_action\":\"Run\"}",
+  "{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect\",\"evidence\":[]}",
+  "{\"status\":\"BLOCKED\",\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect\"}",
+  "{\"status\":\"BLOCKED\",\"next_action\":null}",
+ }{if ValidStandaloneStatusCheckResponse(block(raw)){t.Fatalf("invalid status accepted: %s",raw)}}
+ if ValidStandaloneStatusCheckResponse("Example:\n"+block("{\"status\":\"BLOCKED\",\"next_action\":\"Wait\"}")){t.Fatal("surrounding prose accepted")}
+}
+
+func TestVerifiedNativeSourceChangeAmbiguousRecovery(t *testing.T){
+ report:="Writer vẫn bị chặn do predecessor chưa được reconcile."
+ result:="{\"s\":\"PASS\",\"m\":\"COMPLETE\"}"
+ x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+  ProviderRun:&ProviderRun{Kind:"feedback",Phase:"completed",CallID:"edit"},
+  History:[]HistoryItem{{Type:"user",Content:"Finish the task"},{Type:"function_call",Name:"taskdeck_edit",CallID:"edit",Arguments:"{\"e\":\"r F1:1\\n+new\"}"},{Type:"function_call_output",CallID:"edit",Content:result},{Type:"assistant",Content:report}},
+  ToolCalls:[]ToolCallRecord{{Name:"taskdeck_submit_patch",CallID:"edit",Status:"done",FeedbackSent:true,FeedbackStatus:"acknowledged",RunID:"native-run",PatchSessionID:"native-session",PackageSHA256:strings.Repeat("a",64),Result:result}}}
+ RecordTurnDisposition(&x,report)
+ x.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns
+ if StandaloneAutoContinueCandidate(x){t.Fatal("wrapper PASS alone admitted missing next action")}
+ x.AppendEvent("native_source_change_verified","done","edit",NativeSourceChangeBinding(x.ToolCalls[0]))
+ if !StandaloneAutoContinueCandidate(x){t.Fatalf("verified native change did not enable one clarification: %+v",x.Continuation)}
+ if x.Continuation.NoProgressTurns!=MaxContinuationNoWorkTurns{t.Fatal("source change fabricated objective acceptance")}
+ x.ToolCalls[0].RunID="different"
+ if StandaloneAutoContinueCandidate(x){t.Fatal("different native run reused source proof")}
+}
