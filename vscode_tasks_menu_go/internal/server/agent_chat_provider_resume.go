@@ -99,7 +99,8 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
  unregister:=registerAgentRequest(agentRequestKey(s.agentRuntimeNamespace(s.Workspace),"local",id),cancel)
  defer unregister()
  activeKey:=string(secret)
- patchToolAvailable:=model.ToolCalling&&s.agentToolCapabilityVerified("local",p,model)
+ statusCheck:=agentchat.StandaloneStatusCheckTurn(x)
+ patchToolAvailable:=!statusCheck&&model.ToolCalling&&s.agentToolCapabilityVerified("local",p,model)
  result,callErr,_,switched:=s.agentChatBoundCall(turnCtx,&x,&p,&model,&activeKey,&patchToolAvailable,payload)
  secret=[]byte(activeKey)
  if callErr!=nil{
@@ -129,6 +130,12 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
    if agentFeedbackGroupContains(agentRejectedToolCallGroupByID(x,run.CallID),i){x.ToolCalls[i].FeedbackStatus="acknowledged"}
   }
   x.AppendEvent("feedback_acknowledged",x.Status,run.CallID,"recovered_pre_egress")
+ }
+ if statusCheck{
+  agentFinishStandaloneStatusCheck(&x,result)
+  x.AppendEvent("provider_resume_finished",x.Status,run.CallID,"prepared_only")
+  if _,err=s.saveAgentReceivedResponse(store,x);err==nil{_=store.DeleteProviderPayload(id)}
+  return true
  }
  result,statelessCollection,err:=s.agentChatRunCollection(turnCtx,store,&x,
   result,p,model,string(secret),identity,patchToolAvailable)
