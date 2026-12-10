@@ -246,9 +246,13 @@ function sourceAction(view,source,label){
     title:source.title||'',
     disabled:source.disabled,
     danger:semanticClass(source,label)==='context-danger',
-    run:()=>setTimeout(()=>{
-      if(!view.closed&&source.isConnected&&!source.disabled)source.click();
-    },0)
+    run:()=>{
+      const invoke=()=>{if(!view.closed&&source.isConnected&&!source.disabled)source.click();};
+      // Firefox clipboard access must remain in the original click gesture.
+      // Process/session actions retain the existing deferred invocation.
+      if(source.matches('.copy-console,.broadcast-copy-console'))invoke();
+      else setTimeout(invoke,0);
+    }
   };
 }
 function groupSessionSources(view,sources){
