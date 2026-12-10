@@ -97,6 +97,9 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
  if agentchat.StatusCheckCollectionRecovery(original){
   message="TaskDeck user-authorized fresh continuation of the ORIGINAL task after a temporary tool-free status check. COLLECT was intentionally omitted from that question, not revoked. Use the CURRENT advertised taskdeck_collect_workspace tool for the next necessary targeted read under existing permissions. Do not repeat a prior completed or UNKNOWN operation, infer approval, or substitute PATCH. If the CURRENT normal turn actually lacks the tool or has a verified permission denial, report that precise blocker."
  }
+ if agentchat.UnconfirmedTurnContinuation(original)&&!agentchat.UnknownCollectionProgressRecheck(original)&&!agentchat.AmbiguousBlockerRecheck(original)&&!agentchat.UnknownPatchCorrectionRecheck(original)&&!agentchat.RetiredPatchBlockerRecheck(original)&&!agentchat.StatusCheckCollectionRecovery(original){
+  message+=" The last reply did not establish an explicit completion directive or a real outstanding tool wait. UNKNOWN is unfinished. A blocker of one component does not block independent work. Continue other feasible work with currently advertised tools; never repeat an executed/uncertain native operation. Stop for a genuine missing owner prerequisite only if no permitted work remains. When the ORIGINAL goal is fully satisfied, end with one terminal taskdeck-progress JSON block with status CLAIMED_COMPLETE."
+ }
  if c.NoProgressTurns>=2&&!agentchat.StatusCheckCollectionRecovery(original)&&!agentchat.AmbiguousBlockerRecheck(original)&&!agentchat.UnknownCollectionProgressRecheck(original)&&!agentchat.UnknownPatchCorrectionRecheck(original)&&!agentchat.RetiredPatchBlockerRecheck(original){
   message+=" No independently verified work has been recorded in the last "+
    "two automatic turns. Prioritize a specific read-only Collection now; "+
@@ -165,6 +168,10 @@ func agentFinishStandaloneStatusCheck(x *agentchat.Session,result agentchat.Resp
  if len(result.Calls)==0&&agentchat.RecordStandaloneStatusCheckDisposition(x,result.Text){
   x.Status="completed"
   x.AppendEvent("status_check_completed",x.Status,"","status_only_response")
+ }else if len(result.Calls)==0&&strings.TrimSpace(result.Text)!=""{
+  agentchat.RecordUnconfirmedStatusCheck(x,result.Text)
+  x.Status="completed"
+  x.AppendEvent("status_check_unconfirmed",x.Status,"","zero_call_response_without_valid_directive")
  }else{
   // No status-only response may create an approval or start a feedback
   // loop, including providers that ignore the absent tool schema.

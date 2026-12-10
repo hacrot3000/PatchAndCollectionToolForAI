@@ -167,14 +167,13 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 		progress.Reason = "automatic_run_continuation_not_authorized"
 		return decision,nil
 	}
-	if progress.Disposition == agentchat.TurnWaitingTool {
-		return decision,nil
-	}
+	// A finished provider invocation is not a completed objective.
+	// UNKNOWN, an unbound WAITING_TOOL claim, or prose completion cannot
+	// stop an authorized standalone run. Existing unresolved-work and
+	// live/pinned grant checks above remain authoritative.
 	ambiguousRecheck := agentchat.AmbiguousTurnStatusCheckAllowed(progress, run.History)
-	if progress.Disposition == agentchat.TurnUnknown {
-		if progress.Reason == "ambiguous_blocker_report" && !ambiguousRecheck { return decision,nil }
-		if agentchat.AfterAmbiguousTurnStatusCheck(run.History) { return decision,nil }
-	}
+	unconfirmed := progress.Disposition==agentchat.TurnUnknown||progress.Disposition==agentchat.TurnWaitingTool||
+		(progress.Disposition==agentchat.TurnClaimedComplete&&!agentchat.ExplicitTurnCompletion(text,agentchat.AfterAmbiguousTurnStatusCheck(run.History)))
 	retiredRecheck := false
 	if progress.Disposition == agentchat.TurnBlocked {
 		// Preserve live/pinned consent. Only a just-acknowledged exact retired failure can
@@ -189,7 +188,7 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 		if step == nil { return decision,nil }
 		message = fmt.Sprintf("TaskDeck owner-authorized continuation of the ORIGINAL task plan. Next unmet milestone %q: %s. Acceptance: %s. Only real native receipts or explicit owner acceptance count. Model claims never complete the plan.",step.ID,step.Title,step.Acceptance)
 	} else {
-		if !retiredRecheck && !ambiguousRecheck && progress.Disposition != agentchat.TurnInProgress && progress.Disposition != agentchat.TurnNeedsContinuation { return decision,nil }
+		if !retiredRecheck && !ambiguousRecheck && !unconfirmed && progress.Disposition != agentchat.TurnInProgress && progress.Disposition != agentchat.TurnNeedsContinuation { return decision,nil }
 		message = "TaskDeck owner-authorized continuation of the ORIGINAL unfinished conversation, not a new task. Verify the next feasible action and do not claim success without independent evidence."
 	}
 	if retiredRecheck {
@@ -200,6 +199,9 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 	}
 	if progress.NoProgressTurns >= 2 {
 		message += " No verified new work in the last two automatic turns. Prioritize a narrow native read-only Collection or state the precise blocker."
+	}
+	if unconfirmed {
+		message+=" UNKNOWN or an unconfirmed completion is unfinished. Continue independent feasible work rather than stopping for a component-specific blocker. End with a terminal taskdeck-progress CLAIMED_COMPLETE directive only when the original goal is satisfied."
 	}
 	message += " Never bypass native Patch approval or repeat an ambiguous request."
 	if ambiguousRecheck { message = agentchat.AmbiguousTurnStatusCheckMessage }

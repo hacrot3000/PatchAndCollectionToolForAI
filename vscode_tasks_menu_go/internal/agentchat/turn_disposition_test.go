@@ -455,9 +455,11 @@ func TestTurnDispositionReportedTestsAndAmbiguousBlockers(t *testing.T){
  }
  y.History=append(y.History,HistoryItem{Type:"user",Content:AmbiguousTurnStatusCheckMessage},HistoryItem{Type:"assistant",Content:ambiguous})
  RecordTurnDisposition(&y,ambiguous)
- if AmbiguousBlockerRecheck(y)||StandaloneAutoContinueCandidate(y){t.Fatal("clarification rearmed without another task turn")}
- p.History=y.History;p.Continuation=y.Continuation
- if TaskPlanAutoContinueCandidate(p){t.Fatal("plan repeated unresolved clarification")}
+ if AmbiguousBlockerRecheck(y){t.Fatal("clarification rearmed without another task turn")}
+ y.ProviderRun=&ProviderRun{Kind:"message",Phase:"completed"}
+ if !StandaloneAutoContinueCandidate(y){t.Fatal("UNKNOWN clarification failed to resume normal turn")}
+ p.History=y.History;p.Continuation=y.Continuation;p.ProviderRun=y.ProviderRun
+ if !TaskPlanAutoContinueCandidate(p){t.Fatal("plan stopped after UNKNOWN clarification")}
  answer:="\x60\x60\x60taskdeck-progress\n{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect the adapter\"}\n\x60\x60\x60"
  y.History=append(y.History,HistoryItem{Type:"assistant",Content:answer});RecordTurnDisposition(&y,answer)
  if !StandaloneAutoContinueCandidate(y){t.Fatal("concrete next action lost after clarification")}
@@ -511,7 +513,7 @@ func TestAcknowledgedSuccessAmbiguousRecheckAtNoProgressLimit(t *testing.T){
  y:=x;y.History=append(append([]HistoryItem(nil),x.History...),HistoryItem{Type:"user",Content:AmbiguousTurnStatusCheckMessage},HistoryItem{Type:"assistant",Content:report})
  y.ProviderRun=&ProviderRun{Kind:"message",Phase:"completed"}
  RecordTurnDisposition(&y,report)
- if StandaloneAutoContinueCandidate(y){t.Fatal("status check repeated after ambiguous answer")}
+ if AmbiguousBlockerRecheck(y)||!StandaloneAutoContinueCandidate(y){t.Fatal("UNKNOWN status answer must resume ordinary work, not repeat check")}
  // A structured feasible next action resumes without lowering the counter.
  answer:="\x60\x60\x60taskdeck-progress\n{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect revision contract\"}\n\x60\x60\x60"
  y.History=append(y.History,HistoryItem{Type:"assistant",Content:answer});RecordTurnDisposition(&y,answer)
@@ -627,7 +629,7 @@ func TestNativeObservationAmbiguousRecheckWithoutNextAction(t *testing.T){
  y.History=append(y.History,HistoryItem{Type:"user",Content:AmbiguousTurnStatusCheckMessage},HistoryItem{Type:"assistant",Content:report})
  y.ProviderRun=&ProviderRun{Kind:"message",Phase:"completed"}
  RecordTurnDisposition(&y,report)
- if StandaloneAutoContinueCandidate(y){t.Fatal("one-shot recovery rearmed")}
+ if AmbiguousBlockerRecheck(y)||!StandaloneAutoContinueCandidate(y){t.Fatal("UNKNOWN status answer stranded or rearmed check")}
 }
 
 func TestCompactRetiredUCEFeedbackAdvisory(t *testing.T){
@@ -762,7 +764,7 @@ func TestNativeObservationUnknownRecheckAtNoProgressLimit(t *testing.T){
  x.History=append(x.History,HistoryItem{Type:"user",Content:UnknownCollectionStatusCheckMessage},HistoryItem{Type:"assistant",Content:report})
  x.ProviderRun=&ProviderRun{Kind:"message",Phase:"completed"}
  RecordTurnDisposition(&x,report)
- if StandaloneAutoContinueCandidate(x){t.Fatal("status-only question rearmed itself")}
+ if UnknownCollectionProgressRecheck(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("UNKNOWN status answer must continue normally")}
 }
 
 func TestStatusOnlyJSONPresentationVariants(t *testing.T){
@@ -771,7 +773,7 @@ func TestStatusOnlyJSONPresentationVariants(t *testing.T){
   x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,Continuation:&TurnContinuation{NoProgressTurns:100,RepeatedTurns:9}}
   if !RecordStandaloneStatusCheckDisposition(&x,text)||!ValidStandaloneStatusCheckResponse(text)||x.Continuation.Disposition!=TurnInProgress||x.Continuation.ResponseDigest!=turnHash(text)||x.Continuation.NoProgressTurns!=100||!StandaloneAutoContinueCandidate(x){t.Fatal("valid status lost",text,x.Continuation)}
  }
- for _,bad:=range []string{raw+raw,"Example:\n"+raw,`{"status":"IN_PROGRESS","status":"CLAIMED_COMPLETE","next_action":"x"}`,`{"status":"IN_PROGRESS","next_action":null}`,`{"status":"IN_PROGRESS","next_action":" "}`,`{"status":"IN_PROGRESS","next_action":"x","tools":[]}`,`{"status":"UNKNOWN","next_action":"x"}`} {if ValidStandaloneStatusCheckResponse(bad){t.Fatal("invalid status admitted",bad)}}
+ for _,bad:=range []string{raw+raw,"Example:\n"+raw,`{"status":"IN_PROGRESS","status":"CLAIMED_COMPLETE","next_action":"x"}`,`{"status":"IN_PROGRESS","next_action":null}`,`{"status":"IN_PROGRESS","next_action":" "}`,`{"status":"IN_PROGRESS","next_action":"x","tools":[]}`,`{"status":"NOT_A_STATUS","next_action":"x"}`} {if ValidStandaloneStatusCheckResponse(bad){t.Fatal("invalid status admitted",bad)}}
  if AnalyzeTurnText(raw).Reason=="model_progress_metadata_unverified"{t.Fatal("ordinary JSON sample promoted to task status")}
 }
 
@@ -793,4 +795,33 @@ func TestRecoverRejectedStatusCheckFromOldJournal(t *testing.T){
  {"ordinary prompt",func(y *Session){y.History[0].Content="ordinary prompt"}},{"foreign",func(y *Session){y.Owner="other"}},
  {"pending",func(y *Session){y.ToolCalls=[]ToolCallRecord{{CallID:"pending",Status:"running"}}}},
  }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if RecoverRejectedStatusCheck(&y)||StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery")}})}
+}
+
+func TestUnconfirmedTurnContinuationAllCanonicalKinds(t *testing.T){
+ report:="Đã đọc lại checkpoint và kiểm tra contract native về queue. Blocker riêng của writer: cần receipt gốc hoặc trạng thái queue hiện hành. Không có thay đổi file hoặc test mới trong lượt này. Công việc offline độc lập khác vẫn có thể tiếp tục."
+ for _,kind:=range []string{"message","collection","ai_manifest","feedback","database_write"}{
+  t.Run(kind,func(t *testing.T){
+   x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,ProviderRun:&ProviderRun{Kind:kind,Phase:"completed"},History:[]HistoryItem{{Type:"user",Content:"Finish the original task"}}}
+   if kind!="message"{
+    name:="taskdeck_collect_workspace";if kind=="ai_manifest"{name=AIManifestToolName};if kind=="feedback"{name="taskdeck_edit"};if kind=="database_write"{name="taskdeck_database_update"}
+    x.ProviderRun.CallID="last"
+    x.History=append(x.History,HistoryItem{Type:"function_call",Name:name,CallID:"last"},HistoryItem{Type:"function_call_output",CallID:"last",Content:"{}"})
+    if kind=="feedback"{x.ToolCalls=[]ToolCallRecord{{Name:"taskdeck_submit_patch",CallID:"last",Status:"done",Result:"{}",FeedbackSent:true,FeedbackStatus:"acknowledged"}}}
+   }
+   x.History=append(x.History,HistoryItem{Type:"assistant",Content:report})
+   RecordTurnDisposition(&x,report);x.Continuation.NoProgressTurns=100
+   if x.Continuation.Disposition!=TurnUnknown||!UnconfirmedTurnContinuation(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("unconfirmed report stranded",kind,x.Continuation)}
+   for _,tc:=range []struct{name string;change func(*Session)}{
+    {"off",func(y *Session){y.AutoContinueText=false}},{"foreign",func(y *Session){y.Owner="foreign"}},{"unknown delivery",func(y *Session){y.ProviderRun.Phase="unknown"}},
+    {"stale",func(y *Session){y.History[len(y.History)-1].Content+=" stale"}},{"pending",func(y *Session){y.ToolCalls=append(y.ToolCalls,ToolCallRecord{CallID:"pending",Status:"running"})}},
+   }{t.Run(tc.name,func(t *testing.T){y:=x;run:=*x.ProviderRun;y.ProviderRun=&run;y.History=append([]HistoryItem(nil),x.History...);y.ToolCalls=append([]ToolCallRecord(nil),x.ToolCalls...);tc.change(&y);if StandaloneAutoContinueCandidate(y){t.Fatal("fence bypassed")}})}
+   prose:="Task complete: all work done."
+   x.History[len(x.History)-1].Content=prose;RecordTurnDisposition(&x,prose)
+   if !StandaloneAutoContinueCandidate(x){t.Fatal("prose completion prematurely stopped task")}
+   complete:=prose+"\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"
+   x.History[len(x.History)-1].Content=complete;RecordTurnDisposition(&x,complete)
+   if StandaloneAutoContinueCandidate(x)||!ExplicitTurnCompletion(complete,false){t.Fatal("explicit completion not honored")}
+  })
+ }
+ if ExplicitTurnCompletion("\x60\x60\x60taskdeck-progress\n{\"status\":\"UNKNOWN\",\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60",false){t.Fatal("duplicate status accepted as completion")}
 }

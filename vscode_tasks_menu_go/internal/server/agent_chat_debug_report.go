@@ -253,6 +253,7 @@ func agentSafeContinuationDiagnostic(x agentchat.Session)map[string]any{
  out:=map[string]any{
   "auto_continue_text":x.AutoContinueText,
   "standalone_eligible":agentchat.StandaloneAutoContinueCandidate(x),
+  "unconfirmed_turn_continuation":agentchat.UnconfirmedTurnContinuation(x),
   "unknown_collection_recheck":agentchat.UnknownCollectionProgressRecheck(x),
   "native_observation_unknown_recheck":agentchat.NativeObservationUnknownRecheck(x),
   "status_check_collection_recovery":agentchat.StatusCheckCollectionRecovery(x),

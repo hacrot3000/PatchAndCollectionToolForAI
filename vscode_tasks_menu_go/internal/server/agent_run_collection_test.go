@@ -90,7 +90,7 @@ func TestAgentRunCollectionContinuesExactProviderWithNativeObservation(t *testin
   count:=requests.Add(1)
   if count<=2 { payloads<-string(payload) }
   if count==1 {return agentchat.ResponsesResult{ResponseID:"response-1",Calls:[]agentchat.FunctionCall{{CallID:"collect-exact-1",Name:"taskdeck_collect_workspace",Arguments:`{"actions":[{"type":"file","path":"main.go"}]}`}}},nil}
-  return agentchat.ResponsesResult{ResponseID:"response-2",Text:"Task complete: all work done."},nil
+  return agentchat.ResponsesResult{ResponseID:"response-2",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
  }
  manager,err:=s.agentRunManager("local")
  if err!=nil {t.Fatal(err)}
@@ -117,7 +117,7 @@ func TestAgentRunContinuationKeepsPinnedProviderAndStopsOnClaim(t *testing.T) {
   count:=requests.Add(1)
   if count<=2 {payloads<-string(payload)}
   if count==1 {return agentchat.ResponsesResult{ResponseID:"response-1",Text:"Audit chưa hoàn tất. Bước tiếp theo: kiểm tra nguồn."},nil}
-  return agentchat.ResponsesResult{ResponseID:"response-2",Text:"Task complete: all work done."},nil
+  return agentchat.ResponsesResult{ResponseID:"response-2",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
  }
  manager,err:=s.agentRunManager("local")
  if err!=nil {t.Fatal(err)}
@@ -148,7 +148,7 @@ func TestAgentRunContinuationBeyondNoWorkThreshold(t *testing.T) {
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
   n:=requests.Add(1)
   answer:="Audit chưa hoàn tất. Bước tiếp theo: kiểm tra nguồn."
-  if n>=int32(agentchat.MaxContinuationNoWorkTurns+4){answer="Task complete: all work done."}
+  if n>=int32(agentchat.MaxContinuationNoWorkTurns+4){answer="Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"}
   return agentchat.ResponsesResult{ResponseID:"repeated",Text:answer},nil
  }
  manager,err:=s.agentRunManager("local")
@@ -717,8 +717,8 @@ func TestAgentRunJournalPinsPersistInDerivedSnapshot(t *testing.T){
 
 func TestAgentRunAmbiguousBlockerClarification(t *testing.T){
  for _,tc:=range []struct{name,first,second string;want int32}{
-  {"reported guard","Tests confirm requests are blocked by the guard. Next step: implement the adapter.","Task complete: all work done.",2},
-  {"ambiguous resolved","One path is blocked; next step: inspect the adapter.","Task complete: all work done.",2},
+  {"reported guard","Tests confirm requests are blocked by the guard. Next step: implement the adapter.","Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60",2},
+  {"ambiguous resolved","One path is blocked; next step: inspect the adapter.","Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60",2},
   {"ambiguous repeated","One path is blocked; next step: inspect the adapter.","One path is blocked; next step: inspect the adapter.",2},
   {"actual blocker","The task is blocked. I cannot proceed without your approval.","",1},
  }{
@@ -734,7 +734,7 @@ func TestAgentRunAmbiguousBlockerClarification(t *testing.T){
      return agentchat.ResponsesResult{ResponseID:"blocker-second",Text:tc.second},nil
     }
     t.Error("unexpected repeated continuation")
-    return agentchat.ResponsesResult{ResponseID:"blocker-stop",Text:"Task complete: all work done."},nil
+    return agentchat.ResponsesResult{ResponseID:"blocker-stop",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
    }
    manager,err:=s.agentRunManager("local");if err!=nil{t.Fatal(err)}
    defer manager.Close()
@@ -781,7 +781,7 @@ func TestAgentRunUnlimitedRepairContinuesDistinctDeniedCalls(t *testing.T){
   n:=requests.Add(1)
   if p.ID!=spec.ProviderID{t.Error("provider binding changed")}
   if n==4&&!strings.Contains(string(payload),"Repair escalation:"){t.Error("missing repair escalation")}
-  if n>5{return agentchat.ResponsesResult{ResponseID:"finished",Text:"Task complete: all work done."},nil}
+  if n>5{return agentchat.ResponsesResult{ResponseID:"finished",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil}
   callID:=fmt.Sprintf("denied-%d",n)
   return agentchat.ResponsesResult{ResponseID:"response-"+callID,Calls:[]agentchat.FunctionCall{{CallID:callID,Name:"shell",Arguments:fmt.Sprintf(`{"command":"invalid-%d"}`,n)}}},nil
  }

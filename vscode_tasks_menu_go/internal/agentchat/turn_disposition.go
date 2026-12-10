@@ -159,7 +159,7 @@ func parseStandaloneStatusCheckResponse(text string)(declaredTurnProgress,bool){
  }
  switch d.Status{
  case TurnInProgress,TurnNeedsContinuation,TurnBlocked:return d,d.NextAction!=""
- case TurnClaimedComplete:return d,true
+ case TurnClaimedComplete,TurnUnknown:return d,true
  }
  return declaredTurnProgress{},false
 }
@@ -372,6 +372,18 @@ func normalizedTurnAction(s string)string{
 func parseDeclaredTurnProgress(text string)(declaredTurnProgress,bool){
  matches:=progressFence.FindAllStringSubmatch(text,-1)
  if len(matches)!=1||len(matches[0][1])>maxTurnProgressBlockBytes{return declaredTurnProgress{},false}
+ // A duplicate top-level key can otherwise overwrite a nonterminal
+ // status with a completion claim. Reject ambiguous directives.
+ tokens:=json.NewDecoder(strings.NewReader(matches[0][1]))
+ if tok,err:=tokens.Token();err!=nil||tok!=json.Delim('{'){return declaredTurnProgress{},false}
+ seen:=map[string]bool{}
+ for tokens.More(){
+  tok,err:=tokens.Token();key,ok:=tok.(string)
+  if err!=nil||!ok||seen[key]{return declaredTurnProgress{},false}
+  seen[key]=true
+  var value json.RawMessage
+  if tokens.Decode(&value)!=nil{return declaredTurnProgress{},false}
+ }
  var declared declaredTurnProgress
  dec:=json.NewDecoder(strings.NewReader(matches[0][1]))
  dec.DisallowUnknownFields()
@@ -788,7 +800,7 @@ func StandaloneAutoContinueCandidate(x Session)bool{
  c:=EffectiveTurnContinuation(x)
  if !StandaloneContinuationGranted(x)||x.TaskPlan!=nil||x.Owner!="local"||x.Archived||
   x.Status!="completed"||c==nil||
-  (c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!UnknownCollectionProgressRecheck(x)&&!UnknownPatchCorrectionRecheck(x)&&!RetiredPatchBlockerRecheck(x)&&!AmbiguousBlockerRecheck(x)&&!StatusCheckCollectionRecovery(x))||
+  (c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!UnconfirmedTurnContinuation(x)&&!UnknownCollectionProgressRecheck(x)&&!UnknownPatchCorrectionRecheck(x)&&!RetiredPatchBlockerRecheck(x)&&!AmbiguousBlockerRecheck(x)&&!StatusCheckCollectionRecovery(x))||
   x.PendingUserTurn!=nil||HasUnresolvedWork(x){return false}
  // Progress counters are diagnostic only. Eligibility depends on current
  // disposition, canonical receipt identity, consent and unresolved work.
@@ -904,4 +916,72 @@ func RecoverRejectedStatusCheck(x *Session)bool{
  x.Continuation.RepeatedTurns=oldRepeated
  x.Status="completed"
  return true
+}
+
+
+// ExplicitTurnCompletion recognizes the completion directive, not a prose
+// claim or a transport status. For a normal turn the progress fence must
+// be the final block. Status-only JSON is accepted only in that lane.
+func ExplicitTurnCompletion(text string,statusOnly bool)bool{
+ if statusOnly{
+  d,ok:=parseStandaloneStatusCheckResponse(text)
+  return ok&&d.Status==TurnClaimedComplete
+ }
+ d,ok:=parseDeclaredTurnProgress(text)
+ if !ok||d.Status!=TurnClaimedComplete{return false}
+ trimmed:=strings.TrimSpace(text)
+ match:=progressFence.FindStringIndex(trimmed)
+ return match!=nil&&match[1]==len(trimmed)
+}
+
+// UnconfirmedTurnContinuation is a fresh inference request after a
+// completed canonical reply, never replay of that reply or a native tool.
+// UNKNOWN is nonterminal regardless of the producing tool or prose. A
+// prose completion claim also needs the explicit completion directive.
+// Keep exact current message/receipt identity separate from permission.
+func UnconfirmedTurnContinuation(x Session)bool{
+ c:=EffectiveTurnContinuation(x)
+ r:=x.ProviderRun
+ if x.Status!="completed"||c==nil||r==nil||r.Phase!="completed"||len(x.History)<2{return false}
+ if c.Disposition!=TurnUnknown&&c.Disposition!=TurnClaimedComplete&&c.Disposition!=TurnWaitingTool{return false}
+ n:=len(x.History)
+ last:=x.History[n-1]
+ if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=c.ResponseDigest{return false}
+ if c.Disposition==TurnClaimedComplete&&ExplicitTurnCompletion(last.Content,StandaloneStatusCheckTurn(x)){return false}
+ if r.Kind=="message"{
+  prior:=x.History[n-2]
+  return prior.Type=="user"&&prior.OriginRunID==""&&r.CallID==""
+ }
+ if r.Kind!="collection"&&r.Kind!="ai_manifest"&&r.Kind!="feedback"&&r.Kind!="database_write"{return false}
+ if n<3||r.CallID==""{return false}
+ source,out:=x.History[n-3],x.History[n-2]
+ if source.Type!="function_call"||source.OriginRunID!=""||source.CallID!=r.CallID||source.Name==""||
+  out.Type!="function_call_output"||out.OriginRunID!=""||out.CallID!=r.CallID||out.Content==""{return false}
+ if r.Kind=="collection"&&source.Name!="taskdeck_collect_workspace"||r.Kind=="ai_manifest"&&source.Name!=AIManifestToolName{return false}
+ sources,outputs:=0,0
+ for _,item:=range x.History{
+  if item.CallID!=r.CallID{continue}
+  if item.OriginRunID!=""{return false}
+  switch item.Type{case "function_call":sources++;case "function_call_output":outputs++;default:return false}
+ }
+ if sources!=1||outputs!=1{return false}
+ if r.Kind=="feedback"{
+  matches:=0
+  for _,call:=range x.ToolCalls{
+   if call.CallID!=r.CallID{continue}
+   if !call.FeedbackSent||call.FeedbackStatus!="acknowledged"||strings.TrimSpace(call.Result)!=out.Content{return false}
+   matches++
+  }
+  return matches==1
+ }
+ return true
+}
+
+ // A malformed zero-call advisory response is not a task failure. Keep
+ // the exact text/digest and return to a normal tool-enabled turn.
+func RecordUnconfirmedStatusCheck(x *Session,text string){
+ if x==nil{return}
+ c:=&TurnContinuation{Disposition:TurnUnknown,Reason:"unknown_model_turn",ResponseDigest:turnHash(text)}
+ c.ProgressSignature=turnHash(c.Disposition+"\n")
+ recordTurnContinuation(x,c)
 }

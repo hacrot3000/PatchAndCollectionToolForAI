@@ -63,7 +63,7 @@ func TestAgentStandaloneUnfinishedAuditContinuesBeyondNoWorkThreshold(t *testing
   calls++
   if calls==1&&(!strings.Contains(string(payload),"M07")||!strings.Contains(string(payload),"Collection")){t.Fatal("original action lost")}
   answer:=auditProgress
-  if finish{answer="Task complete: all work done."}
+  if finish{answer="Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"}
   return agentchat.ResponsesResult{ResponseID:fmt.Sprintf("follow-up-%d",calls),Text:answer},nil
  }
  for i:=0;i<agentchat.MaxContinuationNoWorkTurns+3;i++{s.autoContinueConversationOne(context.Background(),store,id)}
@@ -145,7 +145,7 @@ func TestAgentStandaloneContinuationAfterClippedMilestoneAnnouncement(t *testing
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
   calls++
   if !strings.Contains(string(payload),"P1.1.2.3"){t.Fatal("original milestone context missing")}
-  return agentchat.ResponsesResult{ResponseID:"follow-up-complete",Text:"Task complete: all work done."},nil
+  return agentchat.ResponsesResult{ResponseID:"follow-up-complete",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
  }
  s.autoContinueConversationOne(context.Background(),store,id)
  if calls!=1{t.Fatalf("clipped milestone failed to schedule exactly one new continuation: %d",calls)}
@@ -167,7 +167,7 @@ func TestAgentStandaloneLegacyUnknownLongProgressContinuesDirectly(t *testing.T)
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
   calls++
   if !strings.Contains(string(payload),"continue exact next record")||strings.Contains(string(payload),"TaskDeck user-authorized task status check"){t.Fatal("valid long progress must continue directly")}
-  return agentchat.ResponsesResult{ResponseID:"done-long-progress",Text:"Task complete: all work done."},nil
+  return agentchat.ResponsesResult{ResponseID:"done-long-progress",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
  }
  s.autoContinueConversationOne(context.Background(),store,id)
  if calls!=1{t.Fatalf("reclassified legacy continuation did not run: %d",calls)}
@@ -248,7 +248,7 @@ func TestAgentStandaloneLegacyUnknownEvidenceNotesContinueDirectly(t *testing.T)
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
   calls++
   if !strings.Contains(string(payload),"continue exact next record")||strings.Contains(string(payload),"TaskDeck user-authorized task status check"){t.Fatal("valid long progress must continue directly")}
-  return agentchat.ResponsesResult{ResponseID:"done-long-progress",Text:"Task complete: all work done."},nil
+  return agentchat.ResponsesResult{ResponseID:"done-long-progress",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
  }
  s.autoContinueConversationOne(context.Background(),store,id)
  if calls!=1{t.Fatalf("reclassified legacy continuation did not run: %d",calls)}
@@ -277,7 +277,7 @@ func TestAgentStandaloneAmbiguousAfterAcknowledgedSuccessAtNoWorkLimit(t *testin
    return agentchat.ResponsesResult{ResponseID:"resolved",Text:"\x60\x60\x60taskdeck-progress\n{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect revision contract\"}\n\x60\x60\x60"},nil
   case 3:
    if !strings.Contains(string(payload),"Inspect revision contract"){t.Fatal("resolved action missing")}
-   return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done."},nil
+   return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
   default:t.Fatal("unexpected repeated egress");return agentchat.ResponsesResult{},nil
   }
  }
@@ -381,7 +381,7 @@ func TestAgentStatusOnlyJSONResumesOrdinaryTools(t *testing.T){
   calls++
   if calls==1{if !agentStatusCheckWireHasNoTools(payload){t.Fatal("status tools enabled")};return agentchat.ResponsesResult{ResponseID:"json-status",Text:report},nil}
   if calls!=2||agentStatusCheckWireHasNoTools(payload)||!strings.Contains(string(payload),"taskdeck_collect_workspace"){t.Fatal("ordinary continuation did not restore tools",calls)}
-  return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done."},nil
+  return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
  }
  w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":agentchat.UnknownCollectionStatusCheckMessage,"confirm_external":true,"expected_revision":x.Revision})
  if w.Code!=200{t.Fatal(w.Code,w.Body)}
@@ -403,7 +403,7 @@ func TestAgentStartupRestoresOldFailedStatusAndSchedulerContinues(t *testing.T){
   calls++
   if calls==1{if !agentStatusCheckWireHasNoTools(payload){t.Fatal("status tools enabled")};return agentchat.ResponsesResult{ResponseID:"status",Text:report},nil}
   if calls!=2||agentStatusCheckWireHasNoTools(payload)||!strings.Contains(string(payload),"taskdeck_collect_workspace"){t.Fatal("bad recovery egress",calls)}
-  return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done."},nil
+  return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
  }
  w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":agentchat.UnknownCollectionStatusCheckMessage,"confirm_external":true,"expected_revision":x.Revision})
  if w.Code!=200{t.Fatal(w.Code,w.Body)}
@@ -437,7 +437,7 @@ func TestAgentRejectedMessageRetryUnlimitedRestartsOldHTTP400(t *testing.T){
   calls++
   if calls==1{return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"PROVIDER_HTTP_400",Stage:"provider_http",HTTPStatus:400}}
   if calls!=2||!strings.Contains(string(payload),"ORIGINAL unfinished task"){t.Fatal("unexpected recovery request",calls)}
-  return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done."},nil
+  return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
  }
  w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":"Continue original task","confirm_external":true,"expected_revision":x.Revision})
  if w.Code!=502{t.Fatal(w.Code,w.Body)}
@@ -453,4 +453,33 @@ func TestAgentRejectedMessageRetryUnlimitedRestartsOldHTTP400(t *testing.T){
  s.processAgentAutoFeedbackSession(context.Background(),store,id)
  got,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
  if calls!=2||got.Status!="completed"||got.ProviderRun.ID==x.ProviderRun.ID{t.Fatalf("old rejected request did not resume: %d %s",calls,got.Status)}
+}
+
+func TestAgentManifestUnknownContinuesUntilExplicitCompletion(t *testing.T){
+ s,store,id:=newStandaloneAutoContinueFixture(t)
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x.AutoContinueText=true
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ calls:=0
+ report:="Đã đọc lại checkpoint và kiểm tra contract native về queue. Blocker riêng của writer: cần receipt gốc hoặc trạng thái queue hiện hành. Công việc offline độc lập khác vẫn có thể tiếp tục."
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  calls++
+  switch calls{
+  case 1:return agentchat.ResponsesResult{ResponseID:"manifest",Calls:[]agentchat.FunctionCall{{CallID:"manifest-last",Name:agentchat.AIManifestToolName,Arguments:`{"name":"UCC"}`}}},nil
+  case 2:return agentchat.ResponsesResult{ResponseID:"unknown",Text:report},nil
+  case 3,4:
+   if agentStatusCheckWireHasNoTools(payload)||!strings.Contains(string(payload),"taskdeck_collect_workspace"){t.Fatal("UNKNOWN did not restore normal tools")}
+   if calls==3{return agentchat.ResponsesResult{ResponseID:"unknown-again",Text:"I have inspected the checkpoint."},nil}
+   return agentchat.ResponsesResult{ResponseID:"prose-complete",Text:"Task complete: all work done."},nil
+  case 5:return agentchat.ResponsesResult{ResponseID:"complete",Text:"\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
+  default:t.Fatal("continued after explicit completion")
+  }
+  return agentchat.ResponsesResult{},nil
+ }
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":"Finish the original task","confirm_external":true,"expected_revision":x.Revision})
+ if w.Code!=200{t.Fatal(w.Code,w.Body)}
+ got,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if calls!=2||got.ProviderRun.Kind!="ai_manifest"||got.Continuation.Disposition!=agentchat.TurnUnknown||!agentchat.UnconfirmedTurnContinuation(got){t.Fatalf("manifest incident not reproduced: %d %+v %+v",calls,got.ProviderRun,got.Continuation)}
+ for i:=0;i<4;i++{s.processAgentAutoFeedbackSession(context.Background(),store,id)}
+ if calls!=5{t.Fatal("continuation stopped early",calls)}
 }

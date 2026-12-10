@@ -296,11 +296,11 @@ func TaskPlanAutoContinueCandidate(x Session)bool{
  // prompt cannot resolve an actual owner decision. Admit only the exact
  // acknowledged retirement recovery as a one-shot exception.
  if c:=EffectiveTurnContinuation(x);c!=nil{
-  if c.Disposition==TurnWaitingTool{return false}
+  if c.Disposition==TurnWaitingTool&&!UnconfirmedTurnContinuation(x){return false}
   if c.Disposition==TurnBlocked&&!RetiredPatchBlockerRecheck(x){return false}
   if c.Disposition==TurnUnknown{
-   if c.Reason=="ambiguous_blocker_report"&&!AmbiguousBlockerRecheck(x){return false}
-   if AfterAmbiguousTurnStatusCheck(x.History){return false}
+   if c.Reason=="ambiguous_blocker_report"&&!AmbiguousBlockerRecheck(x)&&!UnconfirmedTurnContinuation(x){return false}
+   if AfterAmbiguousTurnStatusCheck(x.History)&&!UnconfirmedTurnContinuation(x){return false}
   }
  }
  if p.NextRetryAt!=nil&&time.Now().UTC().Before(*p.NextRetryAt){return false}
