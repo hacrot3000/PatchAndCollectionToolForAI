@@ -2,6 +2,7 @@ package server
 
 import (
  "encoding/json"
+ "errors"
  "strings"
  "testing"
 
@@ -103,4 +104,68 @@ func TestAgentUCEPredecessorRepairKeepsExactReasonOnWire(t *testing.T){
  if strings.Contains(raw,"PRIVATE_SOURCE"){t.Fatal("arbitrary detail leaked")}
  rows:=agentSafeDebugJournalEvents([]agentchat.SessionEvent{{Kind:"uce_denial_diagnostic",Detail:"UCE_PRIVATE_SOURCE"}})
  if rows[0]["uce_code"]!=nil||rows[0]["detail_sha256"]==nil{t.Fatal("unknown reason exposed")}
+}
+
+
+func TestAgentUCECollectMissingCatalogKeepsNativeEvidence(t *testing.T){
+ raw:="{\"source\":\"native_patch_tool_collect\",\"status\":\"PASS\",\"evidence_verified\":true,\"text_excerpt\":\"real observation\",\"text_excerpt_truncated\":false}"
+ for _,tc:=range []struct{err error;want string}{
+  {nil,"NO_VERIFIED_REFS"},{errors.New("private-registry-location"),"CATALOG_UNAVAILABLE"},
+ }{
+  result:=agentUCECollectWithoutCatalog(raw,tc.err)
+  var obj map[string]any
+  if json.Unmarshal([]byte(result),&obj)!=nil||obj["status"]!="PASS"||obj["evidence_verified"]!=true||
+   obj["text_excerpt"]!="real observation"||obj["uce_coverage_status"]!=tc.want||obj["uce_catalog"]!=nil||
+   strings.Contains(result,"private-registry-location"){t.Fatal(result)}
+  wire,ok:=agentchat.CompactNativeCollectionObservation(result)
+  var compact map[string]any
+  if !ok||json.Unmarshal([]byte(wire),&compact)!=nil||compact["g"]!=tc.want||compact["h"]!=obj["uce_next"]{t.Fatal(wire)}
+ }
+ clipped:=strings.Replace(raw,"false","true",1)
+ catalog:=withUCECatalog(clipped,"UCE refs (immutable; delivered coverage only):\nFn1 a.txt seen=1:2")
+ var obj map[string]any
+ if json.Unmarshal([]byte(catalog),&obj)!=nil||obj["uce_coverage_status"]!="PARTIAL_CATALOG"||obj["text_excerpt_truncated"]!=true{t.Fatal(catalog)}
+ if agentUCECollectWithoutCatalog(catalog,errors.New("later"))!=catalog{t.Fatal("bound catalog rewritten")}
+ if agentUCECollectWithoutCatalog(strings.Replace(raw,"PASS","FAILED",1),nil)!=strings.Replace(raw,"PASS","FAILED",1){t.Fatal("failed read overwritten")}
+}
+
+func TestAgentUCERepeatAcrossVerifiedNativeReads(t *testing.T){
+ denial:=agentUCERejectionFeedback(&uce.UCError{Code:uce.CodeUnseen,Op:"Fn1",Msg:"historical delivery proof missing; targeted native COLLECT required"})
+ args:="{\"e\":\"d Fn1:1\"}"
+ var h []agentchat.HistoryItem
+ h=append(h,agentchat.HistoryItem{Type:"user",Content:"Fix source"})
+ for _,id:=range []string{"a","b","c"}{
+  h=append(h,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:uce.ToolName,Arguments:args},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:denial},
+   agentchat.HistoryItem{Type:"function_call",CallID:"read-"+id,Name:"taskdeck_collect_workspace",Arguments:"{}"},agentchat.HistoryItem{Type:"function_call_output",CallID:"read-"+id,Content:"{\"source\":\"native_patch_tool_collect\",\"status\":\"PASS\",\"evidence_verified\":true}"})
+ }
+ target:=agentchat.HistoryItem{Type:"function_call",CallID:"next",Name:uce.ToolName,Arguments:args}
+ check:=func(items []agentchat.HistoryItem,target agentchat.HistoryItem,want int){
+  t.Helper()
+  w:=agentScopedDenialWindow(append(append([]agentchat.HistoryItem(nil),items...),target),target.CallID,denial,"","")
+  if w.Repeats!=want{t.Fatalf("repeats=%d want=%d window=%+v",w.Repeats,want,w)}
+  if want>=agentMaxConsecutiveDenials&&agentDenialRepairBlock(w,true)!="repair_repeated_denial"{t.Fatal("unlimited repeated exact operation not fenced")}
+ }
+ check(h,target,3)
+ next:=target;next.Arguments="{\"e\":\"d Fn2:1\"}"
+ check(h,next,0)
+ check(append(append([]agentchat.HistoryItem(nil),h...),agentchat.HistoryItem{Type:"user",Content:"New owner instruction"}),target,0)
+ check(append(append([]agentchat.HistoryItem(nil),h...),agentchat.HistoryItem{Type:"function_call",CallID:"patch",Name:uce.ToolName},agentchat.HistoryItem{Type:"function_call_output",CallID:"patch",Content:"{\"s\":\"PASS\"}"}),target,0)
+ repaired:=agentEscalateRepairReceipt(append(h,target),target.CallID,denial,"","")
+ if !strings.Contains(repaired,"same operation and denial")||!strings.Contains(repaired,"actual UCE catalog"){t.Fatal(repaired)}
+}
+
+func TestAgentUCEEscalationDoesNotConfuseReferenceOrSourceSyntax(t *testing.T){
+ for _,tc:=range []struct{code uce.ErrorCode;msg,want,unwanted string}{
+  {uce.CodeBadReference,"no active @F/@H selection","exact existing selection","obtain one targeted fresh native COLLECT"},
+  {uce.CodeSyntaxRegression,"virtual error","virtual edited source failed validation","Syntax-only errors"},
+ }{
+  denial:=agentUCERejectionFeedback(&uce.UCError{Code:tc.code,Msg:tc.msg})
+  var h []agentchat.HistoryItem
+  for _,id:=range []string{"a","b"}{
+   h=append(h,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:uce.ToolName,Arguments:"{\"e\":\"bad\"}"},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:denial})
+  }
+  h=append(h,agentchat.HistoryItem{Type:"function_call",CallID:"c",Name:uce.ToolName,Arguments:"{\"e\":\"other\"}"})
+  got:=agentEscalateRepairReceipt(h,"c",denial,"","")
+  if !strings.Contains(got,tc.want)||strings.Contains(got,tc.unwanted){t.Fatal(got)}
+ }
 }
