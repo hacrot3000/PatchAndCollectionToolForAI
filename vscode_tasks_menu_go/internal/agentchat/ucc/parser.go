@@ -45,11 +45,11 @@ func Parse(raw string) (*Program, error) {
 		}
 		if len(p) >= 2 && p[1] == '/' {
 			k := strings.ToUpper(string(p[0]))
-			base, ok := aliases[k]
-			if !ok {
-				return "", newError(CodeBadRef, lineNo, 0, "unknown directory alias "+k)
+			if base, ok := aliases[k]; ok {
+				p = strings.TrimRight(base, "/") + "/" + strings.TrimPrefix(p[2:], "/")
+			} else if p[0] >= 'A' && p[0] <= 'Z' {
+				return "", newError(CodeBadRef, lineNo, 0, "unknown directory alias "+k+"; use ./ for a literal directory")
 			}
-			p = strings.TrimRight(base, "/") + "/" + strings.TrimPrefix(p[2:], "/")
 		} else if len(p) == 1 {
 			if base, ok := aliases[strings.ToUpper(p)]; ok {
 				return base, nil
@@ -107,11 +107,22 @@ func Parse(raw string) (*Program, error) {
 			}
 			continue
 		}
-		tokens, quoted, err := splitCommand(trim, lineNo)
-		if err != nil {
-			return nil, err
+		// Inline JSON belongs to the native AST decoder, not the token lexer.
+		// Preserve escaped strings, whitespace and nested literals exactly.
+		header := trim
+		if i := strings.IndexAny(trim, " \t"); i >= 0 { header = trim[:i] }
+		verb := strings.ToLower(header)
+		var tokens []string
+		var quoted []bool
+		if verb=="db"||verb=="database_select"||verb=="graph"||verb=="ext" {
+			tokens=[]string{header}
+			if rest:=strings.TrimSpace(strings.TrimPrefix(trim,header));rest!=""{tokens=append(tokens,rest)}
+		} else {
+			var err error
+			tokens,quoted,err=splitCommand(trim,lineNo)
+			if err!=nil{return nil,err}
+			verb=strings.ToLower(tokens[0])
 		}
-		verb := strings.ToLower(tokens[0])
 		switch verb {
 		case "dir":
 			if len(tokens) != 3 {
@@ -327,7 +338,7 @@ func Parse(raw string) (*Program, error) {
 					return nil,newError(CodeSyntax,lineNo,0,"SSH transport/profile_name options must precede command argv; use ext JSON for exact literals")
 				}
 				// Remote argv belongs to the selected host, not local aliases.
-				if opts["transport"] != "ssh" {
+				if opts["transport"] != "ssh" && !quoted[j] {
 					if r, perr := resolvePath(arg, lineNo); perr == nil && strings.Contains(arg, "/") {
 						arg = r
 					}
@@ -546,7 +557,7 @@ func Parse(raw string) (*Program, error) {
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, 0, "ext requires native action JSON")
 			}
-			rest := strings.TrimSpace(strings.TrimPrefix(trim, "ext"))
+			rest := strings.TrimSpace(strings.TrimPrefix(trim, tokens[0]))
 			var act map[string]any
 			if err := parseInlineJSON(rest, &act); err != nil || act["type"] == nil {
 				return nil, newError(CodeSyntax, lineNo, 0, "invalid ext native action")

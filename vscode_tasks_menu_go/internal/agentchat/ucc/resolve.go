@@ -57,8 +57,8 @@ func ResolveActionPathsWithOptions(compiled []byte, opts ResolveOptions) ([]byte
 		if !ok {
 			return nil, fmt.Errorf("compiled action %d is not an object", i)
 		}
-		if err := resolveValue(action, resolve, i); err != nil {
-			return nil, err
+		if action["type"] != "database_select" {
+			if err := resolveValue(action, resolve, i); err != nil { return nil, err }
 		}
 		actions[i] = action
 	}
@@ -118,7 +118,7 @@ func resolveField(value any, resolve PathResolver, action int) (any, error) {
 
 func resolveExpr(expr string, resolve PathResolver, action int) (string, error) {
 	isCurrent := strings.HasPrefix(expr, "current:")
-	if expr == "" || (!isCurrent && (expr[0] != 'D' || !strings.Contains(expr, "/"))) {
+	if !isCurrent && !directoryHandleExpr(expr) {
 		return expr, nil
 	}
 	resolved, err := resolve(expr)
@@ -129,4 +129,20 @@ func resolveExpr(expr string, resolve PathResolver, action int) (string, error) 
 		return "", newError(CodeBadRef, 0, action, "resolver returned unsafe path")
 	}
 	return resolved, nil
+}
+
+// UCM publishes decimal IDs; persisted legacy handles use 16 lowercase hex
+// digits. A normal directory such as Docs is not a handle. Explicit ./D1
+// addresses the literal project path; actual D handles never fall back.
+func directoryHandleExpr(expr string) bool {
+ head, _, ok := strings.Cut(expr, "/")
+ if !ok || len(head)<2 || head[0]!='D' {return false}
+ id:=head[1:]
+ decimal:=len(id)<=32
+ hexID:=len(id)==16
+ for _, c:=range id {
+  if c<'0'||c>'9' {decimal=false}
+  if !((c>='0'&&c<='9')||(c>='a'&&c<='f')){hexID=false}
+ }
+ return decimal||hexID
 }

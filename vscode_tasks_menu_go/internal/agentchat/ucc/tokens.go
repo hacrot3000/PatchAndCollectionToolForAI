@@ -1,6 +1,7 @@
 package ucc
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 )
@@ -14,14 +15,35 @@ func splitCommand(line string, lineNo int) ([]string, []bool, error) {
 		if rest == "" {
 			break
 		}
-		if rest[0] == '"' {
-			end := strings.Index(rest[1:], `"`)
-			if end < 0 {
+		// Whole quoted operands and known key="value" options use JSON
+		// string syntax, never shell expansion or token concatenation.
+		prefix := ""
+		literal := rest[0] == '"'
+		if !literal {
+			if eq := strings.IndexByte(rest, '='); eq > 0 && eq+1 < len(rest) &&
+				rest[eq+1] == '"' && canonicalOption(rest[:eq]) != "" {
+				prefix, rest = rest[:eq+1], rest[eq+1:]
+			}
+		}
+		if literal || prefix != "" {
+			end := 1
+			for end < len(rest) && rest[end] != '"' {
+				if rest[end] == '\\' { end++ }
+				end++
+			}
+			if end >= len(rest) {
 				return nil, nil, newError(CodeSyntax, lineNo, 0, "unclosed quoted token")
 			}
-			tokens = append(tokens, rest[1:1+end])
-			quoted = append(quoted, true)
-			rest = rest[2+end:]
+			var value string
+			if err := json.Unmarshal([]byte(rest[:end+1]), &value); err != nil || strings.ContainsAny(value, "\x00\r\n") {
+				return nil, nil, newError(CodeSyntax, lineNo, 0, "invalid JSON-quoted token; use ext for exact native literals")
+			}
+			if end+1 < len(rest) && rest[end+1] != ' ' && rest[end+1] != '\t' {
+				return nil, nil, newError(CodeSyntax, lineNo, 0, "quoted token requires whitespace separator")
+			}
+			tokens = append(tokens, prefix+value)
+			quoted = append(quoted, literal)
+			rest = rest[end+1:]
 			continue
 		}
 		i := 0

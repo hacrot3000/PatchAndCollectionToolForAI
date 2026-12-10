@@ -85,3 +85,34 @@ func TestUCCFlagsAreNeverSilentlyDropped(t *testing.T) {
   if _,err:=CompileRequest(raw);err==nil{t.Fatal("invalid or duplicate option accepted",raw)}
  }
 }
+
+func TestUCCQuotedOperandsAndInlineJSON(t *testing.T) {
+ for _, tc := range []struct{raw,field,want string}{
+  {`read "src/a \"b\".go"`,"path",`src/a "b".go`},
+  {`cmd execution=run grep="test failed" go test ./...`,"grep","test failed"},
+  {`EXT {"type":"command","argv":["grep","a \"b\"","local.log"]}`,"type","command"},
+  {"read a/file.go","path","a/file.go"},
+  {"read ./A/file.go","path","./A/file.go"},
+  {"dir A src\nread A/file.go","path","src/file.go"},
+ } {
+  p,err:=Parse(tc.raw);if err!=nil{t.Fatal(tc.raw,err)}
+  if p.Actions[0][tc.field]!=tc.want{t.Fatal(tc.raw,p.Actions)}
+  if _,err:=CompileRequest(tc.raw);err!=nil{t.Fatal(tc.raw,err)}
+ }
+ p,err:=Parse(`cmd grep -F -- "a \"b\"" local.log`);if err!=nil{t.Fatal(err)}
+ if got:=p.Actions[0]["argv"].([]string)[3];got!=`a "b"`{t.Fatal(got)}
+ for _,raw:=range []string{`read "a.go"tail`,`read "a\q.go"`,"read A/file.go"}{
+  if _,err:=CompileRequest(raw);err==nil{t.Fatal("ambiguous syntax accepted",raw)}
+ }
+}
+func TestUCCDirectoryHandlesDoNotCaptureOrdinaryPaths(t *testing.T) {
+ for _,tc:=range []struct{path,want string;calls int}{
+  {"Docs/a.go","Docs/a.go",0},{"D1/a.go","src/a.go",1},
+  {"D0123456789abcdef/a.go","src/a.go",1},{"./D1/a.go","./D1/a.go",0},
+ }{
+  raw,err:=CompileRequest("read "+tc.path);if err!=nil{t.Fatal(err)}
+  calls:=0
+  got,err:=ResolveActionPaths(raw,func(expr string)(string,error){calls++;return "src/a.go",nil})
+  if err!=nil||calls!=tc.calls||!strings.Contains(string(got),`"path":"`+tc.want+`"`){t.Fatal(tc, string(got),calls,err)}
+ }
+}
