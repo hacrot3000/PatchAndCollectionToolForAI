@@ -73,9 +73,28 @@ func (s *Server) agentRetireFailedQueue(ctx context.Context,owner string,identit
 
 func agentFailedPatchRetirementEligible(call agentchat.ToolCallRecord)bool{
  if call.Name!="taskdeck_submit_patch"||call.Status!="error"||call.AgentRunID!=""||call.RunID==""||call.QueuePath==""||len(call.PackageSHA256)!=64{return false}
- var result struct{Status string `json:"status"`}
- if json.Unmarshal([]byte(call.Result),&result)!=nil{return false}
- return result.Status=="FAIL"||result.Status=="PREFLIGHT_FAIL"||result.Status=="INCOMPLETE"
+ // UCE feedback is compacted before this cleanup hook, and that
+ // representation may be persisted in the canonical conversation. Treat
+ // its status as a candidate only; retire-failed independently verifies
+ // project, exact native run, package SHA, History and transaction state.
+ return agentFailedQueueReceiptStatus(call.Result)!=""
+}
+
+func agentFailedQueueReceiptStatus(raw string)string{
+ var result struct{
+  Status string `json:"status"`
+  CompactStatus string `json:"s"`
+  NativeStatus string `json:"native_status"`
+  CompactNativeStatus string `json:"N"`
+ }
+ if json.Unmarshal([]byte(raw),&result)!=nil{return ""}
+ status:=result.Status
+ if status==""{status=result.CompactStatus}
+ if !agentFailureStatus(status){return ""}
+ for _,other:=range []string{result.Status,result.CompactStatus,result.NativeStatus,result.CompactNativeStatus}{
+  if other!=""&&other!=status{return ""}
+ }
+ return status
 }
 
 // Keep confirmed retirement independent of the immutable result. A later
@@ -95,7 +114,7 @@ func agentRecordFailedRetirement(call *agentchat.ToolCallRecord,status,archive s
 // failures from earlier turns (including a previously BLOCKED conversation).
 // The canonical result itself is immutable; the receipt is a separate note.
 func(s *Server)agentRetireKnownFailedPatches(ctx context.Context,x *agentchat.Session,identity patchtool.ProjectIdentity,currentCall string)string{
- if x.Owner!="local"||s.Config.SharedServerEnabled{return ""}
+ if x.Owner!="local"||x.Archived||s.Config.SharedServerEnabled||x.ProjectID!=identity.ID{return ""}
  var notes []string
  attempts:=0
  for i:=len(x.ToolCalls)-1;i>=0&&attempts<3;i--{
