@@ -493,6 +493,7 @@ _INTERNAL_CONTROL_ENV_VARS = frozenset({
     "PTV_PARENT_MUTATION_LOCK_KEY",
     "PTV_PARENT_MUTATION_LOCK_TOKEN",
     "PTV_PRIVATE_MUTATION_LOCK_FD",
+    "PTV_PRIVATE_RESULT_NONCE",
     "TASKDECK_PATCH_AGENT_RUNTIME_QUEUE",
     "TASKDECK_PATCH_AGENT_EXACT_NAME",
     "TASKDECK_PATCH_AGENT_EXACT_SHA256",
@@ -1585,6 +1586,28 @@ def _write_patch_result(result: dict[str, object]) -> None:
     if not raw:
         return
     path = Path(raw)
+    if os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE"):
+        # TASKDECK_PRIVATE_RESULT_V1: immutable owner-private execution evidence.
+        private = exact_agent_runtime_queue(Path.cwd().resolve())
+        nonce = os.environ.get("PTV_PRIVATE_RESULT_NONCE", "")
+        if (private is None or path != private / "runner-result.json"
+                or not re.fullmatch(r"[0-9a-f]{48}", nonce)):
+            raise RuntimeError("private runner result binding unavailable")
+        result = dict(result, private_result_nonce=nonce)
+        data = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        if len(data) > 4 * 1024 * 1024:
+            raise RuntimeError("private runner result exceeds evidence limit")
+        fd, temp_name = tempfile.mkstemp(prefix=".ptv-result-", suffix=".json", dir=private)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.link(temp_name, path, follow_symlinks=False)
+            _sync_private_archive_directory(private)
+        finally:
+            Path(temp_name).unlink(missing_ok=True)
+        return
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_name = tempfile.mkstemp(prefix=".ptv-result-", suffix=".json", dir=path.parent)
@@ -2490,7 +2513,8 @@ def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> 
         print(f"ERROR: PATCH input is not a regular non-symlink file: {source}", file=sys.stderr)
         return _finish_result(result, status="FAIL", rc=2, stage="input", diagnosis={"kind": "package_invalid", "message": "input is not a regular non-symlink file", "affected_paths": []})
 
-    global _ACTIVE_TERMINATION_SIGNAL, _ACTIVE_SCRIPT_ORIGIN_GUARD, _ACTIVE_COMMAND_EVIDENCE, _ACTIVE_COMMAND_LOG_DIR
+    global _ACTIVE_TERMINATION_SIGNAL, _ACTIVE_SCRIPT_ORIGIN_GUARD, _ACTIVE_COMMAND_EVIDENCE, _ACTIVE_COMMAND_LOG_DIR, _PRIVATE_CHILD_SCOPE_UNCONFIRMED
+    _PRIVATE_CHILD_SCOPE_UNCONFIRMED = False
     _ACTIVE_TERMINATION_SIGNAL = None
     _ACTIVE_SCRIPT_ORIGIN_GUARD = None
     _ACTIVE_COMMAND_EVIDENCE = []
@@ -2518,6 +2542,8 @@ def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> 
             mutation_lock = _acquire_project_mutation_lock(root)
             check_private_crash_fence(root, token=os.environ.get("PTV_PARENT_MUTATION_LOCK_TOKEN", "")
                                       if exact_agent_runtime_queue(root) is not None else None)
+            if exact_agent_runtime_queue(root) is not None and input_sha != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256"):
+                raise ValueError("private input digest changed before preflight")
             _private_digest_exclusion(root, input_sha)
             temp_dir, _extracted, manifest, kind, payload, ops_data, preflight = _prepare_package(root, execution_source, skip_validation=no_validation)
             result["preflight"] = preflight

@@ -1302,6 +1302,32 @@ class _LivePatchStatus:
             pass
 
 
+# TASKDECK_PRIVATE_RESULT_V1
+def _read_private_runner_result(path: Path) -> dict[str, object]:
+    try:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
+                or info.st_uid != os.geteuid() or not 0 < info.st_size <= 4 * 1024 * 1024):
+            raise ValueError("unsafe private runner result")
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if not os.path.samestat(info, opened):
+                raise ValueError("private runner result replaced")
+            raw = stream.read(4 * 1024 * 1024 + 1)
+            after = os.fstat(stream.fileno())
+        if (len(raw) != info.st_size or after.st_size != info.st_size
+                or after.st_mtime_ns != info.st_mtime_ns
+                or not os.path.samestat(info, path.lstat())):
+            raise ValueError("private runner result changed")
+        result = json.loads(raw, object_pairs_hook=_reject_duplicate_json_pairs)
+        if not isinstance(result, dict):
+            raise ValueError("invalid private runner result")
+        return result
+    except (OSError, ValueError) as exc:
+        raise QueueSafetyError("private runner result unavailable; workspace mutation fenced") from exc
+
+
 def _run_patch_child(
     root: Path,
     cmd: list[str],
@@ -1314,10 +1340,20 @@ def _run_patch_child(
     item_index: int = 1,
     item_total: int = 1,
 ) -> tuple[int, str, dict[str, object] | None]:
-    runtime = _artifact_subdir(root, "runtime")
-    token = f"{int(time.time()*1000000)}_{os.getpid()}_{_safe_slug(item.name,48)}"
-    result_path = runtime / f"{token}.json"
+    private = exact_agent_runtime_queue(root)
     env = dict(os.environ)
+    nonce = None
+    if private is not None:
+        result_path = private / "runner-result.json"
+        if result_path.exists() or result_path.is_symlink():
+            raise QueueSafetyError("private runner result already exists; no replay permitted")
+        nonce = os.urandom(24).hex()
+        env["PTV_PRIVATE_RESULT_NONCE"] = nonce
+    else:
+        runtime = _artifact_subdir(root, "runtime")
+        token = f"{int(time.time()*1000000)}_{os.getpid()}_{_safe_slug(item.name,48)}"
+        result_path = runtime / f"{token}.json"
+        env.pop("PTV_PRIVATE_RESULT_NONCE", None)
     env["PTV_PATCH_RESULT_FILE"] = str(result_path)
     env["TASKDECK_PATCH_PROGRESS_INDEX"] = str(item_index)
     env["TASKDECK_PATCH_PROGRESS_TOTAL"] = str(item_total)
@@ -1335,6 +1371,9 @@ def _run_patch_child(
         spawn_patch_sha = stable_package_sha256(spawn_patch_path)
     except Exception:
         spawn_patch_sha = None
+    if private is not None and (not spawn_patch_sha or spawn_patch_sha != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256")
+                                or spawn_patch_sha != expected_patch_sha256):
+        raise QueueSafetyError("private approved package changed before runner spawn")
     if expected_patch_sha256 and spawn_patch_sha != expected_patch_sha256:
         message = f"PATCH package bytes changed after planning/preflight: {item.name}"
         result = {
@@ -1480,20 +1519,36 @@ def _run_patch_child(
 
     if truncated:
         chunks.append("\n[PTV: console capture truncated at 8 MiB]\n")
-    result = _load_json(result_path)
-    if exact_agent_runtime_queue(root) is not None:
+    result = _read_private_runner_result(result_path) if private is not None else _load_json(result_path)
+    if private is not None:
         # Never manufacture a terminal FAIL/PASS for a crashed private child.
         # Leave the fence and any result bytes in place for explicit review.
         if (interrupted_sig is not None or raw_rc < 0 or not isinstance(result, dict)
                 or result.get("format") != "python-patch-tool-patch-result"
+                or result.get("format_version") != 1
+                or result.get("private_result_nonce") != nonce
                 or result.get("patch_file") != item.name
                 or result.get("patch_sha256") != spawn_patch_sha
-                or result.get("rc") != raw_rc
+                or type(result.get("rc")) is not int or result.get("rc") != raw_rc
                 or result.get("status") != ("PASS" if raw_rc == 0 else "FAIL")
                 or result.get("private_child_scope_confirmed") is not True):
             raise QueueSafetyError("private child outcome or containment unconfirmed; workspace mutation fenced")
-    try: result_path.unlink()
-    except OSError: pass
+        if raw_rc == 0:
+            archive = private / "patched" / item.name
+            if (result.get("stage") != "complete"
+                    or result.get("queue_lifecycle") not in {"removed_executed_input", "already_absent"}
+                    or archive.parent.is_symlink() or not archive.parent.is_dir()
+                    or archive.parent.stat().st_mode & 0o077
+                    or archive.is_symlink() or not archive.is_file()
+                    or archive.stat().st_mode & 0o077
+                    or stable_package_sha256(archive) != spawn_patch_sha
+                    or spawn_patch_path.exists() or spawn_patch_path.is_symlink()):
+                raise QueueSafetyError("private archive result unconfirmed; workspace mutation fenced")
+        # Retain immutable original; do not publish nonce into shared History.
+        result.pop("private_result_nonce", None)
+    else:
+        try: result_path.unlink()
+        except OSError: pass
     if result is None and raw_rc != 0:
         # A child can die before it writes the structured result (signal, Python
         # startup/import failure, abrupt process exit). Preserve enough identity
@@ -9753,6 +9808,8 @@ def _run_queue_impl(
                 _persist_queue_report_side_effects(root, report)
             except Exception as exc:
                 raise QueueSafetyError("private terminal publication incomplete; preserve input and evidence for review") from exc
+            if status == "PASS" and not deferred_terminal:
+                raise QueueSafetyError("private PASS lacks terminal item evidence")
             if deferred_terminal:
                 if (len(deferred_terminal) != 1 or len(chosen) != 1
                         or deferred_terminal[0].get("name") != exact_name

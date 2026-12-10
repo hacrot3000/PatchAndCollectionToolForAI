@@ -39,6 +39,7 @@ func requireAgentPrivateRuntime(workspace string)error{
   if !strings.Contains(string(raw),"exact_agent_runtime_queue"){return errors.New("private runtime adapter incomplete")}
   if !strings.Contains(string(raw),"TASKDECK_PRIVATE_MUTATION_FD_V1"){return errors.New("private runtime inherited mutation lease unavailable")}
   if !strings.Contains(string(raw),"check_private_crash_fence"){return errors.New("private runtime crash fence unavailable")}
+  if !strings.Contains(string(raw),"TASKDECK_PRIVATE_RESULT_V1"){return errors.New("private runner result binding unavailable")}
   if name=="python_patch_queue_dispatcher.py"&&!strings.Contains(string(raw),"TASKDECK_PRIVATE_SUCCESSOR_V1"){return errors.New("private successor support unavailable")}
   if name=="python_patch_runner.py"&&!strings.Contains(string(raw),"TASKDECK_PRIVATE_RUNTIME_DUPLICATE_GUARD_V1"){return errors.New("private runtime duplicate protection unavailable")}
  }
