@@ -227,7 +227,7 @@ func AcknowledgedSuccessAmbiguousRecheck(x Session)bool{
  r:=x.ProviderRun
  if x.TaskPlan!=nil||x.Owner!="local"||x.Archived||x.Status!="completed"||
   c==nil||c.Disposition!=TurnUnknown||c.Reason!="ambiguous_blocker_report"||
-  c.NoProgressTurns<MaxContinuationNoWorkTurns||c.NextAction==""||c.RepeatedTurns!=0||
+  c.NoProgressTurns<MaxContinuationNoWorkTurns||c.RepeatedTurns!=0||
   AfterAmbiguousTurnStatusCheck(x.History)||r==nil||r.Phase!="completed"||r.CallID==""||
   len(x.History)<3{return false}
  n:=len(x.History)
@@ -248,7 +248,7 @@ func AcknowledgedSuccessAmbiguousRecheck(x Session)bool{
   }
  }
  if source!=1||receipts!=1{return false}
- if r.Kind=="collection"{return validateTaskCollectionObservation(output.Content,x.ProjectID)==nil}
+ if r.Kind=="collection"{return c.NextAction!=""&&validateTaskCollectionObservation(output.Content,x.ProjectID)==nil}
  if r.Kind!="feedback"{return false}
  matches:=0
  for _,call:=range x.ToolCalls{
@@ -256,7 +256,22 @@ func AcknowledgedSuccessAmbiguousRecheck(x Session)bool{
   if call.Name!="taskdeck_submit_patch"||call.AgentRunID!=""||call.TextFallback||
    call.RunID==""||call.PatchSessionID==""||!validSHA256(call.PackageSHA256)||
    strings.TrimSpace(call.Result)!=output.Content||!statusCheckNativePatchSuccess(call,sourceIsUCE){return false}
+  if c.NextAction==""&&!verifiedNativeSourceChangeEvent(x,call){return false}
   matches++
+ }
+ return matches==1
+}
+
+// This binding is emitted only by the local server after verified native
+// before/after proof. It is not derived from provider text or wrapper PASS.
+func NativeSourceChangeBinding(call ToolCallRecord)string{
+ return ProviderPayloadDigest([]byte(call.RunID+"\n"+call.PackageSHA256))
+}
+func verifiedNativeSourceChangeEvent(x Session,call ToolCallRecord)bool{
+ matches:=0
+ digest:=NativeSourceChangeBinding(call)
+ for _,ev:=range x.Events{
+  if ev.Kind=="native_source_change_verified"&&ev.CallID==call.CallID&&ev.Detail==digest&&ev.Status=="done"&&ev.Seq>0{matches++}
  }
  return matches==1
 }
