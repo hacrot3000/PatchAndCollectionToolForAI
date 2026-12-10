@@ -113,9 +113,52 @@ func hasHardTurnBlocker(text string)bool{
 const AmbiguousTurnStatusCheckPrefix="TaskDeck user-authorized ambiguous task status check for the ORIGINAL task."
 const AmbiguousTurnStatusCheckMessage=AmbiguousTurnStatusCheckPrefix+" Do not execute tools or repeat native requests in this status check. Distinguish reported test results and local capability limits from a blocker of the whole task. Review the original goal and existing evidence. Return exactly one fenced taskdeck-progress JSON block with status and next_action only: NEEDS_CONTINUATION or IN_PROGRESS with a concrete independently feasible next action; CLAIMED_COMPLETE only if the original goal is satisfied; BLOCKED with the precise missing prerequisite if no permitted work remains. Never infer new approval."
 
+const UnknownCollectionStatusCheckMessage="TaskDeck user-authorized task status check for the ORIGINAL conversation. The last native COLLECT result has already been delivered and the provider reply did not establish task completion or a next action. Do not repeat the COLLECT or execute any tool in this status check. Review the original user goal and existing evidence, then return exactly one fenced taskdeck-progress JSON block. If work remains, use IN_PROGRESS or NEEDS_CONTINUATION with a concrete next_action. If the goal is fully satisfied, use CLAIMED_COMPLETE. If genuinely blocked, use BLOCKED with the precise reason in next_action. Return only the two JSON keys status and next_action; omit evidence, evidence_refs and all other fields. Do not invent evidence or claim completion from transport success."
+
+// Exact server-authored marker, durable in canonical user history, survives
+// PREPARED recovery and provider switching. Matching it can only reduce
+// authority; it never grants a tool or native execution permission.
+func IsStandaloneStatusCheckMessage(text string)bool{
+ return text==AmbiguousTurnStatusCheckMessage||text==UnknownCollectionStatusCheckMessage
+}
+func StandaloneStatusCheckTurn(x Session)bool{
+ if x.Owner!="local"||x.TaskPlan!=nil||x.ProviderRun==nil||x.ProviderRun.Kind!="message"{return false}
+ for i:=len(x.History)-1;i>=0;i--{
+  if x.History[i].Type=="user"{return x.History[i].OriginRunID==""&&IsStandaloneStatusCheckMessage(x.History[i].Content)}
+ }
+ return false
+}
+
+// A status-only result cannot propose a tool or provide objective evidence.
+// Accept only the exact fenced status object with a feasible-action field,
+// not surrounding prose, quoted examples, duplicate keys or other fields.
+func ValidStandaloneStatusCheckResponse(text string)bool{
+ trimmed:=strings.TrimSpace(text)
+ matches:=progressFence.FindAllStringSubmatch(trimmed,-1)
+ if len(matches)!=1||matches[0][0]!=trimmed{return false}
+ d,ok:=parseDeclaredTurnProgress(trimmed)
+ if !ok{return false}
+ dec:=json.NewDecoder(strings.NewReader(matches[0][1]))
+ start,err:=dec.Token();if err!=nil||start!=json.Delim('{'){return false}
+ seen:=map[string]bool{}
+ for dec.More(){
+  tok,err:=dec.Token();key,ok:=tok.(string)
+  if err!=nil||!ok||seen[key]||(key!="status"&&key!="next_action"){return false}
+  seen[key]=true
+  var value *string
+  if dec.Decode(&value)!=nil||value==nil{return false}
+ }
+ if _,err=dec.Token();err!=nil||!seen["status"]||!seen["next_action"]{return false}
+ switch d.Status{
+ case TurnInProgress,TurnNeedsContinuation,TurnBlocked:return d.NextAction!=""
+ case TurnClaimedComplete:return true
+ }
+ return false
+}
+
 func AfterAmbiguousTurnStatusCheck(history []HistoryItem)bool{
  for i:=len(history)-1;i>=0;i--{
-  if history[i].Type=="user"{return strings.HasPrefix(history[i].Content,AmbiguousTurnStatusCheckPrefix)}
+  if history[i].Type=="user"{return strings.HasPrefix(history[i].Content,AmbiguousTurnStatusCheckPrefix)||history[i].Content==UnknownCollectionStatusCheckMessage}
  }
  return false
 }
