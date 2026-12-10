@@ -590,12 +590,17 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	// have verified tool-calling evidence from a user-triggered probe.
 	// The first consented turn performs a harmless, project-data-free tool
 	// schema probe when a configured model has not yet been verified.
-	patchToolAvailable := model.ToolCalling && s.agentToolCapabilityVerified(owner, p, model)
-	if !manualReceiptResend && !autoResumeCollection && !autoRecoveredCollection && !autoResumePatchFeedback && !patchToolAvailable && agentNeedsWorkspaceTools(msg) {
+	statusCheck := owner=="local" && !s.Config.SharedServerEnabled && session.TaskPlan==nil && !first &&
+		agentchat.IsStandaloneStatusCheckMessage(msg) && !manualReceiptResend && !resumeCollection && !autoResumeCollection && !autoRecoveredCollection && !autoResumePatchFeedback
+	patchToolAvailable := !statusCheck && model.ToolCalling && s.agentToolCapabilityVerified(owner, p, model)
+	if !statusCheck && !manualReceiptResend && !autoResumeCollection && !autoRecoveredCollection && !autoResumePatchFeedback && !patchToolAvailable && agentNeedsWorkspaceTools(msg) {
 		patchToolAvailable = s.agentChatEnsureTools(r.Context(), owner, p, model, string(secret))
 	}
 	instructions, currentInstructions := agentChatInstructionsWithAutomationParts(session, patchToolAvailable, identity.Key)
-	if !manualReceiptResend {
+	if statusCheck {
+		currentInstructions += " STATUS-ONLY CHECK: No function tool, text fallback, queue retirement, command, database operation, or proposal is allowed in this turn. Return only the requested status block."
+	}
+	if !statusCheck && !manualReceiptResend {
 		currentInstructions += s.agentRetireKnownFailedPatches(r.Context(), &session, identity, "")
 		// Only fresh authorized requests may reconcile an exact archived
 		// predecessor; never change a prepared/replayed request's meaning.
@@ -625,7 +630,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		previousProvider != p.ID || previousModel != model.ID || len(failureProjection.History) > len(session.History) {
 		mode = agentchat.Stateless
 	}
-	if s.Config.SharedServerEnabled { mode=agentchat.Stateless }
+	if s.Config.SharedServerEnabled || statusCheck { mode=agentchat.Stateless }
 	agentClearProviderRefsForStateless(&session, mode)
 	conversationID := session.ConversationID
 	contextModel := model
@@ -802,6 +807,16 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	}
 	markAgentProviderOutcome(&session, "acknowledged")
 	recordAgentTokenUsage(&session, result)
+	if statusCheck {
+		result=agentFinishStandaloneStatusCheck(&session,result)
+		if requestKey!=""{session.LastRequestCode=200}
+		session,err=s.saveAgentReceivedResponse(store,session)
+		if err!=nil{http.Error(w,"Status check response save failed; inspect saved checkpoint, do not resend",409);return}
+		w.Header().Set("Cache-Control","no-store")
+		writeJSON(w,200,map[string]any{"session_id":id,"trace_id":traceID,"revision":session.Revision,"status":session.Status,"answer":result.Text,"tool_calls":result.Calls,"response_id":result.ResponseID,"input_tokens":result.InputTokens,"output_tokens":result.OutputTokens,"execution_enabled":false})
+		if session.PendingUserTurn!=nil{agentReleaseAndDispatchPending(release,func(){s.agentChatDispatchPendingUserTurn(owner,id)})}
+		return
+	}
 	// Collection tool calls (and project-bound legacy Collection JSON) are
 	// read-only. Execute and feed them back to the provider automatically until
 	// it answers or proposes a Patch requiring the existing human approval.
