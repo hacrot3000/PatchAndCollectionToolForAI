@@ -65,3 +65,16 @@ func acquireAgentTurnOSLockInScope(workspace,scope,id string)(func(),error){
   _=f.Close()
  },nil
 }
+
+
+// An independent short lease for the owner-scoped Task History index.
+// Unlike an Agent turn lease, this lock never spans provider execution.
+func acquirePrivateTaskHistoryLock(dir string)(func(),error){
+ path:=filepath.Join(dir,".history.lock")
+ f,e:=os.OpenFile(path,os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW,0600)
+ if e!=nil{return nil,e}
+ if !validateAgentTurnLockFile(f,path){f.Close();return nil,errAgentTurnLockUnavailable}
+ if e=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{f.Close();return nil,e}
+ if !validateAgentTurnLockFile(f,path){_ =syscall.Flock(int(f.Fd()),syscall.LOCK_UN);f.Close();return nil,errAgentTurnLockUnavailable}
+ return func(){_ =syscall.Flock(int(f.Fd()),syscall.LOCK_UN);_ =f.Close()},nil
+}

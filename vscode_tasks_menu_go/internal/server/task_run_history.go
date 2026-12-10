@@ -202,24 +202,11 @@ func taskRunID(sessionID string) string {
 }
 
 func (s *Server) recordTaskRun(r *http.Request,req taskRunRecordRequest)(taskRunRecord,error){
-    // Authenticate before metadata lookup to avoid even disclosing whether a
-    // guessed task-session ID exists when a handler bypasses shared middleware.
-    if s.Config.SharedServerEnabled {
-        if _,ok:=PrincipalFromContext(r.Context());!ok {
-            return taskRunRecord{},errors.New("task run is not visible")
-        }
-    }
+    if s.Config.SharedServerEnabled{return s.recordPrivateTaskRun(r,req)}
 	if s.Sessions==nil{return taskRunRecord{},errors.New("session service unavailable")}
 	meta,ok:=s.Sessions.Metadata(strings.TrimSpace(req.SessionID));if !ok{return taskRunRecord{},errors.New("task session not found")}
 	if meta.Kind!=tasks.SessionKindTask||meta.TaskID<=0{return taskRunRecord{},errors.New("session is not a task run")}
 	if meta.Status=="running"||strings.TrimSpace(meta.EndedAt)==""{return taskRunRecord{},errors.New("task run is still active")}
-    if s.Config.SharedServerEnabled {
-        principal,has:=PrincipalFromContext(r.Context())
-        if !has||!sharedTaskRunRecordAllowed(principal,meta) {
-            return taskRunRecord{},errors.New("task run is not visible")
-        }
-    }
-
 	s.taskRunHistoryMu.Lock()
 	defer s.taskRunHistoryMu.Unlock()
 
@@ -262,6 +249,7 @@ func (s *Server) recordTaskRun(r *http.Request,req taskRunRecordRequest)(taskRun
 func (s *Server) taskRuns(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+        if s.Config.SharedServerEnabled{s.privateTaskHistoryGET(w,r,false);return}
 		s.taskRunHistoryMu.Lock()
 		history, err := readTaskRunHistory(s.Workspace)
 		s.taskRunHistoryMu.Unlock()
@@ -319,6 +307,7 @@ func (s *Server) taskRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) taskRunLog(w http.ResponseWriter, r *http.Request) {
+    if s.Config.SharedServerEnabled{s.privateTaskHistoryGET(w,r,true);return}
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
