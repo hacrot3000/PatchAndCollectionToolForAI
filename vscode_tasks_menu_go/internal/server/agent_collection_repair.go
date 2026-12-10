@@ -67,6 +67,9 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   expected=ucc.DecompileGuidance
   example=agentRepairNativeExample(ucc.DecompileExample)
   if compact{example=agentRepairUCCExample(ucc.DecompileExample)}
+ }else if compact&&strings.Contains(message,"quote the entire argv token"){
+  expected="Options belong before the executable. After it, quote the entire literal argument with JSON double quotes or use ext native argv array; do not change execution mode or routing."
+  example=agentRepairUCCExample(`cmd grep -F -- "key=value with spaces" known.log`)
  }else if compact&&strings.Contains(message,"cmd requires argv tokens"){
   expected="cmd requires an executable and argv tokens after any key=value options; no shell syntax. Use a dedicated read action when available; keep execution consent unchanged.";example=agentRepairUCCExample("cmd pwd")
  }else if strings.Contains(message,"UCC_"){

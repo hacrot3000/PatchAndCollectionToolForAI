@@ -439,3 +439,13 @@ func TestAgentDecompileRepairUsesNativeSelector(t *testing.T){
  if c!=ucc.DecompileExample||!strings.Contains(receipt.Validation.Expected,"Preserve original action type"){t.Fatal(raw)}
  if _,err=ucc.CompileRequest(c);err!=nil{t.Fatal(err)}
 }
+
+func TestAgentArgvQuoteRepairRetainsCommand(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX line=1 quote the entire argv token as a JSON string",1)
+ var receipt struct{Validation struct{Expected,Example string}}
+ if err:=json.Unmarshal([]byte(raw),&receipt);err!=nil{t.Fatal(err)}
+ c,_,err:=ucc.ParseWireArguments(receipt.Validation.Example);if err!=nil{t.Fatal(err)}
+ if !strings.Contains(receipt.Validation.Expected,"do not change execution mode or routing")||!strings.HasPrefix(c,"cmd "){t.Fatal(raw)}
+ if _,err=ucc.CompileRequest(c);err!=nil{t.Fatal(err)}
+}

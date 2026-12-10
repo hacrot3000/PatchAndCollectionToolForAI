@@ -9,6 +9,17 @@ import (
 func splitCommand(line string, lineNo int) ([]string, []bool, error) {
 	var tokens []string
 	var quoted []bool
+	commandMode, argvStarted := false, false
+	appendToken := func(token string, literal bool) {
+		if len(tokens)==0 {
+			verb:=strings.ToLower(token)
+			commandMode=verb=="cmd"||verb=="command"
+		} else if commandMode&&!argvStarted {
+			argvStarted=literal||(!strings.Contains(token,"=")&&!isOptionFlag(token))
+		}
+		tokens=append(tokens,token)
+		quoted=append(quoted,literal)
+	}
 	rest := line
 	for len(rest) > 0 {
 		rest = strings.TrimLeft(rest, " \t")
@@ -19,7 +30,7 @@ func splitCommand(line string, lineNo int) ([]string, []bool, error) {
 		// string syntax, never shell expansion or token concatenation.
 		prefix := ""
 		literal := rest[0] == '"'
-		if !literal {
+		if !literal && !argvStarted {
 			if eq := strings.IndexByte(rest, '='); eq > 0 && eq+1 < len(rest) &&
 				rest[eq+1] == '"' && canonicalOption(rest[:eq]) != "" {
 				prefix, rest = rest[:eq+1], rest[eq+1:]
@@ -41,8 +52,7 @@ func splitCommand(line string, lineNo int) ([]string, []bool, error) {
 			if end+1 < len(rest) && rest[end+1] != ' ' && rest[end+1] != '\t' {
 				return nil, nil, newError(CodeSyntax, lineNo, 0, "quoted token requires whitespace separator")
 			}
-			tokens = append(tokens, prefix+value)
-			quoted = append(quoted, literal)
+			appendToken(prefix+value, literal)
 			rest = rest[end+1:]
 			continue
 		}
@@ -50,8 +60,10 @@ func splitCommand(line string, lineNo int) ([]string, []bool, error) {
 		for i < len(rest) && rest[i] != ' ' && rest[i] != '\t' {
 			i++
 		}
-		tokens = append(tokens, rest[:i])
-		quoted = append(quoted, false)
+		if commandMode && argvStarted && strings.ContainsRune(rest[:i], '"') {
+			return nil,nil,newError(CodeSyntax,lineNo,0,"quote the entire argv token as a JSON string; key=\"value\" is only an option before the executable, or use ext JSON for exact argv")
+		}
+		appendToken(rest[:i],false)
 		rest = rest[i:]
 	}
 	if len(tokens) == 0 {

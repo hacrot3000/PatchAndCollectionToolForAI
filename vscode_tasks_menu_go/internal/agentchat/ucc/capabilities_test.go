@@ -179,3 +179,13 @@ func TestUCCRequiredShapesAndGitOperands(t *testing.T){
   if _,err:=CompileRequest(raw);err!=nil{t.Fatal(raw,err)}
  }
 }
+
+func TestUCCArgvQuoteBoundary(t *testing.T){
+ for _,tc:=range []struct{raw,want string}{
+  {`cmd grep -F -- "grep=hello world" file.log`,"grep=hello world"},
+  {`cmd grep -F -- "grep=\"hello world\"" file.log`,`grep="hello world"`},
+  {`cmd grep -F -- "a\\b" file.log`,`a\b`},
+ }{p,err:=Parse(tc.raw);if err!=nil{t.Fatal(err)};if got:=p.Actions[0]["argv"].([]string)[3];got!=tc.want{t.Fatal(got,tc.want)}}
+ for _,raw:=range []string{`cmd grep -F -- grep="hello world" file.log`,`cmd grep -F -- grep="literal" file.log`}{if _,err:=CompileRequest(raw);err==nil{t.Fatal("ambiguous argv accepted",raw)}}
+ if _,err:=CompileRequest(`cmd execution=run grep="test failed" go test ./...`);err!=nil{t.Fatal(err)}
+}
