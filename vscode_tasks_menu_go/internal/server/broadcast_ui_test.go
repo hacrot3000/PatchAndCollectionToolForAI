@@ -24,10 +24,10 @@ func TestBroadcastFeatureModule(t *testing.T) {
 		"if(view.smartTerminalInputIntercepted)return",
 		"function forwardCompletion(view,data,{replacesLine=false}={})",
 		"return queueBroadcast(view,data)",
-		"action:'input',source_id:view.meta.id,data",
+		"action:'input',source_id:sourceID,data,expected_mode:mode",
 		"state.mode==='none'",
 		"state.mode==='group'&&!state.assignments?.[view.meta.id]",
-		"inputQueues.get(view.meta.id)||Promise.resolve()",
+		"inputQueues.get(sourceID)||Promise.resolve()",
 		"function broadcastTargetCount(view)",
 		"function riskyBroadcastInput(data)",
 		"function confirmBroadcastInput(view,data)",
@@ -123,4 +123,19 @@ func TestBroadcastUIStaysDisabledInSharedMode(t *testing.T) {
 			t.Fatalf("broadcast shared-mode guard missing %q", want)
 		}
 	}
+}
+
+
+func TestBroadcastPublishesBeforeInitialRefresh(t *testing.T) {
+ data, err := webassets.Files.ReadFile("featuremods/broadcast.js")
+ if err != nil {t.Fatal(err)}
+ js := string(data)
+ publish := strings.Index(js, "globalThis.TaskMenuBroadcast={")
+ refresh := strings.Index(js, "await refreshState().catch")
+ if publish < 0 || refresh < 0 || publish >= refresh {
+  t.Fatal("initial broadcast event must see the public group lookup")
+ }
+ for _, want := range []string{"serializeStateOperation", "if(refreshPending)return refreshPending", "view.meta.id!==sourceID", "taskmenu:session-retargeted", "✓ No group"} {
+  if !strings.Contains(js,want){t.Errorf("missing broadcast lifecycle guard %q",want)}
+ }
 }
