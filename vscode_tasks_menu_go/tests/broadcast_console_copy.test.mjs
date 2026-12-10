@@ -24,8 +24,8 @@ function fixture(){
     app:{sharedMode:false,views,consoleText:member=>member.output},
     TaskMenuBroadcast:{state:{assignments},groupForSession:id=>groups.get(assignments[id])||null}
   };
-  vm.runInNewContext(collector+'\nthis.collect=broadcastGroupConsolePayload;',sandbox);
-  return {one,two,views,assignments,sandbox,collect:sandbox.collect};
+  vm.runInNewContext(collector+'\nthis.collect=broadcastGroupConsolePayload;this.collectSplit=splitGroupConsolePayload;',sandbox);
+  return {one,two,views,assignments,sandbox,collect:sandbox.collect,collectSplit:sandbox.collectSplit};
 }
 
 test('copies all and only terminals assigned to the source broadcast group',()=>{
@@ -71,4 +71,34 @@ test('sanitizes terminal and group headings without changing console text',()=>{
   const payload=collect(one);
   assert.match(payload.text,/Broadcast group: Workers spoof/);
   assert.match(payload.text,/===== Build spoof \[one\] =====/);
+});
+
+
+test('split copy uses the whole tree in visual leaf order, independently of named groups',()=>{
+  const {one,two,views,sandbox,collectSplit}=fixture();
+  const other=views.get('other');
+  const outside={meta:{id:'outside',label:'Unrelated'},term:{},output:'must not copy'};
+  views.set('outside',outside);
+  other.meta.title='SSH\ncustom';
+  two.meta.status='exited';
+  sandbox.TaskMenuSplit={groupMemberIDs:id=>['two','one','other'].includes(id)?['two','one','other']:[]};
+  const payload=collectSplit(one);
+  assert.equal(payload.count,3);
+  assert.match(payload.text,/Split group: 3 consoles/);
+  assert.ok(payload.text.indexOf('Test [two]')<payload.text.indexOf('Build [one]'));
+  assert.match(payload.text,/SSH custom \[other\]/);
+  assert.ok(!payload.text.includes('must not copy'));
+  assert.equal(collectSplit(outside),null);
+});
+
+test('split copy follows current membership and never copies a closed or unsplit pane',()=>{
+  const {one,two,sandbox,collectSplit}=fixture();
+  sandbox.TaskMenuSplit={groupMemberIDs:()=>['one','two']};
+  one.output='';two.output='';
+  assert.equal(collectSplit(one).text,'');
+  two.closed=true;
+  assert.equal(collectSplit(one),null);
+  two.closed=false;
+  sandbox.TaskMenuSplit.groupMemberIDs=()=>[];
+  assert.equal(collectSplit(one),null);
 });
