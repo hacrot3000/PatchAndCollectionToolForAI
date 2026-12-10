@@ -156,7 +156,45 @@ func agentScopedDenialWindow(history []agentchat.HistoryItem,callID,receipt,prov
   if found&&!ambiguous[item.CallID]&&prior.Name==agentchat.AIManifestToolName&&(agentManifestSuccessfulHelp(item.Content)||agentReliabilityOutcome(item.Content)=="PASS"){continue}
   break
  }
+ // A successful COLLECT is useful evidence, but it cannot erase an
+ // identical EDIT denial if the same arguments and reason recur after
+ // that read. Only exact repeats cross this boundary; distinct edits
+ // keep their existing independent repair budget.
+ if ok&&!ambiguous[callID]&&target.Name==uce.ToolName&&agentReliabilityRepairable(receipt)&&key!=""{
+  repeats:=agentUCERepeatsAcrossReads(history,target,key,calls,ambiguous,provider,model)
+  if repeats>w.Repeats{w.Repeats=repeats}
+  if repeats>w.Count{w.Count=repeats}
+ }
  return w
+}
+
+func agentUCERepeatsAcrossReads(history []agentchat.HistoryItem,target agentchat.HistoryItem,key string,calls map[string]agentchat.HistoryItem,ambiguous map[string]bool,provider,model string)int{
+ // Limit work to the retained recent journal. Never cross an owner turn,
+ // a provider/model/run boundary, unmatched evidence or a native mutation.
+ repeats:=0
+ seen:=map[string]bool{}
+ for i:=len(history)-1;i>=0&&i>=len(history)-128;i--{
+  item:=history[i]
+  if item.Type=="user"{break}
+  if item.Type!="function_call_output"{continue}
+  prior,ok:=calls[item.CallID]
+  if !ok||ambiguous[item.CallID]||seen[item.CallID]||
+   agentRepairScopeDiffers(item,provider,model)||agentRepairScopeDiffers(prior,provider,model)||
+   prior.OriginRunID!=target.OriginRunID||item.OriginRunID!=target.OriginRunID||
+   prior.ParentTurnID!=target.ParentTurnID||item.ParentTurnID!=target.ParentTurnID{break}
+  seen[item.CallID]=true
+  if prior.Name==uce.ToolName&&agentReliabilityRepairable(item.Content){
+   if agentDenialFingerprint(prior.Name,prior.Arguments,item.Content)==key{repeats++}
+   continue
+  }
+  if prior.Name==agentchat.AIManifestToolName&&agentManifestSuccessfulHelp(item.Content){continue}
+  if prior.Name=="taskdeck_collect_workspace"{
+   var read struct{Source string;Status string;Verified bool `json:"evidence_verified"`}
+   if json.Unmarshal([]byte(item.Content),&read)==nil&&read.Source=="native_patch_tool_collect"&&read.Status=="PASS"&&read.Verified{continue}
+  }
+  break
+ }
+ return repeats
 }
 func agentDenialRepairBlock(w agentDenialWindow,unlimited bool)string{
  if w.Repeats>=agentMaxConsecutiveDenials{return "repair_repeated_denial"}
@@ -214,21 +252,24 @@ func agentEscalateRepairReceipt(history []agentchat.HistoryItem,callID,raw,provi
   obj["error"],_=json.Marshal(nested)
   b,err:=json.Marshal(obj);if err!=nil||len(b)>agentPatchFeedbackLimit{return raw};return string(b)
  }
- advice:=" Repair escalation: change the failed construction, not just the call ID. Use one minimal valid operation and the advertised schema. Reuse verified evidence; request targeted COLLECT only if a required ref/coverage is missing. Do not repeat manifest help or the rejected operation. If no permitted correction remains, state the precise blocker."
- if strings.Contains(message,"UCE_SYNTAX")||strings.Contains(message,"UCE_ENVELOPE_")||strings.Contains(message,"UCE_UNKNOWN_OP"){
-  advice=" Repair escalation: isolate one smallest edit with exact current ref, range and required literal body; validate the e envelope and operation grammar before submitting. Syntax-only errors do not require new source reads. Do not repeat the same malformed operation or manifest help; report a precise blocker only if no permitted correction remains."
- }
- if strings.Contains(message,"UCE_REF_EXPIRED")||strings.Contains(message,"UCE_UNSEEN")||strings.Contains(message,"UCE_DRIFT")||strings.Contains(message,"UCE_BAD_REF"){
-  advice=" Repair escalation: obtain one targeted fresh native COLLECT for the affected file/range and use only its verified reference. Do not replay the stale operation or reread the whole workspace."
- }
- if strings.Contains(message,"UCE_SCOPE"){
+ advice:=" Repair escalation: change the failed construction, not just the call ID. Follow the specific action above. Reuse verified evidence; request targeted COLLECT only if required ref/coverage is actually missing. Do not repeat manifest help or the rejected operation. If no permitted correction remains, state the precise blocker."
+ switch agentReliabilityReason(raw){
+ case "UCE_SYNTAX","UCE_ENVELOPE_SIZE","UCE_ENVELOPE_OBJECT","UCE_ENVELOPE_FIELD","UCE_ENVELOPE_STRING","UCE_UNKNOWN_OP":
+  advice=" Repair escalation: isolate one smallest valid operation; correct only the indicated envelope or program grammar. Syntax-only errors do not require new source reads. Do not repeat the same malformed operation or manifest help."
+ case "UCE_SYNTAX_REGRESSION":
+  advice=" Repair escalation: the edit parsed but its virtual edited source failed validation. Correct the resulting source, including indentation and closing delimiters. Reuse covered rows; COLLECT only missing surrounding context."
+ case "UCE_BAD_REF":
+  advice=" Repair escalation: distinguish a missing selection or wrong ref kind from unavailable evidence. Add the exact existing selection or use an already delivered ref of the required kind; COLLECT only if such a ref or its coverage is absent."
+ case "UCE_REF_EXPIRED","UCE_UNSEEN":
+  advice=" Repair escalation: use one targeted native COLLECT for missing current rows. Check its actual UCE catalog before editing. If it again supplies no usable ref, diagnose the local evidence failure; do not repeat the same read or rejected edit."
+ case "UCE_DRIFT":
+  advice=" Repair escalation: follow the specific mismatch above. If current rows are already verified, correct the literal or coordinates; otherwise obtain one targeted current read. Do not blindly replay."
+ case "UCE_SCOPE":
   advice=" Repair escalation: verify the required ref scope and coverage. Never borrow a ref from another conversation or owner; use a current scoped ref and a smaller covered operation, or report the missing authorization."
- }
- if agentReliabilityReason(raw)=="UCE_PREDECESSOR"{
-  // The typed native refusal already gives the relevant lifecycle action.
-  // A generic retry/recollect suggestion can be impossible or misleading.
+ case "UCE_PREDECESSOR":
   advice=" Repair escalation: do not repeat rev against the refused predecessor without new authoritative evidence. Follow the exact predecessor action above; unrelated COLLECT cannot resolve native transaction or delivery uncertainty."
  }
+ if w.Repeats>0{advice+=" The same operation and denial already occurred; a different call ID or repeating a read is not a correction."}
  if strings.Contains(message,"Repair escalation:"){return raw}
  obj["message"],_=json.Marshal(message+advice)
  b,err:=json.Marshal(obj)
