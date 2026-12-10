@@ -79,3 +79,28 @@ func TestAgentUCERejectionExplainsReasonAndNextOnCompactWire(t *testing.T){
   if !ok||json.Unmarshal([]byte(compact),&wire)!=nil||wire["e"]!=msg||wire["q"]!=false||wire["x"]!=false{t.Fatal("compact projection lost correction",compact)}
  }
 }
+
+
+func TestAgentUCEPredecessorRepairKeepsExactReasonOnWire(t *testing.T){
+ for _,tc:=range []struct{reason,want string}{
+  {"provider_feedback_unconfirmed_do_not_replay","do not replay provider feedback"},
+  {"native_transaction_recovery_required","COLLECT cannot resolve the transaction"},
+  {"native_retirement_unconfirmed","inspect the exact run History"},
+  {"mutation_not_proven_unchanged_collect_fresh_source","fresh independent edit"},
+  {"exact_ledger_call_unavailable","do not keep retrying rev"},
+ }{
+  raw:=agentUCERejectionFeedback(&uce.UCError{Code:uce.CodePredecessor,Msg:"exact unchanged retired predecessor required; reason="+tc.reason})
+  if agentUCEDenialCode(raw)!="UCE_PREDECESSOR"||!strings.Contains(raw,"reason="+tc.reason)||!strings.Contains(raw,tc.want){t.Fatal(raw)}
+  compact,ok:=agentchat.CompactUCEFeedback(raw)
+  if !ok||!strings.Contains(compact,"reason="+tc.reason)||!strings.Contains(compact,tc.want){t.Fatal(compact)}
+  var x agentchat.Session
+  agentRecordUCEDenialDiagnostic(&x,"call",raw)
+  if len(x.Events)!=1{t.Fatal("missing denial audit")}
+  rows:=agentSafeDebugJournalEvents(x.Events)
+  if rows[0]["uce_code"]!="UCE_PREDECESSOR"{t.Fatal(rows)}
+ }
+ raw:=agentUCERejectionFeedback(&uce.UCError{Code:uce.CodePredecessor,Msg:"exact unchanged retired predecessor required; reason=PRIVATE_SOURCE"})
+ if strings.Contains(raw,"PRIVATE_SOURCE"){t.Fatal("arbitrary detail leaked")}
+ rows:=agentSafeDebugJournalEvents([]agentchat.SessionEvent{{Kind:"uce_denial_diagnostic",Detail:"UCE_PRIVATE_SOURCE"}})
+ if rows[0]["uce_code"]!=nil||rows[0]["detail_sha256"]==nil{t.Fatal("unknown reason exposed")}
+}
