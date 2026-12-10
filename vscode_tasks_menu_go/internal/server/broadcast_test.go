@@ -377,3 +377,28 @@ func TestBroadcastNewTerminalAndStaleGroupInput(t *testing.T) {
  rr=postBroadcast(t,srv,`{"action":"input","source_id":"new","data":"x","expected_mode":"group","expected_group_id":"`+live+`"}`)
  if rr.Code!=http.StatusConflict||len(service.inputs)!=0{t.Fatalf("removed membership still forwards: %d %#v",rr.Code,service.inputs)}
 }
+
+
+func TestBroadcastSplitExplicitPeersOnly(t *testing.T) {
+ service := newBroadcastTestService()
+ srv := &Server{Workspace:t.TempDir(),Sessions:service}
+ live := createBroadcastGroupForTest(t,srv,"LIVE","forest")
+ assignBroadcastGroupForTest(t,srv,"1",live)
+ assignBroadcastGroupForTest(t,srv,"4",live)
+ setBroadcastModeForTest(t,srv,broadcastModeSplit)
+ rr := postBroadcast(t,srv,`{"action":"input","source_id":"1","expected_mode":"split","split_target_ids":["2","3"],"data":"x"}`)
+ if rr.Code!=http.StatusOK || len(service.inputs)!=2 || strings.Join(service.inputs["2"],"")!="x" || strings.Join(service.inputs["3"],"")!="x" {
+  t.Fatalf("split input escaped explicit peer set: %d %#v",rr.Code,service.inputs)
+ }
+ for _, peers := range []string{`[]`,`["1","2"]`,`["2","2"]`,`["2","6"]`,`["2","missing"]`} {
+  resetBroadcastInputs(service)
+  rr=postBroadcast(t,srv,`{"action":"input","source_id":"1","expected_mode":"split","split_target_ids":`+peers+`,"data":"x"}`)
+  if rr.Code<400 || len(service.inputs)!=0 {t.Fatalf("invalid peers %s forwarded: %d %#v",peers,rr.Code,service.inputs)}
+ }
+ resetBroadcastInputs(service)
+ rr=postBroadcast(t,srv,`{"action":"input","source_id":"1","data":"x"}`)
+ if rr.Code<400||len(service.inputs)!=0 {t.Fatal("legacy input must not fall back to All in split mode")}
+ setBroadcastModeForTest(t,srv,broadcastModeAll)
+ rr=postBroadcast(t,srv,`{"action":"input","source_id":"1","expected_mode":"split","split_target_ids":["2"],"data":"x"}`)
+ if rr.Code!=http.StatusConflict||len(service.inputs)!=0 {t.Fatal("stale split input forwarded after mode change")}
+}
