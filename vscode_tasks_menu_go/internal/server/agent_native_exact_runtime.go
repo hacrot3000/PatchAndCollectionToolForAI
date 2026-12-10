@@ -21,3 +21,19 @@ func requireAgentExactNativeRuntime(workspace string)error{
  if !strings.Contains(string(source),"TASKDECK_AGENT_EXACT_QUEUE_V1")||!strings.Contains(string(source),"TASKDECK_AGENT_PRIVATE_QUEUE_V1"){return errors.New("runtime lacks exact Agent queue support")}
  return nil
 }
+
+// _vault3 activation remains deferred until duplicate/rollback compatibility
+// and broker version negotiation are complete. Never downgrade a v3 receipt.
+func requireAgentPrivateRuntime(workspace string)error{
+ if err:=requireAgentExactNativeRuntime(workspace);err!=nil{return err}
+ exe,err:=os.Executable();if err!=nil{return err}
+ runtime,err:=patchtool.Resolve(workspace,exe);if err!=nil{return err}
+ lib:=filepath.Join(filepath.Dir(runtime.Path),"_patch_lib")
+ batch,err:=os.ReadFile(filepath.Join(lib,"python_patch_batch.py"));if err!=nil{return err}
+ if !strings.Contains(string(batch),"TASKDECK_AGENT_PRIVATE_RUNTIME_QUEUE_V1"){return errors.New("runtime lacks private execution directory")}
+ for _,name:=range []string{"python_patch_queue_dispatcher.py","python_patch_runner.py"}{
+  raw,e:=os.ReadFile(filepath.Join(lib,name));if e!=nil{return e}
+  if !strings.Contains(string(raw),"exact_agent_runtime_queue"){return errors.New("private runtime adapter incomplete")}
+ }
+ return nil
+}

@@ -46,10 +46,9 @@ func validPrivateNativeName(name string)bool{
  strings.HasSuffix(name,".zip")&&!strings.ContainsAny(name,"\\\x00\r\n")
 }
 
-func privateNativeDigest(root,name,expected string,archived bool)(int64,bool){
+func privateNativeDigestInDir(dir,name,expected string,archived bool)(int64,bool){
  if !validPrivateNativeName(name){return 0,false}
  digest,e:=hex.DecodeString(expected);if e!=nil||len(digest)!=sha256.Size{return 0,false}
- dir:=filepath.Join(root,"patchs")
  info,e:=os.Lstat(dir);if e!=nil||!info.IsDir(){return 0,false}
  if archived{
   dir=filepath.Join(dir,"patched")
@@ -65,6 +64,17 @@ func privateNativeDigest(root,name,expected string,archived bool)(int64,bool){
  return n,e==nil&&n==info.Size()&&hex.EncodeToString(h.Sum(nil))==expected
 }
 
+func(s *managedSession) privateNativeDigest(name,digest string,archived bool)(int64,bool){
+ dir:=filepath.Join(s.meta.Cwd,"patchs")
+ raw:=privateNativeEnv(s.launch.Env,"TASKDECK_PATCH_AGENT_RUNTIME_QUEUE")
+ if PrivateNativeRuntimeName(name){
+  expected,e:=PrivateNativeRuntimeDir(s.meta.Cwd,s.meta.ProjectID,s.meta.OwnerUserID,name,false)
+  if e!=nil||raw!=expected{return 0,false}
+  dir=expected
+ }else if raw!=""{return 0,false}
+ return privateNativeDigestInDir(dir,name,digest,archived)
+}
+
 // Exact worker launch metadata was stamped by the server, not the client.
 // Bind the actual machine command to the active queue prompt before FD4.
 func(s *managedSession) privateNativeSelectionLocked(line []byte)(*privateNativeSelection,bool,error){
@@ -72,7 +82,12 @@ func(s *managedSession) privateNativeSelectionLocked(line []byte)(*privateNative
  !strings.HasSuffix(s.meta.Label," [private-queue-v1] · AI Agent"){return nil,false,nil}
  name:=privateNativeEnv(s.launch.Env,"TASKDECK_PATCH_AGENT_EXACT_NAME")
  digest:=privateNativeEnv(s.launch.Env,"TASKDECK_PATCH_AGENT_EXACT_SHA256")
- if !validPrivateNativeName(name){return nil,false,errors.New("invalid private native worker binding")}
+ if !validPrivateNativeName(name){
+  // Other native work (e.g. COLLECT) does not acquire a PATCH final
+  // receipt. Server admission and existing protocol checks still apply.
+  if privateNativeEnv(s.launch.Env,"TASKDECK_PATCH_AGENT_RUNTIME_QUEUE")!=""{return nil,false,errors.New("invalid private native worker binding")}
+  return nil,false,nil
+ }
  var cmd struct{
   Command string `json:"command"`
   Payload struct{
@@ -108,7 +123,7 @@ func(s *managedSession) privateNativeSelectionLocked(line []byte)(*privateNative
   }
  }
  if matches!=1{return nil,false,errors.New("ambiguous private native selection")}
- size,ok:=privateNativeDigest(s.meta.Cwd,name,digest,false)
+ size,ok:=s.privateNativeDigest(name,digest,false)
  if !ok{return nil,false,errors.New("private native package digest mismatch")}
  return &privateNativeSelection{name:name,sha:digest,prompt:prompt.ID,size:size,index:index},true,nil
 }
@@ -147,8 +162,8 @@ func(s *managedSession)persistPrivateNativeFinalLocked(item ProtocolItemState){
  for _,old:=range s.protocol.Items{
   if old.Index!=item.Index||old.Name!=item.Name||old.RunID!=item.RunID{return}
  }
- size,ok:=privateNativeDigest(s.meta.Cwd,sel.name,sel.sha,false)
- if !ok{size,ok=privateNativeDigest(s.meta.Cwd,sel.name,sel.sha,true)}
+ size,ok:=s.privateNativeDigest(sel.name,sel.sha,item.Status=="PASS")
+ if !ok&&!PrivateNativeRuntimeName(sel.name){size,ok=s.privateNativeDigest(sel.name,sel.sha,item.Status!="PASS")}
  if !ok||size!=sel.size{return}
  // Keep structured command outcomes, but never persist raw argv/log paths
  // or unredacted diagnostic text to this cross-process receipt.

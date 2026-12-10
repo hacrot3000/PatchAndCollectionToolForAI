@@ -17,19 +17,24 @@ import (
 // native copies. All names retain the existing private queue prefix.
 const agentPrivatePackageVaultSuffix="_vault1.zip"
 const agentPrivatePackageStagedSuffix="_vault2.zip"
+const agentPrivatePackageRuntimeSuffix="_vault3.zip"
+
+func agentPrivatePackageRuntimeName(name string)bool{
+ return isAgentPrivateQueueName(name)&&strings.HasSuffix(name,agentPrivatePackageRuntimeSuffix)
+}
 
 func agentPrivatePackageStagedName(name string)bool{
- return isAgentPrivateQueueName(name)&&strings.HasSuffix(name,agentPrivatePackageStagedSuffix)
+ return agentPrivatePackageRuntimeName(name)||(isAgentPrivateQueueName(name)&&strings.HasSuffix(name,agentPrivatePackageStagedSuffix))
 }
 func agentPrivatePackageVaultName(name string)bool{
- return isAgentPrivateQueueName(name)&&(strings.HasSuffix(name,agentPrivatePackageVaultSuffix)||strings.HasSuffix(name,agentPrivatePackageStagedSuffix))
+ return agentPrivatePackageStagedName(name)||(isAgentPrivateQueueName(name)&&strings.HasSuffix(name,agentPrivatePackageVaultSuffix))
 }
 
 func(s *Server) agentPrivatePackagePath(origin agentPrivateQueueOrigin,name string,create bool)(string,error){
  prefix,e:=s.agentPrivateQueueConversationPrefix(origin);if e!=nil{return "",e}
  nonce,ok:=strings.CutPrefix(name,prefix)
  if !ok||!agentPrivatePackageVaultName(name)||filepath.Base(name)!=name{return "",errors.New("private package owner mismatch")}
- if agentPrivatePackageStagedName(name){nonce=strings.TrimSuffix(nonce,agentPrivatePackageStagedSuffix)}else{nonce=strings.TrimSuffix(nonce,agentPrivatePackageVaultSuffix)}
+ if agentPrivatePackageRuntimeName(name){nonce=strings.TrimSuffix(nonce,agentPrivatePackageRuntimeSuffix)}else if agentPrivatePackageStagedName(name){nonce=strings.TrimSuffix(nonce,agentPrivatePackageStagedSuffix)}else{nonce=strings.TrimSuffix(nonce,agentPrivatePackageVaultSuffix)}
  decoded,e:=hex.DecodeString(nonce);if e!=nil||len(decoded)!=16||hex.EncodeToString(decoded)!=nonce{return "",errors.New("invalid private package name")}
  scope,e:=s.agentArtifactOwnerScope(origin.owner);if e!=nil{return "",e}
  private,e:=aiPrivatePath(s.agentOwnerWorkspace());if e!=nil{return "",e}

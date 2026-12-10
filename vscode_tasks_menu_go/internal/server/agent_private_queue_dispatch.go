@@ -11,14 +11,16 @@ import (
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
+ "bletonfc/vscode_tasks_menu/internal/session"
 )
 
 // Only the live approval handler invokes this method, after its QUEUED
 // record has been saved under the conversation turn lease. No startup,
 // reconciliation, download or retry endpoint calls it. A new approval
 // must generate a new opaque package identity.
-func(s *Server) agentPrepareNativeQueue(r *http.Request,store *agentchat.Store,x agentchat.Session,callID string,receipt patchUploadResult,own *agentOwnUCEArtifact)error{
- if !s.Config.SharedServerEnabled||!agentPrivatePackageStagedName(receipt.Name){return s.agentVerifyQueuedPackage(receipt)}
+func(s *Server) agentPrepareNativeQueue(r *http.Request,store *agentchat.Store,x agentchat.Session,callID string,receipt *patchUploadResult,own *agentOwnUCEArtifact)error{
+ if receipt==nil{return errors.New("missing package receipt")}
+ if !s.Config.SharedServerEnabled||!agentPrivatePackageStagedName(receipt.Name){return s.agentVerifyQueuedPackage(*receipt)}
  if store==nil||x.Owner!=aiPlanOwner(r)||x.Workspace!=s.agentOwnerWorkspace(){return errors.New("private staging owner mismatch")}
  ctx:=r.Context()
  if e:=s.agentNativeQueueAdmission(ctx,x.Owner);e!=nil{return e}
@@ -68,7 +70,16 @@ func(s *Server) agentPrepareNativeQueue(r *http.Request,store *agentchat.Store,x
  parent,e:=os.Open(filepath.Dir(claim));if e!=nil{return e}
  e=parent.Sync();parent.Close();if e!=nil{return e}
  if e=s.agentNativeQueueAdmission(ctx,x.Owner);e!=nil{return e}
- dir,e:=s.patchUploadDir();if e!=nil{return e}
+ var dir string
+ if agentPrivatePackageRuntimeName(name){
+  b,ok:=ctx.Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding)
+  if !ok||x.Owner!="user:"+string(b.userID){return errors.New("private runtime principal mismatch")}
+  if e=requireAgentPrivateRuntime(s.Workspace);e!=nil{return e}
+  dir,e=session.PrivateNativeRuntimeDir(s.Workspace,string(b.projectID),string(b.userID),name,true)
+  if e!=nil{return e}
+  receipt.runtimeProject=string(b.projectID)
+  receipt.runtimeOwner=string(b.userID)
+ }else{dir,e=s.patchUploadDir();if e!=nil{return e}}
  tmp,e:=os.CreateTemp(dir,".taskdeck-private-dispatch-");if e!=nil{return e}
  defer os.Remove(tmp.Name())
  if _,e=tmp.Write(data);e!=nil{tmp.Close();return e}
@@ -78,7 +89,7 @@ func(s *Server) agentPrepareNativeQueue(r *http.Request,store *agentchat.Store,x
  if e=os.Link(tmp.Name(),filepath.Join(dir,name));e!=nil{return e}
  parent,e=os.Open(dir);if e!=nil{return e}
  e=parent.Sync();parent.Close();if e!=nil{return e}
- if e=s.agentVerifyQueuedPackage(receipt);e!=nil{return e}
+ if e=s.agentVerifyQueuedPackage(*receipt);e!=nil{return e}
  s.auditSharedSuccess(r,"patch.upload","patch_package",receipt.QueuePath,map[string]any{"input_mode":"private_dispatch","size":receipt.Size})
  return nil
 }

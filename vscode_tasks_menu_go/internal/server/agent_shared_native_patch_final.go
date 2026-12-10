@@ -97,7 +97,9 @@ func(s *Server) captureSharedAgentPatchFinal(i sharedAgentPatchIntent)bool{
  record:=i.record();record.Status=status
  // Read and hash the very bytes obtained from an approved candidate.
  // No arbitrary ignore alias, old digest-only duplicate or global History.
- if _,_,e=s.agentReadDownloadPackage(record);e!=nil{return false}
+ if agentPrivatePackageRuntimeName(item.Name){
+  if e=session.VerifyPrivateNativeRuntimePackage(i.Workspace,string(i.ProjectID),string(i.UserID),item.Name,i.SHA256,i.Size,status=="done");e!=nil{return false}
+ }else if _,_,e=s.agentReadDownloadPackage(record);e!=nil{return false}
  fresh,ok:=s.Sessions.Metadata(i.NativeID)
  if !ok||!s.sharedAgentPatchFinalMetadataMatches(fresh,i){return false}
  return s.publishSharedAgentPatchFinal(i,f)

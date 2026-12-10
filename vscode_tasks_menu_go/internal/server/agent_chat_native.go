@@ -84,6 +84,10 @@ func agentExactQueueSelection(state session.ProtocolState, name, kind string) (p
 }
 
 func (s *Server) agentVerifyQueuedPackage(receipt patchUploadResult) error {
+    if agentPrivatePackageRuntimeName(receipt.Name){
+        if !s.Config.SharedServerEnabled||receipt.QueuePath!="patchs/"+receipt.Name{return errors.New("private runtime receipt refused")}
+        return session.VerifyPrivateNativeRuntimePackage(s.Workspace,receipt.runtimeProject,receipt.runtimeOwner,receipt.Name,receipt.SHA256,receipt.Size,false)
+    }
 	if !strings.HasPrefix(receipt.QueuePath, "patchs/") || filepath.Base(receipt.QueuePath) != receipt.Name {
 		return errors.New("unsafe native Patch receipt path")
 	}

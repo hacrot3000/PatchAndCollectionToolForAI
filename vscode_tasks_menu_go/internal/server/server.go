@@ -520,6 +520,15 @@ func (s *Server) sessionsRoot(w http.ResponseWriter, r *http.Request) {
                 if !ok||s.agentVerifyQueuedPackage(receipt)!=nil{http.Error(w,"verified Agent queue receipt required",409);return}
                 exactEnv["TASKDECK_PATCH_AGENT_EXACT_NAME"]=receipt.Name
                 exactEnv["TASKDECK_PATCH_AGENT_EXACT_SHA256"]=receipt.SHA256
+                if agentPrivatePackageRuntimeName(receipt.Name){
+                    b,ok:=r.Context().Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding)
+                    if !ok||receipt.runtimeProject!=string(b.projectID)||receipt.runtimeOwner!=string(b.userID)||requireAgentPrivateRuntime(s.Workspace)!=nil{
+                        http.Error(w,"private runtime admission refused",409);return
+                    }
+                    dir,e:=session.PrivateNativeRuntimeDir(s.Workspace,receipt.runtimeProject,receipt.runtimeOwner,receipt.Name,false)
+                    if e!=nil{http.Error(w,"private runtime unavailable",409);return}
+                    exactEnv["TASKDECK_PATCH_AGENT_RUNTIME_QUEUE"]=dir
+                }
             }
             if s.Config.SharedServerEnabled{exactEnv["TASKDECK_PATCH_PRESERVE_QUEUE_INPUTS"]="1"}
 			spec, err := patchToolExecutionForUI(s.Workspace, req.PatchMode, req.PatchUI)

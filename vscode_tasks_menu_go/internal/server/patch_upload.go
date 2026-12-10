@@ -18,6 +18,9 @@ type patchUploadResult struct {
 	Size      int64  `json:"size"`
 	SHA256    string `json:"sha256"`
 	Overwrite bool   `json:"overwrite"`
+    // In-process dispatch binding only, never deserialized from HTTP.
+    runtimeProject string
+    runtimeOwner string
 }
 
 func supportedPatchUploadName(name string) bool {
