@@ -78,7 +78,7 @@ var integerOptions = map[string]bool{
 }
 
 var booleanOptions = map[string]bool{
-	"collect": true, "must": true, "coverage": true, "report_coverage": true,
+	"filesystem": true, "collect": true, "must": true, "coverage": true, "report_coverage": true,
 	"must_find": true, "regex": true, "respect_gitignore": true, "follow_symlinks": true,
 	"diagnose_on_zero": true, "fallback_search": true, "verify_nonzero_with_fallback": true,
 	"report_skipped_dirs": true, "module_discovery": true, "case_sensitive": true,
@@ -155,7 +155,7 @@ func canonicalFlag(key string) (string, bool) {
 
 func knownStringOption(key string) bool {
 	switch key {
-	case "backend", "source_scope", "filesystem", "profile_name", "source", "format",
+	case "backend", "source_scope", "profile_name", "source", "format",
 		"include", "exclude", "transport", "match", "reference_term", "symbol", "address", "repo", "execution", "grep", "cwd":
 		return true
 	default:
@@ -164,6 +164,8 @@ func knownStringOption(key string) bool {
 }
 
 func parseOptionValue(key, raw string) (any, error) {
+	// One glob per compact option; multi-glob arrays use native ext JSON.
+	if key=="include"||key=="exclude"{return []string{raw},nil}
 	if booleanOptions[key] {
 		v, err := strconv.ParseBool(raw)
 		if err != nil {

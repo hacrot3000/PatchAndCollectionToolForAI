@@ -1,6 +1,8 @@
 package ucc
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -71,8 +73,7 @@ func TestSearchQuotedPathsAndNoDiscardedFlags(t *testing.T) {
 
 func TestUCCFlagsAreNeverSilentlyDropped(t *testing.T) {
  for _,tc:=range []struct{program,field string}{
-  {"refs needle regex coverage .","regex"},
-  {"refs needle regex coverage .","report_coverage"},
+  {"refs needle coverage .","report_coverage"},
   {"dec a.bin include_references name","include_references"},
   {"research . coverage must\nneedle","report_coverage"},
   {"find . collect *.go","collect"},
@@ -81,7 +82,7 @@ func TestUCCFlagsAreNeverSilentlyDropped(t *testing.T) {
   if p.Actions[0][tc.field]!=true{t.Fatal(tc.program,p.Actions)}
   if _,err:=CompileRequest(tc.program);err!=nil{t.Fatal(tc.program,err)}
  }
- for _,raw:=range []string{"cmd collect pwd","cg name regex .","find . regex *.go","refs name collect .","search . regex=false regex\nneedle","search . coverage report_coverage=false\nneedle","overview . depth=1 tree_depth=2","find . max=1 max_results=2 *.go"}{
+ for _,raw:=range []string{"cmd collect pwd","cg name regex .","find . regex *.go","refs name collect .","refs name regex .","search . regex=false regex\nneedle","search . coverage report_coverage=false\nneedle","overview . depth=1 tree_depth=2","find . max=1 max_results=2 *.go"}{
   if _,err:=CompileRequest(raw);err==nil{t.Fatal("invalid or duplicate option accepted",raw)}
  }
 }
@@ -131,4 +132,30 @@ func TestUCCPackBlockQuotesAndDuplicateJSON(t *testing.T){
  }{if _,err:=CompileRequest(raw);err==nil{t.Fatal("ambiguous request accepted",raw)}}
  if err:=ValidateUniqueJSON(`{"a":{"v":1},"b":{"v":2}}`);err!=nil{t.Fatal(err)}
  if _,err:=CompileRequest(`cmd execution=run echo "transport=ssh"`);err!=nil{t.Fatal(err)}
+}
+
+func TestUCCNativeSchemaFieldParity(t *testing.T) {
+ // Source-checkout contract; release-only package builds need no external doc.
+ data,err:=os.ReadFile("../../../../_patch_lib/docs/COLLECT_ACTION_SCHEMA.json")
+ if os.IsNotExist(err){t.Skip("native schema not present in standalone package")}
+ if err!=nil{t.Fatal(err)}
+ var schema struct{Actions map[string]struct{Allowed []string `json:"allowed_fields"`}}
+ if err=json.Unmarshal(data,&schema);err!=nil{t.Fatal(err)}
+ for name,act:=range schema.Actions{
+  got,ok:=NativeActionFields[name];if !ok{t.Fatal("missing action",name)}
+  set:=map[string]bool{"id":true,"title":true,"type":true}
+  for _,field:=range got{set[field]=true}
+  if len(set)!=len(act.Allowed){t.Fatalf("field count mismatch %s: compact=%v native=%v",name,got,act.Allowed)}
+  for _,field:=range act.Allowed{if !set[field]{t.Fatal(name,field)}}
+ }
+ if len(schema.Actions)!=len(NativeActionFields){t.Fatal("action count mismatch")}
+}
+func TestUCCNativeOptionTypes(t *testing.T){
+ p,err:=Parse("search . filesystem=false\nneedle")
+ if err!=nil||p.Actions[0]["filesystem"]!=false{t.Fatal(p,err)}
+ p,err=Parse("directory . include=*.go exclude=vendor/**")
+ if err!=nil{t.Fatal(err)}
+ if p.Actions[0]["include"].([]string)[0]!="*.go"||p.Actions[0]["exclude"].([]string)[0]!="vendor/**"{t.Fatal(p.Actions)}
+ if _,err:=CompileRequest("search . filesystem=maybe\nneedle");err==nil{t.Fatal("invalid boolean accepted")}
+ if _,err:=CompileRequest("refs name regex .");err==nil{t.Fatal("native REFERENCES does not accept regex")}
 }

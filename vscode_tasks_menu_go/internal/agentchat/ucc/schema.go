@@ -25,7 +25,7 @@ var NativeActionFields = map[string][]string{
 	"head":            {"path", "lines"},
 	"tail":            {"path", "lines"},
 	"symbol":          {"path", "symbol", "context_lines", "max_blocks"},
-	"references":      append(append([]string{}, searchFields...), "symbol"),
+	"references":      referenceFields(),
 	"callgraph":       {"symbol", "paths", "path", "context_lines", "max_callers", "max_callees", "max_occurrences"},
 	"dependencies":    {"paths", "path", "max_results", "dependency_depth"},
 	"directory":       {"path", "include", "exclude", "max_results"},
@@ -43,6 +43,13 @@ var searchFields = []string{
 	"filesystem", "respect_gitignore", "follow_symlinks", "must_find", "diagnose_on_zero",
 	"fallback_search", "verify_nonzero_with_fallback", "report_coverage", "report_skipped_dirs",
 	"module_discovery", "anchor_paths", "expected_files",
+}
+
+// REFERENCES has its own native schema: symbol is literal; query/regex are SEARCH only.
+func referenceFields() []string {
+ fields:=[]string{"symbol"}
+ for _,field:=range searchFields{if field!="query"&&field!="regex"{fields=append(fields,field)}}
+ return fields
 }
 
 var decompileFields = []string{
