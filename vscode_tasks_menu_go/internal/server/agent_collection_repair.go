@@ -34,7 +34,11 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  if compact{expected="Use one compact c string, new line per action header; search/research require the query on the next line. Omit project identity. Repair the original operation; request only missing grammar."}
  dbRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&strings.Contains(strings.ToLower(message),"database_select")
  sshRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&(strings.Contains(message,"SSH transport")||strings.Contains(message,"SSH profile_name")||strings.Contains(message,"local mode must not specify SSH")||strings.Contains(message,"SSH cwd")||strings.Contains(message,"profile_name must name an exact saved SSH profile"))
- if sshRepair {
+ misplacedRoute:=strings.Contains(message,"SSH transport/profile_name options must precede command argv")
+ if misplacedRoute {
+  expected="Determine whether transport/profile_name was intended as routing metadata or a literal argv token. Routing options precede the executable; literal arguments use whole JSON-quoted tokens or ext native argv. Preserve the original execution mode and target; do not infer SSH or switch to read."
+  example=""
+ }else if sshRepair {
   if compact{expected=ucc.SSHReadGuidance;example=agentRepairUCCExample(ucc.SSHReadExample)}else{expected="Native SSH read action: explicit transport=ssh, exact saved profile_name, execution=read and argv on the same action; no local aliases or shell fallback.";example=agentRepairNativeExample(ucc.SSHReadExample)}
  }else if dbRepair {
   if compact{expected=ucc.DatabaseSelectGuidance;example=agentRepairUCCExample(ucc.DatabaseSelectExample);message+="; use db followed by a single-line native JSON AST in c"}else{expected="Native database_select action uses profile, select, from and optional structured where/limit, not SQL.";example=agentRepairNativeExample(ucc.DatabaseSelectExample);message+="; use one database_select action inside actions"}
@@ -92,10 +96,12 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  if attempt>=2 && code!="AI_MANIFEST_INVALID" && code!="AI_MANIFEST_UNAVAILABLE" {action+=" Consult only missing grammar via taskdeck_ai_manifest with arguments {\"name\":\"UCC\"}; do not repeat already delivered help. Then repair the same operation."}
  if attempt>=3 && code!="AI_MANIFEST_INVALID" && code!="AI_MANIFEST_UNAVAILABLE" {action+=" Submit only one small native action at a time."}
  if attempt>=4 {action+=" Last automatic repair opportunity: correct the original request if a distinct valid correction exists, or checkpoint unresolved work without claiming completion."}
- if sshRepair {
+ if misplacedRoute {
+  action="Pre-execution ambiguous routing/argv. Correct only the rejected original command after verifying its intended target and execution mode. If SSH routing was intended, use explicit transport=ssh, exact saved profile_name and read mode only if the original request was an authorized SSH read. Otherwise preserve local mode and literal argv. No new authorization, no fallback, no replay of completed or UNKNOWN work."
+ }else if sshRepair {
   action="Pre-execution routing error. Repair the original read using explicit transport=ssh, exact saved profile_name and execution=read on the same action. Use the exact quoted profile name in the supplied example. Check remote pwd if login directory is unknown; no local aliases, absolute /home operand, fallback or permission bypass. Do not replay completed or UNKNOWN work."
  }
- if sshRepair&&compact{action+=" Use ext JSON for profile names with spaces."}
+ if sshRepair&&!misplacedRoute&&compact{action+=" Use ext JSON for profile names with spaces."}
  if dbRepair {
   shape:="serialize it as one JSON object immediately after db in c";if !compact{shape="place it in one native database_select action inside actions"}
   action="Pre-execution SELECT rejection, not a database execution/test FAIL. Reuse the verified SELECT AST, "+shape+", and replace placeholder profile/table/column/value with verified values. Correct only the read query within retry budget. Do not rerun a completed command or battle; no PATCH, write permission, shell or SQL fallback. Request only missing Manifest document parts; do not repeat identical help requests."

@@ -325,7 +325,7 @@ func TestAgentDatabaseSelectRepairGuidance(t *testing.T) {
 
 func TestAgentSSHRouteRepairGuidance(t *testing.T){
  t.Setenv("TASKDECK_EDIT_MODE","uce")
- raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX line=1 SSH transport/profile_name options must precede command argv",1)
+ raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX line=1 SSH transport requires exact saved profile_name",1)
  for _,want:=range []string{`"queued":false`,`"executed":false`,`"retry_allowed":true`,"ext JSON","transport=ssh","remote pwd","no local aliases"}{if !strings.Contains(raw,want){t.Fatalf("missing SSH repair %q: %s",want,raw)}}
 }
 
@@ -387,7 +387,7 @@ func TestAgentNonretryableNativeDenialsShareRepairBudget(t *testing.T){
 func TestAgentNativeRepairExamplesUseCorrectEnvelope(t *testing.T){
  historicalAgentModeFixture(t,"legacy")
  if agentUCPCompactCollectEnabled(){t.Fatal("legacy fixture must disable compact mode")}
- for _,msg:=range []string{"invalid database_select AST","SSH transport/profile_name options must precede command argv"}{
+ for _,msg:=range []string{"invalid database_select AST","SSH transport requires exact saved profile_name"}{
   raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST",msg,1)
   var receipt struct{Validation struct{Example string;Expected string};Error struct{Action string;Message string}}
   if json.Unmarshal([]byte(raw),&receipt)!=nil{t.Fatal(raw)}
@@ -448,4 +448,12 @@ func TestAgentArgvQuoteRepairRetainsCommand(t *testing.T){
  c,_,err:=ucc.ParseWireArguments(receipt.Validation.Example);if err!=nil{t.Fatal(err)}
  if !strings.Contains(receipt.Validation.Expected,"do not change execution mode or routing")||!strings.HasPrefix(c,"cmd "){t.Fatal(raw)}
  if _,err=ucc.CompileRequest(c);err!=nil{t.Fatal(err)}
+}
+
+func TestAgentAmbiguousRouteRepairDoesNotChangeTarget(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX line=1 SSH transport/profile_name options must precede command argv",1)
+ var receipt struct{Validation struct{Expected,Example string};Error struct{Action string}}
+ if err:=json.Unmarshal([]byte(raw),&receipt);err!=nil{t.Fatal(err)}
+ if receipt.Validation.Example!=""||!strings.Contains(receipt.Validation.Expected,"literal argv token")||!strings.Contains(receipt.Error.Action,"preserve local mode")||!strings.Contains(receipt.Error.Action,"No new authorization"){t.Fatal(raw)}
 }
