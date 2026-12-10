@@ -169,11 +169,39 @@ func (s *Store) RecordProviderAttempt(
   // Project only exact canonical native outputs physically present in this
   // attempt. Retry/compaction creates a fresh projection; never carry it by
   // provider or conversation ID alone. This is attempted, not delivered.
-  record.UCEProjection=buildUCEWireProjection(x,runID,attempt,digest,payload)
+  proofSession:=x
+  if (x.HistoryArchiveParts>0||x.PatchArchiveParts>0)&&uceWireNeedsArchive(x.History,payload){
+   // Same verified ordered reconstruction used by full-context request
+   // building. Do not bring archived ToolCalls into the execution ledger.
+   proofSession,_,_,_=s.restoreOrderedHistoryLocked(x,x,true)
+  }
+  record.UCEProjection=buildUCEWireProjection(proofSession,runID,attempt,digest,payload)
   return s.writeProviderAttemptsLocked(id,record)
  })
  if err!=nil{return "",fmt.Errorf("cannot durably record provider attempt: %w",err)}
  return clientID,nil
+}
+
+// SuccessfulUCEAttemptProjection is used synchronously after the live
+// provider call returned successfully and its exact outcome was persisted.
+// It exposes historical delivery candidates only, never response ACK,
+// active context retention, or permission to replay. The ordinary audit
+// API still requires the acknowledged/completed canonical response phase.
+func(s *Store) SuccessfulUCEAttemptProjection(id,owner,runID string,attempt uint64,digest string)(*UCEWireProjection,error){
+ if !validID(id)||runID==""||attempt==0||!validGuardDigest(digest){return nil,ErrInvalidSession}
+ var projection *UCEWireProjection
+ err:=s.withLock(func()error{
+  x,e:=s.readLocked(id);if e!=nil{return e}
+  if x.Owner!=owner||!s.matchesProject(x){return ErrNotFound}
+  if x.ProviderRun==nil||x.ProviderRun.ID!=runID||x.ProviderRun.Phase!="sending"||x.Status!="requesting_ai"{return ErrInvalidSession}
+  record,e:=s.readProviderAttemptsLocked(id);if e!=nil{return e}
+  if record.RunID!=runID||record.Total!=attempt{return ErrStaleRevision}
+  last:=record.Attempts[len(record.Attempts)-1]
+  if last.PayloadSHA256!=digest||last.Outcome!=AttemptResponse{return ErrInvalidSession}
+  projection=record.UCEProjection
+  return nil
+ })
+ return projection,err
 }
 
 // ProviderAttempts is read-only and owner/project scoped. A legacy run
