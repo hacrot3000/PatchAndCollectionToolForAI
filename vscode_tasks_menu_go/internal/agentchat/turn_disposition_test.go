@@ -692,3 +692,36 @@ func TestVerifiedNativeSourceChangeAmbiguousRecovery(t *testing.T){
  x.ToolCalls[0].RunID="different"
  if StandaloneAutoContinueCandidate(x){t.Fatal("different native run reused source proof")}
 }
+
+// Regression: a real native COLLECT was delivered, then the advisory
+// status turn omitted tools and the model incorrectly declared BLOCKED.
+func TestStatusCheckCollectionRecoveryOneShot(t *testing.T){
+ report:="\x60\x60\x60taskdeck-progress\n{\"status\":\"BLOCKED\",\"next_action\":\"Cần khôi phục COLLECT; taskdeck_collect_workspace không khả dụng\"}\n\x60\x60\x60"
+ fixture:=func()Session{
+  x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+   ProviderRun:&ProviderRun{Kind:"message",Phase:"completed"},
+   History:[]HistoryItem{{Type:"user",Content:"Check Ladder source"},
+    {Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"read",Arguments:"{}"},
+    {Type:"function_call_output",CallID:"read",Content:"{\"s\":\"PASS\"}"},
+    {Type:"assistant",Content:"More work remains"},
+    {Type:"user",Content:UnknownCollectionStatusCheckMessage},
+    {Type:"assistant",Content:report}},
+   Events:[]SessionEvent{{Seq:1,Kind:"native_collect_observed",CallID:"read"},{Seq:2,Kind:"collect_observed",CallID:"read"},{Seq:3,Kind:"status_check_completed"}}}
+  RecordTurnDisposition(&x,report)
+  x.Continuation.NoProgressTurns=5
+  return x
+ }
+ x:=fixture()
+ if !StatusCheckCollectionRecovery(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("tool-free status falsely stranded native COLLECT")}
+ if x.Continuation.NoProgressTurns!=5{t.Fatal("progress counter reset")}
+ for _,tc:=range []struct{name string;mutate func(*Session)}{
+  {"opt out",func(y *Session){y.AutoContinueText=false}},
+  {"collection disabled",func(y *Session){off:=false;y.AutoCollection=&off}},
+  {"not status check",func(y *Session){y.History[4].Content="ordinary message"}},
+  {"missing native evidence",func(y *Session){y.Events=y.Events[1:]}},
+  {"unresolved egress",func(y *Session){y.ProviderRun.Phase="unknown"}},
+  {"other blocker",func(y *Session){y.History[5].Content="\x60\x60\x60taskdeck-progress\n{\"status\":\"BLOCKED\",\"next_action\":\"Need owner approval\"}\n\x60\x60\x60";RecordTurnDisposition(y,y.History[5].Content)}},
+  {"new normal turn",func(y *Session){y.History=append(y.History,HistoryItem{Type:"user",Content:"Fresh continuation"},HistoryItem{Type:"assistant",Content:report});RecordTurnDisposition(y,report)}},
+  {"foreign owner",func(y *Session){y.Owner="other"}},
+ }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if StatusCheckCollectionRecovery(y)||StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")}})}
+}

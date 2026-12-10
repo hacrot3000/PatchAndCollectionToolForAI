@@ -734,11 +734,11 @@ func StandaloneAutoContinueCandidate(x Session)bool{
  c:=EffectiveTurnContinuation(x)
  if !StandaloneContinuationGranted(x)||x.TaskPlan!=nil||x.Owner!="local"||x.Archived||
   x.Status!="completed"||c==nil||
-  (c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!UnknownCollectionProgressRecheck(x)&&!UnknownPatchCorrectionRecheck(x)&&!RetiredPatchBlockerRecheck(x)&&!AmbiguousBlockerRecheck(x))||
+  (c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!UnknownCollectionProgressRecheck(x)&&!UnknownPatchCorrectionRecheck(x)&&!RetiredPatchBlockerRecheck(x)&&!AmbiguousBlockerRecheck(x)&&!StatusCheckCollectionRecovery(x))||
   x.PendingUserTurn!=nil||HasUnresolvedWork(x){return false}
  // An explicit unfinished turn has no no-work limit. Status-only checks
  // are different: do not keep asking a model that has not requested continuation.
- if c.NoProgressTurns>=MaxContinuationNoWorkTurns&&c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!AcknowledgedSuccessAmbiguousRecheck(x)&&!NativeObservationAmbiguousRecheck(x){return false}
+ if c.NoProgressTurns>=MaxContinuationNoWorkTurns&&c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!AcknowledgedSuccessAmbiguousRecheck(x)&&!NativeObservationAmbiguousRecheck(x)&&!StatusCheckCollectionRecovery(x){return false}
  if c.NextRetryAt!=nil&&time.Now().UTC().Before(*c.NextRetryAt){return false}
  if x.ProviderRun!=nil{
   switch x.ProviderRun.Phase{case "prepared","sending","unknown","blocked":return false}
@@ -748,4 +748,60 @@ func StandaloneAutoContinueCandidate(x Session)bool{
    (!call.FeedbackSent||call.FeedbackStatus!="acknowledged")&&!HistoricalUnconfirmedFeedback(x,call){return false}
  }
  return true
+}
+
+// StatusCheckCollectionRecovery allows one normal, consented continuation
+// when an intentionally tool-free status question itself reports COLLECT
+// unavailable. A recent exact native call/output and ordered native events
+// establish that this was an advisory check, not a real capability denial.
+// This is scheduling advice, never a permission grant or proof of progress.
+func StatusCheckCollectionRecovery(x Session)bool{
+ if x.Owner!="local"||x.Archived||x.TaskPlan!=nil||!x.AutoContinueText||
+  x.Status!="completed"||x.PendingUserTurn!=nil||HasUnresolvedWork(x)||
+  (x.AutoCollection!=nil&&!*x.AutoCollection)||!StandaloneStatusCheckTurn(x)||
+  x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||len(x.History)<5{return false}
+ c:=EffectiveTurnContinuation(x)
+ last:=x.History[len(x.History)-1]
+ if c==nil||c.Disposition!=TurnBlocked||last.Type!="assistant"||last.OriginRunID!=""||
+  turnHash(last.Content)!=c.ResponseDigest||!ValidStandaloneStatusCheckResponse(last.Content){return false}
+ // Never treat arbitrary BLOCKED narration or an owner permission request
+ // as recoverable. Only an explicit tool-availability claim in the
+ // server-authored tool-free check qualifies for a fresh normal turn.
+ claim:=strings.ToLower(c.NextAction)
+ if !strings.Contains(claim,"taskdeck_collect_workspace")&&!strings.Contains(claim,"collect"){return false}
+ unavailable:=false
+ for _,term:=range []string{"unavailable","not available","not accessible","not exposed","missing tool","restore","không khả dụng","không có tool","không có quyền gọi tool","khôi phục","mất tool"}{
+  if strings.Contains(claim,term){unavailable=true;break}
+ }
+ if !unavailable{return false}
+ n:=len(x.History)
+ check:=x.History[n-2]
+ if check.Type!="user"||check.OriginRunID!=""||!IsStandaloneStatusCheckMessage(check.Content){return false}
+ // Search only the immediately preceding normal turn; do not recover
+ // based on an old unrelated receipt or re-arm from another status check.
+ for i:=n-3;i>=1;i--{
+  out:=x.History[i]
+  if out.Type=="user"{break}
+  if out.Type!="function_call_output"||out.OriginRunID!=""||out.Content==""||out.CallID==""{continue}
+  call:=x.History[i-1]
+  if call.Type!="function_call"||call.Name!="taskdeck_collect_workspace"||call.OriginRunID!=""||call.CallID!=out.CallID{continue}
+  sources,outputs:=0,0
+  for _,item:=range x.History{
+   if item.CallID!=call.CallID{continue}
+   if item.OriginRunID!=""{return false}
+   switch item.Type{case "function_call":sources++;case "function_call_output":outputs++;default:return false}
+  }
+  if sources!=1||outputs!=1{return false}
+  var native,observed,checked uint64
+  for _,event:=range x.Events{
+   if event.Kind=="status_check_completed"&&event.Seq>checked{checked=event.Seq}
+   if event.CallID!=call.CallID{continue}
+   switch event.Kind{
+   case "native_collect_observed":if native!=0{return false};native=event.Seq
+   case "collect_observed":if observed!=0{return false};observed=event.Seq
+   }
+  }
+  if native>0&&observed>native&&checked>observed{return true}
+ }
+ return false
 }

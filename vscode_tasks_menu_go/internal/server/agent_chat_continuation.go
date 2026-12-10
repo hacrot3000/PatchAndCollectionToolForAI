@@ -77,7 +77,10 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
  if agentchat.AmbiguousBlockerRecheck(original){
   message=agentchat.AmbiguousTurnStatusCheckMessage
  }
- if c.NoProgressTurns>=2&&!agentchat.AmbiguousBlockerRecheck(original)&&!agentchat.UnknownCollectionProgressRecheck(original)&&!agentchat.UnknownPatchCorrectionRecheck(original)&&!agentchat.RetiredPatchBlockerRecheck(original){
+ if agentchat.StatusCheckCollectionRecovery(original){
+  message="TaskDeck user-authorized fresh continuation of the ORIGINAL task after a temporary tool-free status check. COLLECT was intentionally omitted from that question, not revoked. Use the CURRENT advertised taskdeck_collect_workspace tool for the next necessary targeted read under existing permissions. Do not repeat a prior completed or UNKNOWN operation, infer approval, or substitute PATCH. If the CURRENT normal turn actually lacks the tool or has a verified permission denial, report that precise blocker."
+ }
+ if c.NoProgressTurns>=2&&!agentchat.StatusCheckCollectionRecovery(original)&&!agentchat.AmbiguousBlockerRecheck(original)&&!agentchat.UnknownCollectionProgressRecheck(original)&&!agentchat.UnknownPatchCorrectionRecheck(original)&&!agentchat.RetiredPatchBlockerRecheck(original){
   message+=" No independently verified work has been recorded in the last "+
    "two automatic turns. Prioritize a specific read-only Collection now; "+
    "if one is impossible, report the precise blocker. Do not recycle "+
@@ -114,7 +117,7 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
  c.LastContinuationKey=requestID
  c.RetryStreak=0
  c.NextRetryAt=nil
- if c.Disposition==agentchat.TurnBlocked&&!agentchat.RetiredPatchBlockerRecheck(current){
+ if c.Disposition==agentchat.TurnBlocked&&!agentchat.RetiredPatchBlockerRecheck(current)&&!agentchat.StatusCheckCollectionRecovery(current){
   current.AppendEvent("continuation_blocked",current.Status,"","model_reported_blocker_requires_review")
  }else{
   // The no-work count is diagnostic only for an explicit unfinished turn.
