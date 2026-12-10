@@ -143,7 +143,12 @@ func TestAgentUCERepeatAcrossVerifiedNativeReads(t *testing.T){
   t.Helper()
   w:=agentScopedDenialWindow(append(append([]agentchat.HistoryItem(nil),items...),target),target.CallID,denial,"","")
   if w.Repeats!=want{t.Fatalf("repeats=%d want=%d window=%+v",w.Repeats,want,w)}
-  if want>=agentMaxConsecutiveDenials&&agentDenialRepairBlock(w,true)!="repair_repeated_denial"{t.Fatal("unlimited repeated exact operation not fenced")}
+  if want>=agentMaxConsecutiveDenials{
+   if !agentReliabilityRepairable(denial)||w.Unmatched!=0||agentDenialRepairBlock(w,true)!=""{t.Fatal("verified no-execution denial stopped unlimited feedback")}
+   if agentDenialRepairBlock(w,false)!="repair_repeated_denial"{t.Fatal("explicit bounded retry policy lost")}
+   unsafe:=w;unsafe.Unmatched++
+   if agentDenialRepairBlock(unsafe,true)==""{t.Fatal("unverified prior history bypassed")}
+  }
  }
  check(h,target,3)
  next:=target;next.Arguments="{\"e\":\"d Fn2:1\"}"
