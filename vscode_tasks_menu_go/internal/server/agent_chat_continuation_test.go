@@ -299,3 +299,27 @@ func TestAgentStandaloneAmbiguousAfterAcknowledgedSuccessAtNoWorkLimit(t *testin
  for _,item:=range x.History{if item.Type=="function_call_output"&&item.CallID=="call_agent_001"{outputs++}}
  if calls!=3||outputs!=1||!x.AutoContinueText||x.Continuation.Disposition!=agentchat.TurnClaimedComplete{t.Fatalf("wrong recovery: calls=%d outputs=%d progress=%+v",calls,outputs,x.Continuation)}
 }
+
+
+func TestAgentStandaloneStatusOnlyMessageToolFence(t *testing.T){
+ for _,unexpected:=range []bool{false,true}{
+  name:="valid_report";if unexpected{name="unexpected_call"}
+  t.Run(name,func(t *testing.T){
+   s,store,id:=newStandaloneAutoContinueFixture(t)
+   x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+   calls:=0
+   s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+    calls++
+    if !agentStatusCheckWireHasNoTools(payload){t.Fatal("status check advertised tools")}
+    if unexpected{return agentchat.ResponsesResult{ResponseID:"bad-status",Calls:[]agentchat.FunctionCall{{CallID:"unexpected",Name:"taskdeck_edit",Arguments:"{\"e\":\"r F1:1\\n+new\"}"}}},nil}
+    return agentchat.ResponsesResult{ResponseID:"good-status",Text:"\x60\x60\x60taskdeck-progress\n{\"status\":\"NEEDS_CONTINUATION\",\"next_action\":\"Inspect writer\"}\n\x60\x60\x60"},nil
+   }
+   w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":agentchat.AmbiguousTurnStatusCheckMessage,"confirm_external":true,"expected_revision":x.Revision})
+   if w.Code!=200{t.Fatalf("status request: %d %s",w.Code,w.Body)}
+   got,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+   want:="completed";if unexpected{want="failed"}
+   if calls!=1||got.Status!=want||len(got.ToolCalls)!=len(x.ToolCalls)||got.ProviderRun.Phase!="completed"{t.Fatalf("wrong status-only result: calls=%d status=%s",calls,got.Status)}
+   if !unexpected&&got.Continuation.Disposition!=agentchat.TurnNeedsContinuation{t.Fatal("verified next action lost")}
+  })
+ }
+}
