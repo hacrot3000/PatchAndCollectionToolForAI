@@ -29,9 +29,9 @@ func agentCollectionRepairError(observed string) (string,string,bool) {
 func agentCollectionRepairFeedback(code,message string,attempt int) string {
  field:=agentCollectionFieldPattern.FindString(message)
  expected:="Use the required/allowed fields in the current native COLLECT schema."
- example:=`{"actions":[{"type":"overview","path":"."}]}`
+ example:=""
  compact:=agentUCPCompactCollectEnabled()
- if compact{expected="Use one compact c string, new line per action header; search/research require the query on the next line. Omit project identity.";example=agentRepairUCCExample("overview .")}
+ if compact{expected="Use one compact c string, new line per action header; search/research require the query on the next line. Omit project identity. Repair the original operation; request only missing grammar."}
  dbRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&strings.Contains(strings.ToLower(message),"database_select")
  sshRepair:=(code=="INVALID_COLLECTION_REQUEST"||code=="COLLECT_SCHEMA_INVALID"||code=="UCC_SYNTAX")&&(strings.Contains(message,"SSH transport")||strings.Contains(message,"SSH profile_name")||strings.Contains(message,"local mode must not specify SSH")||strings.Contains(message,"SSH cwd")||strings.Contains(message,"profile_name must name an exact saved SSH profile"))
  if sshRepair {
@@ -63,6 +63,10 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   expected="Use native git.operations objects with op. show/diff_ref_worktree require ref; diff_refs requires from and to; switch requires explicit existing local branch and native guards. Preserve original operation, never invent refs, never use raw argv or substitute status for a different operation."
   example=agentRepairNativeExample(ucc.GitReadExample)
   if compact{expected=ucc.GitGuidance;example=agentRepairUCCExample(ucc.GitReadExample)}
+ }else if strings.Contains(message,"requires address or name/symbol")||strings.Contains(message,"decompile.")||strings.Contains(message,"ida.")||strings.Contains(message,"ghidra."){
+  expected=ucc.DecompileGuidance
+  example=agentRepairNativeExample(ucc.DecompileExample)
+  if compact{example=agentRepairUCCExample(ucc.DecompileExample)}
  }else if compact&&strings.Contains(message,"cmd requires argv tokens"){
   expected="cmd requires an executable and argv tokens after any key=value options; no shell syntax. Use a dedicated read action when available; keep execution consent unchanged.";example=agentRepairUCCExample("cmd pwd")
  }else if strings.Contains(message,"UCC_"){

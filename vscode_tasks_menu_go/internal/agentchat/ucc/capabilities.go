@@ -51,6 +51,9 @@ func DefaultCapabilities() []CapabilityEntry {
 		{NativeType: "symbol", Verbs: []string{"sym", "symbol"}},
 		{NativeType: "references", Verbs: []string{"refs", "references"}, Notes:"literal symbol; use search-r for regex"},
 		{NativeType: "dependencies", Verbs: []string{"deps", "dependencies"}},
+		{NativeType: "decompile", Verbs: []string{"dec", "decompile"}, Notes: "source and address or name/symbol required"},
+		{NativeType: "ida", Verbs: []string{"ida"}},
+		{NativeType: "ghidra", Verbs: []string{"ghidra"}},
 		{NativeType: "ext", Verbs: []string{"ext"}, Notes: "lossless native action JSON per installed schema"},
 	}
 }
@@ -61,8 +64,11 @@ func CompactCatalog() string {
 	for _, e := range entries {
 		parts = append(parts, e.NativeType+"="+strings.Join(e.Verbs, ","))
 	}
-	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + GitGuidance + " PACK block: one path per line; JSON-quote paths when needed; end closes block. " + SearchGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
+	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + GitGuidance + " PACK block: one path per line; JSON-quote paths when needed; end closes block. " + SearchGuidance + " " + DecompileGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
 }
 
 const GitReadExample = "ext {\"type\":\"git\",\"operations\":[{\"op\":\"show\",\"ref\":\"HEAD\"},{\"op\":\"diff_refs\",\"from\":\"main\",\"to\":\"known-feature\"}]}"
 const GitGuidance = "Git: git status log diff_worktree for simple reads. show/diff_ref_worktree require ref; diff_refs requires from and to. Use ext native git operations objects for these and nested repo/path filters. Example: " + GitReadExample + ". switch is state-changing; only explicit existing local branch and native approval/guards; never infer branch. No raw Git argv."
+
+const DecompileExample = `ext {"type":"decompile","path":"known-binary","name":"known-symbol","match":"exact"}`
+const DecompileGuidance = "Decompile/IDA/Ghidra: use dec path name, dec path addr=0x1234, or ext native action with source/path and name/symbol or address. match=exact|contains|regex. Preserve original action type, verified binary and selector; example: " + DecompileExample
