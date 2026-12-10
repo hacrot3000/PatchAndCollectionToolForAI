@@ -179,7 +179,10 @@ func (s *Server) agentBuildSelectionPayload(x agentchat.Session, p agentchat.Pro
 		instructions=strings.TrimSuffix(instructions,current)
 	}
 	current += "\nOwner explicitly selected a new provider/model for this request. Continue the same original task using the existing verified receipts. Do not repeat native execution. Use only currently advertised tools."
-	if !tools {
+	if agentchat.StandaloneStatusCheckTurn(x) {
+		tools=false
+		current += " STATUS-ONLY CHECK: no function tool or text fallback, no native action; return only the requested status block."
+	} else if !tools {
 		current += " Function tools are unavailable for this model; use only the currently permitted project-bound text fallback."
 	}
 	// The refreshed session, not previously serialized guidance, governs
@@ -265,7 +268,7 @@ func (s *Server) agentRefreshBoundProvider(ctx context.Context, store *agentchat
 		candidate.ReasoningEffort = v.ReasoningEffort
 		candidate.PreviousResponseID = ""
 		candidate.ConversationID = ""
-		tools := m.ToolCalling && s.agentToolCapabilityVerified(x.Owner, p, m)
+		tools := !agentchat.StandaloneStatusCheckTurn(candidate) && m.ToolCalling && s.agentToolCapabilityVerified(x.Owner, p, m)
 		next, e := s.agentBuildSelectionPayload(candidate, p, m, string(key), payload, tools)
 		if e != nil {
 			return nil, false, e
