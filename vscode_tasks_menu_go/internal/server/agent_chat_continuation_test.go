@@ -368,3 +368,25 @@ func TestAgentRestoresCollectAfterToolFreeStatusBlocker(t *testing.T){
  observed:=0;for _,event:=range x.Events{if event.Kind=="native_collect_observed"{observed++}}
  if observed!=1{t.Fatalf("prior native read replayed: %d observations",observed)}
 }
+
+func TestAgentStatusOnlyJSONResumesOrdinaryTools(t *testing.T){
+ s,store,id:=newStandaloneAutoContinueFixture(t)
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x.AutoContinueText=true
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ calls:=0
+ const report="\x60\x60\x60json\n{\"status\":\"IN_PROGRESS\",\"next_action\":\"Tiếp tục WS-01.04: COLLECT đúng card, checkpoint và các symbol/source/test liên quan\"}\n\x60\x60\x60"
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  calls++
+  if calls==1{if !agentStatusCheckWireHasNoTools(payload){t.Fatal("status tools enabled")};return agentchat.ResponsesResult{ResponseID:"json-status",Text:report},nil}
+  if calls!=2||agentStatusCheckWireHasNoTools(payload)||!strings.Contains(string(payload),"taskdeck_collect_workspace"){t.Fatal("ordinary continuation did not restore tools",calls)}
+  return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done."},nil
+ }
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":agentchat.UnknownCollectionStatusCheckMessage,"confirm_external":true,"expected_revision":x.Revision})
+ if w.Code!=200{t.Fatal(w.Code,w.Body)}
+ got,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if got.Status!="completed"||got.Continuation.Disposition!=agentchat.TurnInProgress||!agentchat.StandaloneAutoContinueCandidate(got)||got.History[len(got.History)-1].Content!=report{t.Fatalf("status rejected: %+v",got.Continuation)}
+ s.autoContinueConversationOne(context.Background(),store,id)
+ s.autoContinueConversationOne(context.Background(),store,id)
+ if calls!=2{t.Fatal("wrong continuation count",calls)}
+}

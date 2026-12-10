@@ -763,3 +763,13 @@ func TestNativeObservationUnknownRecheckAtNoProgressLimit(t *testing.T){
  RecordTurnDisposition(&x,report)
  if StandaloneAutoContinueCandidate(x){t.Fatal("status-only question rearmed itself")}
 }
+
+func TestStatusOnlyJSONPresentationVariants(t *testing.T){
+ raw:=`{"status":"IN_PROGRESS","next_action":"Tiếp tục WS-01.04: COLLECT đúng card, checkpoint và các symbol/source/test liên quan"}`
+ for _,text:=range []string{raw,"\x60\x60\x60json\n"+raw+"\n\x60\x60\x60","\x60\x60\x60\n"+raw+"\n\x60\x60\x60","\x60\x60\x60taskdeck-progress\n"+raw+"\n\x60\x60\x60"}{
+  x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,Continuation:&TurnContinuation{NoProgressTurns:100,RepeatedTurns:9}}
+  if !RecordStandaloneStatusCheckDisposition(&x,text)||!ValidStandaloneStatusCheckResponse(text)||x.Continuation.Disposition!=TurnInProgress||x.Continuation.ResponseDigest!=turnHash(text)||x.Continuation.NoProgressTurns!=100||!StandaloneAutoContinueCandidate(x){t.Fatal("valid status lost",text,x.Continuation)}
+ }
+ for _,bad:=range []string{raw+raw,"Example:\n"+raw,`{"status":"IN_PROGRESS","status":"CLAIMED_COMPLETE","next_action":"x"}`,`{"status":"IN_PROGRESS","next_action":null}`,`{"status":"IN_PROGRESS","next_action":" "}`,`{"status":"IN_PROGRESS","next_action":"x","tools":[]}`,`{"status":"UNKNOWN","next_action":"x"}`} {if ValidStandaloneStatusCheckResponse(bad){t.Fatal("invalid status admitted",bad)}}
+ if AnalyzeTurnText(raw).Reason=="model_progress_metadata_unverified"{t.Fatal("ordinary JSON sample promoted to task status")}
+}

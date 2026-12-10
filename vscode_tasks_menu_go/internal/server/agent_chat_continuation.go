@@ -145,8 +145,7 @@ func agentFinishStandaloneStatusCheck(x *agentchat.Session,result agentchat.Resp
  if result.Text!=""{
   x.History=append(x.History,result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type:"assistant",Content:result.Text}))
  }
- if len(result.Calls)==0&&agentchat.ValidStandaloneStatusCheckResponse(result.Text){
-  agentchat.RecordTurnDisposition(x,result.Text)
+ if len(result.Calls)==0&&agentchat.RecordStandaloneStatusCheckDisposition(x,result.Text){
   x.Status="completed"
   x.AppendEvent("status_check_completed",x.Status,"","status_only_response")
  }else{

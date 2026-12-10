@@ -130,30 +130,53 @@ func StandaloneStatusCheckTurn(x Session)bool{
 }
 
 // A status-only result cannot propose a tool or provide objective evidence.
-// Accept only the exact fenced status object with a feasible-action field,
-// not surrounding prose, quoted examples, duplicate keys or other fields.
-func ValidStandaloneStatusCheckResponse(text string)bool{
- trimmed:=strings.TrimSpace(text)
- matches:=progressFence.FindAllStringSubmatch(trimmed,-1)
- if len(matches)!=1||matches[0][0]!=trimmed{return false}
- d,ok:=parseDeclaredTurnProgress(trimmed)
- if !ok{return false}
- dec:=json.NewDecoder(strings.NewReader(matches[0][1]))
- start,err:=dec.Token();if err!=nil||start!=json.Delim('{'){return false}
+// The Markdown label is presentation, not authority. Only an entire two-key
+// object is accepted: raw JSON, or one taskdeck-progress/json/plain fence.
+var statusOnlyFence=regexp.MustCompile(`(?is)^\x60{3}(?:taskdeck-progress|json)?[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$`)
+
+func parseStandaloneStatusCheckResponse(text string)(declaredTurnProgress,bool){
+ raw:=strings.TrimSpace(text)
+ if m:=statusOnlyFence.FindStringSubmatch(raw);m!=nil{raw=m[1]}
+ if len(raw)>maxTurnProgressBlockBytes{return declaredTurnProgress{},false}
+ dec:=json.NewDecoder(strings.NewReader(raw))
+ start,err:=dec.Token();if err!=nil||start!=json.Delim('{'){return declaredTurnProgress{},false}
+ var d declaredTurnProgress
  seen:=map[string]bool{}
  for dec.More(){
   tok,err:=dec.Token();key,ok:=tok.(string)
-  if err!=nil||!ok||seen[key]||(key!="status"&&key!="next_action"){return false}
+  if err!=nil||!ok||seen[key]||(key!="status"&&key!="next_action"){return declaredTurnProgress{},false}
   seen[key]=true
   var value *string
-  if dec.Decode(&value)!=nil||value==nil{return false}
+  if dec.Decode(&value)!=nil||value==nil{return declaredTurnProgress{},false}
+  if key=="status"{d.Status=*value}else{d.NextAction=strings.TrimSpace(*value)}
  }
- if _,err=dec.Token();err!=nil||!seen["status"]||!seen["next_action"]{return false}
+ if end,err:=dec.Token();err!=nil||end!=json.Delim('}')||!seen["status"]||!seen["next_action"]{return declaredTurnProgress{},false}
+ var extra any
+ if dec.Decode(&extra)!=io.EOF{return declaredTurnProgress{},false}
+ if len(d.NextAction)>MaxTurnNextActionBytes{
+  const suffix=" [next_action truncated; consult the original assistant response]"
+  d.NextAction=truncateTurnUTF8(d.NextAction,MaxTurnNextActionBytes-len(suffix))+suffix
+ }
  switch d.Status{
- case TurnInProgress,TurnNeedsContinuation,TurnBlocked:return d.NextAction!=""
- case TurnClaimedComplete:return true
+ case TurnInProgress,TurnNeedsContinuation,TurnBlocked:return d,d.NextAction!=""
+ case TurnClaimedComplete:return d,true
  }
- return false
+ return declaredTurnProgress{},false
+}
+
+func ValidStandaloneStatusCheckResponse(text string)bool{
+ _,ok:=parseStandaloneStatusCheckResponse(text);return ok
+}
+
+// Preserve exact canonical text/digest and the server counters. Never
+// interpret a plain JSON code sample on an ordinary task turn as a status.
+func RecordStandaloneStatusCheckDisposition(x *Session,text string)bool{
+ d,ok:=parseStandaloneStatusCheckResponse(text)
+ if x==nil||!ok{return false}
+ next:=&TurnContinuation{Disposition:d.Status,NextAction:d.NextAction,Reason:"model_progress_metadata_unverified",ResponseDigest:turnHash(text)}
+ next.ProgressSignature=turnHash(next.Disposition+"\n"+normalizedTurnAction(next.NextAction))
+ recordTurnContinuation(x,next)
+ return true
 }
 
 func AfterAmbiguousTurnStatusCheck(history []HistoryItem)bool{
@@ -498,7 +521,10 @@ func AnalyzeTurnText(text string)*TurnContinuation{
 // counters by rewording a response or naming a fabricated receipt.
 func RecordTurnDisposition(x *Session,text string){
  if x==nil||strings.TrimSpace(text)==""{return}
- next:=AnalyzeTurnText(text)
+ recordTurnContinuation(x,AnalyzeTurnText(text))
+}
+
+func recordTurnContinuation(x *Session,next *TurnContinuation){
  old:=x.Continuation
  if old!=nil{
   next.NoProgressTurns=old.NoProgressTurns

@@ -598,7 +598,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	}
 	instructions, currentInstructions := agentChatInstructionsWithAutomationParts(session, patchToolAvailable, identity.Key)
 	if statusCheck {
-		currentInstructions += " STATUS-ONLY CHECK: No function tool, text fallback, queue retirement, command, database operation, or proposal is allowed in this turn. Tools are deliberately omitted ONLY for this advisory question; this is NOT evidence that normal COLLECT is unavailable. If the next feasible step requires COLLECT in a normal turn, return NEEDS_CONTINUATION with that concrete read. Do not report BLOCKED merely because this question has no tools. Return only the requested status block."
+		currentInstructions += " STATUS-ONLY CHECK: No function tool, text fallback, queue retirement, command, database operation, or proposal is allowed in this turn. Tools are deliberately omitted ONLY for this advisory question; this is NOT evidence that normal COLLECT is unavailable. If the next feasible step requires COLLECT in a normal turn, return NEEDS_CONTINUATION with that concrete read. Do not report BLOCKED merely because this question has no tools. Return only a single JSON object with status and next_action; a taskdeck-progress fence, json fence, plain fence or raw JSON is accepted. No other content."
 	}
 	if !statusCheck && !manualReceiptResend {
 		currentInstructions += s.agentRetireKnownFailedPatches(r.Context(), &session, identity, "",
