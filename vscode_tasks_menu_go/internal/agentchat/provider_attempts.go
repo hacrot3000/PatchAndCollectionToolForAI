@@ -48,7 +48,13 @@ type providerAttemptSidecar struct {
  UCEProjection *UCEWireProjection `json:"uce_projection,omitempty"`
 }
 const maxProviderAttemptRecords=128
-const maxProviderAttemptSidecarBytes=64<<10
+// Keep the original audit budget independent of the bounded latest-wire
+// projection. 128 receipts with 256-byte call IDs (up to six JSON bytes
+// per input byte), two 64-byte digests and framing fit within 256 KiB.
+// A long retry history must not silently evict its latest native proof.
+const maxProviderAttemptAuditBytes=64<<10
+const maxProviderAttemptProjectionBytes=256<<10
+const maxProviderAttemptSidecarBytes=maxProviderAttemptAuditBytes+maxProviderAttemptProjectionBytes
 
 func (s *Store) providerAttemptsPath(id string)string{
  return filepath.Join(s.dir,id+".provider-attempts.json")
@@ -96,6 +102,14 @@ func (s *Store) readProviderAttemptsLocked(id string)(providerAttemptSidecar,err
  // Projection is optional derived metadata. A malformed projection can never
  // block otherwise valid transport audit, nor confer coverage.
  if !validUCEWireProjection(rec.UCEProjection,rec.RunID,rec.Attempts[len(rec.Attempts)-1]){rec.UCEProjection=nil}
+ if rec.UCEProjection!=nil{
+  b,e:=json.Marshal(rec.UCEProjection)
+  if e!=nil||len(b)>maxProviderAttemptProjectionBytes{rec.UCEProjection=nil}
+ }
+ audit:=rec
+ audit.UCEProjection=nil
+ b,e:=json.Marshal(audit)
+ if e!=nil||len(b)>maxProviderAttemptAuditBytes{return providerAttemptSidecar{},ErrInvalidSession}
  return rec,nil
 }
 
@@ -236,11 +250,18 @@ func(s *Store) writeProviderAttemptsLocked(id string,record providerAttemptSidec
   var e error
   record.SHA256,e=providerAttemptDigest(record.Attempts)
   if e!=nil{return e}
-  data,e:=json.Marshal(record);if e!=nil{return e}
-  if len(data)>maxProviderAttemptSidecarBytes&&record.UCEProjection!=nil{
-   record.UCEProjection=nil
-   data,e=json.Marshal(record);if e!=nil{return e}
+  audit:=record
+  audit.UCEProjection=nil
+  auditData,e:=json.Marshal(audit);if e!=nil{return e}
+  if len(auditData)>maxProviderAttemptAuditBytes{return errors.New("provider attempt audit exceeds private limit")}
+  if record.UCEProjection!=nil{
+   projectionData,err:=json.Marshal(record.UCEProjection)
+   if err!=nil||len(projectionData)>maxProviderAttemptProjectionBytes||
+    !validUCEWireProjection(record.UCEProjection,record.RunID,record.Attempts[len(record.Attempts)-1]){
+    record.UCEProjection=nil
+   }
   }
+  data,e:=json.Marshal(record);if e!=nil{return e}
   if len(data)>maxProviderAttemptSidecarBytes{
    return errors.New("provider attempt audit exceeds private limit")
   }
