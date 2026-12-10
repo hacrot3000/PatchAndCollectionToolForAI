@@ -317,63 +317,76 @@ func(s *Store) restoreOrderedHistory(x Session,includePatch bool)(Session,[]Tool
   current,e:=s.readLocked(x.ID);if e!=nil{return e}
   if current.Owner!=x.Owner||current.Workspace!=x.Workspace||current.ProjectID!=x.ProjectID||!s.matchesProject(current){return ErrNotFound}
   if current.Revision!=x.Revision||current.HistoryArchiveParts!=x.HistoryArchiveParts||current.ArchivedHistoryItems!=x.ArchivedHistoryItems||current.PatchArchiveParts!=x.PatchArchiveParts||current.ArchivedPatchCalls!=x.ArchivedPatchCalls{return ErrStaleRevision}
-  for result.HistoryArchiveParts>0||(includePatch&&result.PatchArchiveParts>0){
-   var c *historyArchiveSegment
-   var p *patchArchiveSegment
-   if result.HistoryArchiveParts>0{c,_=s.readArchivedCollectionSegmentLocked(current,result.HistoryArchiveParts)}
-   if includePatch&&result.PatchArchiveParts>0{p,_=s.readArchivedPatchSegmentLocked(current,result.PatchArchiveParts)}
-   cValid:=c!=nil&&c.Order!=nil&&c.OrderSHA256==collectionArchiveOrderChecksum(*c)
-   pValid:=p!=nil&&p.Order!=nil&&p.OrderSHA256==archiveOrderChecksum(p.SessionID,p.Sequence,p.SHA256,p.Order)
-   // The most recent segment must name the still-present counter of the
-   // other kind. Do not order older files by timestamps or guess a merge.
-   cLatest:=cValid&&((c.Order.OtherParts!=nil&&*c.Order.OtherParts==result.PatchArchiveParts)||(c.Order.OtherParts==nil&&result.PatchArchiveParts==0))
-   pLatest:=pValid&&p.Order.OtherParts!=nil&&*p.Order.OtherParts==result.HistoryArchiveParts
-   if cLatest&&pLatest{reason="archive_order_conflict";break}
-   if !cLatest&&!pLatest{
-    switch {
-    case (result.HistoryArchiveParts>0&&c==nil)||(includePatch&&result.PatchArchiveParts>0&&p==nil):reason="archive_unavailable"
-    case c!=nil&&c.Order==nil&&c.OrderSHA256=="":reason="legacy_order_unavailable"
-    case p!=nil&&p.Order==nil&&p.OrderSHA256=="":reason="legacy_order_unavailable"
-    default:reason="archive_cross_order_unavailable"
-    }
-    break
-   }
-   if cLatest{
-    if uint64(len(c.Items))>result.ArchivedHistoryItems{reason="archive_order_invalid";break}
-    merged,why:=restoreArchivePrefix(result.History,c.Items,c.Order)
-    if merged==nil{reason=why;break}
-    result.History=merged
-    result.ArchivedHistoryItems-=uint64(len(c.Items))
-    result.HistoryArchiveParts--
-    restored+=len(c.Items)
-    continue
-   }
-   if len(p.Entries)==0||uint64(len(p.Entries))>result.ArchivedPatchCalls{reason="archive_order_invalid";break}
-   var items []HistoryItem
-   var batch []ToolCallRecord
-   valid:=true
-   for _,entry:=range p.Entries{
-    // Eligibility was verified when the private segment was written.
-    // Recheck the exact historical call binding and allowed final state.
-    if !patchArchiveEligible(entry.Call,entry.History)&&!pristineUCEProtocolDenial(entry.History,entry.Call){valid=false;break}
-    items=append(items,entry.History...)
-    batch=append(batch,entry.Call)
-   }
-   if !valid{reason="archive_patch_binding_invalid";break}
-   merged,why:=restoreArchivePrefix(result.History,items,p.Order)
-   if merged==nil{reason=why;break}
-   result.History=merged
-   result.ArchivedPatchCalls-=uint64(len(p.Entries))
-   result.PatchArchiveParts--
-   n:=len(result.PatchArchiveSummaries)-len(p.Entries)
-   if n<=0{result.PatchArchiveSummaries=nil}else{result.PatchArchiveSummaries=result.PatchArchiveSummaries[:n]}
-   records=append(records,batch...)
-   restored+=len(items)
-  }
+  result,records,restored,reason=s.restoreOrderedHistoryLocked(current,x,includePatch)
   return nil
  })
  if err!=nil{return x,nil,0,"archive_projection_unavailable",err}
  return result,records,restored,reason,nil
+}
+
+// Caller must hold Store.withLock and verify the canonical session identity.
+// Reuse the existing checksum/order/size fences for provider attempt evidence.
+// The returned history is a private projection; never write it to the journal.
+func(s *Store) restoreOrderedHistoryLocked(current,x Session,includePatch bool)(Session,[]ToolCallRecord,int,string){
+ result:=x
+ var records []ToolCallRecord
+ restored:=0
+ reason:="complete"
+ for result.HistoryArchiveParts>0||(includePatch&&result.PatchArchiveParts>0){
+  var c *historyArchiveSegment
+  var p *patchArchiveSegment
+  if result.HistoryArchiveParts>0{c,_=s.readArchivedCollectionSegmentLocked(current,result.HistoryArchiveParts)}
+  if includePatch&&result.PatchArchiveParts>0{p,_=s.readArchivedPatchSegmentLocked(current,result.PatchArchiveParts)}
+  cValid:=c!=nil&&c.Order!=nil&&c.OrderSHA256==collectionArchiveOrderChecksum(*c)
+  pValid:=p!=nil&&p.Order!=nil&&p.OrderSHA256==archiveOrderChecksum(p.SessionID,p.Sequence,p.SHA256,p.Order)
+  // The most recent segment must name the still-present counter of the
+  // other kind. Do not order older files by timestamps or guess a merge.
+  cLatest:=cValid&&((c.Order.OtherParts!=nil&&*c.Order.OtherParts==result.PatchArchiveParts)||(c.Order.OtherParts==nil&&result.PatchArchiveParts==0))
+  pLatest:=pValid&&p.Order.OtherParts!=nil&&*p.Order.OtherParts==result.HistoryArchiveParts
+  if cLatest&&pLatest{reason="archive_order_conflict";break}
+  if !cLatest&&!pLatest{
+   switch {
+   case (result.HistoryArchiveParts>0&&c==nil)||(includePatch&&result.PatchArchiveParts>0&&p==nil):reason="archive_unavailable"
+   case c!=nil&&c.Order==nil&&c.OrderSHA256=="":reason="legacy_order_unavailable"
+   case p!=nil&&p.Order==nil&&p.OrderSHA256=="":reason="legacy_order_unavailable"
+   default:reason="archive_cross_order_unavailable"
+   }
+   break
+  }
+  if cLatest{
+   if uint64(len(c.Items))>result.ArchivedHistoryItems{reason="archive_order_invalid";break}
+   merged,why:=restoreArchivePrefix(result.History,c.Items,c.Order)
+   if merged==nil{reason=why;break}
+   result.History=merged
+   result.ArchivedHistoryItems-=uint64(len(c.Items))
+   result.HistoryArchiveParts--
+   restored+=len(c.Items)
+   continue
+  }
+  if len(p.Entries)==0||uint64(len(p.Entries))>result.ArchivedPatchCalls{reason="archive_order_invalid";break}
+  var items []HistoryItem
+  var batch []ToolCallRecord
+  valid:=true
+  for _,entry:=range p.Entries{
+   // Eligibility was verified when the private segment was written.
+   // Recheck the exact historical call binding and allowed final state.
+   if !patchArchiveEligible(entry.Call,entry.History)&&!pristineUCEProtocolDenial(entry.History,entry.Call){valid=false;break}
+   items=append(items,entry.History...)
+   batch=append(batch,entry.Call)
+  }
+  if !valid{reason="archive_patch_binding_invalid";break}
+  merged,why:=restoreArchivePrefix(result.History,items,p.Order)
+  if merged==nil{reason=why;break}
+  result.History=merged
+  result.ArchivedPatchCalls-=uint64(len(p.Entries))
+  result.PatchArchiveParts--
+  n:=len(result.PatchArchiveSummaries)-len(p.Entries)
+  if n<=0{result.PatchArchiveSummaries=nil}else{result.PatchArchiveSummaries=result.PatchArchiveSummaries[:n]}
+  records=append(records,batch...)
+  restored+=len(items)
+ }
+
+ return result,records,restored,reason
 }
 
 // ArchivedCollectionHistory returns historical evidence for audit without
