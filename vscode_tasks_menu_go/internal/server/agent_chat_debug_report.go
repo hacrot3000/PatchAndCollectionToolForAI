@@ -258,6 +258,7 @@ func agentSafeContinuationDiagnostic(x agentchat.Session)map[string]any{
   "status_check_collection_recovery":agentchat.StatusCheckCollectionRecovery(x),
   "status_check_format_recovery":agentchat.StatusCheckFormatRecoveryReason(x)=="ready",
   "status_check_format_recovery_reason":agentchat.StatusCheckFormatRecoveryReason(x),
+  "rejected_message_retry_state":agentRejectedMessageResumeState(x,time.Now().UTC()),
   "unknown_patch_correction_recheck":agentchat.UnknownPatchCorrectionRecheck(x),
   "retired_patch_blocker_recheck":agentchat.RetiredPatchBlockerRecheck(x),
   "ambiguous_blocker_recheck":agentchat.AmbiguousBlockerRecheck(x),

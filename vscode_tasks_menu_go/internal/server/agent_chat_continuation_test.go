@@ -7,6 +7,7 @@ import (
  "net/http"
  "strings"
  "testing"
+ "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
 )
@@ -424,4 +425,32 @@ func TestAgentStartupRestoresOldFailedStatusAndSchedulerContinues(t *testing.T){
  s.processAgentAutoFeedbackSession(context.Background(),reopened,id)
  got,err=reopened.Get(id,"local");if err!=nil{t.Fatal(err)}
  if calls!=2||got.Continuation.Disposition!=agentchat.TurnClaimedComplete{t.Fatal("scheduler did not continue exactly once",calls,got.Continuation)}
+}
+
+func TestAgentRejectedMessageRetryUnlimitedRestartsOldHTTP400(t *testing.T){
+ s,store,id:=newStandaloneAutoContinueFixture(t)
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ x.AutoContinueText=true;x.RetryMode=agentchat.RetryOff
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ calls:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  calls++
+  if calls==1{return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"PROVIDER_HTTP_400",Stage:"provider_http",HTTPStatus:400}}
+  if calls!=2||!strings.Contains(string(payload),"ORIGINAL unfinished task"){t.Fatal("unexpected recovery request",calls)}
+  return agentchat.ResponsesResult{ResponseID:"done",Text:"Task complete: all work done."},nil
+ }
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":"Continue original task","confirm_external":true,"expected_revision":x.Revision})
+ if w.Code!=502{t.Fatal(w.Code,w.Body)}
+ x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if x.ProviderRun==nil||x.ProviderRun.Phase!="rejected"||agentRejectedMessageResumeCandidate(x){t.Fatal("expected definite rejected run without retry grant")}
+ x,err=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,"retry",false,agentchat.RetryUnlimited);if err!=nil{t.Fatal(err)}
+ x.ProviderRun.UpdatedAt=time.Now().UTC().Add(-time.Minute)
+ // Keep run timestamps ordered in this synthetic persisted legacy case.
+ x.ProviderRun.CreatedAt=x.ProviderRun.UpdatedAt.Add(-time.Second)
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if !agentAutoFeedbackNeedsWork(x){t.Fatal(agentRejectedMessageResumeState(x,time.Now().UTC()))}
+ s.processAgentAutoFeedbackSession(context.Background(),store,id)
+ s.processAgentAutoFeedbackSession(context.Background(),store,id)
+ got,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if calls!=2||got.Status!="completed"||got.ProviderRun.ID==x.ProviderRun.ID{t.Fatalf("old rejected request did not resume: %d %s",calls,got.Status)}
 }

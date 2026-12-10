@@ -174,10 +174,10 @@ func TestConfiguredAdapterNormalizesProviderErrorsWithoutLeakingCredentialText(t
 	resolver := &fakeProviderResolver{resolved: ResolvedProvider{Config: provider, ConfigVersion: "cfg-v1", Credential: "api-secret"}}
 	invoker := &fakeProviderInvoker{err: &ProviderError{Code: "AUTH_FAILURE", Stage: "provider_http", Message: "Bearer api-secret rejected", HTTPStatus: 401}}
 	adapter := ConfiguredProviderAdapter{ProviderID: "gpt", Resolver: resolver, Builder: &fakePayloadBuilder{}, Invoker: invoker,
-		Wait: func(context.Context, time.Duration) error { t.Fatal("permanent auth failure was retried"); return nil }}
+		Wait: func(context.Context, time.Duration) error { t.Fatal("retry-off auth failure was retried"); return nil }}
 	spec := runSpecFor("gpt", "gpt-model", "run-error")
 	spec.ProviderConfigVersion = "cfg-v1"
-	spec.RetryMode = RetryUnlimited
+	spec.RetryMode = RetryOff
 	sink := &fixedProviderSink{}
 	err := adapter.Execute(context.Background(), spec, nil, sink)
 	if err == nil || err.Error() == "Bearer api-secret rejected" || invoker.calls != 1 {

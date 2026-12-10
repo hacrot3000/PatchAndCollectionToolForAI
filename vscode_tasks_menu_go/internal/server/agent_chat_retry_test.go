@@ -56,7 +56,7 @@ func TestAgentLimitedProviderRetryFiveTimesAtTenSecondPolicy(t *testing.T){
  if agentRetrySnapshot(s.Workspace,"local",id)!=nil{t.Fatal("retry progress must clear on completion")}
 }
 
-func TestAgentUnlimitedRetryStopsOnCancellationAndNeverRetriesPermanentError(t *testing.T){
+func TestAgentUnlimitedRetryStopsOnCancellationAndRetriesPermanentError(t *testing.T){
  s,id:=newAgentConversationFixture(t,"stateless")
  store,err:=s.agentChatStore()
  if err!=nil{t.Fatal(err)}
@@ -82,10 +82,11 @@ func TestAgentUnlimitedRetryStopsOnCancellationAndNeverRetriesPermanentError(t *
  calls=0
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
   calls++
+  if calls==8{return agentchat.ResponsesResult{Text:"Recovered"},nil}
   return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"AUTH_FAILURE",HTTPStatus:401}
  }
  _,err,_=s.agentChatCallForOwner(context.Background(),"local",id,agentchat.ProviderConfig{ID:"fake",APIType:"responses"},"test-key",[]byte(`{"model":"m"}`))
- if err==nil||calls!=1{t.Fatalf("401 must not retry forever; calls=%d error=%v",calls,err)}
+ if err!=nil||calls!=8{t.Fatalf("401 must retry in Unlimited; calls=%d error=%v",calls,err)}
 }
 
 func TestAgentUnlimitedRetriesHTTP499AfterTimeoutUntilSuccessful(t *testing.T){

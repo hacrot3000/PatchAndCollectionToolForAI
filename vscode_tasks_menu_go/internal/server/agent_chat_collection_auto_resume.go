@@ -7,6 +7,7 @@ import (
  "net/http"
  "net/http/httptest"
  "strconv"
+ "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
 )
@@ -98,6 +99,66 @@ func(s *Server)autoResumeUnknownCollection(ctx context.Context,store *agentchat.
     current.AppendEvent("collection_auto_resume_deferred",current.Status,run.CallID,run.ID)
     if _,e=store.Save(current,current.Revision);e==nil{
      s.recordAgentDebugEvent(x.Owner,x.ID,run.CallID,"collection","collection.auto_resume_deferred","HTTP_"+strconv.Itoa(w.Code),"New Collection continuation admission deferred; old provider request was not replayed")
+    }
+   }
+  }
+ }
+ return true
+}
+
+
+// Definite rejected message delivery is safe to rebase as a NEW inference
+// request, never a replay of an old provider ID or an executed native tool.
+type rejectedMessageAutoResumeKey struct{}
+const rejectedMessageResumeInstruction="TaskDeck user-authorized continuation of the ORIGINAL unfinished task after a provider rejected the previous AI request. Use the retained conversation, source and native receipts. Continue the next feasible step using currently advertised tools. Do not repeat any completed or uncertain native operation, infer new permission or treat the previous provider error as completion."
+
+func agentRejectedMessageResumeState(x agentchat.Session,now time.Time)string{
+ r:=x.ProviderRun
+ if x.Status!="failed"||r==nil||r.Kind!="message"||r.Phase!="rejected"||
+  r.UsageRecorded||!agentchat.DefiniteProviderHTTPRejection(r.RejectionHTTPStatus){return "not_definite_message_rejection"}
+ if x.Owner!="local"||x.Archived||x.TaskPlan!=nil||!x.AutoContinueText||x.RetryMode!=agentchat.RetryUnlimited{return "owner_grant_unavailable"}
+ if x.PendingUserTurn!=nil||agentchat.HasUnresolvedWork(x)||agentDBUnconfirmedSinceOwnerMessage(x){return "unresolved_work"}
+ if len(x.History)==0||r.ProviderFingerprint==""{return "missing_canonical_request"}
+ tail:=x.History[len(x.History)-1]
+ if tail.Type!="user"||tail.OriginRunID!=""{return "missing_canonical_request"}
+ for _,call:=range x.ToolCalls{
+  if (call.Status=="done"||call.Status=="error"||call.Status=="rejected")&&
+   (!call.FeedbackSent||call.FeedbackStatus!="acknowledged"){return "unacknowledged_feedback"}
+ }
+ if now.Before(r.UpdatedAt.Add(10*time.Second)){return "retry_deferred"}
+ for i:=len(x.Events)-1;i>=0;i--{
+  e:=x.Events[i]
+  if e.At.Before(r.CreatedAt){break}
+  if e.Kind=="message_retry_deferred"&&e.Detail==r.ID{
+   if now.Before(e.At.Add(30*time.Second)){return "retry_deferred"}
+   break
+  }
+ }
+ return "ready"
+}
+func agentRejectedMessageResumeCandidate(x agentchat.Session)bool{
+ return agentRejectedMessageResumeState(x,time.Now().UTC())=="ready"
+}
+func(s *Server)autoResumeRejectedMessageOne(ctx context.Context,store *agentchat.Store,id string)bool{
+ if ctx.Err()!=nil||s.Config.SharedServerEnabled||s.agentConversationRequiresRunContinuation("local",id){return false}
+ x,e:=store.Get(id,"local")
+ if e!=nil||x.Workspace!=s.Workspace||!agentRejectedMessageResumeCandidate(x){return false}
+ runID:=x.ProviderRun.ID
+ body,e:=json.Marshal(map[string]any{"message":rejectedMessageResumeInstruction,"confirm_external":true,"expected_revision":x.Revision,"request_id":"message-retry-"+agentchat.ProviderPayloadDigest([]byte(id+"\x00"+runID))})
+ if e!=nil{return false}
+ req:=httptest.NewRequest(http.MethodPost,"/api/agent/sessions/"+id+"/messages",bytes.NewReader(body)).
+ WithContext(context.WithValue(collectionContinuationContext(ctx),rejectedMessageAutoResumeKey{},runID))
+ req.Header.Set("Content-Type","application/json")
+ w:=httptest.NewRecorder()
+ s.agentChatMessageForOwner(w,req,id,"local")
+ if w.Code!=http.StatusOK&&ctx.Err()==nil{
+  release,ok:=s.lockAgentTurn("local",id);if ok{
+   defer release()
+   fresh,e:=store.Get(id,"local")
+   if e==nil&&fresh.Workspace==s.Workspace&&fresh.ProviderRun!=nil&&fresh.ProviderRun.ID==runID&&agentRejectedMessageResumeCandidate(fresh){
+    fresh.AppendEvent("message_retry_deferred",fresh.Status,"",runID)
+    if _,e=store.Save(fresh,fresh.Revision);e==nil{
+     s.recordAgentDebugEvent("local",id,"","provider_retry","message.retry_deferred","HTTP_"+strconv.Itoa(w.Code),"Fresh message retry admission deferred; no old request or native tool was replayed")
     }
    }
   }

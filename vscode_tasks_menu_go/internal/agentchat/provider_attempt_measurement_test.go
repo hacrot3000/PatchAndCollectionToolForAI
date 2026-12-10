@@ -22,7 +22,7 @@ func TestConfiguredAdapterCLP20MeasuresEveryAttempt(t *testing.T){
  for _,api:=range []string{"responses","chat_completions"}{
   for _,tc:=range []struct{name string;mode RetryMode;seq []*ProviderError;want []ProviderAttemptOutcome}{
    {"success",RetryOff,nil,[]ProviderAttemptOutcome{AttemptResponse}},
-   {"permanent",RetryUnlimited,[]*ProviderError{{HTTPStatus:401}},[]ProviderAttemptOutcome{AttemptHTTPRejected}},
+   {"permanent",RetryUnlimited,[]*ProviderError{{HTTPStatus:401}},[]ProviderAttemptOutcome{AttemptHTTPRejected,AttemptResponse}},
    {"retry",RetryLimited,[]*ProviderError{{Code:"RESPONSE_HEADER_TIMEOUT",Retryable:true}},[]ProviderAttemptOutcome{AttemptHeaderTimeout,AttemptResponse}},
   }{
    t.Run(api+"/"+tc.name,func(t *testing.T){

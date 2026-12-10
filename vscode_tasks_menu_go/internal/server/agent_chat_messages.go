@@ -400,6 +400,11 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	}
 	patchResumeID, _ := r.Context().Value(patchFeedbackAutoResumeKey{}).(string)
 	autoResumePatchFeedback := patchResumeID != ""
+	rejectedResumeID,_:=r.Context().Value(rejectedMessageAutoResumeKey{}).(string)
+	autoResumeRejectedMessage:=rejectedResumeID!=""
+	if autoResumeRejectedMessage&&(s.Config.SharedServerEnabled||owner!="local"||len(runRecords)!=0||!agentRejectedMessageResumeCandidate(session)||session.ProviderRun.ID!=rejectedResumeID||msg!=rejectedMessageResumeInstruction||manualReceiptResend||admitPending||req.ResumeCollectionRunID!=""){
+		http.Error(w,"automatic rejected message continuation no longer authorized or eligible",409);return
+	}
 	if autoResumePatchFeedback && (s.Config.SharedServerEnabled || owner != "local" || len(runRecords) != 0 ||
 		!agentPatchFeedbackAutoResumeReady(session) || session.ProviderRun.ID != patchResumeID ||
 		msg != agentPatchFeedbackResumeInstruction || req.ResumeCollectionRunID != "") {
@@ -505,7 +510,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	}
 	// Automatic recovery may not silently route prior project context through
 	// a changed endpoint or credential. Explicit Send may choose a new agent.
-	if (autoResumeCollection || autoRecoveredCollection || autoResumePatchFeedback) && (session.ProviderRun.ProviderFingerprint != agentchat.CapabilityFingerprint(p, model) ||
+	if (autoResumeCollection || autoRecoveredCollection || autoResumePatchFeedback || autoResumeRejectedMessage) && (session.ProviderRun.ProviderFingerprint != agentchat.CapabilityFingerprint(p, model) ||
 		(session.TurnBinding != nil && (session.TurnBinding.ProviderID != p.ID ||
 			session.TurnBinding.ModelID != model.ID ||
 			session.TurnBinding.ProviderConfigVersion != agentchat.RunProviderConfigVersion(p, model) ||
@@ -627,7 +632,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	// session mode stays immutable for audit and a later verified retry.
 	currentContract := agentInstalledCollectionContract(s.Workspace)
 	mode := agentContextRequestMode(session, p.APIType, s.agentConversationCapabilityVerified(owner, p, model), currentContract)
-	if manualReceiptResend || len(runRecords) != 0 || resumeCollection || autoRecoveredCollection || autoResumePatchFeedback || newAfterCollection ||
+	if manualReceiptResend || len(runRecords) != 0 || resumeCollection || autoRecoveredCollection || autoResumePatchFeedback || autoResumeRejectedMessage || newAfterCollection ||
 		previousProvider != p.ID || previousModel != model.ID || len(failureProjection.History) > len(session.History) {
 		mode = agentchat.Stateless
 	}
@@ -720,6 +725,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	if manualReceiptResend {
 		session.AppendEvent("tool_receipt_resend", session.Status, req.ResendReceipt.CallID, req.ResendReceipt.SHA256)
 	}
+	if autoResumeRejectedMessage{session.AppendEvent("message_retry_new",session.Status,"",rejectedResumeID)}
 	session.Status = "requesting_ai"
 	session.AppendEvent("turn_started", "requesting_ai", "", "")
 	// Write the EXACT future request to private disk before publishing
