@@ -285,6 +285,9 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	if support.DatabaseTools {
 		instructions += " " + agentdb.Instructions
 	}
+	if runAutoContinueMode(session,policy.Automation)!=""{
+		instructions+=agentchat.AutoContinueCompletionPolicy
+	}
 	reasoning := agentProviderReasoningEffort(provider, policy.ReasoningEffort, model)
 	limit := agentInitialOutputBudget(model, reasoning, support.PatchTool || support.EditTool || support.CollectionTool || support.DatabaseTools)
 	return agentchat.RequestConfig{

@@ -953,7 +953,7 @@ func UnconfirmedTurnContinuation(x Session)bool{
   return prior.Type=="user"&&prior.OriginRunID==""&&r.CallID==""
  }
  if r.Kind!="collection"&&r.Kind!="ai_manifest"&&r.Kind!="feedback"&&r.Kind!="database_write"{return false}
- if n<3||r.CallID==""{return false}
+ if n<3||r.CallID==""||AfterAmbiguousTurnStatusCheck(x.History){return false}
  source,out:=x.History[n-3],x.History[n-2]
  if source.Type!="function_call"||source.OriginRunID!=""||source.CallID!=r.CallID||source.Name==""||
   out.Type!="function_call_output"||out.OriginRunID!=""||out.CallID!=r.CallID||out.Content==""{return false}
@@ -969,7 +969,20 @@ func UnconfirmedTurnContinuation(x Session)bool{
   matches:=0
   for _,call:=range x.ToolCalls{
    if call.CallID!=r.CallID{continue}
-   if !call.FeedbackSent||call.FeedbackStatus!="acknowledged"||strings.TrimSpace(call.Result)!=out.Content{return false}
+   if call.AgentRunID!=""||call.TextFallback||!call.FeedbackSent||call.FeedbackStatus!="acknowledged"||strings.TrimSpace(call.Result)!=out.Content{return false}
+   if call.ArgumentsSHA256!=""{
+    args:=[]byte(source.Arguments)
+    if source.Name=="taskdeck_edit"{
+     _,normalized,err:=NormalizeUCEApprovalArguments(source.Arguments)
+     if err!=nil{return false}
+     args=normalized
+    }
+    if ProviderPayloadDigest(args)!=call.ArgumentsSHA256{return false}
+   }
+   // A verbose native run ID must agree with the bound record. Compact
+   // receipts may omit it; never invent a native success from absence.
+   var receipt struct{RunID string `json:"run_id"`}
+   if json.Unmarshal([]byte(out.Content),&receipt)==nil&&receipt.RunID!=""&&receipt.RunID!=call.RunID{return false}
    matches++
   }
   return matches==1
@@ -985,3 +998,8 @@ func RecordUnconfirmedStatusCheck(x *Session,text string){
  c.ProgressSignature=turnHash(c.Disposition+"\n")
  recordTurnContinuation(x,c)
 }
+
+
+// Keep this fixed instruction shared by every automatic task prompt. The
+// compact UCE grammar budget remains unchanged.
+const AutoContinueCompletionPolicy = " AUTOMATIC TASK CONTINUATION: UNKNOWN is unfinished; a completed provider reply or local blocker does not complete the original task. Continue independent permitted work. End explanatory replies with one terminal fenced taskdeck-progress JSON object: IN_PROGRESS or NEEDS_CONTINUATION and concrete next_action while work remains, CLAIMED_COMPLETE only when the original goal is fully satisfied. BLOCKED only when no permitted work remains and a precise owner prerequisite is required; WAITING_TOOL only for actual outstanding work. Never invent permission, replay an executed/uncertain operation, or claim native acceptance."

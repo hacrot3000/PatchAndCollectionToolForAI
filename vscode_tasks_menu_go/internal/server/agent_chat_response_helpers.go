@@ -166,14 +166,18 @@ func agentChatLongTaskBaseInstructions() string {
 // Current owner-plan facts retain system instruction authority. Do not put
 // these facts in untrusted history just to extend a cache prefix.
 func agentChatTaskPlanInstructions(x agentchat.Session) string {
+	continuationPolicy:=""
+	if x.TaskPlan==nil&&x.AutoContinueText||x.TaskPlan!=nil&&x.TaskPlan.AutoContinue{
+		continuationPolicy=agentchat.AutoContinueCompletionPolicy
+	}
 	if x.TaskPlan != nil && agentUCEToolEnabled() {
 		line := uct.Compact(x.TaskPlan)
 		if line == "" {
-			return ""
+			return continuationPolicy
 		}
-		return " TASK " + line + ". The TaskDeck plan is authoritative; only native/owner evidence may satisfy acceptance."
+		return " TASK " + line + ". The TaskDeck plan is authoritative; only native/owner evidence may satisfy acceptance."+continuationPolicy
 	}
-	instructions := ""
+	instructions := continuationPolicy
 	if x.TaskPlan != nil {
 		plan := x.TaskPlan
 		done, total := agentchat.TaskPlanProgress(plan)

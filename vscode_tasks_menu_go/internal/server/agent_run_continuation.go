@@ -118,6 +118,10 @@ func (e ownerBoundAgentRunExecutor) ResolveCompletedTurn(ctx context.Context, ru
 	text := finalRunTurnText(run)
 	// Even an empty successful provider turn can acknowledge an exact native receipt.
 	progress := agentchat.AnalyzeTurnText(text)
+	if agentchat.AfterAmbiguousTurnStatusCheck(run.History){
+		var advisory agentchat.Session
+		if agentchat.RecordStandaloneStatusCheckDisposition(&advisory,text){progress=advisory.Continuation}
+	}
 	decision := agentrun.TurnDecision{Progress:progress}
 	s := e.server
 	if s == nil || s.Config.SharedServerEnabled || e.owner != "local" || ctx.Err() != nil {
