@@ -216,6 +216,9 @@ func (s *Server) agentBuildSelectionPayload(x agentchat.Session, p agentchat.Pro
 			return nil, e
 		}
 	}
+	if agentchat.StandaloneStatusCheckTurn(x)&&!agentStatusCheckWireHasNoTools(body){
+		return nil,errors.New("status-only request unexpectedly contains tools")
+	}
 	if _, e = agentchat.MeasureProviderPayload(p.APIType, body); e != nil {
 		return nil, e
 	}
