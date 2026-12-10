@@ -3,9 +3,22 @@ package uce
 import (
  "fmt"
  "regexp"
+ "strings"
 )
 
 var repairOperationID=regexp.MustCompile(`^OP(?:R)?[0-9]{1,8}(?:\.[0-9]{1,8})?$`)
+
+// PredecessorRepairReason exposes only fixed server-owned reason enums.
+// Never forward arbitrary validation strings, even if they look like codes.
+func PredecessorRepairReason(msg string)string{
+ const prefix="exact unchanged retired predecessor required; reason="
+ if !strings.HasPrefix(msg,prefix){return ""}
+ reason:=strings.TrimPrefix(msg,prefix)
+ switch reason{
+ case "proposal_identity_or_concurrent_change","exact_ledger_call_unavailable","provider_feedback_unconfirmed_do_not_replay","native_call_identity_mismatch","native_call_still_active","native_transaction_recovery_required","native_history_or_package_unverified","native_handoff_unverified","native_retirement_unconfirmed","mutation_not_proven_unchanged_collect_fresh_source","native_failure_status_not_revision_eligible","exact_receipt_or_cached_outcome_conflict":return reason
+ }
+ return ""
+}
 
 // RepairDiagnostic gives the model a reason and an actionable correction.
 // Only fixed server-defined phrases are emitted: never echo raw error text,
@@ -29,7 +42,27 @@ func RepairDiagnostic(e *UCError) string {
   hint="native COLLECT current affected ranges; compare exact source and update old literal, refs and coordinates; do not blindly replay"
  case CodePredecessor:
   why="prior proposal or native outcome does not permit this successor"
-  hint="reconcile exact predecessor with native receipts; if source changed or is unknown, targeted COLLECT then fresh proposal; no replay"
+  hint="do not resubmit rev against the same P without new verified predecessor evidence; use a fresh independent edit with verified current F refs only if native lifecycle and permissions allow it"
+  switch PredecessorRepairReason(e.Msg){
+  case "provider_feedback_unconfirmed_do_not_replay":
+   why="provider feedback delivery is unknown; native status is a separate fact"
+   hint="do not replay provider feedback or revise this P; after a new authorized turn, inspect current native evidence and source; submit a fresh independent proposal only if eligible"
+  case "native_call_still_active":
+   why="native predecessor is still active"
+   hint="do not submit another mutation for this predecessor; wait for authoritative native terminal result"
+  case "native_transaction_recovery_required":
+   why="native transaction requires recovery"
+   hint="stop dependent mutation; use normal native transaction recovery with authorized operator; COLLECT cannot resolve the transaction"
+  case "native_retirement_unconfirmed":
+   why="exact native retirement is not confirmed by current registry/archive"
+   hint="inspect the exact run History and retirement disposition; do not replay, delete arbitrary packages or keep retrying rev; independent source work only if eligible"
+  case "mutation_not_proven_unchanged_collect_fresh_source","native_failure_status_not_revision_eligible":
+   why="predecessor is not eligible for revision from unchanged source"
+   hint="do not use rev for this P; native COLLECT current affected rows, then fresh independent edit with new F refs and normal preflight/approval if allowed"
+  case "exact_ledger_call_unavailable","native_call_identity_mismatch","native_history_or_package_unverified","native_handoff_unverified","exact_receipt_or_cached_outcome_conflict","proposal_identity_or_concurrent_change":
+   why="exact predecessor identity or native evidence cannot be verified"
+   hint="do not keep retrying rev or guess a P; inspect exact receipt if available; targeted fresh COLLECT and independent edit only if native lifecycle permits it"
+  }
  case CodeStaleCandidate:
   why="proposal mixes incompatible immutable source versions"
   hint="inspect advisory coordinates against current native COLLECT; submit explicit revised operations with fresh approval"
@@ -103,6 +136,9 @@ func RepairDiagnostic(e *UCError) string {
   hint="use positive 1-based inclusive N or N:M with N<=M; reuse verified rows; no new COLLECT if covered"
  }
  out:="code="+string(code)
+ if code==CodePredecessor{
+  if reason:=PredecessorRepairReason(e.Msg);reason!=""{out+=" reason="+reason}
+ }
  if slip,repair:=parserSlipHint(e);slip!=""{
   out+=" slip="+slip
   // Do not overwrite the more specific missing-reference correction.
