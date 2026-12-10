@@ -490,6 +490,7 @@ _INTERNAL_CONTROL_ENV_VARS = frozenset({
     "PTV_PATCH_COMMAND_LOG_DIR",
     "PTV_PARENT_MUTATION_LOCK_KEY",
     "PTV_PARENT_MUTATION_LOCK_TOKEN",
+    "PTV_PRIVATE_MUTATION_LOCK_FD",
     "TASKDECK_PATCH_AGENT_RUNTIME_QUEUE",
     "TASKDECK_PATCH_AGENT_EXACT_NAME",
     "TASKDECK_PATCH_AGENT_EXACT_SHA256",
@@ -1149,8 +1150,43 @@ def _inherited_mutation_lock_is_valid(root: Path, path: Path) -> bool:
         return False
 
 
+class _InheritedPrivateMutationLease:
+    """Close only; the dispatcher may still own the same flock."""
+    def __init__(self, fd: int):
+        self.fd = fd
+
+    def close(self):
+        os.close(self.fd)
+
+
+# TASKDECK_PRIVATE_MUTATION_FD_V1
+def _adopt_private_mutation_lease(root: Path, path: Path):
+    if os.name == "nt":
+        raise RuntimeError("private runtime requires POSIX inherited mutation lease")
+    try:
+        fd = int(os.environ.get("PTV_PRIVATE_MUTATION_LOCK_FD", ""), 10)
+        if fd < 3:
+            raise ValueError("invalid descriptor")
+        st = os.fstat(fd)
+        expected = path.lstat()
+        if (not stat.S_ISREG(st.st_mode) or not stat.S_ISREG(expected.st_mode)
+                or (st.st_dev, st.st_ino) != (expected.st_dev, expected.st_ino)
+                or not _inherited_mutation_lock_is_valid(root, path)):
+            raise ValueError("invalid private lease identity")
+        import fcntl
+        # Inherited flock is associated with the open file description.
+        # Nonblocking acquisition also refuses an unrelated locked FD.
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.set_inheritable(fd, False)
+        return _InheritedPrivateMutationLease(fd)
+    except (ValueError, OSError) as exc:
+        raise RuntimeError("private mutation lease unavailable; no payload execution") from exc
+
+
 def _acquire_project_mutation_lock(root: Path):
     path = _mutation_lock_path(root)
+    if exact_agent_runtime_queue(root) is not None:
+        return _adopt_private_mutation_lease(root, path)
     # In batch-transaction mode the dispatcher owns this exact lock across the
     # whole snapshot -> PATCH sequence -> rollback/commit window. Children may
     # inherit only a matching random token written by that lock owner.
@@ -1181,6 +1217,9 @@ def _acquire_project_mutation_lock(root: Path):
 
 def _release_project_mutation_lock(fh) -> None:
     if fh is None:
+        return
+    if isinstance(fh, _InheritedPrivateMutationLease):
+        fh.close()
         return
     try:
         fh.seek(0)

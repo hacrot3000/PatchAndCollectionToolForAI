@@ -82,6 +82,9 @@ func(s *Server) captureSharedAgentPatchFinal(i sharedAgentPatchIntent)bool{
  stored,ok:=s.readSharedAgentPatchIntent(i.NativeID)
  if !ok||stored!=i{return false}
  if _,ok:=s.readSharedAgentPatchFinal(i);ok{return true}
+ // v3 requires the broker-persisted exact terminal observation. Live
+ // protocol state alone cannot bypass a failed durable broker publication.
+ if agentPrivatePackageRuntimeName(filepath.Base(i.QueuePath)){return s.captureBrokerSharedAgentPatchFinal(i)}
  meta,ok:=s.Sessions.Metadata(i.NativeID)
  if !ok||!s.sharedAgentPatchFinalMetadataMatches(meta,i){return false}
  provider,ok:=s.Sessions.(session.ProtocolStateProvider);if !ok{return false}

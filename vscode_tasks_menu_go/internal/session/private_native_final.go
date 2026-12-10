@@ -201,5 +201,13 @@ func ReadPrivateNativeFinal(workspace,project,owner,id string)(PrivateNativeFina
  if e!=nil||int64(len(data))!=info.Size()||json.Unmarshal(data,&f)!=nil||!f.valid(workspace,project,owner,id){
   return PrivateNativeFinal{},fmt.Errorf("invalid private native final")
  }
+ if PrivateNativeRuntimeName(f.Name){
+  // A prior link may have succeeded even when directory fsync failed.
+  // Re-establish directory durability before adopting its immutable bytes.
+  dir,e:=os.Open(filepath.Dir(path));if e!=nil{return PrivateNativeFinal{},e}
+  e=dir.Sync();closeErr:=dir.Close()
+  if e!=nil{return PrivateNativeFinal{},e}
+  if closeErr!=nil{return PrivateNativeFinal{},closeErr}
+ }
  return f,nil
 }

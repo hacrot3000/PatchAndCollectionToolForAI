@@ -35,6 +35,7 @@ func requireAgentPrivateRuntime(workspace string)error{
  for _,name:=range []string{"python_patch_queue_dispatcher.py","python_patch_runner.py"}{
   raw,e:=os.ReadFile(filepath.Join(lib,name));if e!=nil{return e}
   if !strings.Contains(string(raw),"exact_agent_runtime_queue"){return errors.New("private runtime adapter incomplete")}
+  if !strings.Contains(string(raw),"TASKDECK_PRIVATE_MUTATION_FD_V1"){return errors.New("private runtime inherited mutation lease unavailable")}
   if name=="python_patch_queue_dispatcher.py"&&!strings.Contains(string(raw),"TASKDECK_PRIVATE_SUCCESSOR_V1"){return errors.New("private successor support unavailable")}
   if name=="python_patch_runner.py"&&!strings.Contains(string(raw),"TASKDECK_PRIVATE_RUNTIME_DUPLICATE_GUARD_V1"){return errors.New("private runtime duplicate protection unavailable")}
  }

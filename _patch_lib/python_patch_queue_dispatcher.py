@@ -1370,6 +1370,20 @@ def _run_patch_child(
             pass
     elif hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
         child_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    if exact_agent_runtime_queue(root) is not None:
+        # Pass only to the trusted runner. Its inherited open-file description
+        # keeps the flock alive if the dispatcher dies before the child exits.
+        raw_lease = env.get("PTV_PRIVATE_MUTATION_LOCK_FD", "")
+        try:
+            lease_fd = int(raw_lease, 10)
+            if os.name == "nt" or lease_fd < 3:
+                raise ValueError("private lease unsupported")
+            os.fstat(lease_fd)
+        except (ValueError, OSError) as exc:
+            raise QueueSafetyError("private mutation lease unavailable") from exc
+        child_kwargs["pass_fds"] = tuple(sorted(set((*child_kwargs.get("pass_fds", ()), lease_fd))))
+    else:
+        env.pop("PTV_PRIVATE_MUTATION_LOCK_FD", None)
     proc = subprocess.Popen(cmd, **child_kwargs)
     assert proc.stdout is not None
     chunks: list[str] = []
@@ -9899,11 +9913,24 @@ def _run_queue_impl(
         raise QueueSafetyError("private Agent package requires exact approved selection")
 
     if private is not None:
+        # TASKDECK_PRIVATE_MUTATION_FD_V1
+        if os.name == "nt":
+            raise QueueSafetyError("private runtime requires POSIX inherited mutation lease")
+        old_fd = os.environ.get("PTV_PRIVATE_MUTATION_LOCK_FD")
+        def restore_private_fd():
+            if old_fd is None:
+                os.environ.pop("PTV_PRIVATE_MUTATION_LOCK_FD", None)
+            else:
+                os.environ["PTV_PRIVATE_MUTATION_LOCK_FD"] = old_fd
         old_env = (os.environ.get("PTV_PARENT_MUTATION_LOCK_KEY"),
                    os.environ.get("PTV_PARENT_MUTATION_LOCK_TOKEN"))
         lease, key, token = _acquire_batch_mutation_lock(root)
-        private_stack.callback(_release_batch_mutation_lock, lease)
+        # Do not LOCK_UN or clear the token: an orphaned runner may still
+        # own a duplicate of the open file description. Last close releases.
+        private_stack.callback(lease.close)
         private_stack.callback(_restore_batch_mutation_env, old_env)
+        private_stack.callback(restore_private_fd)
+        os.environ["PTV_PRIVATE_MUTATION_LOCK_FD"] = str(lease.fileno())
         os.environ["PTV_PARENT_MUTATION_LOCK_KEY"] = key
         os.environ["PTV_PARENT_MUTATION_LOCK_TOKEN"] = token
         # Selection can wait arbitrarily long; refresh failure state only
