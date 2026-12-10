@@ -82,3 +82,10 @@ func TestConfiguredAdapterCLP20BoundedRecovery(t *testing.T){
   }
  }
 }
+
+func TestBuildRetryHealthPingIsIndependent(t *testing.T){
+ p,e:=BuildRetryHealthPing([]byte(`{"model":"m","conversation":"old","instructions":"secret history","tools":[{}]}`))
+ if e!=nil{t.Fatal(e)}
+ if strings.Contains(string(p),"secret history")||strings.Contains(string(p),"conversation")||strings.Contains(string(p),"\"tools\"")||!strings.Contains(string(p),"\"store\":false"){t.Fatal("ping not isolated")}
+ if !RetryHealthPingSucceeded(ResponsesResult{Text:"PONG"},nil)||RetryHealthPingSucceeded(ResponsesResult{Text:"PONG",Calls:[]FunctionCall{{Name:"bad"}}},nil){t.Fatal("bad ping success predicate")}
+}

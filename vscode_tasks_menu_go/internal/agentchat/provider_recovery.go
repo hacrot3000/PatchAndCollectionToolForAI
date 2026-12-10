@@ -138,3 +138,22 @@ func ProviderRetryAllowed(mode RetryMode, err error) bool {
  }
  return ProviderTransportRetryable(err)
 }
+
+
+// RetryHealthPingInterval counts failed TASK requests, not probes. A
+// successful ping suggests a request-specific problem, not proof of context
+// overflow. It must never become conversation content or a delivery ACK.
+const RetryHealthPingInterval = 10
+
+func BuildRetryHealthPing(payload []byte)([]byte,error){
+ var req struct{Model string `json:"model"`}
+ if json.Unmarshal(payload,&req)!=nil||strings.TrimSpace(req.Model)==""{return nil,errors.New("retry health ping requires original model")}
+ return BuildResponsesRequest(RequestConfig{
+  Model:req.Model,Mode:Stateless,Instructions:"Health check only. Reply PONG. Do not call tools.",
+  Next:[]HistoryItem{{Type:"user",Content:"PING"}},MaxOutputTokens:1024,
+ })
+}
+
+func RetryHealthPingSucceeded(result ResponsesResult,err error)bool{
+ return err==nil&&len(result.Calls)==0&&strings.TrimSpace(result.Text)!=""
+}

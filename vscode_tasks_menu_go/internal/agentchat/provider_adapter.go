@@ -253,6 +253,8 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 	incompleteRecoverySent:=false
 	stagnant := 0
 	lastFailedDigest:=""
+	failedTaskAttempts:=0
+	pingProjected:=false
 	for {
 		// Stop or daemon shutdown must win even if an injected wait or
 		// provider transport returns a stale success after cancellation.
@@ -377,7 +379,7 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 				}
 			}
 		}
-		if err==nil && contextRecoveries>0 && !incompleteRecoverySent && measurement.OutputBudget>=8192 {
+		if err==nil && contextRecoveries>0 && !incompleteRecoverySent&&!pingProjected && measurement.OutputBudget>=8192 {
 			// This is an advisory success observation, not a native ACK.
 			if hints,ok:=a.Resolver.(ProviderOutputBudgetHints);ok{
 				hints.RememberOutputBudgetHint(ctx,spec,resolved,measurement.OutputBudget)
@@ -395,7 +397,35 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 		}
 		recovery:=""
 		nextPayload:=payload
-		if ContextLimitRejected(err){
+		if spec.RetryMode==RetryUnlimited&&ProviderRetryAllowed(spec.RetryMode,err){
+			failedTaskAttempts++
+			if failedTaskAttempts%RetryHealthPingInterval==0{
+				if admission,ok:=a.Resolver.(ProviderAttemptAdmission);ok{
+					if e:=admission.AdmitProviderAttempt(ctx,spec);e!=nil{return ResponsesResult{},streamedText,publishedCalls,e}
+				}
+				if ping,e:=BuildRetryHealthPing(payload);e==nil{
+					probeCtx,probeCancel:=context.WithTimeout(ctx,requestTimeout)
+					probeProvider:=resolved.Config;probeProvider.Stream=false
+					pong,pingErr:=a.Invoker.Invoke(probeCtx,probeProvider,resolved.Credential,ping)
+					probeCancel()
+					if ctx.Err()!=nil{return ResponsesResult{},streamedText,publishedCalls,ctx.Err()}
+					recovery="health_ping_failed"
+					if RetryHealthPingSucceeded(pong,pingErr){
+						recovery="health_ping_success_snapshot_retained"
+						// The entire Unified snapshot is mandatory. Do not
+						// silently compact immutable source/receipt history.
+						if reduced,ok:=RetryReducedOutputReservation(payload);ok{
+							if _,e:=MeasureProviderPayload(resolved.Config.APIType,reduced);e==nil{
+								nextPayload=reduced;pingProjected=true;recovery="health_ping_output_reservation"
+							}
+						}
+					}
+				}
+			}
+		}
+		if recovery!=""{
+			// A probe is outside the task attempt/usage/receipt ledger.
+		}else if ContextLimitRejected(err){
 			reduced,ok:=RetryReducedOutputReservation(payload)
 			if contextRecoveries>=MaxContextRecoveries{ok=false}
 			if ok{_,e:=MeasureProviderPayload(resolved.Config.APIType,reduced);ok=e==nil}

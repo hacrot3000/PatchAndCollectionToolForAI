@@ -242,13 +242,13 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
  runtimeScope:=s.agentRuntimeNamespace(s.Workspace)
  defer agentRetryPublish(runtimeScope,owner,sessionID,agentRetryProgress{Phase:"idle"})
  var runAttempt uint64
+ failedTaskAttempts:=0
+ pingProjected:=false
  for attempt:=1; ;attempt++{
   if err:=ctx.Err();err!=nil{return agentchat.ResponsesResult{},err,""}
   if attempt>1&&attemptStore!=nil{
    current,e:=attemptStore.Get(sessionID,owner)
    if e!=nil{return agentchat.ResponsesResult{},e,""}
-   mode=current.RetryMode
-   if mode!=agentchat.RetryUnlimited&&mode!=agentchat.RetryLimited{return agentchat.ResponsesResult{},context.Canceled,""}
    if current.ProviderRun!=nil&&current.ProviderRun.ID==runID&&current.ProviderRun.CollectionAutoResume&&!agentchat.CollectionAutoResumeConsent(current){
     return agentchat.ResponsesResult{},agentchat.ErrCollectionReplanRevoked,""
    }
@@ -272,6 +272,7 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
     runAttempt=0
     incompleteRecoverySent=false;contextRecoveries=0;contextRejectedPayload=nil
     lastFailedDigest="";sameDigestFailures=0
+    failedTaskAttempts=0;pingProjected=false
    }
   }
   if s.Config.SharedServerEnabled && !agentSharedStatelessPayload(replayPayload){
@@ -360,7 +361,7 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
      }
     }
    }
-   if contextRecoveries>0{
+   if contextRecoveries>0&&!pingProjected{
     if attemptStore!=nil&&len(contextRejectedPayload)>0{
      if e:=attemptStore.RememberContextRecoveryWindow(sessionID,owner,runID,runAttempt,p,key,payload,contextRejectedPayload,replayPayload);e==nil{
       s.recordAgentDebugEvent(owner,sessionID,"","provider_cache","context_window.accepted","","Verified forced context recovery window retained for exact append-only requests.")
@@ -378,6 +379,43 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
    return result,err,trace
   }
   var pe *agentchat.ProviderError
+  if mode==agentchat.RetryUnlimited&&agentchat.ProviderRetryAllowed(mode,err){
+   failedTaskAttempts++
+   if failedTaskAttempts%agentchat.RetryHealthPingInterval==0{
+    // Probe has its own trace, no canonical attempt identity, no tool
+    // schema, no stateful IDs or original history, and no cache sample.
+    liveGrant:=true
+    if attemptStore!=nil{
+     current,e:=attemptStore.Get(sessionID,owner)
+     liveGrant=e==nil&&current.RetryMode==agentchat.RetryUnlimited&&current.Status=="requesting_ai"&&current.ProviderRun!=nil&&current.ProviderRun.ID==runID
+     if liveGrant&&current.ProviderRun.CollectionAutoResume{liveGrant=agentchat.CollectionAutoResumeConsent(current)}
+     if liveGrant&&current.ProviderRun.FeedbackAutoResume{liveGrant=agentchat.FeedbackAutoResumeAllowed(current)}
+    }
+    if liveGrant&&s.agentLiveProviderAdmission(ctx,owner)==nil{
+     ping,buildErr:=agentchat.BuildRetryHealthPing(replayPayload)
+     if buildErr==nil{
+      probeCtx,probeCancel:=context.WithTimeout(ctx,agentchat.ProviderAttemptTimeout)
+      probeProvider:=p;probeProvider.Stream=false
+      pong,pingErr,_:=s.agentChatObservedCall(probeCtx,owner,"retry_health_ping",sessionID,probeProvider,key,ping)
+      probeCancel()
+      if ctx.Err()!=nil{return agentchat.ResponsesResult{},ctx.Err(),trace}
+      if agentchat.RetryHealthPingSucceeded(pong,pingErr){
+       s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","health_ping.success","","Small independent request succeeded; trying a smaller task projection, not proof of context overflow")
+       var pins map[string]string
+       if attemptStore!=nil{if current,e:=attemptStore.Get(sessionID,owner);e==nil{pins,_=attemptStore.ReadEvidencePinDigests(sessionID,owner,current.Revision)}}
+       if reduced,ok:=agentRetryContextPayloadWithPins(replayPayload,pins);ok{
+        if _,e:=agentchat.MeasureProviderPayload(p.APIType,reduced);e==nil{
+         replayPayload=reduced;pingProjected=true
+         s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","health_ping.compact","","Retrying compact projection after successful PING; canonical journal and current receipt retained")
+         goto retryWait
+        }
+       }
+       s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","health_ping.minimum","","No safely smaller projection available; continue retrying")
+      }else{s.recordAgentDebugEvent(owner,sessionID,"","provider_retry","health_ping.failed","","Independent PING failed; keep current task payload")}
+     }
+    }
+   }
+  }
   if agentContextLimitRejected(err){
    if contextRecoveries>=agentMaxContextRecoveries{
     if mode==agentchat.RetryUnlimited{goto retryWait}

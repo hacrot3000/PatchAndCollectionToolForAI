@@ -1,6 +1,7 @@
 package server
 
 import (
+ "bytes"
  "context"
  "errors"
  "encoding/json"
@@ -390,4 +391,35 @@ func TestAgentContextRecoveryAtEstimateFloorPreservesMandatoryEvidence(t *testin
  body,e=agentchat.BuildResponsesRequest(cfg);if e!=nil{t.Fatal(e)}
  reduced,ok=agentRetryContextPayloadWithPins(body,pins)
  if !ok||!agentOnlyOutputReservationChanged(body,reduced){t.Fatal("unnecessary minimal recovery")}
+}
+
+
+func TestAgentRetryHealthPingCompactsOnlyAfterTenErrors(t *testing.T){
+ for _,pongOK:=range []bool{true,false}{
+  s,id:=newAgentConversationFixture(t,"stateless")
+  store,e:=s.agentChatStore();if e!=nil{t.Fatal(e)}
+  x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)}
+  x.RetryMode=agentchat.RetryUnlimited
+  if _,e=store.Save(x,x.Revision);e!=nil{t.Fatal(e)}
+  original:=agentContextRecoveryFixture(t)
+  tasks,pings:=0,0
+  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,body []byte)(agentchat.ResponsesResult,error){
+   if strings.Contains(string(body),"\"content\":\"PING\""){
+    pings++
+    if tasks!=pings*10||strings.Contains(string(body),"native-1")||strings.Contains(string(body),"\"tools\""){t.Fatal("ping leaked task history or incorrect cadence")}
+    if pongOK{return agentchat.ResponsesResult{Text:"PONG"},nil}
+    return agentchat.ResponsesResult{},errors.New("probe unavailable")
+   }
+   tasks++
+   if tasks<=10&&!bytes.Equal(body,original){t.Fatal("generic errors compacted before ping")}
+   if tasks==11{
+    if pongOK&&(len(body)>=len(original)||!strings.Contains(string(body),"native-1")){t.Fatal("successful ping did not preserve latest receipt in smaller projection")}
+    if !pongOK&&!bytes.Equal(body,original){t.Fatal("failed ping changed task payload")}
+   }
+   if tasks==21{return agentchat.ResponsesResult{Text:"Recovered"},nil}
+   return agentchat.ResponsesResult{},&agentchat.ProviderError{Code:"PROVIDER_HTTP_400",Stage:"provider_http",HTTPStatus:400}
+  }
+  _,e,_=s.agentChatProviderWithRetryUsingWait(context.Background(),"local",id,agentchat.ProviderConfig{ID:"fake",APIType:"responses"},"key",original,func(context.Context,time.Duration)error{return nil})
+  if e!=nil||tasks!=21||pings!=2{t.Fatal("unexpected retry/ping counts",tasks,pings,e)}
+ }
 }
