@@ -199,11 +199,13 @@ func (s *Server) agentReconcileOneStartupSession(ctx context.Context, store *age
 			// future explicitly authorized turns must rebase.
 			sess.PreviousResponseID = ""
 			sess.ConversationID = ""
-			markAgentProviderOutcome(&sess, "unknown")
 			detail := "provider_egress_after_restart_unknown"
 			if sess.ProviderRun != nil && (sess.ProviderRun.Phase == "acknowledged" || sess.ProviderRun.Phase == "completed") {
 				detail = "acknowledged_response_local_processing_interrupted"
 			}
+			// Keep the diagnostic distinction, but never restore a missing
+			// feedback ACK or replay an interrupted provider request.
+			markAgentProviderOutcome(&sess, "unknown")
 			sess.AppendEvent("turn_interrupted", "failed", "", detail)
 			for j := range sess.ToolCalls {
 				if sess.ToolCalls[j].FeedbackStatus == "sending" {
