@@ -17,6 +17,7 @@ import textwrap
 import time
 import shutil
 from itertools import islice
+from functools import wraps
 from datetime import datetime, timezone, timedelta
 import unicodedata
 import zipfile
@@ -244,10 +245,10 @@ def _safe_lock_directory(path: Path) -> Path:
     return path
 
 
-def _project_mutation_lock_path(root: Path) -> Path:
+def _project_mutation_lock_path(root: Path, *, lock_name: str = "mutation.lock") -> Path:
     top = _safe_lock_directory(Path(tempfile.gettempdir()) / "python_patch_tool_locks")
     base = _safe_lock_directory(top / _project_mutation_lock_key(root))
-    return base / "mutation.lock"
+    return base / lock_name
 
 
 def _open_mutation_lock_file(path: Path):
@@ -274,9 +275,9 @@ def _open_mutation_lock_file(path: Path):
         raise
 
 
-def _acquire_batch_mutation_lock(root: Path):
-    """Own the same mutation lock used by runner children for an atomic batch."""
-    path = _project_mutation_lock_path(root)
+def _acquire_batch_mutation_lock(root: Path, *, lock_name: str = "mutation.lock"):
+    """Own the runner mutation lock or the independent short state-write lock."""
+    path = _project_mutation_lock_path(root, lock_name=lock_name)
     fh = _open_mutation_lock_file(path)
     try:
         fh.seek(0, os.SEEK_END)
@@ -421,6 +422,20 @@ def _load_previous_run(root: Path) -> dict[str, object] | None:
     return _load_json(_artifact_run_root(root) / "LAST_RUN.json")
 
 
+def _serialized_state_write(fn):
+    # Do not hold the source mutation lock for metadata-only writes, and
+    # never hold this lock while starting a runner or waiting for selection.
+    # All registry RMW paths must take this same cross-process lock.
+    @wraps(fn)
+    def locked(root: Path, *args, **kwargs):
+        lock, _, _ = _acquire_batch_mutation_lock(root, lock_name="state.lock")
+        try:
+            return fn(root, *args, **kwargs)
+        finally:
+            _release_batch_mutation_lock(lock)
+    return locked
+
+
 def _unresolved_registry_path(root: Path) -> Path:
     return _artifact_run_root(root) / "UNRESOLVED_FAILURES.json"
 
@@ -446,11 +461,16 @@ def _failure_identity(row: dict[str, object]) -> tuple[str, str, str, str]:
 
 
 def _load_unresolved_registry(root: Path) -> dict[str, object]:
-    data = _load_json(_unresolved_registry_path(root))
-    if not isinstance(data, dict) or data.get("format") != "python-patch-tool-unresolved-failures":
+    path = _unresolved_registry_path(root)
+    if not path.exists() and not path.is_symlink():
         return {"format":"python-patch-tool-unresolved-failures","format_version":1,"tool_version":VERSION,"entries":[]}
-    if not isinstance(data.get("entries"), list):
-        data["entries"] = []
+    if path.is_symlink() or not path.is_file():
+        raise QueueSafetyError("unsafe unresolved-failure registry")
+    data = _load_json(path)
+    if (not isinstance(data, dict) or data.get("format") != "python-patch-tool-unresolved-failures"
+            or data.get("format_version") != 1 or not isinstance(data.get("entries"), list)
+            or any(not isinstance(entry, dict) or not isinstance(entry.get("row"), dict) for entry in data["entries"])):
+        raise QueueSafetyError("invalid unresolved-failure registry; preserve existing evidence")
     return data
 
 
@@ -494,6 +514,7 @@ def _planning_previous(root: Path, previous: dict[str, object] | None) -> dict[s
     }
 
 
+@_serialized_state_write
 def _resolve_registry_rows(root: Path, rows: list[dict[str, object]], reason: str) -> None:
     if not rows:
         return
@@ -505,6 +526,9 @@ def _resolve_registry_rows(root: Path, rows: list[dict[str, object]], reason: st
         if not isinstance(entry, dict) or entry.get("resolved") is True:
             continue
         row = entry.get("row") if isinstance(entry.get("row"), dict) else {}
+        # A v3 predecessor is resolved only by its exact private successor.
+        if str(row.get("name") or "").endswith("_vault3.zip") and _agent_private_queue_name(row.get("name")):
+            continue
         if _failure_identity(row) in ids:
             entry["resolved"] = True
             entry["resolved_at"] = now
@@ -614,6 +638,7 @@ def _private_successor_pass(root: Path, report: dict[str, object], entries: list
     entry["successor_run_id"] = report.get("run_id")
     entry["successor_sha256"] = sha
 
+@_serialized_state_write
 def _update_unresolved_registry(root: Path, report: dict[str, object]) -> None:
     data = _load_unresolved_registry(root)
     entries = [x for x in (data.get("entries") or []) if isinstance(x, dict)]
@@ -642,6 +667,8 @@ def _update_unresolved_registry(root: Path, report: dict[str, object]) -> None:
                 kind == okind and sha and osha and sha == osha
                 and ((pid and opid == pid) or (not pid and name == oname))
             )
+            if _agent_private_queue_name(oname) and oname.endswith("_vault3.zip"):
+                continue
             if match and (not _agent_private_queue_name(oname) or name == oname):
                 entry["resolved"] = True
                 entry["resolved_at"] = now
@@ -836,6 +863,7 @@ def _freeze_legacy_failure_row(root: Path, row: dict[str, object], item: QueueIt
     return frozen
 
 
+@_serialized_state_write
 def _reconcile_unresolved_registry_from_history(root: Path, items: list[QueueItem], previous: dict[str, object] | None) -> None:
     """Migrate queued failures created before persistent PATCH+COLLECT state."""
     if not items: return
@@ -9445,7 +9473,7 @@ def _persist_queue_report_side_effects(root: Path, report: dict[str, object]) ->
     except Exception as exc:
         print(f"[PTV v{VERSION} WARNING] could not update unresolved-failure registry: {type(exc).__name__}: {exc}", file=sys.stderr)
     try:
-        update_patch_ledger(root, report)
+        _serialized_state_write(update_patch_ledger)(root, report)
     except Exception as exc:
         print(f"[PTV v{VERSION} WARNING] could not update PATCH ledger: {type(exc).__name__}: {exc}", file=sys.stderr)
     if len(report.get("selected") or []) > 1:
