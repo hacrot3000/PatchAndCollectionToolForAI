@@ -8,9 +8,12 @@ import (
 )
 
 func ucePredecessorDenied(p *uce.StoredProposal)error{
+ return ucePredecessorDeniedAt(p,"proposal_identity_or_concurrent_change")
+}
+func ucePredecessorDeniedAt(p *uce.StoredProposal,reason string)error{
  ref:=""
  if p!=nil{ref=p.ID}
- return &uce.UCError{Code:uce.CodePredecessor,Op:ref,Msg:"exact unchanged retired predecessor required"}
+ return &uce.UCError{Code:uce.CodePredecessor,Op:ref,Msg:"exact unchanged retired predecessor required; reason="+reason}
 }
 
 // A registry status is a cache, not authority. Resolve the exact current
@@ -23,9 +26,16 @@ func(s *Server) agentVerifiedUCEPredecessor(owner,sessionID,projectID string,p *
  x,err:=store.Get(sessionID,owner)
  if err!=nil||x.Archived||x.ProjectID!=projectID||x.Workspace!=s.agentOwnerWorkspace(){return nil,"",deny}
  call,ok:=agentFindUCEReceiptCall(store,x,p.InvocationID)
- if !ok||!ucePredecessorCallMatches(call,p)||s.agentNativePatchActive(call){return nil,"",deny}
+ if !ok{return nil,"",ucePredecessorDeniedAt(p,"exact_ledger_call_unavailable")}
+ if !ucePredecessorCallMatches(call,p){
+  if call.FeedbackStatus!="acknowledged"||!call.FeedbackSent{return nil,"",ucePredecessorDeniedAt(p,"provider_feedback_unconfirmed_do_not_replay")}
+  return nil,"",ucePredecessorDeniedAt(p,"native_call_identity_mismatch")
+ }
+ if s.agentNativePatchActive(call){return nil,"",ucePredecessorDeniedAt(p,"native_call_still_active")}
  evidence:=s.agentObserveBoundNativeFailure(call,projectID)
- if !ucePredecessorEvidenceMatches(evidence,call,p){return nil,"",deny}
+ if !ucePredecessorEvidenceMatches(evidence,call,p){
+  return nil,"",ucePredecessorDeniedAt(p,ucePredecessorEvidenceRefusal(evidence))
+ }
  // Do not write a stronger lifecycle to the registry based on feedback.
  // Use a detached projection for this admission only.
  verified:=*p
@@ -37,6 +47,17 @@ func(s *Server) agentVerifiedUCEPredecessor(owner,sessionID,projectID string,p *
  verified.Predecessor=uce.OutcomeRetired
  raw,err:=json.Marshal(evidence);if err!=nil{return nil,"",deny}
  return &verified,agentchat.ProviderPayloadDigest(raw),nil
+}
+// Fixed codes only; do not expose paths, source, native logs or another
+// conversation's evidence. The revised proposal remains fail-closed.
+func ucePredecessorEvidenceRefusal(e agentFailureEvidence)string{
+ if e.PredecessorSource=="native_transaction_recovery_required"{return "native_transaction_recovery_required"}
+ if e.Integrity!="native_history_sha_bound"&&e.Integrity!="native_history_and_handoff_sha_bound"{return "native_history_or_package_unverified"}
+ if e.Availability=="handoff_integrity_or_limit_refused"{return "native_handoff_unverified"}
+ if e.Predecessor!="retired"{return "native_retirement_unconfirmed"}
+ if e.MutationState!="UNCHANGED"{return "mutation_not_proven_unchanged_collect_fresh_source"}
+ if e.NativeStatus!="PREFLIGHT_FAIL"&&e.NativeStatus!="FAIL"{return "native_failure_status_not_revision_eligible"}
+ return "exact_receipt_or_cached_outcome_conflict"
 }
 func ucePredecessorCallMatches(call agentchat.ToolCallRecord,p *uce.StoredProposal)bool{
  return p!=nil&&call.CallID!=""&&call.CallID==p.InvocationID&&call.Name=="taskdeck_submit_patch"&&
