@@ -439,7 +439,7 @@ func asInt(value any) (int, bool) {
    address:=a["address"]
    if address==nil&&name==nil{return newError(CodeSyntax,0,index+1,typ+" requires address or name/symbol")}
    if name!=nil{if s,ok:=name.(string);!ok||strings.TrimSpace(s)==""{return bad("name/symbol","a non-empty string")}}
-   if address!=nil{if _,ok:=address.(string);!ok{if _,valid:=asInt(address);!valid{return bad("address","a hexadecimal string or integer")}}}
+   if address!=nil{if _,ok:=address.(string);!ok&&!isAddressInteger(address){return bad("address","a hexadecimal string or integer")}}
    if v,ok:=a["match"];ok&&v!="exact"&&v!="contains"&&v!="regex"{return bad("match","exact, contains or regex")}
    for _,field:=range []string{"case_sensitive","include_references","references"}{
     if v,ok:=a[field];ok{if _,valid:=v.(bool);!valid{return bad(field,"boolean")}}
@@ -465,3 +465,14 @@ func asInt(value any) (int, bool) {
   switch items:=v.(type){case []string:if len(items)==0{return true};case []any:if len(items)==0{return true}}
   return nonemptyStringArray(v,false)
  }
+
+// Addresses are not machine-sized limits; do not narrow a native uint64
+// address or round it through float64. Native decompile validates its range.
+func isAddressInteger(value any)bool{
+ if n,ok:=value.(json.Number);ok{
+  raw:=strings.TrimPrefix(n.String(),"-");if raw==""{return false}
+  for _,r:=range raw{if r<'0'||r>'9'{return false}}
+  return true
+ }
+ _,ok:=asInt(value);return ok
+}

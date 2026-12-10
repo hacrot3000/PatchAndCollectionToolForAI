@@ -285,6 +285,10 @@ func runCollectDBSelect(workspace string, input io.Reader, output io.Writer) err
     if err := resultDecoder.Decode(&result); err != nil {
         return errors.New("COLLECT MySQL result cannot be decoded")
     }
+    var trailing any
+    if err := resultDecoder.Decode(&trailing); err != io.EOF {
+        return errors.New("COLLECT MySQL result contains trailing JSON data")
+    }
     if err := dbadapter.ValidateExecuteResult(result); err != nil { return err }
     names := make([]string, len(result.Columns))
     for i, column := range result.Columns { names[i] = column.Name }

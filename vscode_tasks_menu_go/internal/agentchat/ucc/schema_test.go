@@ -130,3 +130,10 @@ func TestUCCDecompileAndSelectShapes(t *testing.T){
  }{if _,err:=CompileRequest(raw);err==nil{t.Fatal("invalid shape accepted",raw)}}
  for _,raw:=range []string{"dec a.bin name=S","dec a.bin addr=0x1234","dec a.bin references S",DatabaseSelectExample,`ext {"type":"ida","source":"a.bin","symbol":"S"}`}{if _,err:=CompileRequest(raw);err!=nil{t.Fatal(raw,err)}}
 }
+
+func TestUCCDecompileAddressPreservesUnsignedInteger(t *testing.T){
+ raw:=`ext {"type":"decompile","path":"firmware.bin","address":18446744073709551615}`
+ compiled,err:=CompileRequest(raw);if err!=nil{t.Fatal(err)}
+ if !strings.Contains(string(compiled),`"address":18446744073709551615`){t.Fatal(string(compiled))}
+ if _,err:=CompileRequest(`ext {"type":"decompile","path":"firmware.bin","address":1.5}`);err==nil{t.Fatal("fractional address accepted")}
+}
