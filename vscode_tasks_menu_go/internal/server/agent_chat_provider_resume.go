@@ -61,6 +61,8 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
  if err!=nil{fail("prepared_payload_invalid");return true}
  if current.Revision!=x.Revision||current.ProviderRun==nil||
   current.ProviderRun.ID!=run.ID{fail("run_revision_changed");return true}
+ statusCheck:=agentchat.StandaloneStatusCheckTurn(x)
+ if statusCheck&&!agentStatusCheckWireHasNoTools(payload){fail("status_check_tool_schema_present");return true}
  if run.Kind=="collection" && x.AutoCollection!=nil && !*x.AutoCollection {
   fail("collection_permission_revoked");return true
  }
@@ -99,7 +101,6 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
  unregister:=registerAgentRequest(agentRequestKey(s.agentRuntimeNamespace(s.Workspace),"local",id),cancel)
  defer unregister()
  activeKey:=string(secret)
- statusCheck:=agentchat.StandaloneStatusCheckTurn(x)
  patchToolAvailable:=!statusCheck&&model.ToolCalling&&s.agentToolCapabilityVerified("local",p,model)
  result,callErr,_,switched:=s.agentChatBoundCall(turnCtx,&x,&p,&model,&activeKey,&patchToolAvailable,payload)
  secret=[]byte(activeKey)
