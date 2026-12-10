@@ -127,6 +127,36 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
  _,_=store.Save(current,current.Revision)
 }
 
+// This path is deliberately separate from all Collection and Patch
+// dispatchers. Unexpected function calls are recorded as bounded digests
+// (never executable history or a pending proposal); retain the actual text.
+// Do not fake a function output or provider ACK for a denied call.
+func agentFinishStandaloneStatusCheck(x *agentchat.Session,result agentchat.ResponsesResult)agentchat.ResponsesResult{
+ if result.Text!=""{
+  x.History=append(x.History,result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type:"assistant",Content:result.Text}))
+ }
+ if len(result.Calls)==0&&agentchat.ValidStandaloneStatusCheckResponse(result.Text){
+  agentchat.RecordTurnDisposition(x,result.Text)
+  x.Status="completed"
+  x.AppendEvent("status_check_completed",x.Status,"","status_only_response")
+ }else{
+  // No status-only response may create an approval or start a feedback
+  // loop, including providers that ignore the absent tool schema.
+  raw,_:=json.Marshal(result.Calls)
+  x.Status="failed"
+  x.AppendEvent("status_check_rejected",x.Status,"",fmt.Sprintf("calls=%d;sha256=%s",len(result.Calls),agentchat.ProviderPayloadDigest(raw)))
+  result.Text="Status-only verification returned a tool request or an invalid progress block. No tool was executed or queued. Resume the original task with a new explicit message."
+  result.Calls=nil
+ }
+ // No opaque reference to a response containing unclosed provider calls.
+ // Also keep the subsequent ordinary turn based on canonical history.
+ x.PreviousResponseID=""
+ x.ConversationID=""
+ markAgentProviderOutcome(x,"completed")
+ agentClearActiveTurnBinding(x)
+ return result
+}
+
 type standaloneContinuationContextKey struct{}
 
 // A scheduler admission failure may be retried only while the prior request
