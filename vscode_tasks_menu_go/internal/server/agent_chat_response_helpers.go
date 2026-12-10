@@ -357,6 +357,7 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 			if len(result.Calls) == 1 && call.Name == uce.ToolName && toolAvailable && agentUCEToolEnabled() {
 				_, _, _, parseErr := normalizeAgentCall(call, true)
 				feedback = agentUCERejectionFeedback(parseErr)
+				agentRecordUCEDenialDiagnostic(x,call.CallID,feedback)
 			}
 			if len(result.Calls) == 1 && call.Name == agentchat.AskUserToolName && toolAvailable && x.Owner == "local" {
 				if _, err := agentchat.ParseAskUser(call.Arguments); err != nil {
