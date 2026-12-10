@@ -185,11 +185,19 @@ func AmbiguousBlockerRecheck(x Session)bool{
 // canonical pair and server journal transitions, never a model claim.
 func NativeObservationAmbiguousRecheck(x Session)bool{
  c:=EffectiveTurnContinuation(x)
- r:=x.ProviderRun
  if x.TaskPlan!=nil||x.Owner!="local"||x.Archived||x.Status!="completed"||
   c==nil||c.Disposition!=TurnUnknown||c.Reason!="ambiguous_blocker_report"||
-  c.NoProgressTurns<MaxContinuationNoWorkTurns||c.RepeatedTurns!=0||
-  AfterAmbiguousTurnStatusCheck(x.History)||r==nil||r.Kind!="collection"||r.Phase!="completed"||r.CallID==""||len(x.History)<3{return false}
+  c.NoProgressTurns<MaxContinuationNoWorkTurns||c.RepeatedTurns!=0{return false}
+ return exactCompletedNativeCollectionObservation(x,c)
+}
+
+// The latest canonical native call/output and ordered server events bind
+// the observation to this completed provider turn. No model prose or
+// wrapper PASS alone can establish this proof.
+func exactCompletedNativeCollectionObservation(x Session,c *TurnContinuation)bool{
+ r:=x.ProviderRun
+ if c==nil||x.Status!="completed"||AfterAmbiguousTurnStatusCheck(x.History)||
+  r==nil||r.Kind!="collection"||r.Phase!="completed"||r.CallID==""||len(x.History)<3{return false}
  n:=len(x.History)
  last,out,source:=x.History[n-1],x.History[n-2],x.History[n-3]
  if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=c.ResponseDigest||
@@ -556,6 +564,18 @@ func UnknownCollectionProgressRecheck(x Session)bool{
   call.Type=="function_call"&&call.Name=="taskdeck_collect_workspace"&&call.CallID==r.CallID
 }
 
+// NativeObservationUnknownRecheck permits the existing one-shot status
+// question at the historical no-work threshold, but only after a fresh,
+// journal-proven native COLLECT observation. Repeated UNKNOWN metadata
+// describes model narration, not duplicate native execution. The status
+// question consumes the eligibility by adding its canonical user marker.
+// Preserve objective-progress counters and all owner/admission fences.
+func NativeObservationUnknownRecheck(x Session)bool{
+ if x.Owner!="local"||x.Archived||x.TaskPlan!=nil||!UnknownCollectionProgressRecheck(x){return false}
+ c:=EffectiveTurnContinuation(x)
+ return c!=nil&&c.NoProgressTurns>=MaxContinuationNoWorkTurns&&exactCompletedNativeCollectionObservation(x,c)
+}
+
 // PatchCorrectionRequired classifies verified, terminal feedback that asks
 // the model for a corrected proposal, not a native retry. A generic
 // patch_payload_failed is not proof of a syntax error or unchanged files.
@@ -738,7 +758,7 @@ func StandaloneAutoContinueCandidate(x Session)bool{
   x.PendingUserTurn!=nil||HasUnresolvedWork(x){return false}
  // An explicit unfinished turn has no no-work limit. Status-only checks
  // are different: do not keep asking a model that has not requested continuation.
- if c.NoProgressTurns>=MaxContinuationNoWorkTurns&&c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!AcknowledgedSuccessAmbiguousRecheck(x)&&!NativeObservationAmbiguousRecheck(x)&&!StatusCheckCollectionRecovery(x){return false}
+ if c.NoProgressTurns>=MaxContinuationNoWorkTurns&&c.Disposition!=TurnNeedsContinuation&&c.Disposition!=TurnInProgress&&!AcknowledgedSuccessAmbiguousRecheck(x)&&!NativeObservationAmbiguousRecheck(x)&&!NativeObservationUnknownRecheck(x)&&!StatusCheckCollectionRecovery(x){return false}
  if c.NextRetryAt!=nil&&time.Now().UTC().Before(*c.NextRetryAt){return false}
  if x.ProviderRun!=nil{
   switch x.ProviderRun.Phase{case "prepared","sending","unknown","blocked":return false}

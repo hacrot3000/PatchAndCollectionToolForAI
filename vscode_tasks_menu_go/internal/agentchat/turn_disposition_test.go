@@ -725,3 +725,46 @@ func TestStatusCheckCollectionRecoveryOneShot(t *testing.T){
   {"foreign owner",func(y *Session){y.Owner="other"}},
  }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if StatusCheckCollectionRecovery(y)||StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")}})}
 }
+
+func TestNativeObservationUnknownRecheckAtNoProgressLimit(t *testing.T){
+ // Incident M3: UNKNOWN without next_action; completed native COLLECT,
+ // repeated advisory signature=1 and historical no-progress counter=5.
+ report:="Đã tiếp tục phần REMOVE theo hướng fail-closed.\nFixture này chỉ mô phỏng một event REMOVE, chưa kiểm executor STOP/RM hai bước, journal bền, authority hay Docker host. CLI mutation vẫn chặn mã 3; không chạy Docker/JVM, build hoặc deploy."
+ fixture:=func()Session{
+  x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+   ProviderRun:&ProviderRun{Kind:"collection",Phase:"completed",CallID:"read"},
+   History:[]HistoryItem{{Type:"user",Content:"Complete original implementation"},
+    {Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"read",Arguments:"{}"},
+    {Type:"function_call_output",CallID:"read",Content:"{\"s\":\"PASS\"}"},
+    {Type:"assistant",Content:report}},
+   Events:[]SessionEvent{{Seq:15315,Kind:"native_collect_observed",CallID:"read"},{Seq:15317,Kind:"collect_observed",CallID:"read"}}}
+  RecordTurnDisposition(&x,report)
+  x.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns
+  x.Continuation.RepeatedTurns=1
+  return x
+ }
+ x:=fixture()
+ if x.Continuation.Disposition!=TurnUnknown||!UnknownCollectionProgressRecheck(x){t.Fatalf("incident classification changed: %+v",x.Continuation)}
+ if !NativeObservationUnknownRecheck(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("fresh native observation stranded by advisory no-work limit")}
+ if x.Continuation.NoProgressTurns!=MaxContinuationNoWorkTurns||x.Continuation.RepeatedTurns!=1{t.Fatal("recovery changed advisory counters")}
+ for _,tc:=range []struct{name string;mutate func(*Session)}{
+  {"no native event",func(y *Session){y.Events=y.Events[1:]}},
+  {"wrong event call",func(y *Session){y.Events[0].CallID="other"}},
+  {"duplicate native event",func(y *Session){y.Events=append(y.Events,y.Events[0])}},
+  {"wrong order",func(y *Session){y.Events[0].Seq=15318}},
+  {"duplicate call",func(y *Session){y.History=append([]HistoryItem{y.History[1]},y.History...)}},
+  {"foreign output",func(y *Session){y.History[2].OriginRunID="foreign"}},
+  {"stale assistant",func(y *Session){y.History[3].Content+=" changed"}},
+  {"already checked",func(y *Session){y.History[0].Content=UnknownCollectionStatusCheckMessage}},
+  {"unknown provider",func(y *Session){y.ProviderRun.Phase="unknown"}},
+  {"pending patch",func(y *Session){y.ToolCalls=[]ToolCallRecord{{CallID:"pending",Name:"taskdeck_submit_patch",Status:"running"}}}},
+  {"unacknowledged patch",func(y *Session){y.ToolCalls=[]ToolCallRecord{{CallID:"old",Name:"taskdeck_submit_patch",Status:"done"}}}},
+  {"opt out",func(y *Session){y.AutoContinueText=false}},
+  {"foreign owner",func(y *Session){y.Owner="foreign"}},
+  {"archived",func(y *Session){y.Archived=true}},
+ }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")}})}
+ x.History=append(x.History,HistoryItem{Type:"user",Content:UnknownCollectionStatusCheckMessage},HistoryItem{Type:"assistant",Content:report})
+ x.ProviderRun=&ProviderRun{Kind:"message",Phase:"completed"}
+ RecordTurnDisposition(&x,report)
+ if StandaloneAutoContinueCandidate(x){t.Fatal("status-only question rearmed itself")}
+}
