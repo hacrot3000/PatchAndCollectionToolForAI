@@ -36,7 +36,7 @@ func DefaultCapabilities() []CapabilityEntry {
 		{NativeType: "range", Verbs: []string{"read"}, Notes: "start_line/end_line"},
 		{NativeType: "search", Verbs: []string{"search", "search-r", "search_files", "content"}, Notes: "query on next line; search-r defaults to regex"},
 		{NativeType: "find", Verbs: []string{"find"}, Notes: "patterns and collect flag"},
-		{NativeType: "command", Verbs: []string{"cmd", "command"}, Notes: "argv tail; execution=run for local command (script for strict existing script) with native execution grant; tail=N and grep=literal filter console; transport/profile_name/cwd/timeout/bytes options; native authority"},
+		{NativeType: "command", Verbs: []string{"cmd", "command"}, Notes: "argv tail; execution=run for local command (script for strict existing script) with native execution grant; tail=1..10000 and grep=literal filter console; timeout=1..120 read / 1..1800 run/script; bytes=1024..65536; transport/profile_name/cwd/timeout/bytes options; native authority"},
 		{NativeType: "git", Verbs: []string{"git"}, Notes: "status/current_branch/branches/log/diff_worktree/diff_staged; parameterized operations use ext native objects"},
 		{NativeType: "database_select", Verbs: []string{"db", "database_select"}, Notes: "db + single-line native SELECT AST JSON; see DatabaseSelectExample"},
 		{NativeType: "overview", Verbs: []string{"overview"}},

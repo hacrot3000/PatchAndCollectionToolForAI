@@ -5,6 +5,7 @@ import (
  "fmt"
  "sort"
  "strings"
+ "unicode/utf8"
 )
 
 // NativeActionFields mirrors allowed non-metadata fields from the installed
@@ -94,6 +95,7 @@ func ValidateNativeActions(actions []map[string]any) error {
 			return err
 		}
 		if err:=validateRequiredShapes(action,typ,i);err!=nil{return err}
+		if err:=validateOptionalShapes(action,typ,i);err!=nil{return err}
 		if typ=="git"{if err:=validateGitShape(action,i);err!=nil{return err}}
 		if typ == "command" {if err:=validateCommandRoute(action,0,i);err!=nil{return err}}
 		if typ == "database_select" {
@@ -384,4 +386,57 @@ func asInt(value any) (int, bool) {
    if v,ok:=m["ref"];ok{s,valid:=v.(string);if !valid||strings.TrimSpace(s)==""{return bad(label+".ref must be a non-empty string")}}
   }
   return nil
+ }
+
+ // These checks mirror stable native shape rules, without copying command
+ // authorization, path admission, backend runtime state or schema defaults.
+ func validateOptionalShapes(a map[string]any,typ string,index int)error{
+  bad:=func(field,shape string)error{return newError(CodeSyntax,0,index+1,typ+"."+field+" must be "+shape)}
+  for _,field:=range []string{"id","title"}{
+   if v,ok:=a[field];ok&&v!=nil{if _,valid:=v.(string);!valid{return bad(field,"a string")}}
+  }
+  switch typ{
+  case "search","search_files","content","research","references":
+   for _,field:=range []string{"regex","respect_gitignore","follow_symlinks","must_find","diagnose_on_zero","fallback_search","verify_nonzero_with_fallback","report_coverage","report_skipped_dirs","module_discovery"}{
+    if v,ok:=a[field];ok{if _,valid:=v.(bool);!valid{return bad(field,"boolean")}}
+   }
+   scope,hasScope:=a["source_scope"]
+   if hasScope&&scope!=nil&&scope!="filesystem"&&scope!="git_tracked"{return bad("source_scope","filesystem or git_tracked")}
+   if v,ok:=a["backend"];ok&&v!="auto"&&v!="rg"&&v!="python"{return bad("backend","auto, rg or python")}
+   if v,ok:=a["filesystem"];ok&&v!=nil{
+    fs,valid:=v.(bool);if !valid{return bad("filesystem","boolean")}
+    if scope!=nil&&((fs&&scope!="filesystem")||(!fs&&scope!="git_tracked")){return newError(CodeSyntax,0,index+1,typ+".filesystem conflicts with source_scope")}
+   }
+   for _,field:=range []string{"anchor_paths","expected_files"}{
+    if v,ok:=a[field];ok&&!stringArrayAllowEmpty(v){return bad(field,"an array of project-relative strings")}
+   }
+  case "file","range":
+   for _,field:=range []string{"start_line","end_line"}{
+    if v:=a[field];v!=nil{n,ok:=asInt(v);if !ok||n<1{return bad(field,"a positive integer")}}
+   }
+   if start,ok:=asInt(a["start_line"]);ok{if end,valid:=asInt(a["end_line"]);valid&&end<start{return bad("end_line","greater than or equal to start_line")}}
+  case "directory":
+   for _,field:=range []string{"include","exclude"}{
+    if v:=a[field];v!=nil&&!stringArrayAllowEmpty(v){return bad(field,"an array of non-empty glob strings")}
+   }
+  case "command":
+   argvCount:=0
+   switch argv:=a["argv"].(type){
+   case []string:argvCount=len(argv);for _,arg:=range argv{if utf8.RuneCountInString(arg)>512{return bad("argv","1..24 literal tokens, each at most 512 characters")}}
+   case []any:argvCount=len(argv);for _,arg:=range argv{if s,ok:=arg.(string);!ok||utf8.RuneCountInString(s)>512{return bad("argv","1..24 literal tokens, each at most 512 characters")}}
+   }
+   if argvCount>24{return bad("argv","1..24 bounded literal tokens")}
+   mode:=a["execution"]
+   if v,ok:=a["execution"];ok&&v!="read"&&v!="run"&&v!="script"{return bad("execution","read, run or script")}
+   maxTimeout:=120;if mode=="run"||mode=="script"{maxTimeout=1800}
+   for _,bound:=range []struct{field string;lo,hi int}{{"timeout_seconds",1,maxTimeout},{"tail_lines",1,10000},{"max_output_bytes",1024,65536}}{
+    if v,ok:=a[bound.field];ok{n,valid:=asInt(v);if !valid||n<bound.lo||n>bound.hi{return bad(bound.field,fmt.Sprintf("an integer %d..%d",bound.lo,bound.hi))}}
+   }
+   if v,ok:=a["grep"];ok{s,valid:=v.(string);if !valid||s==""||utf8.RuneCountInString(s)>512||strings.ContainsAny(s,"\r\n\x00"){return bad("grep","a non-empty single-line literal of at most 512 characters")}}
+  }
+  return nil
+ }
+ func stringArrayAllowEmpty(v any)bool{
+  switch items:=v.(type){case []string:if len(items)==0{return true};case []any:if len(items)==0{return true}}
+  return nonemptyStringArray(v,false)
  }

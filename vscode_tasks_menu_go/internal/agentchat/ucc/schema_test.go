@@ -97,3 +97,23 @@ func TestCompactCommandExecutionFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUCCOptionalNativeShapes(t *testing.T){
+ for _,raw:=range []string{
+  `ext {"type":"search","query":"x","filesystem":false,"source_scope":"filesystem"}`,
+  `ext {"type":"search","query":"x","regex":"false"}`,
+  `ext {"type":"search","query":"x","backend":"unknown"}`,
+  `ext {"type":"file","path":"a","start_line":0}`,
+  `ext {"type":"directory","path":".","include":"*.go"}`,
+  "cmd execution=read timeout=121 pwd",
+  "cmd execution=run timeout=1801 go test ./...",
+  "cmd bytes=1 pwd",
+  "cmd tail=0 pwd",
+ }{if _,err:=CompileRequest(raw);err==nil{t.Fatal("bad optional shape",raw)}}
+ for _,raw:=range []string{
+  `ext {"type":"search","query":"x","filesystem":null,"source_scope":null,"anchor_paths":[]}`,
+  `ext {"type":"directory","path":".","exclude":[]}`,
+  "cmd execution=run timeout=1800 go test ./...",
+  "cmd timeout=120 bytes=65536 pwd",
+ }{if _,err:=CompileRequest(raw);err!=nil{t.Fatal(raw,err)}}
+}
