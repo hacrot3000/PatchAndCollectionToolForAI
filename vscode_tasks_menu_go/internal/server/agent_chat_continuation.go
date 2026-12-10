@@ -66,7 +66,7 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
    "Patch approval or reissue an ambiguous tool request.",
    c.Disposition,action)
  if agentchat.UnknownCollectionProgressRecheck(original){
-  message="TaskDeck user-authorized task status check for the ORIGINAL conversation. The last native COLLECT result has already been delivered and the provider reply did not establish task completion or a next action. Do not repeat the COLLECT or execute any tool in this status check. Review the original user goal and existing evidence, then return exactly one fenced taskdeck-progress JSON block. If work remains, use IN_PROGRESS or NEEDS_CONTINUATION with a concrete next_action. If the goal is fully satisfied, use CLAIMED_COMPLETE. If genuinely blocked, use BLOCKED with the precise reason in next_action. Return only the two JSON keys status and next_action; omit evidence, evidence_refs and all other fields. Do not invent evidence or claim completion from transport success."
+  message=agentchat.UnknownCollectionStatusCheckMessage
  }
  if agentchat.UnknownPatchCorrectionRecheck(original){
   message="TaskDeck user-authorized NEW continuation after acknowledged failed PATCH feedback. "+agentPatchCorrectionInstruction
@@ -151,7 +151,7 @@ func (s *Server) deferStandaloneAdmission(store *agentchat.Store,id string,httpC
  c.NextRetryAt=&until
  // Preserve advisory classification for a status-only recovery. Backoff
  // lives in NextRetryAt/RetryStreak; changing this reason strands UNKNOWN.
- if !agentchat.AmbiguousBlockerRecheck(x){c.Reason="admission_retry_scheduled"}
+ if !agentchat.AmbiguousBlockerRecheck(x)&&!agentchat.UnknownCollectionProgressRecheck(x)&&!agentchat.UnknownPatchCorrectionRecheck(x)&&!agentchat.RetiredPatchBlockerRecheck(x){c.Reason="admission_retry_scheduled"}
  x.AppendEvent("continuation_deferred",x.Status,"",fmt.Sprintf("http_%d_retry_after_%ds",httpCode,int(delay.Seconds())))
  _,_=store.Save(x,x.Revision)
 }
