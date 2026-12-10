@@ -36,10 +36,34 @@ func (s *Server) verifyNativeTaskRunEvidence(x agentchat.Session, ref string, ta
   // A completed Task may have been evicted from the native broker. Only a
   // host-private, MAC-authenticated receipt created while its metadata was
   // still authoritative can serve as the fallback, never workspace history.
-  meta,err=s.verifiedNativeTaskRunReceipt(ref,x.ProjectID)
+  meta,err=s.verifiedNativeTaskRunReceipt(ref,x.ProjectID,x.Owner)
   if err!=nil{return agentchat.TaskPlanEvidence{},errors.New("native Task session and authenticated completion receipt are unavailable")}
  }
- return verifyNativeTaskRunMetadata(s.Workspace,s.Config.SharedServerEnabled,x,meta,taskID,note,stepID...)
+ return s.verifyScopedTaskRunMetadata(x,meta,taskID,note,stepID...)
+}
+
+// Session metadata names the RBAC project; journal names the native project.
+// Validate both independently before adapting to the legacy pure verifier.
+func(s *Server) sharedTaskEvidenceOwner(owner string,meta session.Metadata)error{
+ project,e:=s.agentSharedIdentityProjectID()
+ if e!=nil||meta.Kind!=tasks.SessionKindTask||meta.OwnerUserID==""||owner!="user:"+meta.OwnerUserID||meta.ProjectID!=project{
+  return errors.New("native Task owner or shared project mismatch")
+ }
+ return nil
+}
+func(s *Server) verifyScopedTaskRunMetadata(x agentchat.Session,meta session.Metadata,taskID int,note string,stepID ...string)(agentchat.TaskPlanEvidence,error){
+ if !s.Config.SharedServerEnabled{return verifyNativeTaskRunMetadata(s.Workspace,false,x,meta,taskID,note,stepID...)}
+ if x.Workspace!=s.agentOwnerWorkspace(){return agentchat.TaskPlanEvidence{},errors.New("Task conversation workspace mismatch")}
+ project,e:=patchtool.ReadProjectIdentity(s.Workspace)
+ if e!=nil||project.ID!=x.ProjectID{return agentchat.TaskPlanEvidence{},errors.New("native Task project identity mismatch")}
+ if e=s.sharedTaskEvidenceOwner(x.Owner,meta);e!=nil{return agentchat.TaskPlanEvidence{},e}
+ scope,e:=s.agentArtifactOwnerScope(x.Owner);if e!=nil{return agentchat.TaskPlanEvidence{},e}
+ copyMeta:=meta;copyMeta.ProjectID=x.ProjectID
+ proof,e:=verifyNativeTaskRunMetadata(s.Workspace,true,x,copyMeta,taskID,note,stepID...)
+ if e!=nil{return proof,e}
+ raw,_:=json.Marshal([]string{"shared-task-evidence-v2",scope,meta.ProjectID,proof.Digest})
+ sum:=sha256.Sum256(raw);proof.Digest=hex.EncodeToString(sum[:])
+ return proof,nil
 }
 
 func verifyNativeTaskRunMetadata(workspace string,shared bool,x agentchat.Session,meta session.Metadata,taskID int,note string,stepID ...string)(agentchat.TaskPlanEvidence,error){

@@ -10,6 +10,7 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/identity"
 )
 
 const maxAgentTaskPlanPageSize = 32
@@ -96,6 +97,17 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
    http.Error(w,"one plan operation per request",400);return
   }
  }
+ // Native evidence reads require current Task visibility as well as the
+ // authenticated conversation owner; project-wide task viewing is not
+ // proof of ownership and never authorizes adoption of another user's run.
+ nativeEvidence:=r.Method==http.MethodPost&&req.Action=="set_step"&&req.Status=="done"&&
+  (req.EvidenceKind=="task_run"||req.EvidenceKind=="go_test_case"||req.EvidenceKind=="go_test_suite")
+ checkNativeEvidence:=func()error{
+  if !nativeEvidence||!s.Config.SharedServerEnabled{return nil}
+  if _,ok:=r.Context().Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding);!ok{return identity.ErrUnauthenticated}
+  return s.agentLivePermissionAdmission(r.Context(),owner,identity.PermissionSettingsRead,identity.PermissionTasksView)
+ }
+ if checkNativeEvidence()!=nil{http.Error(w,"native Task evidence access denied",403);return}
  release:=func(){}
  if r.Method==http.MethodPost{
   unlock,ok:=s.lockAgentTurn(owner,id)
@@ -182,6 +194,7 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
     page,e=store.SetSegmentTaskPlanStepDoneNative(
      id,owner,req.ExpectedRevision,req.StepID,req.EvidenceKind,req.EvidenceRef,
      postOffset,postLimit,func(snapshot agentchat.Session)(agentchat.TaskPlanEvidence,error){
+      if e:=checkNativeEvidence();e!=nil{return agentchat.TaskPlanEvidence{},e}
       switch req.EvidenceKind{
       case "collection":
        return runCollectionProof.forSession(snapshot)
@@ -346,14 +359,17 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
    if runCollectionDone{
     verified,e=runCollectionProof.forSession(x)
    }else if req.EvidenceKind=="task_run"{
+    if checkNativeEvidence()!=nil{http.Error(w,"native Task evidence access revoked",403);return}
     verified,e=s.verifyNativeTaskRunEvidence(x,req.EvidenceRef,req.EvidenceTaskID,req.EvidenceNote,req.StepID)
    }else if req.EvidenceKind=="go_test_case"{
+    if checkNativeEvidence()!=nil{http.Error(w,"native Task evidence access revoked",403);return}
     verified,e=s.verifyNativeGoTestCaseEvidence(x,req.EvidenceRef,req.EvidenceTaskID,
       req.StepID,req.EvidenceGoPackage,req.EvidenceGoTest,req.EvidenceNote)
    }else if req.EvidenceKind=="go_test_suite"{
     if req.EvidenceGoPackage!=""||req.EvidenceGoTest!=""||len(req.RequiredGoTests)!=0{
      http.Error(w,"expected Go test suite is read from the owner-bound plan only",400);return
     }
+    if checkNativeEvidence()!=nil{http.Error(w,"native Task evidence access revoked",403);return}
     verified,e=s.verifyNativeGoTestSuiteEvidence(x,req.EvidenceRef,req.EvidenceTaskID,
       req.StepID,req.EvidenceNote)
    }else{

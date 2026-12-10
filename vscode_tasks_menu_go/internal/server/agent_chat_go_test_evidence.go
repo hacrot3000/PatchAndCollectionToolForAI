@@ -12,6 +12,7 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/session"
 )
 
 // This is a narrowly scoped structured test result, not a generic test-suite
@@ -99,6 +100,9 @@ func (s *Server) verifyNativeGoTestCaseEvidence(x agentchat.Session,
  if !ok||meta.ID!=ref||meta.Status!="exited"||meta.TestRunner!="go_test_json"{
   return agentchat.TaskPlanEvidence{},errors.New("live native go test -json session required for structured proof")
  }
+ if refreshed,e:=s.verifyScopedTaskRunMetadata(x,meta,taskID,note,stepID);e!=nil||refreshed.Digest!=basic.Digest{
+  return agentchat.TaskPlanEvidence{},errors.New("native Go Task identity changed")
+ }
  if meta.OutputBytes<=0||meta.RetainedBytes<=0||meta.OutputBytes!=meta.RetainedBytes||
   meta.OutputBytes>maxNativeGoTestOutput{
   return agentchat.TaskPlanEvidence{},errors.New("native test output missing or truncated")
@@ -109,6 +113,8 @@ func (s *Server) verifyNativeGoTestCaseEvidence(x agentchat.Session,
  if int64(len(output))!=meta.OutputBytes{
   return agentchat.TaskPlanEvidence{},errors.New("native test output was truncated or changed")
  }
+ fresh,exists:=s.Sessions.Metadata(ref)
+ if !exists||!sameNativeTestEvidenceMetadata(meta,fresh){return agentchat.TaskPlanEvidence{},errors.New("native Go Task metadata changed")}
  if err:=verifyNamedGoTestJSON(output,pkg,test);err!=nil{
   return agentchat.TaskPlanEvidence{},err
  }
@@ -149,6 +155,7 @@ func (s *Server) verifyNativeGoTestSuiteEvidence(x agentchat.Session,
  if err!=nil{return agentchat.TaskPlanEvidence{},err}
  meta,ok:=s.Sessions.Metadata(ref)
  if !ok||meta.ID!=ref{return agentchat.TaskPlanEvidence{},errors.New("native Go Task was evicted")}
+ if _,e:=s.verifyScopedTaskRunMetadata(x,meta,taskID,"",stepID);e!=nil{return agentchat.TaskPlanEvidence{},e}
  start,err:=time.Parse(time.RFC3339,meta.StartedAt)
  if err!=nil||!start.After(required.BoundAt.Truncate(time.Second)){
   return agentchat.TaskPlanEvidence{},errors.New("native Go test Task must start after the required test list was bound")
@@ -160,6 +167,8 @@ func (s *Server) verifyNativeGoTestSuiteEvidence(x agentchat.Session,
   int64(len(output))!=meta.OutputBytes||len(output)>maxNativeGoTestOutput{
   return agentchat.TaskPlanEvidence{},errors.New("native Go test output was truncated or unavailable")
  }
+ fresh,exists:=s.Sessions.Metadata(ref)
+ if !exists||!sameNativeTestEvidenceMetadata(meta,fresh){return agentchat.TaskPlanEvidence{},errors.New("native Go suite metadata changed")}
  for _,name:=range required.Tests[1:]{
   if err:=verifyNamedGoTestJSON(output,required.Package,name);err!=nil{
    return agentchat.TaskPlanEvidence{},fmt.Errorf("required Go test %s: %w",name,err)
@@ -180,4 +189,11 @@ func (s *Server) verifyNativeGoTestSuiteEvidence(x agentchat.Session,
  if strings.TrimSpace(note)!=""{evidenceNote+="; user note: "+strings.TrimSpace(note)}
  if len(evidenceNote)>512{return agentchat.TaskPlanEvidence{},errors.New("Go test suite evidence note is too long")}
  return agentchat.TaskPlanEvidence{Kind:"go_test_suite",Ref:ref,Digest:hex.EncodeToString(sum[:]),Note:evidenceNote},nil
+}
+
+func sameNativeTestEvidenceMetadata(a,b session.Metadata)bool{
+ return a.ID==b.ID&&a.Kind==b.Kind&&a.TaskID==b.TaskID&&a.OwnerUserID==b.OwnerUserID&&a.ProjectID==b.ProjectID&&
+ a.Cwd==b.Cwd&&a.CommandSHA256==b.CommandSHA256&&a.TestRunner==b.TestRunner&&a.Status==b.Status&&
+ a.StartedAt==b.StartedAt&&a.EndedAt==b.EndedAt&&a.OutputBytes==b.OutputBytes&&a.RetainedBytes==b.RetainedBytes&&
+ a.ExitCode!=nil&&b.ExitCode!=nil&&*a.ExitCode==*b.ExitCode
 }

@@ -7,6 +7,7 @@ import (
  "encoding/hex"
  "encoding/json"
  "errors"
+ "io"
  "os"
  "path/filepath"
  "strings"
@@ -24,6 +25,8 @@ const taskRunReceiptVersion=1
 type signedTaskRunPayload struct{
  Version int `json:"version"`
  ProjectID string `json:"project_id"`
+ Scope string `json:"scope,omitempty"`
+ Owner string `json:"owner,omitempty"`
  Metadata session.Metadata `json:"metadata"`
 }
 type signedTaskRunReceipt struct{
@@ -31,9 +34,15 @@ type signedTaskRunReceipt struct{
  HMAC string `json:"hmac_sha256"`
 }
 
-func (s *Server) taskRunReceiptDirectory(create bool)(string,error){
+func (s *Server) taskRunReceiptDirectory(create bool,owners ...string)(string,error){
  base,err:=aiPrivatePath(s.Workspace);if err!=nil{return "",err}
  dir:=filepath.Join(filepath.Dir(base),"agent-task-run-receipts-"+aiWorkspaceHash(s.Workspace))
+ if s.Config.SharedServerEnabled{
+  if len(owners)!=1{return "",errors.New("shared Task receipt owner required")}
+  scope,e:=s.agentArtifactOwnerScope(owners[0]);if e!=nil{return "",e}
+  digest:=sha256.Sum256([]byte(scope))
+  dir=filepath.Join(filepath.Dir(base),"agent-task-run-receipts-v2-"+hex.EncodeToString(digest[:]))
+ }
  if create{
   if err:=os.MkdirAll(dir,0700);err!=nil{return "",err}
  }
@@ -73,7 +82,7 @@ func nativeTaskRunReceiptKey(dir string,create bool)([]byte,error){
  if !info.Mode().IsRegular()||info.Mode().Perm()&0077!=0{
   return nil,errors.New("native Task receipt key is unsafe")
  }
- seed,err:=os.ReadFile(path)
+ seed,err:=readPinnedTaskReceiptFile(path,32)
  if err!=nil{return nil,err}
  if len(seed)!=32{return nil,errors.New("invalid or incomplete Task receipt key")}
  return seed,nil
@@ -97,13 +106,20 @@ func (s *Server) recordNativeTaskRunReceipt(meta session.Metadata)error{
  if meta.Kind!=""&&meta.Kind!="task"{return errors.New("not a native Task")}
  identity,err:=patchtool.ReadProjectIdentity(s.Workspace)
  if err!=nil||identity.ID==""{return errors.New("Task project identity unavailable")}
- dir,err:=s.taskRunReceiptDirectory(true);if err!=nil{return err}
+ owner,scope:="",""
+ if s.Config.SharedServerEnabled{
+  owner="user:"+meta.OwnerUserID
+  if err:=s.sharedTaskEvidenceOwner(owner,meta);err!=nil{return err}
+  scope,err=s.agentArtifactOwnerScope(owner);if err!=nil{return err}
+ }
+ dir,err:=s.taskRunReceiptDirectory(true,owner);if err!=nil{return err}
  key,err:=nativeTaskRunReceiptKey(dir,true);if err!=nil{return err}
  target,err:=nativeTaskRunReceiptFile(dir,meta.ID);if err!=nil{return err}
  if _,err:=os.Lstat(target);err==nil{
   return errors.New("Task receipt already exists (immutable)")
  }else if !os.IsNotExist(err){return err}
- payload:=signedTaskRunPayload{Version:taskRunReceiptVersion,ProjectID:identity.ID,Metadata:meta}
+ payload:=signedTaskRunPayload{Version:taskRunReceiptVersion,ProjectID:identity.ID,Scope:scope,Owner:owner,Metadata:meta}
+ if s.Config.SharedServerEnabled{payload.Version=2}
  mac,err:=nativeTaskReceiptMAC(key,payload);if err!=nil{return err}
  b,err:=json.Marshal(signedTaskRunReceipt{Payload:payload,HMAC:mac});if err!=nil{return err}
  if len(b)>16<<10{return errors.New("Task metadata receipt exceeds size limit")}
@@ -119,15 +135,17 @@ func (s *Server) recordNativeTaskRunReceipt(meta session.Metadata)error{
  // Create the durable name exclusively even across another TaskDeck process:
  // rename alone could silently replace an existing authenticated receipt.
  if err:=os.Link(tmpPath,target);err!=nil{return err}
- return nil
+ parent,err:=os.Open(dir);if err!=nil{return err}
+ defer parent.Close()
+ return parent.Sync()
 }
 
 // This is the only persistent fallback after SessionService eviction.
 // Stored Task history rows and client-provided console logs are never used.
 // A missing key, corrupt receipt, changed project or modified metadata fails
 // closed without re-running the Task.
-func (s *Server) verifiedNativeTaskRunReceipt(ref,projectID string)(session.Metadata,error){
- dir,err:=s.taskRunReceiptDirectory(false);if err!=nil{return session.Metadata{},err}
+func (s *Server) verifiedNativeTaskRunReceipt(ref,projectID string,owners ...string)(session.Metadata,error){
+ dir,err:=s.taskRunReceiptDirectory(false,owners...);if err!=nil{return session.Metadata{},err}
  path,err:=nativeTaskRunReceiptFile(dir,ref);if err!=nil{return session.Metadata{},err}
  fi,err:=os.Lstat(path)
  if err!=nil{return session.Metadata{},err}
@@ -135,10 +153,12 @@ func (s *Server) verifiedNativeTaskRunReceipt(ref,projectID string)(session.Meta
   return session.Metadata{},errors.New("Task receipt is missing or unsafe")
  }
  key,err:=nativeTaskRunReceiptKey(dir,false);if err!=nil{return session.Metadata{},err}
- raw,err:=os.ReadFile(path);if err!=nil{return session.Metadata{},err}
+ raw,err:=readPinnedTaskReceiptFile(path,16<<10);if err!=nil{return session.Metadata{},err}
  var receipt signedTaskRunReceipt
  if err:=json.Unmarshal(raw,&receipt);err!=nil{return session.Metadata{},err}
- if receipt.Payload.Version!=taskRunReceiptVersion||
+ version:=taskRunReceiptVersion
+ if s.Config.SharedServerEnabled{version=2}
+ if receipt.Payload.Version!=version||
   receipt.Payload.ProjectID!=projectID||receipt.Payload.Metadata.ID!=ref{
   return session.Metadata{},errors.New("native Task receipt identity mismatch")
  }
@@ -147,7 +167,27 @@ func (s *Server) verifiedNativeTaskRunReceipt(ref,projectID string)(session.Meta
  if err!=nil||!hmac.Equal(got,mustDecodeReceiptTag(want)){
   return session.Metadata{},errors.New("Task receipt integrity check failed")
  }
+ if s.Config.SharedServerEnabled{
+  if len(owners)!=1{return session.Metadata{},errors.New("shared Task receipt owner required")}
+  scope,e:=s.agentArtifactOwnerScope(owners[0])
+  if e!=nil||receipt.Payload.Scope!=scope||receipt.Payload.Owner!=owners[0]||s.sharedTaskEvidenceOwner(owners[0],receipt.Payload.Metadata)!=nil{
+   return session.Metadata{},errors.New("shared Task receipt identity mismatch")
+  }
+ }else if receipt.Payload.Scope!=""||receipt.Payload.Owner!=""{return session.Metadata{},errors.New("local receipt scope mismatch")}
  return receipt.Payload.Metadata,nil
+}
+
+// Bound and pinned read; never reopen a verified path with an unbounded ReadFile.
+func readPinnedTaskReceiptFile(path string,limit int64)([]byte,error){
+ st,e:=os.Lstat(path)
+ if e!=nil{return nil,e}
+ if !st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()<1||st.Size()>limit{return nil,errors.New("unsafe Task receipt file")}
+ f,e:=os.Open(path);if e!=nil{return nil,e};defer f.Close()
+ opened,e:=f.Stat()
+ if e!=nil||!os.SameFile(st,opened)||opened.Size()!=st.Size(){return nil,errors.New("Task receipt file changed")}
+ raw,e:=io.ReadAll(io.LimitReader(f,limit+1))
+ if e!=nil||int64(len(raw))!=st.Size(){return nil,errors.New("Task receipt file read failed")}
+ return raw,nil
 }
 
 func mustDecodeReceiptTag(s string)[]byte{
