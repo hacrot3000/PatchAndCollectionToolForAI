@@ -1936,7 +1936,9 @@ function renderAgentTool(session,item){
  }
  if(uceBody)box.append(detail('Review UCE compact edit',uceBody,'uce-request'));
  else box.append(detail((manifestBody.trim()?'Review command-only manifest · ':'Review Python patch · ')+String(args.name||'unnamed'),manifestBody.trim()?manifestBody:pythonBody,'patch-code'));
- if(record.queue_path)box.append(agentEl('p','agentchat-tool-summary','Native queue: '+record.queue_path));
+ const privatePackage=Boolean(agentApp.sharedMode&&String(record.queue_path||'').startsWith('patchs/PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_'));
+ const privateRuntime=privatePackage&&String(record.queue_path||'').endsWith('_vault3.zip');
+ if(record.queue_path)box.append(agentEl('p','agentchat-tool-summary',(privatePackage?'Private package: ':'Native queue: ')+record.queue_path));
  if(record.patch_session_id)box.append(agentEl('p','agentchat-tool-summary','Patch Session: '+record.patch_session_id));
  if(record.result)box.append(detail('Verified native result / diagnosis',record.result,'patch-result'));
  if((record.attempts||[]).length){
@@ -1977,12 +1979,17 @@ function renderAgentTool(session,item){
   let duplicateSkipped=false;
   try{duplicateSkipped=JSON.parse(record.result||'{}').status==='SKIPPED_DUPLICATE_LOCAL';}catch{}
   if(duplicateSkipped)box.append(agentEl('p','agentchat-tool-summary','Native duplicate filter skipped this invocation. No new test ran; send this outcome to AI.'));
-  if(state==='error'&&!duplicateSkipped){
+  if(state==='error'&&!duplicateSkipped&&!agentApp.sharedMode){
    const reapply=agentButton('Re-apply Patch then send to AI',
     ()=>recoverAgentPatch(agentCurrentSession||session,item.call_id,'rerun_and_send').catch(showAgentError));
    reapply.disabled=Boolean(agentApp.sharedMode&&!agentApp.hasPermission?.('patch.run'));
    actions.append(reapply);
   }
+ }
+ if(privateRuntime&&state==='error'){
+  const retire=agentButton('Archive failed private input',()=>recoverAgentPatch(agentCurrentSession||session,item.call_id,'retire_private').catch(showAgentError));
+  retire.disabled=!agentApp.hasPermission?.('patch.run');
+  actions.append(retire);
  }
  if(rejectionPending){
   if(agentFeedbackEnabled(session)||session.auto_continue_text)box.append(agentEl('p','agentchat-tool-summary',agentFeedbackWaitMessage(session)));
@@ -3255,7 +3262,9 @@ async function recoverAgentPatch(session,callID,action){
  if(!current)return;
  const record=(current.tool_calls||[]).find(x=>x.call_id===callID);
  if(!record)throw new Error('Original Patch call no longer exists.');
- if(action==='rerun_and_send'){
+ if(action==='retire_private'){
+  if(!window.confirm('Archive only the verified failed private execution input? Original package and evidence remain. No source rollback, replay or dependency release will occur.'))return;
+ }else if(action==='rerun_and_send'){
   if(!window.confirm('Re-apply this verified FAILED Patch exactly once through Native Patch Tool, then automatically send its final PASS/FAIL to AI? The old attempt remains in History. Reapplying may modify project files.'))return;
  }else if(action==='rerun_patch'){
   if(!window.confirm('Prepare a fresh manual Patch approval? The previous failed run stays in History.'))return;
@@ -3265,10 +3274,13 @@ async function recoverAgentPatch(session,callID,action){
   method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({action,expected_revision:current.revision,
    confirm_execution:action==='rerun_patch'||action==='rerun_and_send',
+    confirm_retirement:action==='retire_private',
     confirm_external:action==='send_existing'||action==='rerun_and_send'}),
  });
  if(agentActive===session.id)await selectAgentSession(session.id);
- setAgentStatusNotice(action==='rerun_and_send'
+ setAgentStatusNotice(action==='retire_private'
+  ?'Private input archived; original evidence and execution exclusion retained. No replay.'
+  :action==='rerun_and_send'
   ?'One re-apply approved; Native Patch will execute, then the final result will be sent to AI.'
   :action==='rerun_patch'
   ?'Previous attempt preserved. Review the pending Patch and approve a new native execution.'
@@ -3298,6 +3310,10 @@ async function showAgentExecution(sessionID,callID){
   if(h.batch_rolled_back)lines.push('Batch rollback reported');
   if(h.requeued)lines.push('Requeue reported (not execution approval)');
   if(h.diagnostic_excerpt)lines.push(String(h.diagnostic_excerpt));
+ }
+ if(exec.private_recovery){
+  lines.push('Private lifecycle: '+String(exec.private_recovery.state||'unknown'));
+  lines.push('Replay disabled. Dependency review remains required after failure.');
  }
  if(exec.private_artifacts){
   const a=exec.private_artifacts;

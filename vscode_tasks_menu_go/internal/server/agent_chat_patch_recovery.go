@@ -29,6 +29,7 @@ func (s *Server) agentChatPatchRecoveryAPI(w http.ResponseWriter, r *http.Reques
 		ExpectedRevision uint64 `json:"expected_revision"`
 		ConfirmExternal  bool   `json:"confirm_external"`
 		ConfirmExecution bool   `json:"confirm_execution"`
+        ConfirmRetirement bool `json:"confirm_retirement"`
 	}
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
@@ -41,7 +42,7 @@ func (s *Server) agentChatPatchRecoveryAPI(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "exactly one request object required", 400)
 		return
 	}
-	if req.Action != "send_existing" && req.Action != "rerun_patch" && req.Action != "rerun_and_send" {
+	if req.Action != "send_existing" && req.Action != "rerun_patch" && req.Action != "rerun_and_send" && req.Action != "retire_private" {
 		http.Error(w, "invalid Patch recovery action", 400)
 		return
 	}
@@ -63,6 +64,14 @@ func (s *Server) agentChatPatchRecoveryAPI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	owner := aiPlanOwner(r)
+    if s.Config.SharedServerEnabled {
+        if _,ok:=r.Context().Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding);!ok{http.Error(w,"verified login required",403);return}
+        if e:=s.agentLivePermissionAdmission(r.Context(),owner,identity.PermissionSettingsRead,identity.PermissionPatchView);e!=nil{http.Error(w,"recovery access denied",403);return}
+    }
+    if req.Action=="retire_private"{
+        if !s.Config.SharedServerEnabled||!req.ConfirmRetirement{http.Error(w,"explicit private retirement confirmation required",403);return}
+        if !s.requireSharedActionPermission(w,r,identity.PermissionPatchRun,"agent.retire_private",sessionID){return}
+    }
 	release, ok := s.lockAgentTurn(owner, sessionID)
 	if !ok {
 		http.Error(w, "Agent conversation is busy", 409)
@@ -91,8 +100,8 @@ func (s *Server) agentChatPatchRecoveryAPI(w http.ResponseWriter, r *http.Reques
 	idx := -1
 	for i, call := range x.ToolCalls {
 		if call.CallID == callID {
+            if idx>=0{http.Error(w,"ambiguous Patch call",409);return}
 			idx = i
-			break
 		}
 	}
 	if idx < 0 {
@@ -100,10 +109,17 @@ func (s *Server) agentChatPatchRecoveryAPI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	call := x.ToolCalls[idx]
-	if call.Name != "taskdeck_submit_patch" {
+	if call.Name != "taskdeck_submit_patch" && !(s.Config.SharedServerEnabled&&agentDownloadablePatchReceipt(call)) {
 		http.Error(w, "cannot recover a non-Patch tool", 409)
 		return
 	}
+    if req.Action=="retire_private"{
+        s.agentRetirePrivateRuntimeAPI(w,r,x,call)
+        return
+    }
+    if s.Config.SharedServerEnabled && isAgentPrivateQueueName(filepath.Base(call.QueuePath)) && req.Action!="send_existing"{
+        http.Error(w,"Private Agent packages cannot be replayed. Send verified evidence and request a newly reviewed correction.",409);return
+    }
 	// Old versions recorded a definite pre-queue refusal as UNKNOWN.
 	// Adopt only the exact known legacy reason and complete no-side-effect
 	// journal, never an unknown native outcome or a provider-bound run.

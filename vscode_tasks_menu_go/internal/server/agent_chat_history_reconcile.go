@@ -19,6 +19,7 @@ import (
 // exact location. A ZIP alone never proves that a patch passed.
 func (s *Server) agentVerifyFinalPackage(record agentchat.ToolCallRecord) error {
  name := filepath.Base(record.QueuePath)
+ if s.Config.SharedServerEnabled&&agentPrivatePackageRuntimeName(name){return errors.New("private runtime requires owner-bound final evidence")}
  if record.QueuePath != "patchs/"+name || name == "." || name == "" ||
     record.PackageSize <= 0 || record.PackageSize > 2<<20 || len(record.PackageSHA256) != 64 {
   return errors.New("invalid approved package receipt")

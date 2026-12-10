@@ -82,3 +82,44 @@ func validatePrivateNativeRuntimeLaunch(spec tasks.Execution)error{
  if _,ok:=privateNativeDigestInDir(dir,name,digest,false);!ok{return errors.New("private native launch input mismatch")}
  return nil
 }
+
+
+// Private retirement preserves the exact bytes and never authorizes replay.
+// Caller establishes terminal native metadata and final evidence under leases.
+func PrivateNativeRetirementState(workspace,project,owner,name,digest string,size int64)string{
+ dir,e:=PrivateNativeRuntimeDir(workspace,project,owner,name,false);if e!=nil{return "unavailable"}
+ n,queued:=privateNativeDigestInDir(dir,name,digest,false)
+ if queued&&n==size{return "retained"}
+ if _,e=os.Lstat(filepath.Join(dir,name));!os.IsNotExist(e){return "unknown"}
+ retired:=filepath.Join(dir,"retired")
+ st,e:=os.Lstat(retired);if e!=nil||!st.IsDir()||st.Mode().Perm()&0077!=0{return "unavailable"}
+ n,ok:=privateNativeDigestInDir(retired,name,digest,false)
+ if ok&&n==size{return "retired"}
+ return "unknown"
+}
+
+func RetirePrivateNativeRuntimePackage(workspace,project,owner,name,digest string,size int64)error{
+ dir,e:=PrivateNativeRuntimeDir(workspace,project,owner,name,false);if e!=nil{return e}
+ source:=filepath.Join(dir,name)
+ if PrivateNativeRetirementState(workspace,project,owner,name,digest,size)=="retired"{return nil}
+ if e=VerifyPrivateNativeRuntimePackage(workspace,project,owner,name,digest,size,false);e!=nil{return e}
+ st,e:=os.Lstat(source);if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0{return errors.New("unsafe private retirement input")}
+ retired:=filepath.Join(dir,"retired")
+ if e=os.Mkdir(retired,0700);e!=nil&&!os.IsExist(e){return e}
+ info,e:=os.Lstat(retired);if e!=nil||!info.IsDir()||info.Mode().Perm()&0077!=0{return errors.New("unsafe retirement directory")}
+ destination:=filepath.Join(retired,name)
+ if e=os.Link(source,destination);e!=nil&&!os.IsExist(e){return e}
+ dst,e:=os.Lstat(destination);if e!=nil||!dst.Mode().IsRegular()||!os.SameFile(st,dst){return errors.New("private retirement destination mismatch")}
+ n,ok:=privateNativeDigestInDir(retired,name,digest,false)
+ if !ok||n!=size{return errors.New("private retirement archive digest mismatch")}
+ for _,folder:=range []string{retired,dir}{
+  fd,e:=os.Open(folder);if e!=nil{return e}
+  e=fd.Sync();fd.Close();if e!=nil{return e}
+ }
+ current,e:=os.Lstat(source);if e!=nil||!os.SameFile(current,st){return errors.New("private retirement input changed")}
+ if e=os.Remove(source);e!=nil{return e}
+ fd,e:=os.Open(dir);if e!=nil{return e}
+ e=fd.Sync();fd.Close();if e!=nil{return e}
+ if PrivateNativeRetirementState(workspace,project,owner,name,digest,size)!="retired"{return errors.New("private retirement unconfirmed")}
+ return nil
+}

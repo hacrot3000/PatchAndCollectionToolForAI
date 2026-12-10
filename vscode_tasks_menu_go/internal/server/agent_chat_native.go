@@ -420,6 +420,14 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
    durable=true
    s.captureSharedAgentHistory(intent,final)
   }
+ } else if s.Config.SharedServerEnabled&&agentPrivatePackageRuntimeName(filepath.Base(x.Record.QueuePath)){
+    const message="Private native selection intent unavailable; outcome unconfirmed. No replay permitted."
+    if x.Record.Status!="unknown"||x.Record.Result!=message{
+        x.Record.Status="unknown"
+        x.Record.Result=message
+        x.Changed=true
+    }
+    return
  } else if s.Sessions != nil {
 		if meta, ok := s.Sessions.Metadata(x.Record.PatchSessionID); !ok {
 			missingSession = true
@@ -473,7 +481,7 @@ func (s *Server) agentReconcilePatchRecord(x *agentToolReconcileView) {
 		}
 		return
 	}
-	if err := s.agentVerifyFinalPackage(x.Record); !durable && err != nil && !agentDuplicateSkipResult(result) {
+	if !durable && s.agentVerifyFinalPackage(x.Record)!=nil && (s.Config.SharedServerEnabled||!agentDuplicateSkipResult(result)) {
 		if x.Record.Status != "unknown" {
 			x.Record.Status = "unknown"
 			x.Record.Result = "Native Patch evidence could not be matched to approved queue/archive SHA-256. Inspect existing run; do not retry automatically."

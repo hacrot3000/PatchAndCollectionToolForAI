@@ -39,7 +39,9 @@ func(s *Server) boundSharedAgentFinal(owner,id string,c agentchat.ToolCallRecord
  if !ok||!i.matches(owner,id,c){return i,sharedAgentPatchFinal{},false}
  f,ok:=s.readSharedAgentPatchFinal(i)
  if !ok||(c.RunID!=""&&c.RunID!=f.RunID)||
- ((c.Status=="done"||c.Status=="error")&&(c.Status!=f.Status||c.Result!=f.Result)){return i,f,false}
+ ((c.Status=="done"||c.Status=="error")&&(c.Status!=f.Status||c.RunID!=f.RunID)){return i,f,false}
+ // The immutable final receipt is authoritative; the journal may have
+ // compacted its native JSON for provider feedback.
  return i,f,true
 }
 func sharedAgentHistoryFinalSHA(f sharedAgentPatchFinal)string{

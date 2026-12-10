@@ -33,6 +33,7 @@ func agentDownloadablePatchReceipt(c agentchat.ToolCallRecord)bool{
 func(s *Server) agentReadDownloadPackage(c agentchat.ToolCallRecord)([]byte,string,error){
  if !agentDownloadablePatchReceipt(c){return nil,"",errors.New("package receipt unavailable")}
  name:=filepath.Base(c.QueuePath)
+ if s.Config.SharedServerEnabled&&agentPrivatePackageRuntimeName(name){return nil,"",errors.New("private runtime requires owner-bound package lookup")}
  candidates:=[][]string{{"patchs",name},{"patchs","patched",name}}
  // Shared private runs must not resolve digest-only aliases belonging
  // to another user. Local failed retirement retains its old behavior.

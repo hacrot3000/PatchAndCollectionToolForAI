@@ -300,6 +300,9 @@ func (s *Server) agentChatExecutionAPI(w http.ResponseWriter, r *http.Request, i
 		view["verified_result"] = scrubAIContext(record.Result, 4000)
 	}
 	if s.Config.SharedServerEnabled{
+        if agentPrivatePackageStagedName(filepath.Base(record.QueuePath)){
+            view["private_recovery"]=s.agentPrivateRecoveryView(owner,id,*record)
+        }
         if intent,final,ok:=s.boundSharedAgentFinal(owner,id,*record);ok{
             view["durable_native_result"]=json.RawMessage(final.Result)
             view["durable_observed_at"]=final.ObservedAt
