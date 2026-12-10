@@ -303,3 +303,34 @@ func TestAgentCLP20PatchFeedbackResumeRevocationWinsEgressCAS(t *testing.T){
   if _,_,err=store.PreparedProviderPayload(id,"local");!errors.Is(err,agentchat.ErrInvalidSession){t.Fatal("blocked request remained replayable")}
  })}
 }
+
+
+func TestAgentPreparedStatusOnlyRecoveryNeverRegistersTools(t *testing.T){
+ for _,oldWire:=range []bool{false,true}{
+  name:="tool_free";if oldWire{name="stale_tool_schema"}
+  t.Run(name,func(t *testing.T){
+   s,id:=newAgentConversationFixture(t,"stateless")
+   store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+   x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+   p:=agentProviderFixture()
+   x.History=append(x.History,agentchat.HistoryItem{Type:"user",Content:agentchat.AmbiguousTurnStatusCheckMessage})
+   x.Status="requesting_ai"
+   wire:=map[string]any{"model":p.Models[0].ID,"input":"status only"}
+   if oldWire{wire["tools"]=[]any{map[string]any{"type":"function","name":"taskdeck_collect_workspace"}}}
+   payload,err:=json.Marshal(wire);if err!=nil{t.Fatal(err)}
+   if err=prepareAgentProviderRun(store,&x,"message","",p,p.Models[0],payload);err!=nil{t.Fatal(err)}
+   if _,err=store.Save(x,x.Revision);err!=nil{t.Fatal(err)}
+   calls:=0
+   s.AgentChatCall=func(context.Context,agentchat.ProviderConfig,string,[]byte)(agentchat.ResponsesResult,error){
+    calls++
+    return agentchat.ResponsesResult{ResponseID:"unexpected-tool",Calls:[]agentchat.FunctionCall{{CallID:"bad",Name:"taskdeck_collect_workspace",Arguments:"{}"}}},nil
+   }
+   s.agentReconcilePendingOnStartup(context.Background())
+   if !s.resumePreparedAgentProviderRun(context.Background(),store,id){t.Fatal("prepared status-only check was not inspected")}
+   got,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+   wantCalls,wantPhase:=1,"completed";if oldWire{wantCalls,wantPhase=0,"blocked"}
+   if calls!=wantCalls||got.Status!="failed"||got.ProviderRun.Phase!=wantPhase||len(got.ToolCalls)!=0{t.Fatalf("status-only fence lost: calls=%d state=%s run=%+v",calls,got.Status,got.ProviderRun)}
+   if s.resumePreparedAgentProviderRun(context.Background(),store,id){t.Fatal("terminal status check replayed")}
+  })
+ }
+}
