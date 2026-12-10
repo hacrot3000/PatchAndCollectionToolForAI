@@ -169,3 +169,23 @@ test('queued split input is discarded when split membership changes',async()=>{
  await h.drain();
  assert.deepEqual(h.requests,[]);
 });
+
+
+test('actual split tree membership traverses all nested leaves without including other roots',()=>{
+ const split=fs.readFileSync(path.join(__dirname,'web/featuremods/split.js'),'utf8');
+ const c=split.indexOf('function containsID('),ce=split.indexOf('\n}',c)+2;
+ const a=split.indexOf('function leafIDs('),b=split.indexOf('function findParentSplit(',a);
+ assert.ok(c>=0&&ce>c&&a>=0&&b>a);
+ const leaf=id=>({type:'leaf',id});
+ const pair=(first,second)=>({type:'split',first,second});
+ const roots=[pair(leaf('one'),pair(leaf('two'),leaf('three'))),pair(leaf('four'),leaf('five'))];
+ const views=new Map(['one','two','three','four','five','outside'].map(id=>[id,{meta:{id}}]));
+ const members=new Function('roots','app','splitSupported',split.slice(c,ce)+'\n'+split.slice(a,b)+'\nreturn groupMemberIDs;')(roots,{views},true);
+ assert.deepEqual(members('three'),['one','two','three']);
+ assert.deepEqual(members('four'),['four','five']);
+ assert.deepEqual(members('outside'),[]);
+ views.get('two').closed=true;
+ assert.deepEqual(members('one'),['one','three']);
+ views.delete('three');
+ assert.deepEqual(members('one'),[]);
+});
