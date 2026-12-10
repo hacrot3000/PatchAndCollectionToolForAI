@@ -24,6 +24,7 @@ const (
 	broadcastModeNone  = "none"
 	broadcastModeAll   = "all"
 	broadcastModeGroup = "group"
+	broadcastModeSplit = "split"
 )
 
 var broadcastPresetIDs = map[string]struct{}{
@@ -66,7 +67,7 @@ func defaultBroadcastState() broadcastState {
 
 func validBroadcastMode(mode string) bool {
 	switch mode {
-	case broadcastModeNone, broadcastModeAll, broadcastModeGroup:
+	case broadcastModeNone, broadcastModeAll, broadcastModeGroup, broadcastModeSplit:
 		return true
 	default:
 		return false
