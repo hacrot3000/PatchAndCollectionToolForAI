@@ -278,6 +278,33 @@ func truncateTurnUTF8(s string,n int)string{
  for !utf8.ValidString(s)&&len(s)>0{s=s[:len(s)-1]}
  return s
 }
+// A terminal NEXT label is an explicit report convention used by providers
+// that omit the progress fence. Require a concrete work action, not a
+// bare label, an example inside a code block or a request to wait.
+var nextReportLabel=regexp.MustCompile("(?i)^(?:[-+*][ \t]+)?(?:\\*\\*|__)?next(?:\\*\\*|__)?[ \t]*[:：](?:\\*\\*|__)?[ \t]*(.+)$")
+var nextReportWork=regexp.MustCompile("(?i)^(?:[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+[ \t]*[:：—–-][ \t]*)?(?:collect|read|inspect|review|audit|verify|implement|fix|update|check|test|build|refactor|investigate|continue|đọc|kiểm tra|rà soát|thu thập|triển khai|sửa|cập nhật|xác minh|tiếp tục)[ \t]+\\S")
+
+func terminalNextReportAction(text string)string{
+ lines:=strings.Split(strings.TrimSpace(text),"\n")
+ fence:=""
+ for _,line:=range lines{
+  line=strings.TrimSpace(line)
+  for _,marker:=range []string{"```","~~~"}{
+   if strings.HasPrefix(line,marker){
+    if fence==""{fence=marker}else if fence==marker{fence=""}
+    break
+   }
+  }
+ }
+ if fence!=""{return ""}
+ last:=strings.TrimSpace(lines[len(lines)-1])
+ match:=nextReportLabel.FindStringSubmatch(last)
+ if len(match)!=2{return ""}
+ action:=strings.TrimSpace(match[1])
+ if !nextReportWork.MatchString(action){return ""}
+ return truncateTurnUTF8(action,500)
+}
+
 func boundedNextAction(text string)string{
  lines:=strings.Split(text,"\n")
  for i:=len(lines)-1;i>=0;i--{
@@ -322,6 +349,7 @@ func AnalyzeTurnText(text string)*TurnContinuation{
   // precedence over a closing claim inside a progress report.
   tail:=turnReportTail(text)
   remaining:=withoutReportedBlockers(tail)
+  labeledNext:=terminalNextReportAction(text)
   switch {
   case hasHardTurnBlocker(remaining):
    c.Disposition=TurnBlocked
@@ -339,6 +367,9 @@ func AnalyzeTurnText(text string)*TurnContinuation{
   case progressIncomplete.MatchString(tail):
    c.Disposition=TurnNeedsContinuation
    c.Reason="incomplete_progress_report"
+  case labeledNext!=""&&!progressComplete.MatchString(remaining):
+   c.Disposition=TurnNeedsContinuation
+   c.Reason="next_action_in_report"
   case progressNext.MatchString(tail):
    c.Disposition=TurnInProgress
    c.Reason="next_action_in_report"
@@ -352,6 +383,7 @@ func AnalyzeTurnText(text string)*TurnContinuation{
    c.Reason="unknown_model_turn"
   }
   c.NextAction=boundedNextAction(tail)
+  if labeledNext!=""{c.NextAction=labeledNext}
   if c.NextAction==""&&c.Reason=="unfinished_action_announcement"{
    c.NextAction=leadingTaskAction(text)
   }
@@ -394,7 +426,13 @@ func EffectiveTurnContinuation(x Session)*TurnContinuation{
  last:=x.History[len(x.History)-1]
  if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=old.ResponseDigest{return old}
  _,declared:=parseDeclaredTurnProgress(last.Content)
- if unknown&&!declared{return old}
+ if unknown&&!declared{
+  // Recover only the exact canonical latest report with an explicit
+  // actionable NEXT label; never reinterpret arbitrary UNKNOWN prose.
+  if terminalNextReportAction(last.Content)==""||x.ProviderRun!=nil&&x.ProviderRun.Phase!="completed"{return old}
+  corrected:=AnalyzeTurnText(last.Content)
+  if corrected.Disposition!=TurnNeedsContinuation||corrected.Reason!="next_action_in_report"{return old}
+ }
  if scoped{
   if declared||x.ProviderRun!=nil&&x.ProviderRun.Phase!="completed"{return old}
   corrected:=AnalyzeTurnText(last.Content)
