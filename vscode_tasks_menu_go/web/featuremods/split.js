@@ -84,6 +84,13 @@ function leafIDs(node,out=[]){
   leafIDs(node.first,out);leafIDs(node.second,out);return out;
 }
 function findRoot(id){return roots.find(root=>containsID(root,id))||null;}
+// Membership is the whole tree, not just the immediate pair or active root.
+function groupMemberIDs(id){
+  const root=splitSupported&&id?findRoot(id):null;
+  if(!root)return [];
+  const ids=[...new Set(leafIDs(root,[]))].filter(member=>{const view=app.views.get(member);return view&&!view.closed&&view.meta?.id===member;});
+  return ids.length>1&&ids.includes(id)?ids:[];
+}
 function findParentSplit(node,id,parent=null){
   if(!node)return null;
   if(node.type==='leaf')return node.id===id?parent:null;
@@ -670,4 +677,4 @@ function retargetSession(oldID,newID){
   saveState();syncForActive();updateButtons();
 }
 
-globalThis.TaskMenuSplit={retargetSession,getState,getGroups,restoreProjectSplit,restoreProjectGroups,swapSplitView,moveTerminalToSide,moveToSplitGroup,splitGroupTargetsFor,clearSplit,clearAll,clearPresentation,syncForActive,suspendFocusTracking,resumeFocusTracking,isSupported:()=>splitSupported};
+globalThis.TaskMenuSplit={retargetSession,getState,getGroups,groupMemberIDs,restoreProjectSplit,restoreProjectGroups,swapSplitView,moveTerminalToSide,moveToSplitGroup,splitGroupTargetsFor,clearSplit,clearAll,clearPresentation,syncForActive,suspendFocusTracking,resumeFocusTracking,isSupported:()=>splitSupported};
