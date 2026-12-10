@@ -33,7 +33,7 @@ function harness({mode='all',groupID='',confirm=true}={}){
  const actions=create(app,state,inputQueues,inputHooks,
   ()=>confirm,()=>2,()=>{},error=>warnings.push(error),{confirm:()=>confirm});
  actions.installInputHook(source);
- return {actions,source,requests,warnings,handlers,
+ return {actions,source,requests,warnings,handlers,state,
   async drain(){
    await inputQueues.get('one');
   },
@@ -92,4 +92,52 @@ test('stopped source cannot enqueue completion',async()=>{
  const h=harness();h.source.meta.status='exited';
  assert.equal(h.actions.forwardCompletion(h.source,' -la'),false);
  assert.deepEqual(h.requests,[]);
+});
+
+
+test('queued keys cannot move to a retargeted terminal',async()=>{
+ const h=harness();
+ h.typed('x');
+ h.source.meta.id='replacement';
+ await h.drain();
+ assert.deepEqual(h.requests,[]);
+});
+test('queued keys cannot move to a changed group or mode',async()=>{
+ const h=harness({mode:'group',groupID:'Local'});
+ h.typed('x');
+ h.state.assignments.one='LIVE';
+ await h.drain();
+ assert.deepEqual(h.requests,[]);
+ h.typed('y');
+ h.state.mode='all';
+ await h.drain();
+ assert.deepEqual(h.requests,[]);
+});
+test('read-only terminal cannot originate group input',async()=>{
+ const h=harness({mode:'group',groupID:'LIVE'});
+ h.source.tabReadOnly=true;
+ h.typed('x');
+ assert.equal(h.actions.forwardCompletion(h.source,' -la'),false);
+ assert.deepEqual(h.requests,[]);
+});
+test('state polls and assignments are serialized and duplicate polls coalesce',async()=>{
+ const begin=bcast.indexOf('function serializeStateOperation(operation){');
+ const end=bcast.indexOf('function closeDialog(',begin);
+ assert.ok(begin>=0&&end>begin);
+ const make=new Function('app','applyState',`let stateOperations=Promise.resolve(),refreshPending=null,state={};\n`+
+  bcast.slice(begin,end)+`\nreturn {refreshState,mutate};`);
+ let finishPoll;
+ const events=[];
+ const ops=make({sharedMode:false,jsonFetch:async(url,options)=>{
+  if(!options){events.push('GET');return new Promise(resolve=>{finishPoll=resolve;});}
+  events.push('POST');return {assignments:{one:'Local'}};
+ }},value=>events.push(value.assignments.one));
+ const poll=ops.refreshState();
+ const duplicate=ops.refreshState();
+ const write=ops.mutate({action:'assign',session_id:'one',group_id:'Local'});
+ await Promise.resolve();
+ assert.deepEqual(events,['GET']);
+ finishPoll({assignments:{one:'LIVE'}});
+ await Promise.all([poll,duplicate,write]);
+ assert.deepEqual(events,['GET','LIVE','POST','Local']);
 });
