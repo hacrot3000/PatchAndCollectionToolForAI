@@ -29,14 +29,14 @@ func TestAgentSharedConversationIsolationThroughAuthenticatedHTTP(t *testing.T){
  alice,e:=s.Identity.UserByUsername(ctx,"alice");if e!=nil{t.Fatal(e)}
  project,e:=s.Identity.ProjectByKey(ctx,s.Config.SharedProjectID);if e!=nil{t.Fatal(e)}
  member,e:=s.Identity.ProjectMember(ctx,project.ID,alice.ID);if e!=nil{t.Fatal(e)}
- for _,name:=range []string{"bob","charlie"}{
+ for _,name:=range []string{"bob","charlie","dave"}{
   now:=time.Now()
   if e=s.Identity.CreateUser(ctx,identity.User{ID:identity.ID(name),Username:name,PasswordHash:alice.PasswordHash,Enabled:true,CreatedAt:now,UpdatedAt:now});e!=nil{t.Fatal(e)}
   m:=member;m.UserID=identity.ID(name)
   if e=s.Identity.UpsertProjectMember(ctx,m);e!=nil{t.Fatal(e)}
  }
- if e=s.Identity.SetMemberPermission(ctx,identity.MemberPermission{ProjectID:project.ID,UserID:"charlie",PermissionID:identity.PermissionSettingsRead,Effect:identity.PermissionDeny});e!=nil{t.Fatal(e)}
- ca:=sharedAPILogin(t,s,"alice");cb:=sharedAPILogin(t,s,"bob");cc:=sharedAPILogin(t,s,"charlie")
+ if e=s.Identity.SetMemberPermission(ctx,identity.MemberPermission{ProjectID:project.ID,UserID:"dave",PermissionID:identity.PermissionSettingsRead,Effect:identity.PermissionDeny});e!=nil{t.Fatal(e)}
+ ca:=sharedAPILogin(t,s,"alice");cb:=sharedAPILogin(t,s,"bob");cc:=sharedAPILogin(t,s,"charlie");cd:=sharedAPILogin(t,s,"dave")
  now:=time.Now()
  otherProject,e:=s.Identity.EnsureProject(ctx,identity.Project{ID:"agent-shares-other",Key:"agent-shares-other",DisplayName:"Other",Enabled:true,CreatedAt:now,UpdatedAt:now});if e!=nil{t.Fatal(e)}
  m:=member;m.ProjectID=otherProject.ID
@@ -107,12 +107,19 @@ func TestAgentSharedConversationIsolationThroughAuthenticatedHTTP(t *testing.T){
  want(call(h,ca,http.MethodPut,sharePath,map[string]any{"usernames":[]string{"bob"},"expected_revision":0,"confirm_share":true}),200)
  want(call(h,cb,http.MethodGet,sharePath,nil),200)
  want(call(h,cc,http.MethodGet,sharePath,nil),404)
+ // A permission-denied project member is rejected independently of share ACL.
+ want(call(h,cd,http.MethodGet,sharePath,nil),403)
+ want(call(h,cd,http.MethodGet,"/api/agent/shares",nil),403)
  want(call(h,ca,http.MethodPut,sharePath,map[string]any{"public":true,"expected_revision":1,"confirm_share":true}),200)
  for _,c:=range []*http.Cookie{ca,cb,cc}{
   w:=call(h,c,http.MethodGet,"/api/agent/shares",nil);want(w,200)
   if !strings.Contains(w.Body.String(),a.ID)||strings.Contains(w.Body.String(),b.ID){t.Fatal("public catalog not scoped")}
  }
  view:=call(h,cc,http.MethodGet,sharePath,nil);want(view,200)
+ // Public share is visible to ordinary project members, not principals
+ // explicitly denied the current transcript read permission.
+ want(call(h,cd,http.MethodGet,sharePath,nil),403)
+ want(call(h,cd,http.MethodGet,"/api/agent/shares",nil),403)
  if !strings.Contains(view.Body.String(),"private-a-goal")||strings.Contains(view.Body.String(),"fixture-key-a")||strings.Contains(view.Body.String(),"fixture-response-"){t.Fatal("unsafe shared view")}
  want(call(h,nil,http.MethodGet,sharePath,nil),401)
  want(call(oh,co,http.MethodGet,sharePath,nil),404)
@@ -131,6 +138,7 @@ func TestAgentSharedConversationIsolationThroughAuthenticatedHTTP(t *testing.T){
  want(call(h,ca,http.MethodPut,sharePath,map[string]any{"public":false,"expected_revision":2}),200)
  want(call(h,cb,http.MethodGet,sharePath,nil),404)
  want(call(h,cb,http.MethodPost,sharePath,importBody),404)
+ want(call(h,cd,http.MethodPost,sharePath,importBody),403)
  if _,e=store.Get(copied.ID,b.Owner);e!=nil{t.Fatal("revocation destroyed independent recipient journal")}
  // Synthetic canonical receipt: no native worker or provider invocation.
  a,e=store.Get(a.ID,a.Owner);if e!=nil{t.Fatal(e)}
