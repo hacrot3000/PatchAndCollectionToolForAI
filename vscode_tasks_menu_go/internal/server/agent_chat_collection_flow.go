@@ -195,6 +195,9 @@ func (s *Server) agentChatRunCollection(
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "refresh_automation", Round: round + 1, Cause: settingsErr}
 		}
 		x.RefreshAutomation(latest)
+		// Only a live local continuation grant removes the repair-round cap.
+		// It cannot authorize a native operation or bypass the per-tool guards.
+		unlimitedRepair := !s.Config.SharedServerEnabled && toolAvailable && agentchat.CollectionReplanAllowed(*x)
 		if !manifest && !dbWrite && x.AutoCollection != nil && !*x.AutoCollection && (!typed || x.Owner!="local" || s.Config.SharedServerEnabled) {
 			// Explicit opt-out: do not access workspace contents, even for a
 			// read-only model request. Finish with an actionable message.
@@ -393,16 +396,16 @@ func (s *Server) agentChatRunCollection(
 				consecutiveRepairs++
 				code,message,ok:=agentCollectionRepairError(observed)
 				if !ok{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"manifest_diagnostic",Round:round+1,Cause:errors.New("invalid manifest repair diagnostic")}}
-				observed=agentCollectionRepairFeedback(code,message,consecutiveRepairs)
+				observed=agentCollectionRepairFeedback(code,message,consecutiveRepairs,unlimitedRepair)
 			}else if agentNonretryableNativeDenial(observed){consecutiveRepairs++}
-			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget || manifestRounds>32
+			repairExhausted=(!unlimitedRepair||agentNonretryableNativeDenial(observed))&&(consecutiveRepairs>agentCollectionRepairBudget || manifestRounds>32)
 		} else if dbWrite {
 			if agentDBReceiptStatus(observed)!="PASS"{consecutiveRepairs++}else{consecutiveRepairs=0}
 			repairExhausted=consecutiveRepairs>agentCollectionRepairBudget||databaseRounds>32
 		} else if code, message, repair := agentCollectionRepairError(observed); repair {
 			consecutiveRepairs++
-			observed = agentCollectionRepairFeedback(code, message, consecutiveRepairs)
-			repairExhausted = consecutiveRepairs > agentCollectionRepairBudget
+			observed = agentCollectionRepairFeedback(code, message, consecutiveRepairs, unlimitedRepair)
+			repairExhausted = (!unlimitedRepair||!agentReliabilityRepairable(observed))&&consecutiveRepairs > agentCollectionRepairBudget
 			x.AppendEvent("collect_schema_repair", "requesting_ai", callID, fmt.Sprintf("attempt=%d code=%s", consecutiveRepairs, code))
 		} else if agentNonretryableNativeDenial(observed){
 			consecutiveRepairs++
@@ -412,7 +415,7 @@ func (s *Server) agentChatRunCollection(
 			manifestRounds=0
 		}
 		// Only the new pre-execution denial is annotated; canonical history and
-		// native repair budgets remain unchanged.
+		// existing authority and no-execution receipt checks remain unchanged.
 		if typed && !dbWrite { observed = agentEscalateRepairReceipt(x.History,callID,observed,x.ProviderID,x.ModelID) }
 		var next agentchat.HistoryItem
 		if typed {
@@ -501,7 +504,7 @@ func (s *Server) agentChatRunCollection(
 				// and PREPARED/SENDING consent checks for this continuation.
 				forceStateless = true
 				clearProviderRefs = true
-				recoveryAdvice = " Collection progress advisory: repeated verified evidence. The bounded replan reservation is spent. The owner allows continued no-plan work. Use the exact current receipt, change strategy or finish when appropriate; no replay or new permission."
+				recoveryAdvice = " Collection progress advisory: repeated verified evidence. The bounded replan reservation is spent. The owner allows continued work. Use the exact current receipt, change strategy or finish when appropriate; no replay or new permission."
 			}
 		}
 		if fallback {

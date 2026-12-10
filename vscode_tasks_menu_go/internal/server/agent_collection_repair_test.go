@@ -457,3 +457,16 @@ func TestAgentAmbiguousRouteRepairDoesNotChangeTarget(t *testing.T){
  if err:=json.Unmarshal([]byte(raw),&receipt);err!=nil{t.Fatal(err)}
  if receipt.Validation.Example!=""||!strings.Contains(receipt.Validation.Expected,"literal argv token")||!strings.Contains(receipt.Error.Action,"preserve local mode")||!strings.Contains(receipt.Error.Action,"No new authorization"){t.Fatal(raw)}
 }
+
+// A live owner-authorized continuation may exceed the old schema repair
+// budget, while every rejected native operation remains unexecuted.
+func TestAgentUnlimitedCollectionRepairFeedback(t *testing.T){
+ for _,attempt:=range []int{1,5,33,1000}{
+  for _,code:=range []string{"COLLECT_SCHEMA_INVALID","AI_MANIFEST_INVALID"}{
+   raw:=agentCollectionRepairFeedback(code,"action[1].paths must be a non-empty array",attempt,true)
+   if !agentReliabilityRepairable(raw)||strings.Contains(raw,"Last automatic repair opportunity")||strings.Contains(raw,"budget exhausted"){t.Fatalf("count capped safe repair %s/%d: %s",code,attempt,raw)}
+  }
+ }
+ raw:=agentCollectionRepairFeedback("COLLECTION_NO_PROGRESS","already inspected",1000,true)
+ if agentReliabilityRepairable(raw){t.Fatal("previous execution misrepresented as a safe rejection")}
+}

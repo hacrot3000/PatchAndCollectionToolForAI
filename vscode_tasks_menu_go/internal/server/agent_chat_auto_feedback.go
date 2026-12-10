@@ -57,7 +57,8 @@ func agentRepairableDenialOutput(output string) bool {
 
 // Legacy bounded repair budget and exact-repeat brake. Unlimited retry with
 // live automation consent may attempt distinct, safely rejected proposals;
-// the exact same rejected operation still has a bounded repair budget.
+// even repeated verified no-execution denials remain advisory under that grant.
+// Missing provenance, nonretryable receipts and bounded retry modes keep their fences.
 const agentMaxConsecutiveDenials = 3
 
 func agentConsecutiveDenialOutputs(history []agentchat.HistoryItem) int {
@@ -197,6 +198,7 @@ func agentUCERepeatsAcrossReads(history []agentchat.HistoryItem,target agentchat
  return repeats
 }
 func agentDenialRepairBlock(w agentDenialWindow,unlimited bool)string{
+ if unlimited&&w.Unmatched==0{return ""}
  if w.Repeats>=agentMaxConsecutiveDenials{return "repair_repeated_denial"}
  if w.Repeats+w.Unmatched>=agentMaxConsecutiveDenials{return "repair_unverified_history_limit"}
  if !unlimited&&w.Count>=agentMaxConsecutiveDenials{return "repair_limit_reached"}

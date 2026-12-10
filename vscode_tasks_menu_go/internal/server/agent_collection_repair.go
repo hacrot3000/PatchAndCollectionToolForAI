@@ -26,7 +26,8 @@ func agentCollectionRepairError(observed string) (string,string,bool) {
  return "","",false
 }
 
-func agentCollectionRepairFeedback(code,message string,attempt int) string {
+func agentCollectionRepairFeedback(code,message string,attempt int,unlimited ...bool) string {
+ uncapped:=len(unlimited)>0&&unlimited[0]&&code!="COLLECTION_NO_PROGRESS"
  field:=agentCollectionFieldPattern.FindString(message)
  expected:="Use the required/allowed fields in the current native COLLECT schema."
  example:=""
@@ -95,7 +96,7 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  if code=="AI_MANIFEST_INVALID"||code=="AI_MANIFEST_UNAVAILABLE"{action="No document delivered. Correct the requested name/part; request catalog once if unknown, then the exact available document part. Do not repeat an unavailable request or switch to unrelated help."}
  if attempt>=2 && code!="AI_MANIFEST_INVALID" && code!="AI_MANIFEST_UNAVAILABLE" {action+=" Consult only missing grammar via taskdeck_ai_manifest with arguments {\"name\":\"UCC\"}; do not repeat already delivered help. Then repair the same operation."}
  if attempt>=3 && code!="AI_MANIFEST_INVALID" && code!="AI_MANIFEST_UNAVAILABLE" {action+=" Submit only one small native action at a time."}
- if attempt>=4 {action+=" Last automatic repair opportunity: correct the original request if a distinct valid correction exists, or checkpoint unresolved work without claiming completion."}
+ if !uncapped&&attempt>=4 {action+=" Last automatic repair opportunity: correct the original request if a distinct valid correction exists, or checkpoint unresolved work without claiming completion."}
  if misplacedRoute {
   action="Pre-execution ambiguous routing/argv. Correct only the rejected original command after verifying its intended target and execution mode. If SSH routing was intended, use explicit transport=ssh, exact saved profile_name and read mode only if the original request was an authorized SSH read. Otherwise preserve local mode and literal argv. No new authorization, no fallback, no replay of completed or UNKNOWN work."
  }else if sshRepair {
@@ -105,13 +106,18 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  if dbRepair {
   shape:="serialize it as one JSON object immediately after db in c";if !compact{shape="place it in one native database_select action inside actions"}
   action="Pre-execution SELECT rejection, not a database execution/test FAIL. Reuse the verified SELECT AST, "+shape+", and replace placeholder profile/table/column/value with verified values. Correct only the read query within retry budget. Do not rerun a completed command or battle; no PATCH, write permission, shell or SQL fallback. Request only missing Manifest document parts; do not repeat identical help requests."
-  if attempt>=agentCollectionRepairBudget {action+=" Last repair opportunity; checkpoint missing evidence if no distinct valid correction remains."}
+  if !uncapped&&attempt>=agentCollectionRepairBudget {action+=" Last repair opportunity; checkpoint missing evidence if no distinct valid correction remains."}
  }
  if code=="COLLECT_SCHEMA_INVALID"&&strings.Contains(message,"executable outside read-only whitelist"){
   action="Preflight rejected before execution: this is not a test FAIL. Check the ORIGINAL command action and currently advertised schema. If execution was missing or misplaced, correct it in a fresh native COLLECT request for the same case, with current consent and the existing repair budget. If execution=run was already correct, do not resend equivalent calls: use available read-only runtime/version diagnostics or report the precise installed contract/runtime mismatch. No PATCH/UCE/shell bypass. Respect explicit owner stop-on-tool-error instructions."
-  if attempt>=agentCollectionRepairBudget {action+=" Last automatic repair opportunity; checkpoint the unresolved case if no distinct valid correction exists."}
+  if !uncapped&&attempt>=agentCollectionRepairBudget {action+=" Last automatic repair opportunity; checkpoint the unresolved case if no distinct valid correction exists."}
  }
- allowed:=attempt<=agentCollectionRepairBudget
+ if uncapped {
+  action=strings.ReplaceAll(action," within retry budget","")
+  action=strings.ReplaceAll(action," and the existing repair budget","")
+  if attempt>=agentCollectionRepairBudget{action+=" Prior corrections failed: change the approach using the actual diagnostic, do not resend an equivalent rejected request. Continue other feasible work or report a real blocker."}
+ }
+ allowed:=uncapped||attempt<=agentCollectionRepairBudget
  if !allowed {action="Automatic Collection repair budget exhausted; resume from the preserved conversation checkpoint. This rejected call provided no evidence."}
  // NO_PROGRESS may refer to a previously executed valid read, so do not
  // claim that it was never queued. Only schema preflight proves no queue.

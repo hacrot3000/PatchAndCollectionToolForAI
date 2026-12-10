@@ -448,7 +448,7 @@ func TestAgentUnlimitedRepairWindowUsesExactCallsAndModelScope(t *testing.T){
  x.History=x.History[:len(x.History)-1]
  for _,id:=range []string{"same1","same2","same3"}{add(id,`{ "e" : "bad-five" }`,"composer")}
  x.History=append(x.History,pending)
- if _,reason:=agentAutoFeedbackAdmission(x);reason!="repair_repeated_denial"{t.Fatalf("repeat reason %s",reason)}
+ if _,reason:=agentAutoFeedbackAdmission(x);reason!=""{t.Fatalf("verified no-execution repeats stopped unlimited feedback: %s",reason)}
  // Existing owner-selected model may receive the unsent exact old receipt.
  x.NextSelection=&agentchat.ProviderSelection{ProviderID:"provider",ModelID:"sol"}
  if w:=agentFeedbackRepairWindow(x,x.ToolCalls[0]);w.Count!=0{t.Fatalf("old model leaked repair count: %+v",w)}
