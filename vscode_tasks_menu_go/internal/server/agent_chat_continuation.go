@@ -48,6 +48,19 @@ func (s *Server) autoContinueConversationOne(ctx context.Context,store *agentcha
  original,err:=store.Get(id,"local")
  if err!=nil||original.Workspace!=s.Workspace||agentDBUnconfirmedSinceOwnerMessage(original)||
   !agentchat.StandaloneAutoContinueCandidate(original){return}
+ if original.Status=="failed"{
+  release,ok:=s.lockAgentTurn("local",id)
+  if !ok{return}
+  fresh,getErr:=store.Get(id,"local")
+  if getErr!=nil||fresh.Workspace!=s.Workspace||agentDBUnconfirmedSinceOwnerMessage(fresh)||
+   !agentchat.RecoverRejectedStatusCheck(&fresh){
+   release();return
+  }
+  fresh.AppendEvent("status_check_format_recovered",fresh.Status,"","canonical_zero_call_response")
+  original,err=store.Save(fresh,fresh.Revision)
+  release()
+  if err!=nil||!agentchat.StandaloneAutoContinueCandidate(original){return}
+ }
  original.Continuation=agentchat.EffectiveTurnContinuation(original)
  c:=original.Continuation
  requestID:=fmt.Sprintf("conversation-%s-r%d",id,original.Revision)

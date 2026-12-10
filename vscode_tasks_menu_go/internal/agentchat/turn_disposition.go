@@ -782,6 +782,9 @@ func StandaloneContinuationGranted(x Session)bool{
 }
 
 func StandaloneAutoContinueCandidate(x Session)bool{
+ // A copy exposes recoverability to the worker/UI without journal writes.
+ // The scheduler commits the same repair under its normal turn lock.
+ if x.Status=="failed"{RecoverRejectedStatusCheck(&x)}
  c:=EffectiveTurnContinuation(x)
  if !StandaloneContinuationGranted(x)||x.TaskPlan!=nil||x.Owner!="local"||x.Archived||
   x.Status!="completed"||c==nil||
@@ -854,4 +857,43 @@ func StatusCheckCollectionRecovery(x Session)bool{
   if native>0&&observed>native&&checked>observed{return true}
  }
  return false
+}
+
+ // RecoverRejectedStatusCheck repairs an old local formatting rejection.
+ // The old finalizer persisted the raw response but left stale continuation
+ // metadata. Only a completed provider turn with a durable zero-call
+ // rejection marker may be repaired; a real tool call or later failure
+ // must never be inferred away. No provider or native execution occurs.
+func RecoverRejectedStatusCheck(x *Session)bool{
+ if x==nil||x.Owner!="local"||x.Archived||x.TaskPlan!=nil||!x.AutoContinueText||
+  x.Status!="failed"||x.PendingUserTurn!=nil||HasUnresolvedWork(*x)||!StandaloneStatusCheckTurn(*x)||
+  x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||len(x.History)<2{return false}
+ n:=len(x.History)
+ marker,last:=x.History[n-2],x.History[n-1]
+ if marker.Type!="user"||marker.OriginRunID!=""||!IsStandaloneStatusCheckMessage(marker.Content)||
+  last.Type!="assistant"||last.OriginRunID!=""{return false}
+ d,ok:=parseStandaloneStatusCheckResponse(last.Content)
+ if !ok||(d.Status!=TurnInProgress&&d.Status!=TurnNeedsContinuation){return false}
+ for _,call:=range x.ToolCalls{
+  if (call.Status=="done"||call.Status=="error"||call.Status=="rejected")&&
+   (!call.FeedbackSent||call.FeedbackStatus!="acknowledged"){return false}
+ }
+ // The event belongs to the current completed provider run. Later
+ // telemetry is allowed; later lifecycle transitions are not.
+ found:=false
+ for i:=len(x.Events)-1;i>=0;i--{
+  ev:=x.Events[i]
+  if ev.Kind=="clp_http_attempt"{continue}
+  if ev.Kind!="status_check_rejected"||ev.Status!="failed"||ev.CallID!=""||
+   ev.At.Before(x.ProviderRun.CreatedAt)||ev.At.After(x.ProviderRun.UpdatedAt)||
+   (ev.Detail!="calls=0;sha256="+turnHash("null")&&ev.Detail!="calls=0;sha256="+turnHash("[]")){return false}
+  found=true;break
+ }
+ if !found{return false}
+ oldRepeated:=0
+ if x.Continuation!=nil{oldRepeated=x.Continuation.RepeatedTurns}
+ if !RecordStandaloneStatusCheckDisposition(x,last.Content){return false}
+ x.Continuation.RepeatedTurns=oldRepeated
+ x.Status="completed"
+ return true
 }

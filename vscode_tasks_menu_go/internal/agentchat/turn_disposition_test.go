@@ -1,6 +1,7 @@
 package agentchat
 
 import (
+ "time"
  "strings"
  "encoding/json"
  "unicode/utf8"
@@ -772,4 +773,24 @@ func TestStatusOnlyJSONPresentationVariants(t *testing.T){
  }
  for _,bad:=range []string{raw+raw,"Example:\n"+raw,`{"status":"IN_PROGRESS","status":"CLAIMED_COMPLETE","next_action":"x"}`,`{"status":"IN_PROGRESS","next_action":null}`,`{"status":"IN_PROGRESS","next_action":" "}`,`{"status":"IN_PROGRESS","next_action":"x","tools":[]}`,`{"status":"UNKNOWN","next_action":"x"}`} {if ValidStandaloneStatusCheckResponse(bad){t.Fatal("invalid status admitted",bad)}}
  if AnalyzeTurnText(raw).Reason=="model_progress_metadata_unverified"{t.Fatal("ordinary JSON sample promoted to task status")}
+}
+
+func TestRecoverRejectedStatusCheckFromOldJournal(t *testing.T){
+ now:=time.Now().UTC()
+ const report="\x60\x60\x60json\n{\"status\":\"IN_PROGRESS\",\"next_action\":\"Tiếp tục WS-01.04: COLLECT đúng card\"}\n\x60\x60\x60"
+ fixture:=func()Session{return Session{Owner:"local",Status:"failed",AutoContinueText:true,
+  ProviderRun:&ProviderRun{Kind:"message",Phase:"completed",CreatedAt:now.Add(-time.Second),UpdatedAt:now},
+  Continuation:&TurnContinuation{Disposition:TurnUnknown,Reason:"unknown_model_turn",NoProgressTurns:100,RepeatedTurns:9},
+  History:[]HistoryItem{{Type:"user",Content:UnknownCollectionStatusCheckMessage},{Type:"assistant",Content:report}},
+  Events:[]SessionEvent{{Seq:9655,At:now,Kind:"status_check_rejected",Status:"failed",Detail:"calls=0;sha256="+turnHash("null")},{Seq:9656,At:now,Kind:"clp_http_attempt",Status:"failed"}}}}
+ x:=fixture()
+ if !StandaloneAutoContinueCandidate(x)||x.Status!="failed"||x.Continuation.Disposition!=TurnUnknown{t.Fatal("read-only recovery candidate changed or failed")}
+ if !RecoverRejectedStatusCheck(&x)||x.Status!="completed"||x.Continuation.Disposition!=TurnInProgress||x.Continuation.NoProgressTurns!=100||x.Continuation.RepeatedTurns!=9||x.History[1].Content!=report||RecoverRejectedStatusCheck(&x){t.Fatal("recovery not exact/one-shot",x.Continuation)}
+ for _,tc:=range []struct{name string;mutate func(*Session)}{
+ {"opt out",func(y *Session){y.AutoContinueText=false}},{"cancelled",func(y *Session){y.Status="cancelled"}},
+ {"unexpected calls",func(y *Session){y.Events[0].Detail="calls=1;sha256="+turnHash("null")}},{"unknown provider",func(y *Session){y.ProviderRun.Phase="unknown"}},
+ {"stale event",func(y *Session){y.Events[0].At=now.Add(-time.Hour)}},{"later failure",func(y *Session){y.Events=append(y.Events,SessionEvent{Kind:"tool_failed"})}},
+ {"ordinary prompt",func(y *Session){y.History[0].Content="ordinary prompt"}},{"foreign",func(y *Session){y.Owner="other"}},
+ {"pending",func(y *Session){y.ToolCalls=[]ToolCallRecord{{CallID:"pending",Status:"running"}}}},
+ }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if RecoverRejectedStatusCheck(&y)||StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery")}})}
 }
