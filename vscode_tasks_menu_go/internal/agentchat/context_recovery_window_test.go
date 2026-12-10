@@ -110,3 +110,51 @@ func TestContextRecoveryWindowComposesTwoConfirmedGenerations(t *testing.T){
  edited:=build(goal,old,instruction,HistoryItem{Type:"assistant",Content:"changed source"},next,newest,finish)
  if body,ok:=s.ApplyContextRecoveryWindow(x.ID,x.Owner,x.Revision,p,"key",edited);ok||string(body)!=string(edited){t.Fatal("changed full source admitted")}
 }
+
+
+func TestContextRecoveryWindowReusedNativeWireProof(t *testing.T){
+ store,e:=NewStore(filepath.Join(t.TempDir(),"private"));if e!=nil{t.Fatal(e)}
+ x,e:=NewSession("local","/workspace","project-id","p","m",Stateless);if e!=nil{t.Fatal(e)}
+ x.RetryMode=RetryUnlimited
+ x,e=store.Save(x,0);if e!=nil{t.Fatal(e)}
+ p:=ProviderConfig{ID:"p",APIType:"responses",Models:[]ModelConfig{{ID:"m"}}}
+ goal:=HistoryItem{Type:"user",Content:"Original task"}
+ pair:=func(id,ref string)[]HistoryItem{
+  raw,_:=json.Marshal(map[string]any{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,
+   "text_excerpt_truncated":false,"text_excerpt":"actual source "+id,"result_zip":"native.zip",
+   "uce_catalog":"UCE refs (immutable; delivered coverage only):\n"+ref+" a.go seen=1:2","project":map[string]string{"id":"project-id"}})
+  return []HistoryItem{{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:id,Arguments:"{}"},
+   {Type:"function_call_output",CallID:id,Content:string(raw)}}
+ }
+ old,keep,newest:=pair("old","Fn1"),pair("keep","Fn2"),pair("new","Fn3")
+ originalHistory:=append([]HistoryItem{goal},old...)
+ originalHistory=append(originalHistory,HistoryItem{Type:"assistant",Content:strings.Repeat("old source ",5000)})
+ originalHistory=append(originalHistory,keep...)
+ acceptedHistory:=append([]HistoryItem{goal},keep...)
+ build:=func(h []HistoryItem)[]byte{
+  b,e:=BuildResponsesRequest(RequestConfig{Model:"m",Mode:Stateless,Instructions:"policy",History:h[:len(h)-1],Next:h[len(h)-1:],MaxOutputTokens:8192})
+  if e!=nil{t.Fatal(e)};return b
+ }
+ stage:=func(id string,h []HistoryItem,wire []byte){
+  now:=time.Now().UTC()
+  x.History=h;x.Status="requesting_ai"
+  x.ProviderRun=&ProviderRun{ID:id,Kind:"message",Phase:"sending",PayloadSHA256:ProviderPayloadDigest(wire),ProviderFingerprint:"provider-fingerprint",CreatedAt:now,UpdatedAt:now}
+  x,e=store.Save(x,x.Revision);if e!=nil{t.Fatal(e)}
+ }
+ original,accepted:=build(originalHistory),build(acceptedHistory)
+ stage("run-first",originalHistory,original)
+ if _,e=store.RecordProviderAttempt(x.ID,x.Owner,"run-first",1,original,false,ProviderAttemptPolicy{Mode:RetryUnlimited});e!=nil{t.Fatal(e)}
+ if e=store.RecordProviderAttemptHTTPOutcome(x.ID,x.Owner,"run-first",1,ProviderPayloadDigest(original),AttemptContextRejected,400,true);e!=nil{t.Fatal(e)}
+ if _,e=store.RecordProviderAttempt(x.ID,x.Owner,"run-first",2,accepted,false,ProviderAttemptPolicy{Mode:RetryUnlimited,RecoveryGeneration:1});e!=nil{t.Fatal(e)}
+ if e=store.RecordProviderAttemptOutcome(x.ID,x.Owner,"run-first",2,ProviderPayloadDigest(accepted),AttemptResponse);e!=nil{t.Fatal(e)}
+ if e=store.RememberContextRecoveryWindow(x.ID,x.Owner,"run-first",2,p,"key",original,original,accepted);e!=nil{t.Fatal(e)}
+ appended:=append(append([]HistoryItem(nil),originalHistory...),newest...)
+ full:=build(appended)
+ wire,ok:=store.ApplyContextRecoveryWindow(x.ID,x.Owner,x.Revision,p,"key",full)
+ if !ok{t.Fatal("accepted window not applied")}
+ stage("run-next",appended,wire)
+ if _,e=store.RecordProviderAttempt(x.ID,x.Owner,"run-next",1,wire,false);e!=nil{t.Fatal(e)}
+ if e=store.RecordProviderAttemptOutcome(x.ID,x.Owner,"run-next",1,ProviderPayloadDigest(wire),AttemptResponse);e!=nil{t.Fatal(e)}
+ proof,e:=store.SuccessfulUCEAttemptProjection(x.ID,x.Owner,"run-next",1,ProviderPayloadDigest(wire))
+ if e!=nil||proof==nil||len(proof.Receipts)!=2||proof.Receipts[0].CallID!="keep"||proof.Receipts[1].CallID!="new"{t.Fatalf("omitted or new receipt incorrectly projected: %+v %v",proof,e)}
+}
