@@ -74,3 +74,26 @@ func TestAgentReliabilityDistinguishesClippedAndManifestReceipts(t *testing.T){
  }{if got:=agentReliabilityOutcome(tc.raw);got!=tc.want{t.Fatal(tc.raw,got,tc.want)}}
  if got:=agentReliabilityReason(`{"reason_code":"UCE_INVALID","message":"generic safe diagnosis"}`);got!="UCE_INVALID"{t.Fatal("generic UCE reason lost",got)}
 }
+
+func TestAgentReliabilityParserReasonsAndEquivalentDenials(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ var h []agentchat.HistoryItem
+ add:=func(id,args,model,receipt string){
+  h=append(h,agentchat.HistoryItem{Type:"function_call",CallID:id,Name:"taskdeck_collect_workspace",Arguments:args,ProviderID:"p",ModelID:model},agentchat.HistoryItem{Type:"function_call_output",CallID:id,Content:receipt})
+ }
+ raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX line=1 private_path",1)
+ add("a",`{"c":"read"}`,"composer",raw)
+ add("b",`{ "c" : "read" }`,"composer",raw)
+ add("c",`{"c":"read"}`,"other",raw)
+ add("d",`{"c":"read a.go"}`,"other",`{"status":"PASS"}`)
+ report:=agentToolReliability(h)
+ c:=report["tools"].(map[string]*agentToolReliabilityCount)["collect"]
+ if c.ParserReasons["UCC_SYNTAX"]!=3||c.EquivalentDenials!=1||c.RepeatedDenials!=0||c.RepairFollowups!=2||c.RepairPass!=1{t.Fatalf("wrong diagnostic stats: %+v",c)}
+ encoded,_:=json.Marshal(report);if strings.Contains(string(encoded),"private_path"){t.Fatal("raw diagnostic leaked")}
+ for _,program:=range []string{`ext {"type":"database_select","profile":"p"}`,`EXT {"type":"command","argv":["pwd"]}`}{
+  args,_:=json.Marshal(map[string]string{"c":program})
+  got:=agentReliabilityTool(agentchat.HistoryItem{Name:"taskdeck_collect_workspace",Arguments:string(args)})
+  if got!="database_read"&&got!="command"{t.Fatal(got)}
+ }
+ if agentReliabilityParserReason(`{"error":{"code":"INVALID_COLLECTION_REQUEST","message":"ucc: SECRET"}}`)!=""{t.Fatal("unknown parser reason exported")}
+}

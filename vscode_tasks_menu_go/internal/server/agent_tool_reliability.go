@@ -20,11 +20,13 @@ type agentToolReliabilityCount struct {
  Unknown int `json:"unknown"`
  Unclassified int `json:"unclassified"`
  Reasons map[string]int `json:"reasons,omitempty"`
+ ParserReasons map[string]int `json:"parser_reasons,omitempty"`
  FirstObserved int `json:"first_observed_in_owner_turn"`
  FirstPass int `json:"first_observed_pass"`
  RepairFollowups int `json:"same_tool_repair_followups"`
  RepairPass int `json:"same_tool_repair_followup_pass"`
  RepeatedDenials int `json:"exact_repeated_denials"`
+ EquivalentDenials int `json:"equivalent_repeated_denials"`
 }
 func agentToolReliability(history []agentchat.HistoryItem)map[string]any{
  return agentToolReliabilityScoped(history,"","")
@@ -53,6 +55,7 @@ func agentToolReliabilityScoped(history []agentchat.HistoryItem,runID,parent str
   c:=counts[name];if c==nil{c=&agentToolReliabilityCount{};counts[name]=c}
   c.Observed++
   if code:=agentReliabilityReason(p.output.Content);code!=""{if c.Reasons==nil{c.Reasons=map[string]int{}};c.Reasons[code]++}
+  if code:=agentReliabilityParserReason(p.output.Content);code!=""{if c.ParserReasons==nil{c.ParserReasons=map[string]int{}};c.ParserReasons[code]++}
   switch agentReliabilityOutcome(p.output.Content){
   case "PASS":c.Pass++
   case "REJECTED":c.Rejected++
@@ -65,7 +68,7 @@ func agentToolReliabilityScoped(history []agentchat.HistoryItem,runID,parent str
 
  // First observed per tool after visible owner prompt; not a logical
  // operation ID. Only immediate same-tool outcomes are repair followups.
- type priorDenial struct{tool,args,reason string}
+ type priorDenial struct{tool,args,reason,fingerprint,provider,model string}
  var prior priorDenial
  seen:=map[string]bool{}
  anchored:=false
@@ -89,13 +92,16 @@ func agentToolReliabilityScoped(history []agentchat.HistoryItem,runID,parent str
   args:=agentchat.BodyDigest([]byte(p.call.Arguments))
   reason:=agentReliabilityReason(h.Content)
   denial:=agentReliabilityRepairable(h.Content)
-  if prior.tool==tool{
+  fingerprint:=""
+  if denial{fingerprint=agentDenialFingerprint(p.call.Name,p.call.Arguments,h.Content)}
+  if prior.tool==tool&&prior.provider==p.call.ProviderID&&prior.model==p.call.ModelID{
    c.RepairFollowups++
    if outcome=="PASS"{c.RepairPass++}
    if denial&&reason!=""&&prior.reason==reason&&prior.args==args{c.RepeatedDenials++}
+   if fingerprint!=""&&prior.fingerprint==fingerprint{c.EquivalentDenials++}
   }
   prior=priorDenial{}
-  if denial{prior=priorDenial{tool:tool,args:args,reason:reason}}
+  if denial{prior=priorDenial{tool:tool,args:args,reason:reason,fingerprint:fingerprint,provider:p.call.ProviderID,model:p.call.ModelID}}
  }
  return map[string]any{"scope":"retained canonical call/output pairs; first observed per tool after visible owner prompt, not lifetime or logical-task first attempt; repair followup is immediate same-tool result after repairable preflight denial, not proven task recovery","tools":counts,"unmatched_or_ambiguous":unmatched}
 }
@@ -114,7 +120,11 @@ func agentReliabilityTool(h agentchat.HistoryItem)string{
    if len(args.Actions)==1{
     switch args.Actions[0].Type{case "command":return "command";case "database_select":return "database_read"}
    }else if len(args.Actions)==0&&!strings.Contains(strings.TrimSpace(args.C),"\n"){
-    fields:=strings.Fields(args.C);if len(fields)>0{switch fields[0]{case "cmd","command":return "command";case "db","database_select":return "database_read"}}
+    fields:=strings.Fields(args.C);if len(fields)>0{switch strings.ToLower(fields[0]){case "cmd","command":return "command";case "db","database_select":return "database_read";case "ext":
+     var action struct{Type string}
+     rest:=strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(args.C),fields[0]))
+     if json.Unmarshal([]byte(rest),&action)==nil{switch action.Type{case "command":return "command";case "database_select":return "database_read"}}
+    }}
    }
   }
   return "collect"
@@ -162,6 +172,18 @@ func agentReliabilityReason(raw string)string{
  "UCE_INVALID","UCE_UNSEEN","UCE_REF_EXPIRED","UCE_BAD_REF","UCE_SCOPE","UCE_DRIFT","UCE_SYNTAX","UCE_UNKNOWN_OP","UCE_LIMIT","UCE_UNSUPPORTED","UCE_CONFLICT","UCE_COMMAND_DENIED","UCE_SYNTAX_REGRESSION","UCE_NO_CHANGE","UCE_BOUNDARY_ECHO","UCE_STALE_CANDIDATE","UCE_PREDECESSOR","UCE_ENVELOPE_SIZE","UCE_ENVELOPE_OBJECT","UCE_ENVELOPE_FIELD","UCE_ENVELOPE_STRING",
  "DB_INVALID_ARGUMENTS","DB_PROFILE_UNAVAILABLE","DB_CONNECTION_FAILED","DB_PERMISSION_REQUIRED","DB_EFFECT_PERMISSION_REQUIRED","DB_WRITE_INTERRUPTED","DB_WRITE_UNCONFIRMED","AGENT_DATABASE_ROLLED_BACK","AGENT_DATABASE_COMMIT_UNKNOWN","AGENT_DATABASE_INDIRECT_WRITE","AGENT_DATABASE_FK_CASCADE","AGENT_DATABASE_TRIGGER_UNSAFE":return code
  }
+ return ""
+}
+
+// Only fixed parser enums are exported. Never export arbitrary error strings,
+// paths, patterns or argument values from a diagnostic.
+func agentReliabilityParserReason(raw string)string{
+ switch agentReliabilityReason(raw){case "INVALID_COLLECTION_REQUEST","COLLECT_SCHEMA_INVALID":default:return ""}
+ var v struct{Error struct{Message string}}
+ if json.Unmarshal([]byte(raw),&v)!=nil{return ""}
+ fields:=strings.Fields(v.Error.Message)
+ if len(fields)<2||fields[0]!="ucc:"{return ""}
+ switch fields[1]{case "UCC_SYNTAX","UCC_UNKNOWN","UCC_LIMIT","UCC_BAD_REF","UCC_UNSUPPORTED":return fields[1]}
  return ""
 }
 
