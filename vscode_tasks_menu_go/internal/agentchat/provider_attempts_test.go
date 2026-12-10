@@ -2,6 +2,8 @@ package agentchat
 
 import (
  "context"
+ "encoding/json"
+ "fmt"
  "errors"
  "os"
  "path/filepath"
@@ -152,5 +154,61 @@ func TestProviderAttemptFirstPayloadAndPrivateModeAreMandatory(t *testing.T){
  if _,err:=store.RecordProviderAttempt(x.ID,"local",x.ProviderRun.ID,2,payload,true);
   !errors.Is(err,ErrInvalidSession){
   t.Fatalf("insecure on-disk audit allowed another network attempt: %v",err)
+ }
+}
+
+
+// The full-context builder can restore an older observation, but the
+// attempt ledger is deliberately constructed from the canonical Store.
+// Both must recognize the same exact archived receipt, without restoring
+// its execution ledger or acknowledging a pre-egress attempt.
+func TestProviderAttemptArchivedUCEProofSurvivesContextRecovery(t *testing.T){
+ for _,damaged:=range []bool{false,true}{
+  name:="verified_archive";if damaged{name="damaged_archive"}
+  t.Run(name,func(t *testing.T){
+   store,x,_:=sendingAttemptFixture(t)
+   raw:="{\"source\":\"native_patch_tool_collect\",\"status\":\"PASS\",\"evidence_verified\":true,\"text_excerpt_truncated\":false,\"text_excerpt\":\"actual rows\",\"result_zip\":\"native.zip\",\"uce_catalog\":\"UCE refs (immutable; delivered coverage only):\\nFn1 a.go seen=1:2\",\"project\":{\"id\":\"project-id\"}}"
+   x.History=[]HistoryItem{{Type:"user",Content:"Original owner goal"}}
+   x.History=append(x.History,HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"old",Arguments:"{}"},HistoryItem{Type:"function_call_output",CallID:"old",Content:raw})
+   for i:=0;i<130;i++{
+    id:=fmt.Sprintf("recent-%03d",i)
+    x.History=append(x.History,HistoryItem{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:id,Arguments:"{}"},HistoryItem{Type:"function_call_output",CallID:id,Content:"read observation"})
+   }
+   compact,ok:=CompactNativeCollectionObservation(raw);if !ok{t.Fatal("compact native evidence missing")}
+   wire:=func(value string)[]byte{
+    b,e:=json.Marshal(map[string]any{"input":[]any{map[string]any{"type":"function_call_output","call_id":"old","output":value}}})
+    if e!=nil{t.Fatal(e)};return b
+   }
+   original:=wire(raw)
+   x.ProviderRun.PayloadSHA256=ProviderPayloadDigest(original)
+   var err error
+   x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+   if x.HistoryArchiveParts==0||!uceWireNeedsArchive(x.History,original){t.Fatal("archive fixture not reproduced")}
+   if damaged{
+    if err=os.WriteFile(store.historyArchivePath(x.ID,x.HistoryArchiveParts),[]byte("{}"),0600);err!=nil{t.Fatal(err)}
+   }
+   run:=x.ProviderRun.ID
+   if _,err=store.RecordProviderAttempt(x.ID,x.Owner,run,1,original,false);err!=nil{t.Fatal(err)}
+   if p,e:=store.SuccessfulUCEAttemptProjection(x.ID,x.Owner,run,1,ProviderPayloadDigest(original));e==nil||p!=nil{t.Fatal("pre-egress evidence treated as delivery")}
+   if err=store.RecordProviderAttemptHTTPOutcome(x.ID,x.Owner,run,1,ProviderPayloadDigest(original),AttemptContextRejected,400,true);err!=nil{t.Fatal(err)}
+   if p,e:=store.SuccessfulUCEAttemptProjection(x.ID,x.Owner,run,1,ProviderPayloadDigest(original));e==nil||p!=nil{t.Fatal("rejected attempt treated as delivery")}
+   accepted:=wire(compact)
+   if _,err=store.RecordProviderAttempt(x.ID,x.Owner,run,2,accepted,false);err!=nil{t.Fatal(err)}
+   if err=store.RecordProviderAttemptHTTPOutcome(x.ID,x.Owner,run,2,ProviderPayloadDigest(accepted),AttemptResponse,200,false);err!=nil{t.Fatal(err)}
+   p,err:=store.SuccessfulUCEAttemptProjection(x.ID,x.Owner,run,2,ProviderPayloadDigest(accepted))
+   if err!=nil{t.Fatal(err)}
+   if damaged{
+    if p!=nil{t.Fatal("damaged archive trusted")}
+   }else if p==nil||len(p.Receipts)!=1||p.Receipts[0].CallID!="old"||p.Receipts[0].ObservationSHA256!=ProviderPayloadDigest([]byte(compact)){
+    t.Fatalf("archived compact receipt lost: %+v",p)
+   }
+   if p,e:=store.SuccessfulUCEAttemptProjection(x.ID,x.Owner,run,2,ProviderPayloadDigest(original));e==nil||p!=nil{t.Fatal("wrong retry payload accepted")}
+   if p,e:=store.SuccessfulUCEAttemptProjection(x.ID,"other",run,2,ProviderPayloadDigest(accepted));!errors.Is(e,ErrNotFound)||p!=nil{t.Fatal("cross-owner proof exposed")}
+   a,e:=store.ProviderAttempts(x.ID,x.Owner);if e!=nil||a.UCEProjection!=nil{t.Fatal("sending audit exposed active projection")}
+   got,e:=store.Get(x.ID,x.Owner);if e!=nil||got.Revision!=x.Revision||got.HistoryArchiveParts!=x.HistoryArchiveParts||len(got.History)!=len(x.History)||len(got.ToolCalls)!=len(x.ToolCalls){t.Fatal("proof projection mutated canonical journal")}
+   got.ProviderRun.Phase="unknown";got.Status="failed"
+   if _,err=store.Save(got,got.Revision);err!=nil{t.Fatal(err)}
+   if p,e:=store.SuccessfulUCEAttemptProjection(x.ID,x.Owner,run,2,ProviderPayloadDigest(accepted));e==nil||p!=nil{t.Fatal("UNKNOWN run admitted")}
+  })
  }
 }
