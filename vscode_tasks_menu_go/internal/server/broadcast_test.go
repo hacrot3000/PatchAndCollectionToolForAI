@@ -340,3 +340,40 @@ func TestBroadcastRejectsInvalidPreset(t *testing.T) {
 		t.Fatalf("invalid preset status=%d body=%s", rr.Code, rr.Body.String())
 	}
 }
+
+
+func TestBroadcastNewTerminalAndStaleGroupInput(t *testing.T) {
+ workspace := t.TempDir()
+ service := newBroadcastTestService()
+ srv := &Server{Workspace: workspace, Sessions: service}
+ live := createBroadcastGroupForTest(t, srv, "LIVE", "forest")
+ local := createBroadcastGroupForTest(t, srv, "Local", "slate")
+ assignBroadcastGroupForTest(t, srv, "1", live)
+ assignBroadcastGroupForTest(t, srv, "2", live)
+ assignBroadcastGroupForTest(t, srv, "3", local)
+ setBroadcastModeForTest(t, srv, broadcastModeGroup)
+
+ // Newly created sessions have no implicit assignment, even when LIVE
+ // already exists and group broadcasting is enabled.
+ service.metas["new"] = session.Metadata{ID:"new",Status:"running"}
+ rr := httptest.NewRecorder()
+ srv.broadcastStateAPI(rr, httptest.NewRequest(http.MethodGet, "/api/broadcast", nil))
+ if rr.Code != http.StatusOK {t.Fatalf("get state: %d",rr.Code)}
+ if state := decodeBroadcastState(t,rr);state.Assignments["new"]!="" {t.Fatal("new terminal inherited a group")}
+ assignBroadcastGroupForTest(t,srv,"new",local)
+ rr = postBroadcast(t,srv,`{"action":"input","source_id":"new","data":"x","expected_mode":"group","expected_group_id":"`+local+`"}`)
+ if rr.Code!=http.StatusOK||strings.Join(service.inputs["3"],"")!="x"||len(service.inputs["1"])!=0||len(service.inputs["2"])!=0 {
+  t.Fatalf("new terminal broadcast crossed groups: %d %#v",rr.Code,service.inputs)
+ }
+ resetBroadcastInputs(service)
+ assignBroadcastGroupForTest(t,srv,"new",live)
+ rr=postBroadcast(t,srv,`{"action":"input","source_id":"new","data":"x","expected_mode":"group","expected_group_id":"`+local+`"}`)
+ if rr.Code!=http.StatusConflict||len(service.inputs)!=0{t.Fatalf("stale group input forwarded: %d %#v",rr.Code,service.inputs)}
+ setBroadcastModeForTest(t,srv,broadcastModeAll)
+ rr=postBroadcast(t,srv,`{"action":"input","source_id":"new","data":"x","expected_mode":"group","expected_group_id":"`+live+`"}`)
+ if rr.Code!=http.StatusConflict||len(service.inputs)!=0{t.Fatalf("stale mode input forwarded: %d %#v",rr.Code,service.inputs)}
+ setBroadcastModeForTest(t,srv,broadcastModeGroup)
+ assignBroadcastGroupForTest(t,srv,"new","")
+ rr=postBroadcast(t,srv,`{"action":"input","source_id":"new","data":"x","expected_mode":"group","expected_group_id":"`+live+`"}`)
+ if rr.Code!=http.StatusConflict||len(service.inputs)!=0{t.Fatalf("removed membership still forwards: %d %#v",rr.Code,service.inputs)}
+}
