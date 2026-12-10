@@ -591,3 +591,62 @@ func TestTerminalNextReportActionBoundaries(t *testing.T){
   }
  }
 }
+
+
+func TestNativeObservationAmbiguousRecheckWithoutNextAction(t *testing.T){
+ report:="Đã cập nhật checkpoint. Blocker cụ thể: sửa writer vẫn bị native Patch chặn do predecessor chưa được reconcile; Publish CLI và các lệnh mutation live vẫn bị chặn."
+ fixture:=func()Session{
+  x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+   ProviderRun:&ProviderRun{Kind:"collection",Phase:"completed",CallID:"read"},
+   History:[]HistoryItem{{Type:"user",Content:"Finish the original source work"},
+    {Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"read",Arguments:"{}"},
+    {Type:"function_call_output",CallID:"read",Content: "{\"s\":\"INCOMPLETE\"}"},
+    {Type:"assistant",Content:report}},
+   Events:[]SessionEvent{{Seq:10,Kind:"native_collect_observed",CallID:"read"},{Seq:11,Kind:"collect_observed",CallID:"read"}}}
+  RecordTurnDisposition(&x,report)
+  x.Continuation.NoProgressTurns=MaxContinuationNoWorkTurns
+  return x
+ }
+ x:=fixture()
+ if x.Continuation.Disposition!=TurnUnknown||x.Continuation.Reason!="ambiguous_blocker_report"||x.Continuation.NextAction!=""{
+  t.Fatalf("incident shape changed: %+v",x.Continuation)
+ }
+ if !NativeObservationAmbiguousRecheck(x)||!AmbiguousBlockerRecheck(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("completed native observation stranded at no-work limit")}
+ if x.Continuation.NoProgressTurns!=MaxContinuationNoWorkTurns{t.Fatal("status check reset progress")}
+ for _,tc:=range []struct{name string;mutate func(*Session)}{
+  {"no native event",func(y *Session){y.Events=y.Events[1:]}},
+  {"wrong call",func(y *Session){y.Events[0].CallID="other"}},
+  {"duplicate event",func(y *Session){y.Events=append(y.Events,y.Events[0])}},
+  {"wrong order",func(y *Session){y.Events[0].Seq=12}},
+  {"duplicate source",func(y *Session){y.History=append([]HistoryItem{y.History[1]},y.History...)}},
+  {"stale response",func(y *Session){y.History[3].Content+=" changed"}},
+  {"unknown egress",func(y *Session){y.ProviderRun.Phase="unknown"}},
+  {"foreign owner",func(y *Session){y.Owner="other"}},
+  {"opt out",func(y *Session){y.AutoContinueText=false}},
+  {"repeated",func(y *Session){y.Continuation.RepeatedTurns=1}},
+  {"pending native work",func(y *Session){y.ToolCalls=[]ToolCallRecord{{CallID:"pending",Name:"taskdeck_submit_patch",Status:"running"}}}},
+  {"already checked",func(y *Session){y.History[0].Content=AmbiguousTurnStatusCheckMessage}},
+ }{t.Run(tc.name,func(t *testing.T){y:=fixture();tc.mutate(&y);if StandaloneAutoContinueCandidate(y){t.Fatal("unsafe recovery admitted")}})}
+ y:=fixture()
+ y.History=append(y.History,HistoryItem{Type:"user",Content:AmbiguousTurnStatusCheckMessage},HistoryItem{Type:"assistant",Content:report})
+ y.ProviderRun=&ProviderRun{Kind:"message",Phase:"completed"}
+ RecordTurnDisposition(&y,report)
+ if StandaloneAutoContinueCandidate(y){t.Fatal("one-shot recovery rearmed")}
+}
+
+func TestCompactRetiredUCEFeedbackAdvisory(t *testing.T){
+ digest:=strings.Repeat("a",64)
+ result:="{"+"\"s\":\"FAIL\",\"N\":\"FAIL\",\"m\":\"UNKNOWN\"}"
+ report:="Blocked by missing predecessor disposition."
+ x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+  ProviderRun:&ProviderRun{Kind:"feedback",Phase:"completed",CallID:"patch"},
+  History:[]HistoryItem{{Type:"user",Content:"Repair"},{Type:"function_call",Name:"taskdeck_edit",CallID:"patch",Arguments:"{\"e\":\"r F1:1\\n+new\"}"},{Type:"function_call_output",CallID:"patch",Content:result},{Type:"assistant",Content:report}},
+  ToolCalls:[]ToolCallRecord{{Name:"taskdeck_submit_patch",CallID:"patch",Status:"error",Result:result,RunID:"native-run",ArgumentsSHA256:strings.Repeat("b",64),PackageSHA256:digest,FeedbackSent:true,FeedbackStatus:"acknowledged",
+   FailedQueueRetirement:&FailedQueueRetirement{Status:"retired",RunID:"native-run",PackageSHA256:digest,Archive:"patchs/ignore/agent-failed-"+digest+".zip"}}}}
+ RecordTurnDisposition(&x,report)
+ if !RetiredPatchBlockerRecheck(x)||!StandaloneAutoContinueCandidate(x){t.Fatal("compact retired UCE feedback stranded")}
+ for _,bad:=range []string{"{\"s\":\"FAIL\",\"N\":\"PASS\"}","{\"s\":\"PASS\"}","{\"s\":\"FAIL\",\"run_id\":\"other\"}","{\"status\":\"FAIL\"}"}{
+  x.ToolCalls[0].Result=bad;x.History[2].Content=bad
+  if RetiredPatchBlockerRecheck(x){t.Fatalf("invalid failure admitted: %s",bad)}
+ }
+}
