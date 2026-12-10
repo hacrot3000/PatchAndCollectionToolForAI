@@ -59,8 +59,10 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   expected=ucc.RangeReadGuidance;example=agentRepairUCCExample(ucc.RangeReadExample)
  }else if compact&&(strings.Contains(message,"search missing query line")||strings.Contains(message,"search query missing")||strings.Contains(message,"search requires at least one path")||strings.Contains(message,"search/research unexpected trailing operand")){
   expected=ucc.SearchGuidance;example=agentRepairUCCExample(ucc.SearchExample)
- }else if compact&&(strings.Contains(message,"git requires operation")||strings.Contains(message,"is not read-only allowlisted")){
-  expected="Use git followed only by allowlisted read-only operation tokens (e.g. status); no shell flags or command arguments. For other operations use the exact authorized native contract.";example=agentRepairUCCExample("git status")
+ }else if strings.Contains(message,"git.operations")||strings.Contains(message,"git requires operation")||strings.Contains(message,"is not read-only allowlisted"){
+  expected="Use native git.operations objects with op. show/diff_ref_worktree require ref; diff_refs requires from and to; switch requires explicit existing local branch and native guards. Preserve original operation, never invent refs, never use raw argv or substitute status for a different operation."
+  example=agentRepairNativeExample(ucc.GitReadExample)
+  if compact{expected=ucc.GitGuidance;example=agentRepairUCCExample(ucc.GitReadExample)}
  }else if compact&&strings.Contains(message,"cmd requires argv tokens"){
   expected="cmd requires an executable and argv tokens after any key=value options; no shell syntax. Use a dedicated read action when available; keep execution consent unchanged.";example=agentRepairUCCExample("cmd pwd")
  }else if strings.Contains(message,"UCC_"){
@@ -70,10 +72,6 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   expected="Non-empty JSON array of project-relative strings. Native action indexes are one-based."
   example=`{"actions":[{"type":"pack","paths":["known-relative-file"]}]}`
   if compact{expected+=" UCC: pack requires at least one known project-relative path; quote paths containing spaces.";example=agentRepairUCCExample("pack known-relative-file")}
- }else if strings.Contains(message,"git.operations"){
-  expected="Non-empty array of objects with op, not strings. Native operation indexes are one-based."
-  example=`{"actions":[{"type":"git","operations":[{"op":"status"}]}]}`
-  if compact{expected="Use a supported read-only Git operation after git; do not pass a JSON list or a shell command.";example=agentRepairUCCExample("git status")}
  }else if strings.Contains(message,"project")&&strings.Contains(message,"identity"){
   field="project";expected="Typed calls omit project; standalone text must use the verified object with key and id, never a string."
  }else if compact&&(strings.Contains(message,"compact collection field")||strings.Contains(message,"compact ai_context")||strings.Contains(message,"request_full_sync")){

@@ -419,3 +419,13 @@ func TestAgentPinAndManifestRepairKeepToolFamily(t *testing.T){
  raw=agentCollectionRepairFeedback("AI_MANIFEST_INVALID","invalid part",4)
  if strings.Contains(raw,"overview/find")||strings.Contains(raw,"one small native action")||strings.Contains(raw,"name=UCC"){t.Fatal(raw)}
 }
+
+func TestAgentGitRepairRetainsOperationOperands(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ raw:=agentCollectionRepairFeedback("INVALID_COLLECTION_REQUEST","ucc: UCC_SYNTAX action=1 git.operations[1].from required for diff_refs",1)
+ var receipt struct{Validation struct{Expected,Example string}}
+ if err:=json.Unmarshal([]byte(raw),&receipt);err!=nil{t.Fatal(err)}
+ c,_,err:=ucc.ParseWireArguments(receipt.Validation.Example);if err!=nil{t.Fatal(err)}
+ if c!=ucc.GitReadExample||!strings.Contains(receipt.Validation.Expected,"diff_refs requires from and to"){t.Fatal(raw)}
+ if _,err=ucc.CompileRequest(c);err!=nil{t.Fatal(err)}
+}

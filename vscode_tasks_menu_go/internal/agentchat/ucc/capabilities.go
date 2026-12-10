@@ -63,3 +63,6 @@ func CompactCatalog() string {
 	}
 	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + GitGuidance + " PACK block: one path per line; JSON-quote paths when needed; end closes block. " + SearchGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
 }
+
+const GitReadExample = "ext {\"type\":\"git\",\"operations\":[{\"op\":\"show\",\"ref\":\"HEAD\"},{\"op\":\"diff_refs\",\"from\":\"main\",\"to\":\"known-feature\"}]}"
+const GitGuidance = "Git: git status log diff_worktree for simple reads. show/diff_ref_worktree require ref; diff_refs requires from and to. Use ext native git operations objects for these and nested repo/path filters. Example: " + GitReadExample + ". switch is state-changing; only explicit existing local branch and native approval/guards; never infer branch. No raw Git argv."
