@@ -1,6 +1,9 @@
 package session
 
-import "bletonfc/vscode_tasks_menu/internal/tasks"
+import (
+    "runtime"
+    "bletonfc/vscode_tasks_menu/internal/tasks"
+)
 
 // Service is the session capability surface consumed by the HTTP/WebSocket
 // server. Manager implements it directly. A broker-backed client can implement
@@ -42,3 +45,11 @@ type TerminalCloner interface {
 var _ Service = (*Manager)(nil)
 
 func (m *Manager) SupportsSessionOwnership() bool { return true }
+
+// Optional capability avoids breaking the base Service contract for old
+// brokers and remote executors.
+type PrivateNativeRuntimeCapability interface {
+    SupportsPrivateNativeRuntime() bool
+}
+
+func(m *Manager) SupportsPrivateNativeRuntime() bool { return m!=nil && runtime.GOOS!="windows" }

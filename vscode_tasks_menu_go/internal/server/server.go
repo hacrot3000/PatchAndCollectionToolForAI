@@ -522,7 +522,7 @@ func (s *Server) sessionsRoot(w http.ResponseWriter, r *http.Request) {
                 exactEnv["TASKDECK_PATCH_AGENT_EXACT_SHA256"]=receipt.SHA256
                 if agentPrivatePackageRuntimeName(receipt.Name){
                     b,ok:=r.Context().Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding)
-                    if !ok||receipt.runtimeProject!=string(b.projectID)||receipt.runtimeOwner!=string(b.userID)||requireAgentPrivateRuntime(s.Workspace)!=nil{
+                    if !ok||receipt.runtimeProject!=string(b.projectID)||receipt.runtimeOwner!=string(b.userID)||s.requirePrivateNativeRuntimeAdmission()!=nil{
                         http.Error(w,"private runtime admission refused",409);return
                     }
                     dir,e:=session.PrivateNativeRuntimeDir(s.Workspace,receipt.runtimeProject,receipt.runtimeOwner,receipt.Name,false)

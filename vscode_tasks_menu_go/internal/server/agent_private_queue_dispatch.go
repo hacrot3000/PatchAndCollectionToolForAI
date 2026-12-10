@@ -74,7 +74,7 @@ func(s *Server) agentPrepareNativeQueue(r *http.Request,store *agentchat.Store,x
  if agentPrivatePackageRuntimeName(name){
   b,ok:=ctx.Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding)
   if !ok||x.Owner!="user:"+string(b.userID){return errors.New("private runtime principal mismatch")}
-  if e=requireAgentPrivateRuntime(s.Workspace);e!=nil{return e}
+  if e=s.requirePrivateNativeRuntimeAdmission();e!=nil{return e}
   dir,e=session.PrivateNativeRuntimeDir(s.Workspace,string(b.projectID),string(b.userID),name,true)
   if e!=nil{return e}
   receipt.runtimeProject=string(b.projectID)

@@ -60,6 +60,12 @@ func (s *CompatibilityService) SupportsSessionOwnership() bool {
 	return s != nil && s.primary != nil && s.primary.SupportsSessionOwnership()
 }
 
+// Private execution must remain broker-owned, never silently fall back
+// to the daemon-local manager when an old broker is still running.
+func (s *CompatibilityService) SupportsPrivateNativeRuntime() bool {
+    return s!=nil && s.primary!=nil && s.primary.SupportsPrivateNativeRuntime()
+}
+
 func (s *CompatibilityService) SupportsTerminalClone() bool {
 	if s == nil {
 		return false
@@ -104,6 +110,10 @@ func (s *CompatibilityService) List() []session.Metadata {
 }
 
 func (s *CompatibilityService) Start(spec tasks.Execution) (session.Metadata, error) {
+    if session.PrivateNativeRuntimeRequested(spec) {
+        if !s.SupportsPrivateNativeRuntime(){return session.Metadata{},fmt.Errorf("private native runtime requires upgraded local broker")}
+        return s.primary.Start(spec)
+    }
 	if s.useFallback(spec) {
 		if s.fallback == nil {
 			return session.Metadata{}, fmt.Errorf("external executor lacks requested Patch protocol; local execution is disabled")

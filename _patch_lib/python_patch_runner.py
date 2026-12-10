@@ -490,6 +490,9 @@ _INTERNAL_CONTROL_ENV_VARS = frozenset({
     "PTV_PATCH_COMMAND_LOG_DIR",
     "PTV_PARENT_MUTATION_LOCK_KEY",
     "PTV_PARENT_MUTATION_LOCK_TOKEN",
+    "TASKDECK_PATCH_AGENT_RUNTIME_QUEUE",
+    "TASKDECK_PATCH_AGENT_EXACT_NAME",
+    "TASKDECK_PATCH_AGENT_EXACT_SHA256",
 })
 
 
@@ -2300,6 +2303,90 @@ def _apply_rollback_result_to_failure(
         return remaining
     return partial
 
+
+# TASKDECK_PRIVATE_RUNTIME_DUPLICATE_GUARD_V1
+# Project-wide, digest-only exclusion under the existing source mutation
+# lock. A claim is NOT a PASS receipt. An interrupted or failed private
+# attempt remains fenced until a separate explicit recovery policy exists.
+def _private_digest_guard_path(root: Path, digest: str, *, create: bool) -> Path | None:
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError("invalid package digest")
+    folder = root
+    for part in ("artifacts", "patch_tool", "private_execution_claims"):
+        parent = folder
+        folder = folder / part
+        try:
+            info = folder.lstat()
+        except FileNotFoundError:
+            if not create:
+                return None
+            folder.mkdir(mode=0o700, exist_ok=True)
+            info = folder.lstat()
+            fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        if not stat.S_ISDIR(info.st_mode) or path_is_link_or_reparse(folder):
+            raise ValueError("unsafe private execution exclusion state")
+    return folder / digest
+
+
+def _private_digest_exclusion(root: Path, digest: str) -> None:
+    claim = _private_digest_guard_path(root, digest, create=False)
+    if claim is None:
+        return
+    try:
+        claim.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError("exact package has a private execution claim; explicit recovery review required")
+
+
+def _claim_private_digest(root: Path, source: Path, digest: str) -> None:
+    # Snapshot bytes must still match the server's exact approval. Never
+    # accept another package solely because it is in a private directory.
+    if digest != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256"):
+        raise ValueError("private execution input digest changed")
+    # Existing project-local archived bytes are the historical duplicate
+    # authority. For private work fail closed even for rollback aliases:
+    # private execution must not inherit an unrelated replay permission.
+    queue = root / "patchs"
+    history = queue / "patched"
+    if queue.exists() or queue.is_symlink():
+        if path_is_link_or_reparse(queue) or not queue.is_dir():
+            raise ValueError("unsafe project archive directory")
+        if history.exists() or history.is_symlink():
+            if path_is_link_or_reparse(history) or not history.is_dir():
+                raise ValueError("unsafe project archive directory")
+            size = source.stat().st_size
+            with os.scandir(history) as entries:
+                for index, entry in enumerate(entries):
+                    if index >= 20000:
+                        raise ValueError("project archive inspection limit exceeded")
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    st = entry.stat(follow_symlinks=False)
+                    if st.st_size != size:
+                        continue
+                    if _sha256(Path(entry.path)) == digest:
+                        raise ValueError("exact package already present in project archive")
+    claim = _private_digest_guard_path(root, digest, create=True)
+    if claim is None:
+        raise ValueError("private execution exclusion unavailable")
+    # Exclusive empty-file claim itself is sufficient. Persist before any
+    # payload or command begins; never unlink it on error or cancellation.
+    fd = os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    fd = os.open(claim.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
 def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> int:
     result = _base_result(source)
     timing_last = time.monotonic()
@@ -2343,6 +2430,7 @@ def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> 
             # Selection/package snapshotting may run concurrently, but preflight +
             # source mutation is serialized per project to prevent lost updates.
             mutation_lock = _acquire_project_mutation_lock(root)
+            _private_digest_exclusion(root, input_sha)
             temp_dir, _extracted, manifest, kind, payload, ops_data, preflight = _prepare_package(root, execution_source, skip_validation=no_validation)
             result["preflight"] = preflight
             result["manifest_patch"] = manifest.get("patch") if isinstance(manifest, dict) else None
@@ -2416,6 +2504,12 @@ def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> 
         timeout = 900
         if isinstance(manifest.get("execution"), dict):
             timeout = int(manifest["execution"].get("timeout_seconds", timeout))
+        if exact_agent_runtime_queue(root) is not None:
+            try:
+                _claim_private_digest(root, execution_source, input_sha)
+            except (OSError, ValueError):
+                diagnosis = {"kind": "private_execution_claim_refused", "message": "Private execution refused by exact-byte exclusion or durable claim check; project unchanged; explicit review required", "affected_paths": []}
+                return _finish_result(result, status="FAIL", rc=2, stage="preflight", diagnosis=diagnosis, partial={"detected": False, "changed_paths": [], "evidence": "private_claim_refused_before_payload"})
         print(f"PATCH: {source.name}")
         print("Execution: IN-PLACE (SANDBOX/worktree disabled)")
         result["stage"] = "payload"

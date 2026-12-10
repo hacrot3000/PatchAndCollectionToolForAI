@@ -42,7 +42,7 @@ func LockPath(workspace string) string {
 func NewInfo(workspace string) Info {
 	capabilities := []string{CapabilitySessionTitle, CapabilitySessionOwnership, CapabilityTerminalClone}
 	if runtime.GOOS != "windows" {
-		capabilities = append(capabilities, CapabilityPatchProtocolEvents, CapabilityPatchProtocolCommands)
+		capabilities = append(capabilities, CapabilityPatchProtocolEvents, CapabilityPatchProtocolCommands, CapabilityPrivateNativeRuntime)
 	}
 	return Info{
 		ProtocolVersion: ProtocolVersion,

@@ -7,6 +7,7 @@ import (
  "strings"
 
  "bletonfc/vscode_tasks_menu/internal/patchtool"
+ "bletonfc/vscode_tasks_menu/internal/session"
 )
 
 // Never silently fall back to a project/legacy runtime that ignores exact
@@ -34,6 +35,15 @@ func requireAgentPrivateRuntime(workspace string)error{
  for _,name:=range []string{"python_patch_queue_dispatcher.py","python_patch_runner.py"}{
   raw,e:=os.ReadFile(filepath.Join(lib,name));if e!=nil{return e}
   if !strings.Contains(string(raw),"exact_agent_runtime_queue"){return errors.New("private runtime adapter incomplete")}
+  if name=="python_patch_runner.py"&&!strings.Contains(string(raw),"TASKDECK_PRIVATE_RUNTIME_DUPLICATE_GUARD_V1"){return errors.New("private runtime duplicate protection unavailable")}
  }
  return nil
+}
+
+// Never activate a private runtime on an older broker or a service that
+// cannot attest the private selection/final-receipt lifecycle.
+func(s *Server) requirePrivateNativeRuntimeAdmission()error{
+ capability,ok:=s.Sessions.(session.PrivateNativeRuntimeCapability)
+ if !ok||!capability.SupportsPrivateNativeRuntime(){return errors.New("upgrade session broker before private runtime dispatch")}
+ return requireAgentPrivateRuntime(s.Workspace)
 }

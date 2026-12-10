@@ -85,6 +85,10 @@ func (m *Manager) Start(spec tasks.Execution) (Metadata, error) {
 	if err := validateOwnership(spec); err != nil {
 		return Metadata{}, err
 	}
+    if PrivateNativeRuntimeRequested(spec){
+        if !m.SupportsPrivateNativeRuntime(){return Metadata{},fmt.Errorf("private runtime unsupported")}
+        if err:=validatePrivateNativeRuntimeLaunch(spec);err!=nil{return Metadata{},err}
+    }
 	id, err := randomID()
 	if err != nil {
 		return Metadata{}, err

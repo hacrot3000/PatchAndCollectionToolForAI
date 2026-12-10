@@ -10,6 +10,7 @@ import (
  "strings"
 
  "bletonfc/vscode_tasks_menu/internal/secretstore"
+ "bletonfc/vscode_tasks_menu/internal/tasks"
 )
 
 func PrivateNativeRuntimeName(name string)bool{
@@ -62,5 +63,22 @@ func VerifyPrivateNativeRuntimePackage(workspace,project,owner,name,digest strin
  dir,e:=PrivateNativeRuntimeDir(workspace,project,owner,name,false);if e!=nil{return e}
  n,ok:=privateNativeDigestInDir(dir,name,digest,archived)
  if !ok||size<=0||n!=size{return errors.New("private runtime package digest mismatch")}
+ return nil
+}
+
+// Treat the versioned name as a request even if the path is missing, so
+// an incomplete binding cannot silently run in the legacy shared queue.
+func PrivateNativeRuntimeRequested(spec tasks.Execution)bool{
+ return privateNativeEnv(spec.Env,"TASKDECK_PATCH_AGENT_RUNTIME_QUEUE")!=""||
+ strings.HasSuffix(privateNativeEnv(spec.Env,"TASKDECK_PATCH_AGENT_EXACT_NAME"),"_vault3.zip")
+}
+func validatePrivateNativeRuntimeLaunch(spec tasks.Execution)error{
+ if spec.SessionKind!=tasks.SessionKindPatch||!spec.ProtocolEvents||!spec.ProtocolCommands||
+ !strings.HasSuffix(spec.Label," [private-queue-v1] · AI Agent"){return errors.New("private native launch requires exact owned Patch protocol")}
+ name:=privateNativeEnv(spec.Env,"TASKDECK_PATCH_AGENT_EXACT_NAME")
+ digest:=privateNativeEnv(spec.Env,"TASKDECK_PATCH_AGENT_EXACT_SHA256")
+ dir,e:=PrivateNativeRuntimeDir(spec.Cwd,spec.ProjectID,spec.OwnerUserID,name,false)
+ if e!=nil||dir!=privateNativeEnv(spec.Env,"TASKDECK_PATCH_AGENT_RUNTIME_QUEUE"){return errors.New("private native launch binding mismatch")}
+ if _,ok:=privateNativeDigestInDir(dir,name,digest,false);!ok{return errors.New("private native launch input mismatch")}
  return nil
 }

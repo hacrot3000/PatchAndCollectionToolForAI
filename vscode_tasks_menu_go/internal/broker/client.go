@@ -94,6 +94,10 @@ func (c *Client) SupportsSessionOwnership() bool {
 	return c.supportsCapability(CapabilitySessionOwnership)
 }
 
+func (c *Client) SupportsPrivateNativeRuntime() bool {
+    return c != nil && !c.external && c.SupportsSessionOwnership() && c.SupportsPatchProtocolEvents() && c.SupportsPatchProtocolCommands() && c.supportsCapability(CapabilityPrivateNativeRuntime)
+}
+
 func (c *Client) SupportsTerminalClone() bool {
 	return c.supportsCapability(CapabilityTerminalClone)
 }
@@ -179,6 +183,9 @@ func (c *Client) CloneTerminal(id string, options session.TerminalCloneOptions) 
 
 func (c *Client) Start(spec tasks.Execution) (session.Metadata, error) {
 	var meta session.Metadata
+    if session.PrivateNativeRuntimeRequested(spec) && !c.SupportsPrivateNativeRuntime(){
+        return meta, fmt.Errorf("session broker lacks private native runtime capability; restart broker before dispatch")
+    }
 	if (spec.SessionKind != "" || spec.OwnerUserID != "" || spec.ProjectID != "") && !c.SupportsSessionOwnership() {
 		return meta, fmt.Errorf("session broker does not support %s capability", CapabilitySessionOwnership)
 	}
