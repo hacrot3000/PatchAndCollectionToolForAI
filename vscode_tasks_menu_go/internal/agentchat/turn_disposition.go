@@ -667,16 +667,15 @@ func exactRetiredFailureHistory(x Session,call ToolCallRecord)bool{
  return source==1&&output==1
 }
 
-// The provider UCE source uses raw arguments while the native call ledger
-// stores normalized compiled arguments. Do not compare these different
-// digests or accept arbitrary other tool names. The canonical source/output
-// IDs and native retirement receipt still bind the advisory check.
+// The canonical UCE source uses raw arguments while the native call ledger
+// stores normalized arguments. Reuse the strict shared normalizer rather
+// than comparing different digests or accepting merely nonempty UCE text.
 func exactRetiredFailureSource(item HistoryItem,call ToolCallRecord)bool{
  if item.Type!="function_call"||item.CallID!=call.CallID||item.OriginRunID!=""{return false}
  if item.Name==call.Name{return turnHash(item.Arguments)==call.ArgumentsSHA256}
  if item.Name!="taskdeck_edit"||call.Name!="taskdeck_submit_patch"||!validSHA256(call.ArgumentsSHA256){return false}
- var args struct{ E string `json:"e"` }
- return json.Unmarshal([]byte(item.Arguments),&args)==nil&&strings.TrimSpace(args.E)!=""
+ _,normalized,err:=NormalizeUCEApprovalArguments(item.Arguments)
+ return err==nil&&ProviderPayloadDigest(normalized)==call.ArgumentsSHA256
 }
 
 func exactPatchCorrectionFeedback(x Session,retired bool)bool{
