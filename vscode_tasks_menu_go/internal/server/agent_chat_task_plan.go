@@ -102,10 +102,16 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
  // proof of ownership and never authorizes adoption of another user's run.
  nativeEvidence:=r.Method==http.MethodPost&&req.Action=="set_step"&&req.Status=="done"&&
   (req.EvidenceKind=="task_run"||req.EvidenceKind=="go_test_case"||req.EvidenceKind=="go_test_suite")
+ qualifiedCollection:=r.Method==http.MethodPost&&req.Action=="set_step"&&req.Status=="done"&&req.EvidenceKind=="collection"&&strings.HasPrefix(req.EvidenceRef,"run:")
+ qualifiedAuto:=r.Method==http.MethodPost&&req.Action=="set_auto_check"&&req.Enabled&&strings.HasPrefix(req.AutoCallID,"run:")
  checkNativeEvidence:=func()error{
-  if !nativeEvidence||!s.Config.SharedServerEnabled{return nil}
+  if !s.Config.SharedServerEnabled{return nil}
+  if !nativeEvidence&&!qualifiedCollection&&!qualifiedAuto{return nil}
   if _,ok:=r.Context().Value(agentBrowserSessionContextKey{}).(agentBrowserSessionBinding);!ok{return identity.ErrUnauthenticated}
-  return s.agentLivePermissionAdmission(r.Context(),owner,identity.PermissionSettingsRead,identity.PermissionTasksView)
+  if qualifiedCollection||(qualifiedAuto&&req.AutoKind=="full_file_read"){return errors.New("shared Unified Collection evidence unavailable")}
+  permission:=identity.PermissionTasksView
+  if qualifiedAuto{permission=identity.PermissionPatchView}
+  return s.agentLivePermissionAdmission(r.Context(),owner,identity.PermissionSettingsRead,permission)
  }
  if checkNativeEvidence()!=nil{http.Error(w,"native Task evidence access denied",403);return}
  release:=func(){}
@@ -193,8 +199,9 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
     }
     page,e=store.SetSegmentTaskPlanStepDoneNative(
      id,owner,req.ExpectedRevision,req.StepID,req.EvidenceKind,req.EvidenceRef,
-     postOffset,postLimit,func(snapshot agentchat.Session)(agentchat.TaskPlanEvidence,error){
+     postOffset,postLimit,func(snapshot agentchat.Session)(proof agentchat.TaskPlanEvidence,err error){
       if e:=checkNativeEvidence();e!=nil{return agentchat.TaskPlanEvidence{},e}
+      defer func(){if err==nil{if e:=checkNativeEvidence();e!=nil{proof=agentchat.TaskPlanEvidence{};err=e}}}()
       switch req.EvidenceKind{
       case "collection":
        return runCollectionProof.forSession(snapshot)
@@ -650,6 +657,7 @@ func (s *Server) agentChatTaskPlanAPI(w http.ResponseWriter,r *http.Request,id s
  if err:=agentchat.ValidateTaskPlan(x.TaskPlan);err!=nil{
   http.Error(w,"invalid task plan state",400);return
  }
+ if checkNativeEvidence()!=nil{http.Error(w,"native evidence access revoked before save",403);return}
  x.AppendEvent("plan_updated",x.Status,"",req.Action)
  x,err=store.Save(x,x.Revision)
  if errors.Is(err,agentchat.ErrStaleRevision){http.Error(w,"stale task plan revision",409);return}

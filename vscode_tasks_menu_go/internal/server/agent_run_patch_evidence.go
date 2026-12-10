@@ -2,6 +2,7 @@ package server
 
 import (
  "errors"
+ "path/filepath"
  "reflect"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
@@ -80,5 +81,26 @@ func(s *Server) resolveRunPatchAutoCheck(x agentchat.Session,ref string)(agentch
  if err!=nil{return empty,err}
  snapshot,err:=snapshots.Get(record.Spec.ContextSnapshotID,workspaceID,x.ID,x.ProjectID)
  if err!=nil{return empty,err}
+ if s.Config.SharedServerEnabled{
+  call,e:=canonicalRunToolCall(x.ToolCalls,callID,record.Spec.RunID)
+  if e!=nil{return empty,e}
+  if e=s.verifySharedRunNativeFinal(x,call);e!=nil{return empty,e}
+ }
  return verifyRunPatchProof(x,record,snapshot,callID)
+}
+
+// Shared run records and provider snapshots are provenance, not proof of
+// actual execution. Require the daemon's independent exact owner-bound
+// final receipt before using a native terminal result.
+func(s *Server) verifySharedRunNativeFinal(x agentchat.Session,call agentchat.ToolCallRecord)error{
+ if !s.Config.SharedServerEnabled{return nil}
+ if call.TextFallback||!agentDownloadablePatchReceipt(call)||!isAgentPrivateQueueName(filepath.Base(call.QueuePath))||
+ (call.Status!="done"&&call.Status!="error")||call.RunID==""{
+  return errors.New("shared run native execution receipt unavailable")
+ }
+ i,f,ok:=s.boundSharedAgentFinal(x.Owner,x.ID,call)
+ if !ok||f.Status!=call.Status||f.RunID!=call.RunID{return errors.New("shared run native final identity mismatch")}
+ project,e:=s.agentSharedIdentityProjectID()
+ if e!=nil||string(i.ProjectID)!=project||i.Owner!=x.Owner||i.Workspace!=s.Workspace{return errors.New("shared run native final tenant mismatch")}
+ return nil
 }

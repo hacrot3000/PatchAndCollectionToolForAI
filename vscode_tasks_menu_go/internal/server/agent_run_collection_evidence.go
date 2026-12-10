@@ -66,6 +66,9 @@ func(s *Server) resolveRunCollectionEvidence(owner,conversation,ref,note string)
 
 func(s *Server) resolveRunCollectionEvidenceForPath(owner,conversation,ref,note,requiredPath string)(verifiedRunCollectionEvidence,error){
  var empty verifiedRunCollectionEvidence
+ // Unified native COLLECT is currently local-only. An older snapshot
+ // cannot establish authority in shared mode or migrate a local result.
+ if s.Config.SharedServerEnabled||owner!="local"{return empty,errors.New("Unified Collection evidence is local-owner only")}
  runID,callID,ok:=parseRunCollectionEvidenceRef(ref)
  if !ok||len(note)>512{return empty,agentchat.ErrInvalidSession}
  workspace:=s.agentOwnerWorkspace()

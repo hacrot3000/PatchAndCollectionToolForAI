@@ -203,6 +203,9 @@ func (s *Server) continueAgentRunFromNativeResults(ctx context.Context, owner, r
 		}
 		switch call.Status {
 		case "done", "error", "rejected":
+            if s.Config.SharedServerEnabled&&call.Status!="rejected"{
+                if err:=child.verifySharedRunNativeFinal(session,call);err!=nil{return err}
+            }
 			if call.Result == "" {
 				return errors.New("final Patch result is empty")
 			}

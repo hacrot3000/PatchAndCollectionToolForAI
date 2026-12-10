@@ -42,6 +42,9 @@ func (e ownerBoundRunExecutor) Cancel(ctx context.Context, spec agentchat.RunSpe
 var safeAgentRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
 func (s *Server) agentRunJournalDir(owner string) (string, error) {
+    if s.Config.SharedServerEnabled{
+        if id,ok:=strings.CutPrefix(owner,"user:");!ok||strings.TrimSpace(id)==""{return "",errors.New("authenticated run owner required")}
+    }
 	ownerWorkspace := s.agentOwnerWorkspace()
 	privatePath, err := aiPrivatePath(ownerWorkspace)
 	if err != nil {
@@ -55,6 +58,7 @@ func (s *Server) agentRunJournalDir(owner string) (string, error) {
 
 func (s *Server) agentRunManagerKey(owner string)(string,error){
 	if !s.Config.SharedServerEnabled{return owner,nil}
+    if id,ok:=strings.CutPrefix(owner,"user:");!ok||strings.TrimSpace(id)==""{return "",errors.New("authenticated run owner required")}
 	scope,err:=s.agentProviderProjectScope();if err!=nil{return "",err}
 	return scope+":"+owner,nil
 }

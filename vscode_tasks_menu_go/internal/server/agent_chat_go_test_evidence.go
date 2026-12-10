@@ -148,14 +148,15 @@ func (s *Server) verifyNativeGoTestSuiteEvidence(x agentchat.Session,
  if required==nil||agentchat.ValidateTaskGoTestRequirements(required)!=nil{
   return agentchat.TaskPlanEvidence{},errors.New("bind the expected Go package and named tests before the native Task run")
  }
- // The single-test verifier already enforces the native command and Task
- // guard, successful exit, owner/project scope, output completeness and
- // exact RUN/PASS plus package PASS for the first named test.
- first,err:=s.verifyNativeGoTestCaseEvidence(x,ref,taskID,stepID,required.Package,required.Tests[0],"")
- if err!=nil{return agentchat.TaskPlanEvidence{},err}
+ // Use ONE authoritative retained output for all named tests and the
+ // evidence digest. Two subscriptions need not be byte-identical.
+ foundGuard:=false
+ for _,step:=range x.TaskPlan.Steps{if step.ID==stepID&&step.TaskCommandGuard!=nil{foundGuard=true;break}}
+ if !foundGuard{return agentchat.TaskPlanEvidence{},errors.New("bind expected Task command before suite proof")}
  meta,ok:=s.Sessions.Metadata(ref)
- if !ok||meta.ID!=ref{return agentchat.TaskPlanEvidence{},errors.New("native Go Task was evicted")}
- if _,e:=s.verifyScopedTaskRunMetadata(x,meta,taskID,"",stepID);e!=nil{return agentchat.TaskPlanEvidence{},e}
+ if !ok||meta.ID!=ref||meta.Status!="exited"||meta.TestRunner!="go_test_json"{return agentchat.TaskPlanEvidence{},errors.New("live native Go Task required")}
+ basic,err:=s.verifyScopedTaskRunMetadata(x,meta,taskID,"",stepID)
+ if err!=nil{return agentchat.TaskPlanEvidence{},err}
  start,err:=time.Parse(time.RFC3339,meta.StartedAt)
  if err!=nil||!start.After(required.BoundAt.Truncate(time.Second)){
   return agentchat.TaskPlanEvidence{},errors.New("native Go test Task must start after the required test list was bound")
@@ -169,18 +170,20 @@ func (s *Server) verifyNativeGoTestSuiteEvidence(x agentchat.Session,
  }
  fresh,exists:=s.Sessions.Metadata(ref)
  if !exists||!sameNativeTestEvidenceMetadata(meta,fresh){return agentchat.TaskPlanEvidence{},errors.New("native Go suite metadata changed")}
- for _,name:=range required.Tests[1:]{
+ for _,name:=range required.Tests{
   if err:=verifyNamedGoTestJSON(output,required.Package,name);err!=nil{
    return agentchat.TaskPlanEvidence{},fmt.Errorf("required Go test %s: %w",name,err)
   }
  }
+ outputSum:=sha256.Sum256(output)
  identity:=struct{
   Version int
-  FirstNativeProofDigest string
+  NativeTaskDigest string
+  NativeOutputSHA256 string
   Package string
   Tests []string
   RequiredAt time.Time
- }{1,first.Digest,required.Package,required.Tests,required.BoundAt}
+ }{2,basic.Digest,hex.EncodeToString(outputSum[:]),required.Package,required.Tests,required.BoundAt}
  encoded,err:=json.Marshal(identity)
  if err!=nil{return agentchat.TaskPlanEvidence{},err}
  sum:=sha256.Sum256(encoded)
