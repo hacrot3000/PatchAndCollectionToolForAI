@@ -35,6 +35,7 @@ from python_patch_batch import (
     validate_previous_failure_declaration, transaction_compatibility, snapshot_targets,
     restore_targets, snapshot_package_bytes, requeue_packages, capture_compare_snapshot,
     build_diff_artifact, stable_package_sha256, analyze_static_conflicts,
+    exact_agent_runtime_queue, native_queue_package,
 )
 
 try:
@@ -733,7 +734,7 @@ def _automatic_resume_available(root: Path, items: list[QueueItem], previous: di
 
 
 def _queue_item_sha256(root: Path, item: QueueItem) -> str | None:
-    path = root / "patchs" / item.name
+    path = native_queue_package(root, item.name)
     try:
         if path.is_symlink() or not path.is_file(): return None
         return _sha256_file(path).lower()
@@ -1209,7 +1210,7 @@ def _run_patch_child(
         env["PTV_PATCH_COMMAND_LOG_DIR"] = str(command_dir)
     env["PYTHONUNBUFFERED"] = "1"
     spawn_patch_sha: str | None = None
-    spawn_patch_path = root / "patchs" / item.name
+    spawn_patch_path = native_queue_package(root, item.name)
     try:
         spawn_patch_sha = stable_package_sha256(spawn_patch_path)
     except Exception:
@@ -1534,7 +1535,7 @@ def _handoff_structured_path_evidence(
         if isinstance(delta, dict):
             add_many(delta.get("changed_paths"), "project_delta.changed_paths")
 
-    patch_path = root / "patchs" / item.name
+    patch_path = native_queue_package(root, item.name)
     expected_sha = patch_result.get("patch_sha256") if isinstance(patch_result, dict) else None
     exact_queue_bytes = False
     try:
@@ -2129,7 +2130,7 @@ def _create_fail_handoff(
         "patch_attachment": "not_checked",
         "attachment_warnings": [],
     }
-    patch_path = root / "patchs" / item.name
+    patch_path = native_queue_package(root, item.name)
     expected_patch_sha = patch_result.get("patch_sha256") if isinstance(patch_result, dict) else None
     attach_patch = False
     if patch_path.is_file() and not patch_path.is_symlink() and isinstance(expected_patch_sha, str):
@@ -2193,7 +2194,7 @@ def _create_fail_handoff(
         summary["sensitive_content_warnings"] = sensitive_warnings
 
         from python_patch_ai_sync import decide_sync, patch_context_from_package
-        patch_ai_context, patch_max_tested = patch_context_from_package(root / "patchs" / item.name)
+        patch_ai_context, patch_max_tested = patch_context_from_package(native_queue_package(root, item.name))
         ai_sync_decision = decide_sync(
             root,
             ai_context=patch_ai_context,
@@ -2484,7 +2485,9 @@ def _runner_command(root: Path, action: str, item: QueueItem, *, no_validation: 
     cmd = [sys.executable, str(runner)]
     if action in {"inspect", "validate", "preview"}:
         cmd.append(action)
-    cmd += ["--patch", f"patchs/{item.name}", "--transaction", "off"]
+    private = exact_agent_runtime_queue(root)
+    source = str(native_queue_package(root, item.name)) if private is not None else f"patchs/{item.name}"
+    cmd += ["--patch", source, "--transaction", "off"]
     if no_validation and action == "execute":
         cmd.append("--no-validation")
     return cmd
@@ -2828,7 +2831,7 @@ def _invalid_collect_handoff(root: Path, item: QueueItem) -> dict[str, str]:
     observed = [str(diag["discovery_detail"])]
     fixes: list[str] = []
     context_lines: list[str] = []
-    path = root / "patchs" / item.name
+    path = native_queue_package(root, item.name)
     try:
         with zipfile.ZipFile(path) as archive:
             entries = [n for n in archive.namelist()
@@ -3370,7 +3373,7 @@ def _split_local_duplicate_patches(root: Path, items: list[QueueItem], *, histor
         if item.kind != "PATCH":
             runnable.append(item)
             continue
-        queued = root / "patchs" / item.name
+        queued = native_queue_package(root, item.name)
         try:
             if queued.is_symlink() or not queued.is_file():
                 runnable.append(item)
@@ -3469,7 +3472,10 @@ def _move_local_duplicates_to_ignore(root: Path, duplicates: list[LocalDuplicate
     """Atomically retire confirmed local-history duplicates from the runnable queue."""
     if not duplicates:
         return [], []
-    queue_dir = root / "patchs"
+    private = exact_agent_runtime_queue(root)
+    if private is not None and any(d.item.name != _agent_exact_queue_name() for d in duplicates):
+        raise QueueSafetyError("private runtime cannot retire a foreign queue item")
+    queue_dir = private if private is not None else root / "patchs"
     ignore_dir = queue_dir / "ignore"
     warnings: list[str] = []
     moved: list[LocalDuplicate] = []
@@ -3484,7 +3490,7 @@ def _move_local_duplicates_to_ignore(root: Path, duplicates: list[LocalDuplicate
         resolved_root = root.resolve(strict=True)
         resolved_queue = queue_dir.resolve(strict=True)
         resolved_ignore = ignore_dir.resolve(strict=True)
-        if resolved_queue.parent != resolved_root or resolved_ignore.parent != resolved_queue:
+        if (private is None and resolved_queue.parent != resolved_root) or resolved_ignore.parent != resolved_queue:
             raise RuntimeError("patchs/ignore escapes project-local patchs/")
     except (OSError, RuntimeError) as exc:
         return list(duplicates), [f"could not initialize patchs/ignore: {exc}"]
@@ -3603,14 +3609,15 @@ def _agent_exact_queue_name() -> str:
 
 def discover_queue(root: Path):
     exact_name = _agent_exact_queue_name()
-    directory = root / "patchs"
+    private = exact_agent_runtime_queue(root)
+    directory = private if private is not None else root / "patchs"
     if directory.exists() or directory.is_symlink():
         if directory.is_symlink() or not directory.is_dir():
             raise QueueSafetyError("project patchs/ must be a real directory, not a symlink/non-directory")
     else:
         directory.mkdir(parents=True, exist_ok=False)
     try:
-        if directory.resolve(strict=True).parent != root.resolve(strict=True):
+        if private is None and directory.resolve(strict=True).parent != root.resolve(strict=True):
             raise QueueSafetyError("project patchs/ escapes project root")
     except OSError as exc:
         raise QueueSafetyError("project patchs/ cannot be resolved safely") from exc
@@ -6855,7 +6862,7 @@ def _configured_auto_selection(root: Path, items: list[QueueItem], cfg: dict):
         return [items[0]]
     if mode == "newest":
         try:
-            newest = max(items, key=lambda item: (root / "patchs" / item.name).stat().st_mtime_ns)
+            newest = max(items, key=lambda item: (native_queue_package(root, item.name)).stat().st_mtime_ns)
         except OSError as exc:
             print(
                 f"[PTV v{VERSION} WARNING] newest selection failed ({type(exc).__name__}); "
@@ -6968,7 +6975,7 @@ def _bind_single_planner_failure(root: Path, chosen: list[QueueItem], details: l
             or not re.fullmatch(r"[0-9a-f]{64}", meta.package_sha256 or "")):
         return
     try:
-        if stable_package_sha256(root / "patchs" / item.name) != meta.package_sha256:
+        if stable_package_sha256(native_queue_package(root, item.name)) != meta.package_sha256:
             return
     except (OSError, BatchPlanError):
         return
@@ -7230,7 +7237,7 @@ def _materialize_batch_preflight_failure(
     patch_result = row.get("patch_result") if isinstance(row.get("patch_result"), dict) else None
     if patch_result is None:
         kind = str(row.get("classification") or "batch_preflight_failed").lower()
-        patch_path = root / "patchs" / item.name
+        patch_path = native_queue_package(root, item.name)
         patch_result = {
             "format": "python-patch-tool-patch-result", "format_version": 1, "tool_version": VERSION,
             "patch_file": item.name,
@@ -7381,7 +7388,7 @@ def _collect_archive_postcondition(root: Path, item: QueueItem) -> tuple[bool, s
     patchs/patched/.  Reporting PASS while the request remains runnable causes
     accidental repeated collections on the next zero-argument run.
     """
-    source = root / "patchs" / item.name
+    source = native_queue_package(root, item.name)
     archived = root / "patchs" / "patched" / item.name
     try:
         if archived.is_symlink() or not archived.is_file():
@@ -9264,7 +9271,7 @@ def _plan_queue(
     else:
         print("STATIC CONFLICTS: none from declared/effective targets")
     targets = sorted({rel for meta in ordered_metas for rel in meta.effective_targets})
-    resources = disk_preflight(root,[root/"patchs"/x.name for x in chosen],targets)
+    resources = disk_preflight(root,[native_queue_package(root, x.name) for x in chosen],targets)
     print(f"RESOURCE PREFLIGHT: {resources.get('status')} | project_free={resources.get('actual_project_free_bytes')} required={resources.get('required_project_free_bytes')} | temp_free={resources.get('actual_temp_free_bytes')} required={resources.get('required_temp_free_bytes')}")
     resource_projection = _plan_resource_projection(resources)
     conflict_projection = _plan_conflict_projection(conflicts)
@@ -9361,6 +9368,9 @@ def _run_queue(
 ):
     global _ACTIVE_RUN_ID, _LAST_EXECUTION_DETAILS
     exact_name = _agent_exact_queue_name()
+    private = exact_agent_runtime_queue(root)
+    if private is not None and not exact_name:
+        raise QueueSafetyError("private runtime requires exact native selection")
     if exact_name and (force_resume or recipe_path is not None or explicit_patch_specs or select_all or select_spec is not None):
         raise QueueSafetyError("exact Agent queue requires a native prompt selection")
     started_mono = time.monotonic()
@@ -9379,7 +9389,7 @@ def _run_queue(
         queue_safety_error = str(exc)
     if exact_name and (queue_safety_error is not None or len(items) != 1 or items[0].name != exact_name or items[0].kind != "PATCH"):
         raise QueueSafetyError("approved Agent package is unavailable")
-    if exact_name and stable_package_sha256(root / "patchs" / exact_name).lower() != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256"):
+    if exact_name and stable_package_sha256(native_queue_package(root, exact_name)).lower() != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256"):
         raise QueueSafetyError("approved Agent package digest changed")
 
     # A zero-argument invocation with no runnable PATCH/COLLECT is not a run.
@@ -9441,7 +9451,7 @@ def _run_queue(
             recipe_chosen, recipe_failure, recipe_transaction = _load_batch_recipe(root, Path(recipe_path), items)
             for item in recipe_chosen:
                 try:
-                    history_replay_sha[item.name] = stable_package_sha256(root / "patchs" / item.name).lower()
+                    history_replay_sha[item.name] = stable_package_sha256(native_queue_package(root, item.name)).lower()
                 except Exception:
                     pass
         except Exception as exc:
@@ -9488,6 +9498,10 @@ def _run_queue(
     transaction_policy = transaction_policy_override or str(cfg.get("transaction_policy") or "patch")
     if failure_policy not in {"fail_fast", "continue_independent"}: failure_policy = "continue_independent"
     if transaction_policy not in {"patch", "batch"}: transaction_policy = "patch"
+    # A private execution is exactly one approved item. Per-PATCH rollback
+    # remains authoritative; batch requeue cannot recreate an approval.
+    if private is not None and transaction_policy == "batch":
+        raise QueueSafetyError("private runtime requires per-PATCH transaction policy")
     batch_preflight_rows: list[dict[str, object]] = []
     previous_action: dict[str, object] | None = None
     resume_action_report: dict[str, object] | None = None
@@ -9709,7 +9723,7 @@ def _run_queue(
         print(failure_line, file=sys.stderr)
         return finish_report("FAIL", 2, chosen=chosen, remaining=chosen, failed_item=chosen[0].name if chosen else None)
 
-    if exact_name and (len(chosen) != 1 or chosen[0].name != exact_name or chosen[0].kind != "PATCH" or stable_package_sha256(root / "patchs" / exact_name).lower() != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256")):
+    if exact_name and (len(chosen) != 1 or chosen[0].name != exact_name or chosen[0].kind != "PATCH" or stable_package_sha256(native_queue_package(root, exact_name)).lower() != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256")):
         raise QueueSafetyError("planned Agent work differs from approved package")
 
     if metas:
@@ -9730,7 +9744,7 @@ def _run_queue(
                     old_shas = ", ".join(str(x.get("sha256",""))[:12] for x in old_rows[:3])
                     print(f"[PTV v{VERSION} WARNING] PATCH ID REUSE: {meta.patch_id} has prior different SHA(s): {old_shas}")
         all_targets = sorted({rel for meta in ordered_metas for rel in meta.effective_targets})
-        resource_preflight_report = disk_preflight(root, [root/"patchs"/x.name for x in chosen], all_targets)
+        resource_preflight_report = disk_preflight(root, [native_queue_package(root, x.name) for x in chosen], all_targets)
         print(
             "RESOURCE PREFLIGHT: " + str(resource_preflight_report.get("status"))
             + f" | project_free={resource_preflight_report.get('actual_project_free_bytes')} required={resource_preflight_report.get('required_project_free_bytes')}"

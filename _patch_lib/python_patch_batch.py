@@ -128,8 +128,59 @@ def _safe_json_archive_member(path: Path, member: str, *, required: bool = True,
     return _decode_json_object(raw, member=member, package_name=path.name)
 
 
+
+# TASKDECK_AGENT_PRIVATE_RUNTIME_QUEUE_V1
+# The daemon owns this binding. No project configuration, manifest or
+# queue pathname can enable an alternate directory. The directory contains
+# exactly one approved package, and is never searched by manual Queue.
+def exact_agent_runtime_queue(root: Path) -> Path | None:
+    raw = os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE", "")
+    if not raw:
+        return None
+    name = os.environ.get("TASKDECK_PATCH_AGENT_EXACT_NAME", "")
+    digest = os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256", "")
+    prefix = "PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_"
+    suffix = "_vault3.zip"
+    if not name.startswith(prefix) or not name.endswith(suffix):
+        raise BatchPlanError("private runtime queue requires a versioned exact Agent package", kind="private_queue_binding")
+    identity = name[len(prefix):-len(suffix)].split("_")
+    if (len(identity) != 2 or any(len(part) != 32 or any(ch not in "0123456789abcdef" for ch in part) for part in identity)
+            or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)):
+        raise BatchPlanError("invalid private runtime package identity", kind="private_queue_binding")
+    queue = Path(raw)
+    if not queue.is_absolute() or queue.name != name[:-4]:
+        raise BatchPlanError("invalid private runtime directory binding", kind="private_queue_binding")
+    try:
+        resolved = queue.resolve(strict=True)
+        if resolved != queue or resolved.is_relative_to(root.resolve(strict=True)):
+            raise ValueError("private runtime queue must be canonical and outside source")
+        for folder in (queue, queue.parent):
+            info = folder.lstat()
+            if not stat.S_ISDIR(info.st_mode) or (os.name != "nt" and info.st_mode & 0o077):
+                raise ValueError("private runtime directory must be owner-only")
+        if os.name != "nt" and any(folder.stat().st_uid != os.geteuid() for folder in (queue, queue.parent)):
+            raise ValueError("private runtime directory owner mismatch")
+    except (OSError, ValueError) as exc:
+        raise BatchPlanError("unsafe private runtime queue", kind="private_queue_binding") from exc
+    return queue
+
+
+def native_queue_package(root: Path, name: str) -> Path:
+    private = exact_agent_runtime_queue(root)
+    if private is not None and name == os.environ.get("TASKDECK_PATCH_AGENT_EXACT_NAME"):
+        return private / name
+    return root / "patchs" / name
+
+
+def native_queue_display_path(root: Path, filename: Path) -> str:
+    """Never leak host-private absolute paths into native reports/console."""
+    private = exact_agent_runtime_queue(root)
+    if private is not None and filename.is_relative_to(private):
+        return (Path("patchs") / filename.relative_to(private)).as_posix()
+    return filename.relative_to(root).as_posix()
+
 def load_patch_meta(root: Path, name: str) -> PatchMeta:
-    package = root / "patchs" / name
+    package = native_queue_package(root, name)
     package_sha_before = stable_package_sha256(package)
     if package.suffix.lower() == ".py":
         package_sha_after = stable_package_sha256(package)
@@ -619,7 +670,7 @@ def snapshot_package_bytes(
     out: dict[str, dict[str, object]] = {}
     expected_sha256 = expected_sha256 or {}
     for i, name in enumerate(names):
-        src = root / "patchs" / name
+        src = native_queue_package(root, name)
         if not src.is_file() or src.is_symlink():
             raise BatchPlanError(f"selected PATCH package disappeared or became unsafe before snapshot: {name}", kind="batch_transaction_snapshot_race")
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -712,6 +763,11 @@ def _publish_requeue_no_overwrite(src: Path, target: Path, expected_sha: str) ->
 
 def requeue_packages(root: Path, package_snapshot_root: Path, package_map: dict[str, object]) -> dict[str, str]:
     out: dict[str, str] = {}
+    private = exact_agent_runtime_queue(root)
+    if private is not None:
+        # Retain the transaction snapshot but never auto-requeue a private
+        # approval after rollback. A fresh approval must use a new identity.
+        raise BatchPlanError("private Agent rollback requires explicit recovery; replay snapshot retained", kind="batch_requeue_failed")
     queue = root / "patchs"
     if queue.exists() or queue.is_symlink():
         if queue.is_symlink() or not queue.is_dir():

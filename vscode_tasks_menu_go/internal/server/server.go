@@ -511,7 +511,7 @@ func (s *Server) sessionsRoot(w http.ResponseWriter, r *http.Request) {
 			return
 		case "patch":
             fromAgent,_:=r.Context().Value(agentNativeRunOriginKey{}).(bool)
-            exactEnv:=map[string]string{"TASKDECK_PATCH_AGENT_EXACT_NAME":"","TASKDECK_PATCH_AGENT_EXACT_SHA256":""}
+            exactEnv:=map[string]string{"TASKDECK_PATCH_AGENT_EXACT_NAME":"","TASKDECK_PATCH_AGENT_EXACT_SHA256":"","TASKDECK_PATCH_AGENT_RUNTIME_QUEUE":""}
             if s.Config.SharedServerEnabled {
                 if err:=requireAgentExactNativeRuntime(s.Workspace);err!=nil{http.Error(w,"upgrade bundled Patch Tool: private Agent queue mode required",503);return}
             }

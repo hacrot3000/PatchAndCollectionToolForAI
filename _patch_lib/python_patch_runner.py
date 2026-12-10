@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from python_patch_utils import PatchFailure, diagnose_ops, finish_failure, run_ops
 from python_patch_package_schema import PatchSchemaError, path_is_link_or_reparse, resolve_project_path, run_preflight, sha256_file
 from python_patch_script_guard import ScriptOriginGuard
+from python_patch_batch import exact_agent_runtime_queue, native_queue_display_path
 
 try:
     from python_patch_version import VERSION
@@ -1233,13 +1234,14 @@ def _snapshot_patch_input(source: Path) -> tuple[tempfile.TemporaryDirectory[str
 
 def _queue_dirs(root: Path) -> tuple[Path, Path]:
     resolved_root = root.resolve(strict=True)
-    queue = root / "patchs"
+    private = exact_agent_runtime_queue(root)
+    queue = private if private is not None else root / "patchs"
     if queue.is_symlink():
         raise ValueError("unsafe queue: project patchs/ must not be a symlink")
     if not queue.is_dir():
         raise ValueError("unsafe queue: project patchs/ is missing or not a directory")
     try:
-        if queue.resolve(strict=True).parent != resolved_root:
+        if private is None and queue.resolve(strict=True).parent != resolved_root:
             raise ValueError("unsafe queue: patchs/ escapes project root")
     except OSError as exc:
         raise ValueError("unsafe queue: patchs/ cannot be resolved") from exc
@@ -1358,6 +1360,8 @@ def _archive_success(root: Path, source: Path, executed_snapshot: Path, expected
     queue, out_dir = _queue_dirs(root)
     if source.parent.resolve(strict=True) != queue.resolve(strict=True):
         raise ValueError("PATCH input must be a direct file under project patchs/")
+    if exact_agent_runtime_queue(root) is not None and source.name != os.environ.get("TASKDECK_PATCH_AGENT_EXACT_NAME"):
+        raise ValueError("private runtime archive requires the exact approved package")
     dst = out_dir / source.name
     _publish_executed_patch(executed_snapshot, dst, expected_sha)
     lifecycle = _remove_queue_input_if_executed(source, expected_sha)
@@ -2743,7 +2747,7 @@ def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> 
                 before_targets=before_targets, target_paths=target_paths, current_partial=partial,
             )
             return _finish_result(result, status="FAIL", rc=3, stage="archive", diagnosis=diagnosis, partial=partial)
-        print(f"[INFO] PATCH ARCHIVED: {archived.relative_to(root).as_posix()}")
+        print(f"[INFO] PATCH ARCHIVED: {native_queue_display_path(root, archived)}")
         if queue_lifecycle in {"replacement_restored"} or str(queue_lifecycle).startswith("replacement_preserved:"):
             print(
                 f"[PTV v{VERSION} WARNING] queue input changed while PATCH was running; "
@@ -2914,6 +2918,10 @@ def main(argv: list[str] | None = None) -> int:
     root = Path.cwd().resolve()
     raw = Path(ns.patch)
     source = raw if raw.is_absolute() else root / raw
+    private = exact_agent_runtime_queue(root)
+    if private is not None and source != private / os.environ.get("TASKDECK_PATCH_AGENT_EXACT_NAME"):
+        print("ERROR: private runtime requires exact approved input", file=sys.stderr)
+        return 2
     if inspect_mode:
         return _inspect_patch(root, source, verb="INSPECT")
     if validate_mode:
