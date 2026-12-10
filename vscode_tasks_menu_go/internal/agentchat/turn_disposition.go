@@ -590,9 +590,25 @@ func exactRetiredFailureRecord(call ToolCallRecord)bool{
   call.AgentRunID!=""||call.TextFallback||!call.FeedbackSent||call.FeedbackStatus!="acknowledged"||
   receipt==nil||receipt.Status!="retired"||receipt.RunID!=call.RunID||!validSHA256(call.PackageSHA256)||
   receipt.PackageSHA256!=call.PackageSHA256||receipt.Archive!="patchs/ignore/agent-failed-"+call.PackageSHA256+".zip"{return false}
- var native struct{Status string `json:"status"`;RunID string `json:"run_id"`}
- return json.Unmarshal([]byte(call.Result),&native)==nil&&native.RunID==call.RunID&&
-  (native.Status=="FAIL"||native.Status=="PREFLIGHT_FAIL"||native.Status=="INCOMPLETE")
+ var native struct{
+  Status string `json:"status"`
+  CompactStatus string `json:"s"`
+  NativeStatus string `json:"native_status"`
+  CompactNativeStatus string `json:"N"`
+  RunID string `json:"run_id"`
+ }
+ if json.Unmarshal([]byte(call.Result),&native)!=nil{return false}
+ status:=native.Status
+ if status==""{status=native.CompactStatus}
+ if status!="FAIL"&&status!="PREFLIGHT_FAIL"&&status!="INCOMPLETE"{return false}
+ for _,other:=range []string{native.Status,native.CompactStatus,native.NativeStatus,native.CompactNativeStatus}{
+  if other!=""&&other!=status{return false}
+ }
+ // UCE compact projections omit native run IDs by design. The exact
+ // retired ledger receipt carries the run identity; this is scheduling
+ // advice only, not native successor admission.
+ if native.RunID!=""{return native.RunID==call.RunID}
+ return native.Status==""&&native.CompactStatus==status
 }
 
 func exactRetiredFailureHistory(x Session,call ToolCallRecord)bool{
@@ -600,12 +616,24 @@ func exactRetiredFailureHistory(x Session,call ToolCallRecord)bool{
  for _,item:=range x.History{
   if item.CallID!=call.CallID{continue}
   switch{
-  case item.Type=="function_call"&&item.Name==call.Name&&item.OriginRunID==""&&turnHash(item.Arguments)==call.ArgumentsSHA256:source++
+  case exactRetiredFailureSource(item,call):source++
   case item.Type=="function_call_output"&&item.OriginRunID==""&&item.Content==strings.TrimSpace(call.Result):output++
   default:return false
   }
  }
  return source==1&&output==1
+}
+
+// The provider UCE source uses raw arguments while the native call ledger
+// stores normalized compiled arguments. Do not compare these different
+// digests or accept arbitrary other tool names. The canonical source/output
+// IDs and native retirement receipt still bind the advisory check.
+func exactRetiredFailureSource(item HistoryItem,call ToolCallRecord)bool{
+ if item.Type!="function_call"||item.CallID!=call.CallID||item.OriginRunID!=""{return false}
+ if item.Name==call.Name{return turnHash(item.Arguments)==call.ArgumentsSHA256}
+ if item.Name!="taskdeck_edit"||call.Name!="taskdeck_submit_patch"||!validSHA256(call.ArgumentsSHA256){return false}
+ var args struct{ E string `json:"e"` }
+ return json.Unmarshal([]byte(item.Arguments),&args)==nil&&strings.TrimSpace(args.E)!=""
 }
 
 func exactPatchCorrectionFeedback(x Session,retired bool)bool{
@@ -628,6 +656,7 @@ func exactPatchCorrectionFeedback(x Session,retired bool)bool{
   record=call
  }
  if record==nil{return false}
+ if retired{return exactRetiredFailureHistory(x,*record)}
  // Require a unique source and output in canonical history. No arbitrary
  // assistant text or older failed call can authorize correction.
  source,receipts:=0,0
