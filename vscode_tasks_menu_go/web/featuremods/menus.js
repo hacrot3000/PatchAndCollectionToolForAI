@@ -266,6 +266,9 @@ function ensureBroadcastCopyButton(view){
 window.addEventListener('taskmenu:broadcast-state',()=>{
   for(const view of app.views.values())updateBroadcastCopyButton(view);
 });
+window.addEventListener('taskmenu:session-retargeted',event=>{
+  if(event.detail?.view)updateBroadcastCopyButton(event.detail.view);
+});
 
 function paneMenu(view,label,selectorPairs){
   const made=makeMenu(label,label+' actions');let count=0;
@@ -274,7 +277,10 @@ function paneMenu(view,label,selectorPairs){
 }
 
 function decoratePane(view){
-  const head=view?.pane?.querySelector('.pane-head');if(!head||head.querySelector('.pane-action-menus'))return;
+  const head=view?.pane?.querySelector('.pane-head');if(!head)return;
+  // Reused panes may now represent a different native session. Always
+  // recompute the copy affordance from its current group, even if decorated.
+  if(head.querySelector('.pane-action-menus')){updateBroadcastCopyButton(view);return;}
   ensureBroadcastCopyButton(view);
   const host=document.createElement('div');host.className='pane-action-menus';
   const session=paneMenu(view,'Session',[
