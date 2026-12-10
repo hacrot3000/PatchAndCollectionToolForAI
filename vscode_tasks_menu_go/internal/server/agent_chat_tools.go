@@ -294,6 +294,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 		x.ToolCalls[idx].SendAfterRetry = false
 		x.Status = "tool_rejected"
 		x.AppendEvent("tool_rejected", x.Status, callID, "uce_pre_queue_denial")
+		agentRecordUCEDenialDiagnostic(&x,callID,x.ToolCalls[idx].Result)
 		if _, saveErr := store.Save(x, x.Revision); saveErr != nil {
 			http.Error(w, "cannot persist UCE rejection", 409)
 			return true
@@ -620,10 +621,17 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			resolution, resolveErr := s.agentResolveUCEProposal(owner, sessionID, proposal)
 			if resolveErr != nil {
 				x.ToolCalls[idx].Status = "rejected"
-				x.ToolCalls[idx].Result = agentUCERejectionFeedback(resolveErr)
+				x.ToolCalls[idx].Result = agentUCERejectionFeedbackForHistory(resolveErr,x.History)
+				x.ToolCalls[idx].AutoRunOnce=false
+				x.ToolCalls[idx].SendAfterRetry=false
 				x.Status = "tool_rejected"
-				_, _ = store.Save(x, x.Revision)
-				http.Error(w, "UCE reference validation failed: "+resolveErr.Error(), 400)
+				x.AppendEvent("tool_rejected",x.Status,callID,"uce_final_reference_denial")
+				agentRecordUCEDenialDiagnostic(&x,callID,x.ToolCalls[idx].Result)
+				if _,saveErr:=store.Save(x,x.Revision);saveErr!=nil{
+					http.Error(w,"cannot persist final UCE reference denial; inspect journal",409)
+					return
+				}
+				writeJSON(w,200,map[string]any{"session_id":sessionID,"call_id":callID,"status":"rejected","execution_enabled":false})
 				return
 			}
 			uceResult, uceErr = s.agentQueueUCE(waitCtx,owner, sessionID, callID, arguments.Name, proposal, resolution, identity, admittedPackageSHA)
@@ -637,6 +645,7 @@ func (s *Server) agentChatToolDecisionAPI(w http.ResponseWriter, r *http.Request
 			x.ToolCalls[idx].SendAfterRetry = false
 			x.Status = "tool_rejected"
 			x.AppendEvent("tool_rejected", x.Status, callID, "uce_final_payload_denial")
+			agentRecordUCEDenialDiagnostic(&x,callID,x.ToolCalls[idx].Result)
 			if _, saveErr := store.Save(x, x.Revision); saveErr != nil {
 				http.Error(w, "cannot persist UCE rejection", 409)
 				return
