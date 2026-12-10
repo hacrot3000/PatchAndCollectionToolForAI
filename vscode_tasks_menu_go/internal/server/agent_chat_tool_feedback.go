@@ -331,7 +331,9 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 			return agentDeliverResult{}, agentContinueError{409, "unsupported tool has no source call"}
 		}
 		if !sibling.TextFallback && sibling.Status == "done" {
-			sibling.Result = s.agentPrepareUCEPostState(owner, x.ID, sibling)
+			sibling.Result = s.agentPrepareUCEPostState(owner, x.ID, sibling,func(proof *ucePostState){
+				agentRecordNativeSourceChange(&x,sibling,proof)
+			})
 			x.ToolCalls[i].Result = sibling.Result
 		}
 		// A rejection is a canonical denial receipt. validateSession and the
