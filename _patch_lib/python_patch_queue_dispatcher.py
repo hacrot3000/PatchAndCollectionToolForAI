@@ -7646,7 +7646,39 @@ def _emit_protocol_event(event_type: str, **payload: object) -> bool:
         return False
 
 
-def _emit_preexecution_failure_details(details: list[dict[str, object]]) -> None:
+# TASKDECK_PRIVATE_TERMINAL_PROOF_V1
+def _publish_private_terminal_proof(private: Path, payload: dict[str, object], *, executed: bool) -> None:
+    # Minimal sidecar: no command argv, output, nonce, paths or credentials.
+    digest = os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256", "")
+    if (payload.get("name") != _agent_exact_queue_name() or payload.get("kind") != "PATCH"
+            or payload.get("run_id") != _ACTIVE_RUN_ID
+            or payload.get("index") != 1 or payload.get("total") != 1
+            or type(payload.get("rc")) is not int
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or payload.get("status") not in {"PASS", "FAIL", "PREFLIGHT_FAIL"}
+            or (payload.get("status") == "PASS") != (payload.get("rc") == 0)
+            or (not executed and payload.get("status") != "PREFLIGHT_FAIL")):
+        raise QueueSafetyError("private terminal proof identity mismatch")
+    result_sha = ""
+    if executed:
+        result = private / "runner-result.json"
+        _read_private_runner_result(result)
+        result_sha = stable_package_sha256(result)
+    data = {key: payload[key] for key in ("run_id", "index", "total", "name", "kind", "status", "rc")}
+    data.update(version=1, sha256=digest, runner_result_sha256=result_sha)
+    fd, temp = tempfile.mkstemp(prefix=".terminal-proof-", dir=private)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write((json.dumps(data, sort_keys=True) + "\n").encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temp, private / "terminal-proof.json", follow_symlinks=False)
+        _sync_state_directory(private)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def _emit_preexecution_failure_details(details: list[dict[str, object]], *, private: Path | None = None) -> None:
     """Publish bounded evidence for failures that happen before payload execution."""
     total = len(details)
     if total < 1:
@@ -7689,6 +7721,8 @@ def _emit_preexecution_failure_details(details: list[dict[str, object]]) -> None
                 payload["discovery_detail"] = discovery
         if output_tail:
             payload["output_tail"] = output_tail
+        if private is not None:
+            _publish_private_terminal_proof(private, payload, executed=False)
         _emit_protocol_event("item_finished", **payload)
 
 
@@ -9820,6 +9854,7 @@ def _run_queue_impl(
                 # Actual private child must have returned exact structured
                 # evidence and all observed managed groups must be quiescent.
                 # If event delivery fails, retain the fence for review.
+                _publish_private_terminal_proof(private, deferred_terminal[0], executed=True)
                 if not _emit_protocol_event("item_finished", **deferred_terminal[0]):
                     raise QueueSafetyError("private terminal event unavailable; workspace mutation fenced")
                 finish_private_crash_fence(root, os.environ.get("PTV_PARENT_MUTATION_LOCK_TOKEN", ""))
@@ -9827,8 +9862,8 @@ def _run_queue_impl(
                 rows = [dict(row) for row in _LAST_EXECUTION_DETAILS if row.get("name") == exact_name]
                 if len(rows) == 1 and rows[0].get("status") == "PREFLIGHT_FAIL":
                     rows[0].pop("started_at", None)
-                if len(rows) == 1:
-                    _emit_preexecution_failure_details(rows)
+                if len(rows) == 1 and rows[0].get("status") == "PREFLIGHT_FAIL":
+                    _emit_preexecution_failure_details(rows, private=private)
         return rc
 
     if recipe_error is not None:

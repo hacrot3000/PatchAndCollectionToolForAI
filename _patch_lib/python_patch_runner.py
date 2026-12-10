@@ -294,7 +294,8 @@ def _find_payload(extracted: Path, *, archive_name: str = "") -> tuple[dict, str
 
 def _git_bytes(root: Path, args: list[str], *, timeout: int = 30) -> bytes | None:
     try:
-        proc = subprocess.run(["git", *args], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        proc = subprocess.run(["git", *args], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+                              env=_external_command_env() if os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE") else None)
     except (subprocess.TimeoutExpired, OSError):
         return None
     if proc.returncode != 0:
@@ -333,6 +334,7 @@ def _dirty_paths(root: Path) -> dict[str, str]:
         proc = subprocess.run(
             ["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
             cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+            env=_external_command_env() if os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE") else None,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("git status timed out while determining dirty paths") from exc
@@ -505,6 +507,12 @@ def _external_command_env(*, base: dict[str, str] | None = None) -> dict[str, st
     env = dict(os.environ if base is None else base)
     for name in _INTERNAL_CONTROL_ENV_VARS:
         env.pop(name, None)
+    if os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE"):
+        # TASKDECK_PRIVATE_TERMINAL_PROOF_V1: control channels belong only
+        # to the trusted dispatcher/runner, never to payload/OPS/Git children.
+        for name in list(env):
+            if name.startswith(("TASKDECK_PATCH_", "PTV_PRIVATE_", "PTV_PARENT_MUTATION_")):
+                env.pop(name, None)
     return env
 
 
@@ -526,6 +534,8 @@ def _run_managed_process(argv: list[str], *, cwd: Path, env: dict[str, str] | No
     # Managed PATCH commands are deliberately non-interactive.  Keeping stdin
     # attached to the selector terminal lets an accidental input()/prompt steal
     # keystrokes or hang until the command timeout.
+    if os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE"):
+        env = _external_command_env(base=env)
     kwargs: dict[str, object] = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL}
     if os.name != "nt":
         kwargs["start_new_session"] = True
@@ -2745,6 +2755,14 @@ def _execute_patch(root: Path, source: Path, *, no_validation: bool = False) -> 
                 except OSError: pass
             if outcome.lingering_descendants:
                 pass  # payload_diag already records the containment failure above.
+            elif rc == 0 and os.environ.get("TASKDECK_PATCH_AGENT_RUNTIME_QUEUE") and (
+                    worker_data.get("status") != "PASS"
+                    or not isinstance(worker_data.get("stats"), dict)
+                    or any(type(worker_data["stats"].get(key)) is not int or worker_data["stats"][key] < 0
+                           for key in ("patched", "created", "unchanged"))):
+                rc = 2
+                payload_diag = {"kind": "private_ops_result_unconfirmed", "message": "OPS exit zero without valid structured worker result", "affected_paths": []}
+                _PRIVATE_CHILD_SCOPE_UNCONFIRMED = True
             elif rc == 0:
                 stats = worker_data.get("stats") if isinstance(worker_data.get("stats"), dict) else {}
                 print(f"PATCH OPS: patched={stats.get('patched',0)} created={stats.get('created',0)} unchanged={stats.get('unchanged',0)}")

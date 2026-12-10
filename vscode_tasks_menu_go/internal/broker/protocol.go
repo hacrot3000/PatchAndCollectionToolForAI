@@ -7,7 +7,7 @@ const CapabilityPatchProtocolEvents = "patch_protocol_events"
 const CapabilityPatchProtocolCommands = "patch_protocol_commands"
 const CapabilitySessionOwnership = "session_ownership"
 const CapabilityTerminalClone = "terminal_clone"
-const CapabilityPrivateNativeRuntime = "private_native_runtime_v2"
+const CapabilityPrivateNativeRuntime = "private_native_runtime_v3"
 
 // Info is the durable identity advertised by the session broker. The daemon
 // validates both ProtocolVersion and Workspace before trusting a discovered
