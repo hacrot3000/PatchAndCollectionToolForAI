@@ -190,6 +190,7 @@ function installHeaderMenus(){
 }
 
 const BROADCAST_COPY_LABEL='📋 Copy broadcast group console';
+const SPLIT_COPY_LABEL='📋 Copy split group console';
 
 function broadcastConsoleGroup(view){
   if(app.sharedMode||!view||view.closed||!view.meta?.id)return null;
@@ -220,16 +221,41 @@ function broadcastGroupConsolePayload(view){
   return {text:hasOutput?'Broadcast group: '+name+'\n\n'+sections.join('\n\n'):'',count:members.length};
 }
 
-function broadcastCopyFeedback(button,message){
+function splitConsoleMembers(view){
+  if(!view||view.closed||!view.meta?.id)return [];
+  const ids=globalThis.TaskMenuSplit?.groupMemberIDs?.(view.meta.id)||[];
+  if(!ids.includes(view.meta.id))return [];
+  const members=ids.map(id=>app.views.get(id)).filter(candidate=>candidate&&!candidate.closed&&candidate.term);
+  return members.length>1&&members.includes(view)?members:[];
+}
+function splitGroupConsolePayload(view){
+  const members=splitConsoleMembers(view);
+  if(!members.length)return null;
+  let hasOutput=false;
+  const sections=members.map(candidate=>{
+    const content=String(app.consoleText(candidate)||'');
+    if(content)hasOutput=true;
+    const label=String(candidate.meta.title||candidate.meta.label||'Terminal').replace(/[\r\n]+/g,' ').trim();
+    return '===== '+label+' ['+candidate.meta.id+'] =====\n'+content;
+  });
+  return {text:hasOutput?'Split group: '+members.length+' consoles\n\n'+sections.join('\n\n'):'',count:members.length};
+}
+
+function broadcastCopyFeedback(button,message,label=BROADCAST_COPY_LABEL){
   clearTimeout(button.copyTimer);
   button.textContent=message;
-  button.copyTimer=setTimeout(()=>{if(button.isConnected)button.textContent=BROADCAST_COPY_LABEL;},1500);
+  button.copyTimer=setTimeout(()=>{if(button.isConnected)button.textContent=label;},1500);
 }
 
 async function copyBroadcastGroupConsole(view,button){
-  const payload=broadcastGroupConsolePayload(view);
-  if(!payload){broadcastCopyFeedback(button,'No broadcast group');return;}
-  if(!payload.text){broadcastCopyFeedback(button,'Group consoles are empty');return;}
+  return copyGroupConsolePayload(broadcastGroupConsolePayload(view),button,BROADCAST_COPY_LABEL,'No broadcast group');
+}
+async function copySplitGroupConsole(view,button){
+  return copyGroupConsolePayload(splitGroupConsolePayload(view),button,SPLIT_COPY_LABEL,'No split group');
+}
+async function copyGroupConsolePayload(payload,button,label,missing){
+  if(!payload){broadcastCopyFeedback(button,missing,label);return;}
+  if(!payload.text){broadcastCopyFeedback(button,'Group consoles are empty',label);return;}
   let copied=false;
   if(navigator.clipboard&&window.isSecureContext){
     try{await navigator.clipboard.writeText(payload.text);copied=true;}catch{}
@@ -240,8 +266,8 @@ async function copyBroadcastGroupConsole(view,button){
     document.body.append(area);area.select();
     try{copied=document.execCommand('copy');}finally{area.remove();}
   }
-  if(!copied)throw new Error('Cannot copy broadcast group consoles to clipboard');
-  broadcastCopyFeedback(button,'✓ Copied '+payload.count+' consoles');
+  if(!copied)throw new Error('Cannot copy group consoles to clipboard');
+  broadcastCopyFeedback(button,'✓ Copied '+payload.count+' consoles',label);
 }
 
 function updateBroadcastCopyButton(view){
@@ -250,6 +276,25 @@ function updateBroadcastCopyButton(view){
   const group=broadcastConsoleGroup(view);
   button.disabled=!group;
   button.title=group?'Copy the console output of every terminal in broadcast group "'+group.name+'"':'Assign this terminal to a broadcast group first';
+}
+function updateSplitCopyButton(view){
+  const button=view?.pane?.querySelector('.split-copy-console');
+  if(!button)return;
+  const count=splitConsoleMembers(view).length;
+  button.disabled=count<2;
+  button.title=count>1?'Copy all '+count+' consoles in this split tree':'Split or merge terminals first';
+}
+function ensureSplitCopyButton(view){
+  const copy=view?.pane?.querySelector('.broadcast-copy-console')||view?.pane?.querySelector('.copy-console');
+  if(!copy)return;
+  if(!view.pane.querySelector('.split-copy-console')){
+    const button=document.createElement('button');
+    button.type='button';button.className='split-copy-console';
+    button.textContent=SPLIT_COPY_LABEL;
+    button.onclick=()=>copySplitGroupConsole(view,button).catch(app.showError);
+    copy.after(button);
+  }
+  updateSplitCopyButton(view);
 }
 function ensureBroadcastCopyButton(view){
   const copy=view?.pane?.querySelector('.copy-console');
@@ -268,6 +313,10 @@ window.addEventListener('taskmenu:broadcast-state',()=>{
 });
 window.addEventListener('taskmenu:session-retargeted',event=>{
   if(event.detail?.view)updateBroadcastCopyButton(event.detail.view);
+  for(const view of app.views.values())updateSplitCopyButton(view);
+});
+window.addEventListener('taskmenu:split-changed',()=>{
+  for(const view of app.views.values())updateSplitCopyButton(view);
 });
 
 function paneMenu(view,label,selectorPairs){
@@ -280,8 +329,8 @@ function decoratePane(view){
   const head=view?.pane?.querySelector('.pane-head');if(!head)return;
   // Reused panes may now represent a different native session. Always
   // recompute the copy affordance from its current group, even if decorated.
-  if(head.querySelector('.pane-action-menus')){updateBroadcastCopyButton(view);return;}
-  ensureBroadcastCopyButton(view);
+  if(head.querySelector('.pane-action-menus')){updateBroadcastCopyButton(view);ensureSplitCopyButton(view);return;}
+  ensureBroadcastCopyButton(view);ensureSplitCopyButton(view);
   const host=document.createElement('div');host.className='pane-action-menus';
   const session=paneMenu(view,'Session',[
     ['PROCESS',['.terminal-command-palette','.session-clone','.session-force-restart','.session-restart-here-clear','.session-restart-here-keep','.terminal-rename','.session-process-tree']],
@@ -289,7 +338,7 @@ function decoratePane(view){
     ['LIFECYCLE',['.stop','.session-terminate','.session-force-kill']]
   ]);
   const consoleMenu=paneMenu(view,'Console',[
-    ['CONSOLE',['.copy-console','.broadcast-copy-console','.console-search-btn','.console-search-all-btn','.console-save-btn','.session-clear-console']]
+    ['CONSOLE',['.copy-console','.broadcast-copy-console','.split-copy-console','.console-search-btn','.console-search-all-btn','.console-save-btn','.session-clear-console']]
   ]);
   if(session)host.append(session);if(consoleMenu)host.append(consoleMenu);
   if(host.childElementCount)head.append(host);
