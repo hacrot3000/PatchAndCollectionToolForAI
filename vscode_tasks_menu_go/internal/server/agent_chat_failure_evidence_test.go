@@ -390,3 +390,14 @@ func TestAgentArchivedRetirementCandidateRequiresExactAcknowledgedCall(t *testin
  fresh,err:=f.store.Get(x.ID,x.Owner)
  if err!=nil||fresh.Revision!=x.Revision||fresh.PatchArchiveParts!=x.PatchArchiveParts||len(fresh.History)!=len(x.History){t.Fatal("archive selection mutated canonical state")}
 }
+
+
+func TestAgentCompactFailureReceiptForPredecessor(t *testing.T){
+ call:=agentchat.ToolCallRecord{CallID:"c",RunID:"1796872771374418_2339842",QueuePath:"patchs/PATCH_CLEAR_TEXT_test.zip",PackageSHA256:strings.Repeat("a",64),Status:"error",Result:"{\"s\":\"FAIL\",\"N\":\"FAIL\",\"m\":\"UNKNOWN\"}"}
+ e:=agentFailureReceipt(call)
+ if e.NativeStatus!="FAIL"||e.Integrity!="receipt_only"||e.MutationState!="UNKNOWN"||e.Predecessor!="unknown"{t.Fatalf("invalid compact receipt projection: %+v",e)}
+ for _,raw:=range []string{"{\"s\":\"FAIL\",\"N\":\"PASS\"}","{\"s\":\"FAIL\",\"run_id\":\"other\"}","{\"status\":\"FAIL\",\"name\":\"other.zip\"}"}{
+  call.Result=raw;e=agentFailureReceipt(call)
+  if e.NativeStatus!="UNKNOWN"||e.Availability!="receipt_status_or_identity_unverified"{t.Fatalf("contradictory receipt accepted: %+v",e)}
+ }
+}
