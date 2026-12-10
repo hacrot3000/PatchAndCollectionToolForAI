@@ -151,7 +151,17 @@ func(s *Server)agentRetireKnownFailedPatches(ctx context.Context,x *agentchat.Se
   agentRecordFailedRetirement(&x.ToolCalls[i],out.Status,out.Archive)
   if out.Status=="retired"{
    x.AppendEvent("failed_queue_retired",x.Status,call.CallID,"native_sha_bound_retirement")
-   notes=append(notes,fmt.Sprintf("%s: retired from runnable queue into %s; failure and source remain unmodified. Inspect failure and current source before successor.",name,out.Archive))
+   // A historical native retirement receipt is distinct from current
+   // registry state. Verify the exact archive and current predecessor
+   // again after CLI exit; never let the receipt override a conflict.
+   disposition,source:=s.agentFailurePredecessor(x.ToolCalls[i])
+   if disposition!="retired"{
+    x.AppendEvent("predecessor_reconcile_unconfirmed",x.Status,call.CallID,source)
+    notes=append(notes,fmt.Sprintf("Native run %s: queue retirement recorded, but current predecessor is %s (%s). Keep evidence; inspect exact native History/registry; do not replay.",call.RunID,disposition,source))
+    continue
+   }
+   x.AppendEvent("predecessor_reconciled",x.Status,call.CallID,source)
+   notes=append(notes,fmt.Sprintf("Native run %s: retired from runnable queue into %s; current predecessor verified retired (%s). This is not rollback or proof of source integrity. Inspect failure and current source before successor.",call.RunID,out.Archive,source))
   }
  }
  if len(notes)==0{return ""}
@@ -204,7 +214,11 @@ func(s *Server)agentReconcileReferencedArchivedFailure(ctx context.Context,store
  out,err:=s.agentRetireFailedQueue(ctx,x.Owner,identity,patchUploadResult{Name:name,QueuePath:call.QueuePath,SHA256:call.PackageSHA256,Size:call.PackageSize},"PATCH",call.RunID)
  if err!=nil{return "\nArchived predecessor "+call.RunID+": native retirement not confirmed ("+scrubAIContext(err.Error(),200)+"). Continue safe investigation; do not replay the prior execution."}
  if out.Status!="retired"{return ""}
- // The native registry + immutable archive is independently checked by the
- // failure projection. Do not forge a new ACK or rewrite old archive bytes.
- return "\nArchived predecessor "+call.RunID+": native retirement confirmed in registry/archive. This is queue lifecycle only, not rollback or source-integrity proof."
+ // Independently verify current registry/archive after native retirement.
+ // Never write a fabricated ACK or mutate old archive bytes.
+ disposition,source:=s.agentFailurePredecessor(call)
+ if disposition!="retired"{
+  return "\nArchived predecessor "+call.RunID+": native retirement recorded, current disposition "+disposition+" ("+source+"); inspect exact native evidence. Do not replay."
+ }
+ return "\nArchived predecessor "+call.RunID+": native retirement confirmed in registry/archive ("+source+"). This is queue lifecycle only, not rollback or source-integrity proof."
 }
