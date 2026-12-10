@@ -18,6 +18,8 @@ type broadcastRequest struct {
 	SessionID   string            `json:"session_id,omitempty"`
 	SourceID    string            `json:"source_id,omitempty"`
 	Data        string            `json:"data,omitempty"`
+	ExpectedMode string           `json:"expected_mode,omitempty"`
+	ExpectedGroupID string        `json:"expected_group_id,omitempty"`
 }
 
 func (s *Server) broadcastStateAPI(w http.ResponseWriter, r *http.Request) {
@@ -238,6 +240,13 @@ func (s *Server) broadcastInput(w http.ResponseWriter, req broadcastRequest) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// A queued browser keystroke must not be reinterpreted under a newer mode
+	// or group assignment. Older clients may omit the expectation fields.
+	if req.ExpectedMode != "" && (!validBroadcastMode(req.ExpectedMode) ||
+		req.ExpectedMode != state.Mode || (state.Mode == broadcastModeGroup && req.ExpectedGroupID != state.Assignments[sourceID])) {
+		http.Error(w, "broadcast mode or group changed; input not forwarded", http.StatusConflict)
+		return
+	}
 	if state.Mode == broadcastModeNone {
 		writeJSON(w, http.StatusOK, map[string]any{"delivered": 0})
 		return
@@ -245,8 +254,9 @@ func (s *Server) broadcastInput(w http.ResponseWriter, req broadcastRequest) {
 
 	sourceGroup := ""
 	if state.Mode == broadcastModeGroup {
-		sourceGroup = state.Assignments[sourceID]
-		if sourceGroup == "" {
+		group, assigned := broadcastGroupForSession(state, sourceID)
+		sourceGroup = group.ID
+		if !assigned {
 			writeJSON(w, http.StatusOK, map[string]any{"delivered": 0})
 			return
 		}
