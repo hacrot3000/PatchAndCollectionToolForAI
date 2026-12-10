@@ -97,7 +97,16 @@ func Parse(raw string) (*Program, error) {
 				}
 				continue
 			}
-			p, err := resolvePath(trim, lineNo)
+			// A block has one path per line. Preserve historical unquoted
+			// paths with spaces; quoted paths use the same JSON grammar as read.
+			pathToken := trim
+			if strings.HasPrefix(trim, "\"") {
+				items, _, err := splitCommand(trim, lineNo)
+				if err != nil { return nil, err }
+				if len(items)!=1 {return nil,newError(CodeSyntax,lineNo,0,"pack block requires one path per line")}
+				pathToken=items[0]
+			}
+			p, err := resolvePath(pathToken, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -334,7 +343,7 @@ func Parse(raw string) (*Program, error) {
 				// A bare misplaced SSH routing option is ambiguous, not a
 				// request to run locally. Never silently move or infer it.
 				// Quoted literals (e.g. a grep pattern) remain argv.
-				if (opts["execution"] == nil || opts["execution"] == "read") && !quoted[j] && (strings.HasPrefix(arg,"transport=") || strings.HasPrefix(arg,"profile_name=")) {
+				if !quoted[j] && (strings.HasPrefix(arg,"transport=") || strings.HasPrefix(arg,"profile_name=")) {
 					return nil,newError(CodeSyntax,lineNo,0,"SSH transport/profile_name options must precede command argv; use ext JSON for exact literals")
 				}
 				// Remote argv belongs to the selected host, not local aliases.
@@ -379,7 +388,7 @@ func Parse(raw string) (*Program, error) {
 			}
 			var ast map[string]any
 			if err := parseInlineJSON(rest, &ast); err != nil {
-				return nil, newError(CodeSyntax, lineNo, 0, "invalid database_select AST")
+				return nil, newError(CodeSyntax, lineNo, 0, "invalid database_select AST: "+err.Error())
 			}
 			if ast["profile"] == nil || ast["select"] == nil || ast["from"] == nil {
 				return nil, newError(CodeSyntax, lineNo, 0, "database_select requires profile, select and from")
@@ -469,9 +478,8 @@ func Parse(raw string) (*Program, error) {
 				return nil, newError(CodeSyntax, lineNo, 0, "graph requires inline JSON AST")
 			}
 			var graph map[string]any
-			if err := parseInlineJSON(rest, &graph); err != nil || graph == nil {
-				return nil, newError(CodeSyntax, lineNo, 0, "invalid symbol_graph AST")
-			}
+			if err := parseInlineJSON(rest, &graph); err != nil {return nil,newError(CodeSyntax,lineNo,0,"invalid symbol_graph AST: "+err.Error())}
+			if graph==nil{return nil,newError(CodeSyntax,lineNo,0,"invalid symbol_graph AST: expected object")}
 			graph["type"] = "symbol_graph"
 			actions = append(actions, graph)
 			actionCount++
@@ -559,9 +567,8 @@ func Parse(raw string) (*Program, error) {
 			}
 			rest := strings.TrimSpace(strings.TrimPrefix(trim, tokens[0]))
 			var act map[string]any
-			if err := parseInlineJSON(rest, &act); err != nil || act["type"] == nil {
-				return nil, newError(CodeSyntax, lineNo, 0, "invalid ext native action")
-			}
+			if err := parseInlineJSON(rest, &act); err != nil {return nil,newError(CodeSyntax,lineNo,0,"invalid ext native action: "+err.Error())}
+			if act["type"]==nil{return nil,newError(CodeSyntax,lineNo,0,"invalid ext native action: requires type")}
 			actions = append(actions, act)
 			actionCount++
 		case "dec", "decompile", "ida", "ghidra":
@@ -631,6 +638,7 @@ func parseInlineJSON(raw string, out any) error {
 	if raw == "" {
 		return fmt.Errorf("empty")
 	}
+	if err:=ValidateUniqueJSON(raw);err!=nil{return err}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber() // Preserve exact DB keys and numeric AST literals across lowering.
 	if err := dec.Decode(out); err != nil { return err }
@@ -653,3 +661,36 @@ func bareFilePath(path string) bool {
  i:=strings.LastIndexByte(last,'.')
  return i>0&&i<len(last)-1
 }
+
+ // ValidateUniqueJSON rejects duplicate object keys before decoding can erase
+ // them. It does not validate a native action, grant authority, or rewrite
+ // the input. Bound recursion and expose no model-controlled key/value text.
+ func ValidateUniqueJSON(raw string) error {
+  d:=json.NewDecoder(strings.NewReader(raw))
+  d.UseNumber()
+  if err:=scanUniqueJSON(d,0);err!=nil{return err}
+  if _,err:=d.Token();err!=io.EOF{return fmt.Errorf("expected exactly one JSON value")}
+  return nil
+ }
+ func scanUniqueJSON(d *json.Decoder, depth int) error {
+  if depth>64{return fmt.Errorf("JSON nesting limit exceeded")}
+  tok,err:=d.Token();if err!=nil{return fmt.Errorf("invalid JSON")}
+  switch tok {
+  case json.Delim('{'):
+   seen:=map[string]bool{}
+   for d.More(){
+    key,err:=d.Token();s,ok:=key.(string)
+    if err!=nil||!ok{return fmt.Errorf("invalid JSON object key")}
+    if seen[s]{return fmt.Errorf("duplicate JSON key; keep exactly one value per field")}
+    seen[s]=true
+    if err:=scanUniqueJSON(d,depth+1);err!=nil{return err}
+   }
+   end,err:=d.Token();if err!=nil||end!=json.Delim('}') {return fmt.Errorf("invalid JSON object")}
+  case json.Delim('['):
+   for d.More(){if err:=scanUniqueJSON(d,depth+1);err!=nil{return err}}
+   end,err:=d.Token();if err!=nil||end!=json.Delim(']'){return fmt.Errorf("invalid JSON array")}
+  default:
+   if _,ok:=tok.(json.Delim);ok{return fmt.Errorf("invalid JSON delimiter")}
+  }
+  return nil
+ }

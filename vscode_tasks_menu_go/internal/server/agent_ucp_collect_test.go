@@ -124,3 +124,17 @@ func TestAgentUCCDatabaseExactNumbersAcrossLowering(t *testing.T){
   if _,err=agentNativeCollectionRequest(string(wire),identity,false);err==nil{t.Fatal("accepted malformed graph",bad)}
  }
 }
+
+func TestAgentUCCRejectsAmbiguousEnvelopeBeforeDispatch(t *testing.T){
+ t.Setenv("TASKDECK_EDIT_MODE","uce")
+ identity:=patchtool.ProjectIdentity{Key:"K",ID:"4fb18d97-cbc2-433b-8234-538b32ed0189"}
+ for _,raw:=range []string{
+  `{"c":"read a.go","c":"read b.go"}`,
+  `{"c":"read a.go","limits":{"max_files":1,"max_files":2}}`,
+  `{"c":"read a.go","ai_context":{"request_full_sync":false,"request_full_sync":true}}`,
+  `{"actions":[{"type":"file","path":"a.go","path":"b.go"}]}`,
+ }{if _,err:=agentNativeCollectionRequest(raw,identity,false);err==nil{t.Fatal("ambiguous collection accepted",raw)}}
+ for _,raw:=range []string{`{"c":"recall F1 1:10","c":"recall F2 1:10"}`,`{"c":"pins","c":"pins"}`}{
+  if _,recognized,err:=agentParseCompactRecall(raw);!recognized||err==nil{t.Fatal("ambiguous recall accepted",raw)}
+ }
+}

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucm"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucr"
@@ -47,6 +48,9 @@ func agentParseCompactRecall(raw string) (agentUCRRecallRequest, bool, error) {
 	if len(lines)==0{return agentUCRRecallRequest{},false,nil}
 	command:=strings.Fields(lines[0])
 	if len(command)==0{return agentUCRRecallRequest{},false,nil}
+	if command[0]=="recall"||command[0]=="pin"||command[0]=="unpin"||command[0]=="pins"{
+		if err:=ucc.ValidateUniqueJSON(raw);err!=nil{return agentUCRRecallRequest{},true,fmt.Errorf("invalid recall/pin JSON: %w",err)}
+	}
 	if command[0]=="pin"||command[0]=="unpin"||command[0]=="pins"{
 		request:=agentUCRRecallRequest{RefKind:agentJournalRecallKind,Operation:command[0]}
 		if len(lines)!=1||len(args)!=1{return request,true,errors.New("pin operations require exactly one line and field c")}

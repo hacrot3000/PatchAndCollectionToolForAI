@@ -46,6 +46,9 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   expected="For eligible standalone local commands, explicit execution=run belongs on the command action; omitted execution defaults to read. UCC: cmd execution=run before argv. Current execution consent is required."
   example=`{"actions":[{"type":"command","execution":"run","argv":["python3","known-existing-script.py"],"tail_lines":80}]}`
   if compact{example=agentRepairUCCExample("cmd execution=run tail_lines=80 python3 known-existing-script.py")}
+ }else if strings.Contains(message,"duplicate JSON key"){
+  expected="Keep exactly one value per JSON field, including nested objects; preserve the original operation. Do not guess which conflicting value was intended."
+  example=""
  }else if strings.Contains(message,"pin operations")||strings.Contains(message,"pin/unpin")||strings.Contains(message,"pins takes no arguments")||strings.Contains(message,"invalid journal digest"){
   expected="Pin/unpin/pins each require a separate call with only c. pin J plus exact 64 lowercase hex SHA256; unpin the same digest; pins takes no arguments. Use only existing journal evidence; never invent a digest."
   example=agentRepairUCCExample("pins")

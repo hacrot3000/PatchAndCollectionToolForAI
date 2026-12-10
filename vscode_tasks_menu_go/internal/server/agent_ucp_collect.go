@@ -34,6 +34,7 @@ func agentExpandCollectionToolArguments(raw string, resolvers ...ucc.PathResolve
 	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return "", errors.New("collection tool arguments must be one JSON object")
 	}
+	if err:=ucc.ValidateUniqueJSON(raw);err!=nil{return "",fmt.Errorf("invalid collection JSON: %w",err)}
 	if _, ok := envelope["actions"]; ok {
 		return raw, nil
 	}

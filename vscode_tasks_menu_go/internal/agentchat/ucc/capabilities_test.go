@@ -116,3 +116,19 @@ func TestUCCDirectoryHandlesDoNotCaptureOrdinaryPaths(t *testing.T) {
   if err!=nil||calls!=tc.calls||!strings.Contains(string(got),`"path":"`+tc.want+`"`){t.Fatal(tc, string(got),calls,err)}
  }
 }
+
+func TestUCCPackBlockQuotesAndDuplicateJSON(t *testing.T){
+ p,err:=Parse("pack\nsrc/a b.go\n\"src/a \\\"b\\\".go\"\n\"end\"\nend")
+ if err!=nil{t.Fatal(err)}
+ got:=p.Actions[0]["paths"].([]string)
+ if len(got)!=3||got[0]!="src/a b.go"||got[1]!="src/a \"b\".go"||got[2]!="end"{t.Fatal(got)}
+ for _,raw:=range []string{
+  "pack\n\"a.go\" \"b.go\"\nend",
+  `ext {"type":"file","path":"a.go","path":"b.go"}`,
+  `db {"profile":"p","select":[{"expr":{"value":1,"value":2}}],"from":{"table":"t"}}`,
+  `graph {"symbols":[{"name":"x","name":"y"}]}`,
+  "cmd execution=run go test ./... transport=ssh",
+ }{if _,err:=CompileRequest(raw);err==nil{t.Fatal("ambiguous request accepted",raw)}}
+ if err:=ValidateUniqueJSON(`{"a":{"v":1},"b":{"v":2}}`);err!=nil{t.Fatal(err)}
+ if _,err:=CompileRequest(`cmd execution=run echo "transport=ssh"`);err!=nil{t.Fatal(err)}
+}

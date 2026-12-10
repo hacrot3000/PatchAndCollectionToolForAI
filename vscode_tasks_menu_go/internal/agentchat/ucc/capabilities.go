@@ -31,7 +31,7 @@ type CapabilityEntry struct {
 // DefaultCapabilities pins the normative UCC v1 mapping baseline for prompts/help.
 func DefaultCapabilities() []CapabilityEntry {
 	return []CapabilityEntry{
-		{NativeType: "pack", Verbs: []string{"pack", "zip"}, Notes: "inline paths or pack/end block; dir aliases"},
+		{NativeType: "pack", Verbs: []string{"pack", "zip"}, Notes: "inline paths or pack/end block (one path per line, JSON quotes optional); dir aliases"},
 		{NativeType: "file", Verbs: []string{"read", "file"}, Notes: "read path or read path start:end (no brackets)"},
 		{NativeType: "range", Verbs: []string{"read"}, Notes: "start_line/end_line"},
 		{NativeType: "search", Verbs: []string{"search", "search-r", "search_files", "content"}, Notes: "query on next line; search-r defaults to regex"},
@@ -61,5 +61,5 @@ func CompactCatalog() string {
 	for _, e := range entries {
 		parts = append(parts, e.NativeType+"="+strings.Join(e.Verbs, ","))
 	}
-	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + SearchGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
+	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " PACK block: one path per line; JSON-quote paths when needed; end closes block. " + SearchGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
 }
