@@ -11,7 +11,7 @@ const begin=bcast.indexOf('function queueBroadcast(view,data,confirmed=false){')
 const end=bcast.indexOf('\nif(!app.sharedMode){',begin);
 assert.ok(begin>=0&&end>begin,'Broadcast routing and terminal input hook must exist');
 const functions=bcast.slice(begin,end);
-function harness({mode='all',groupID='',confirm=true}={}){
+function harness({mode='all',groupID='',confirm=true,splitIDs=[]}={}){
  const inputQueues=new Map(),inputHooks=new Map(),requests=[],warnings=[],handlers=[];
  const state={mode,assignments:{one:groupID},groups:[]};
  const app={
@@ -27,13 +27,17 @@ function harness({mode='all',groupID='',confirm=true}={}){
   term:{onData(fn){handlers.push(fn);return {dispose(){}}}},
   tab:{classList:{remove(){},add(){}},style:{removeProperty(){},setProperty(){}},dataset:{}}
  };
+ const splitBegin=bcast.indexOf('function splitBroadcastTargets(sourceID){');
+ const splitEnd=bcast.indexOf('function broadcastTargetCount(view){',splitBegin);
+ const splitAPI={groupMemberIDs:id=>splitIDs.includes(id)?splitIDs:[]};
+ app.views.set('one',source);
  const create=new Function('app','state','inputQueues','inputHooks','confirmBroadcastInput',
-  'broadcastTargetCount','applyTabStyle','warnInput','window',
-  functions+'\nreturn {queueBroadcast,forwardCompletion,installInputHook};');
+  'broadcastTargetCount','applyTabStyle','warnInput','window','globalThis',
+  bcast.slice(splitBegin,splitEnd)+functions+'\nreturn {queueBroadcast,forwardCompletion,installInputHook};');
  const actions=create(app,state,inputQueues,inputHooks,
-  ()=>confirm,()=>2,()=>{},error=>warnings.push(error),{confirm:()=>confirm});
+  ()=>confirm,()=>2,()=>{},error=>warnings.push(error),{confirm:()=>confirm},{TaskMenuSplit:splitAPI});
  actions.installInputHook(source);
- return {actions,source,requests,warnings,handlers,state,
+ return {actions,source,requests,warnings,handlers,state,app,splitAPI,
   async drain(){
    await inputQueues.get('one');
   },
@@ -140,4 +144,28 @@ test('state polls and assignments are serialized and duplicate polls coalesce',a
  finishPoll({assignments:{one:'LIVE'}});
  await Promise.all([poll,duplicate,write]);
  assert.deepEqual(events,['GET','LIVE','POST','Local']);
+});
+
+
+test('split broadcast uses only running writable peers of the whole source tree',async()=>{
+ const h=harness({mode:'split',splitIDs:['one','three','two','locked','stopped']});
+ for(const id of ['two','three','locked','stopped','outside'])h.app.views.set(id,{meta:{id,status:id==='stopped'?'exited':'running'},tabReadOnly:id==='locked'});
+ h.typed('l');h.actions.forwardCompletion(h.source,'s');h.typed('\r');
+ await h.drain();
+ assert.deepEqual(h.requests.map(x=>x.data),['l','s','\r']);
+ assert.ok(h.requests.every(x=>x.expected_mode==='split'&&JSON.stringify(x.split_target_ids)==='["three","two"]'));
+});
+test('split mode with no split stays local, including autocomplete',async()=>{
+ const h=harness({mode:'split'});
+ assert.equal(h.actions.forwardCompletion(h.source,'ls'),true);
+ h.typed('\r');await h.drain();
+ assert.deepEqual(h.requests,[]);
+});
+test('queued split input is discarded when split membership changes',async()=>{
+ const h=harness({mode:'split',splitIDs:['one','two']});
+ for(const id of ['two','three'])h.app.views.set(id,{meta:{id,status:'running'}});
+ h.typed('x');
+ h.splitAPI.groupMemberIDs=()=>['one','three'];
+ await h.drain();
+ assert.deepEqual(h.requests,[]);
 });
