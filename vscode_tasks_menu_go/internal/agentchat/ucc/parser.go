@@ -204,6 +204,7 @@ func Parse(raw string) (*Program, error) {
 			}
 			if verb == "overview" {
 				if v, ok := act["max_depth"]; ok {
+					if _, exists := act["tree_depth"]; exists { return nil, newError(CodeSyntax, lineNo, 0, "duplicate overview depth") }
 					act["tree_depth"] = v
 					delete(act, "max_depth")
 				}
@@ -235,13 +236,14 @@ func Parse(raw string) (*Program, error) {
 			}
 			for k, v := range opts {
 				if k == "max_matches" {
+					if _, exists := opts["max_results"]; exists { return nil, newError(CodeSyntax, lineNo, 0, "duplicate find result limit") }
 					act["max_results"] = v
 				} else {
 					act[k] = v
 				}
 			}
-			if flags["collect"] {
-				act["collect"] = true
+			for k, v := range flags {
+				if v { act[k] = true }
 			}
 			if err := validateCompactAction(act, lineNo); err != nil {
 				return nil, err
@@ -308,7 +310,7 @@ func Parse(raw string) (*Program, error) {
 			pendingSearch = len(actions) - 1
 			actionCount++
 		case "cmd", "command":
-			opts, _, next, err := parseOptions(tokens, quoted, 1, lineNo)
+			opts, flags, next, err := parseOptions(tokens, quoted, 1, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -335,6 +337,9 @@ func Parse(raw string) (*Program, error) {
 			act := map[string]any{"type": "command", "argv": argv}
 			for k, v := range opts {
 				act[k] = v
+			}
+			for k, v := range flags {
+				if v { act[k] = true }
 			}
 			if err := validateCompactAction(act, lineNo); err != nil {
 				return nil, err
@@ -420,7 +425,7 @@ func Parse(raw string) (*Program, error) {
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, 0, "callgraph requires symbol")
 			}
-			opts, _, next, err := parseOptions(tokens, quoted, 2, lineNo)
+			opts, flags, next, err := parseOptions(tokens, quoted, 2, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -438,6 +443,9 @@ func Parse(raw string) (*Program, error) {
 			}
 			for k, v := range opts {
 				act[k] = v
+			}
+			for k, v := range flags {
+				if v { act[k] = true }
 			}
 			if err := validateCompactAction(act, lineNo); err != nil {
 				return nil, err
@@ -484,7 +492,7 @@ func Parse(raw string) (*Program, error) {
 			if len(tokens) < 2 {
 				return nil, newError(CodeSyntax, lineNo, 0, "refs requires symbol name")
 			}
-			opts, _, next, err := parseOptions(tokens, quoted, 2, lineNo)
+			opts, flags, next, err := parseOptions(tokens, quoted, 2, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -502,6 +510,9 @@ func Parse(raw string) (*Program, error) {
 			}
 			for k, v := range opts {
 				act[k] = v
+			}
+			for k, v := range flags {
+				if v { act[k] = true }
 			}
 			if err := validateCompactAction(act, lineNo); err != nil {
 				return nil, err
@@ -550,7 +561,7 @@ func Parse(raw string) (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
-			opts, _, next, err := parseOptions(tokens, quoted, 2, lineNo)
+			opts, flags, next, err := parseOptions(tokens, quoted, 2, lineNo)
 			if err != nil {
 				return nil, err
 			}
@@ -564,10 +575,14 @@ func Parse(raw string) (*Program, error) {
 			for k, v := range opts {
 				act[k] = v
 			}
+			for k, v := range flags {
+				if v { act[k] = true }
+			}
 			if len(tokens) > next+1 {
 				return nil, newError(CodeSyntax, lineNo, 0, verb+" unexpected trailing operand; at most one name after options")
 			}
 			if len(tokens) > next {
+				if _, exists := act["name"]; exists { return nil, newError(CodeSyntax, lineNo, 0, "duplicate decompile name") }
 				act["name"] = tokens[next]
 			}
 			if err := validateCompactAction(act, lineNo); err != nil {
@@ -581,7 +596,7 @@ func Parse(raw string) (*Program, error) {
 			if len(tokens)==1 && bareFilePath(tokens[0]) {
 				path,err:=resolvePath(tokens[0],lineNo);if err!=nil{return nil,err}
 				actions=append(actions,map[string]any{"type":"file","path":path});actionCount++
-			} else {return nil,newError(CodeUnknown,lineNo,0,"unknown UCC verb; use read HANDOFF.md")}
+			} else {return nil,newError(CodeUnknown,lineNo,0,"unknown UCC verb; consult taskdeck_ai_manifest name=UCC for the intended action")}
 
 		}
 		_ = quoted

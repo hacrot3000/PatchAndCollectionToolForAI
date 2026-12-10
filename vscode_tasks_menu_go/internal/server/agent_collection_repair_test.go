@@ -352,6 +352,10 @@ func TestAgentCompactRepairExamplesCompile(t *testing.T){
   raw:=agentCollectionRepairFeedback("COLLECT_SCHEMA_INVALID",msg,1)
   var receipt struct{Validation struct{Example string;Expected string}}
   if err:=json.Unmarshal([]byte(raw),&receipt);err!=nil{t.Fatal(err)}
+  if msg=="ucc: UCC_UNKNOWN line=1 unknown verb"||msg=="invalid compact collection field c"{
+   if receipt.Validation.Example!=""||strings.Contains(receipt.Validation.Expected,"HANDOFF.md"){t.Fatal("unrelated example",raw)}
+   continue
+  }
   c,_,err:=ucc.ParseWireArguments(receipt.Validation.Example);if err!=nil{t.Fatalf("%s: %s: %v",msg,receipt.Validation.Example,err)}
   if _,err=ucc.CompileRequest(c);err!=nil{t.Fatalf("%s: %s: %v",msg,c,err)}
  }

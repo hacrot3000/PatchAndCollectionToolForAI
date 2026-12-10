@@ -61,8 +61,8 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
  }else if compact&&strings.Contains(message,"cmd requires argv tokens"){
   expected="cmd requires an executable and argv tokens after any key=value options; no shell syntax. Use a dedicated read action when available; keep execution consent unchanged.";example=agentRepairUCCExample("cmd pwd")
  }else if strings.Contains(message,"UCC_"){
-  expected="UCC: one verb and operands per action header; search/research query on the next line. Use the exact grammar for the original verb, not an unrelated read. No shell inference."
-  example=`{"c":"read HANDOFF.md"}`
+  expected="UCC: one verb and operands per action header; search/research query on the next line. Use the exact grammar for the original verb. If missing, call taskdeck_ai_manifest with arguments {\"name\":\"UCC\"}; no unrelated read or shell inference."
+  example=""
  }else if strings.Contains(message,"paths must be a non-empty array"){
   expected="Non-empty JSON array of project-relative strings. Native action indexes are one-based."
   example=`{"actions":[{"type":"pack","paths":["known-relative-file"]}]}`
@@ -75,7 +75,7 @@ func agentCollectionRepairFeedback(code,message string,attempt int) string {
   field="project";expected="Typed calls omit project; standalone text must use the verified object with key and id, never a string."
  }else if compact&&(strings.Contains(message,"compact collection field")||strings.Contains(message,"compact ai_context")||strings.Contains(message,"request_full_sync")){
   expected="Use c as a nonempty JSON string; optional limits object and ai_context.request_full_sync boolean only. Remove unsupported fields; preserve original action."
-  example=agentRepairUCCExample("read HANDOFF.md")
+  example=""
  }
  semantic:=regexp.MustCompile(`\[[0-9]+\]`).ReplaceAllString(message,"[]")
  digest:=sha256.Sum256([]byte(code+"\n"+semantic))

@@ -43,6 +43,7 @@ var canonicalOptions = map[string]string{
 	"ctx": "context_lines", "context": "context_lines", "max": "max_matches",
 	"entries": "max_entries", "depth": "max_depth", "lines": "lines",
 	"timeout": "timeout_seconds", "bytes": "max_output_bytes", "tail": "tail_lines",
+	"must": "must_find", "coverage": "report_coverage",
 	"addr": "address", "callers": "max_callers", "callees": "max_callees", "hits": "max_occurrences",
 }
 
@@ -79,7 +80,7 @@ func parseOptions(tokens []string, quoted []bool, start, line int) (map[string]a
 			if !ok {
 				break
 			}
-			if flags[key] {
+			if _, dup := opts[key]; dup || flags[key] {
 				return nil, nil, 0, newError(CodeSyntax, line, 0, "duplicate option "+key)
 			}
 			flags[key] = true

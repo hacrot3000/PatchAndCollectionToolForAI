@@ -68,3 +68,20 @@ func TestSearchQuotedPathsAndNoDiscardedFlags(t *testing.T) {
   if _,err:=CompileRequest(raw);err==nil{t.Fatal("silently discarded operand",raw)}
  }
 }
+
+func TestUCCFlagsAreNeverSilentlyDropped(t *testing.T) {
+ for _,tc:=range []struct{program,field string}{
+  {"refs needle regex coverage .","regex"},
+  {"refs needle regex coverage .","report_coverage"},
+  {"dec a.bin include_references name","include_references"},
+  {"research . coverage must\nneedle","report_coverage"},
+  {"find . collect *.go","collect"},
+ }{
+  p,err:=Parse(tc.program);if err!=nil{t.Fatal(tc.program,err)}
+  if p.Actions[0][tc.field]!=true{t.Fatal(tc.program,p.Actions)}
+  if _,err:=CompileRequest(tc.program);err!=nil{t.Fatal(tc.program,err)}
+ }
+ for _,raw:=range []string{"cmd collect pwd","cg name regex .","find . regex *.go","refs name collect .","search . regex=false regex\nneedle","search . coverage report_coverage=false\nneedle","overview . depth=1 tree_depth=2","find . max=1 max_results=2 *.go"}{
+  if _,err:=CompileRequest(raw);err==nil{t.Fatal("invalid or duplicate option accepted",raw)}
+ }
+}
