@@ -79,6 +79,7 @@ func(s *Server) agentPrepareNativeQueue(r *http.Request,store *agentchat.Store,x
   if e!=nil{return e}
   receipt.runtimeProject=string(b.projectID)
   receipt.runtimeOwner=string(b.userID)
+  if e=s.preparePrivateSuccessorBinding(fresh,*call,data,dir,string(b.projectID),string(b.userID));e!=nil{return e}
  }else{dir,e=s.patchUploadDir();if e!=nil{return e}}
  tmp,e:=os.CreateTemp(dir,".taskdeck-private-dispatch-");if e!=nil{return e}
  defer os.Remove(tmp.Name())

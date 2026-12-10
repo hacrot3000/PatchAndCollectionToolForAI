@@ -544,6 +544,76 @@ def _resolve_registry_previous_action(root: Path, action: dict[str, object] | No
     _resolve_registry_rows(root, rows, "superseded_by_previous_failure_delete")
 
 
+
+# TASKDECK_PRIVATE_SUCCESSOR_V1
+def _private_successor_binding(root: Path) -> dict[str, object] | None:
+    directory = exact_agent_runtime_queue(root)
+    if directory is None:
+        return None
+    binding = directory / "successor.json"
+    if not binding.exists() and not binding.is_symlink():
+        return None
+    if binding.is_symlink() or not binding.is_file() or binding.stat().st_size > 4096 or binding.stat().st_mode & 0o077:
+        raise BatchPlanError("unsafe private successor binding", kind="private_predecessor_review_required")
+    data = _load_json(binding)
+    name = _agent_exact_queue_name()
+    digest = os.environ.get("TASKDECK_PATCH_AGENT_EXACT_SHA256")
+    if not isinstance(data, dict) or data.get("version") != 1 or data.get("successor_name") != name or data.get("successor_sha256") != digest:
+        raise BatchPlanError("private successor binding mismatch", kind="private_predecessor_review_required")
+    prior = data.get("predecessor_name")
+    if (not isinstance(prior, str) or not re.fullmatch(r"PATCH_CLEAR_TEXT_TASKDECK_PRIVATE_AGENT_[0-9a-f]{32}_[0-9a-f]{32}_vault3\.zip", prior)
+            or not isinstance(name, str) or prior == name or prior.rsplit("_", 2)[0] != name.rsplit("_", 2)[0]
+            or not re.fullmatch(r"[0-9a-f]{64}", str(data.get("predecessor_sha256") or ""))
+            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", str(data.get("predecessor_run_id") or ""))):
+        raise BatchPlanError("invalid private predecessor identity", kind="private_predecessor_review_required")
+    return data
+
+
+def _private_successor_entry(entries: list[dict[str, object]], binding: dict[str, object]) -> dict[str, object]:
+    # A name match alone is insufficient. No cross-run, cross-package,
+    # resolved, rolled-back or requeued predecessor is eligible.
+    matches = [entry for entry in entries if isinstance(entry, dict)
+               and isinstance(entry.get("row"), dict)
+               and _failure_identity(entry["row"])[3] == binding["predecessor_name"]]
+    if len(matches) != 1:
+        raise BatchPlanError("private predecessor registry identity ambiguous", kind="private_predecessor_review_required")
+    entry = matches[0]
+    row = entry["row"]
+    kind, _, sha, _ = _failure_identity(row)
+    if (kind != "PATCH" or sha != binding["predecessor_sha256"] or entry.get("resolved") is True
+            or entry.get("last_run_id") != binding["predecessor_run_id"]
+            or row.get("status") not in {"FAIL", "PREFLIGHT_FAIL", "INCOMPLETE"}
+            or row.get("batch_rolled_back") or row.get("requeued_as")):
+        raise BatchPlanError("private predecessor registry changed", kind="private_predecessor_review_required")
+    return entry
+
+
+def _private_successor_pass(root: Path, report: dict[str, object], entries: list[dict[str, object]]) -> None:
+    binding = _private_successor_binding(root)
+    if binding is None or report.get("status") != "PASS":
+        return
+    name = binding["successor_name"]
+    rows = report.get("results")
+    if (report.get("selected") != [name] or report.get("execution_order") != [name]
+            or not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)):
+        return
+    row = rows[0]
+    kind, _, sha, actual = _failure_identity(row)
+    if (kind != "PATCH" or actual != name or sha != binding["successor_sha256"]
+            or row.get("status") != "PASS" or row.get("rc") != 0
+            or row.get("batch_rolled_back") or row.get("requeued_as")):
+        return
+    directory = exact_agent_runtime_queue(root)
+    archive = directory / "patched" / name
+    if archive.parent.is_symlink() or not archive.parent.is_dir() or stable_package_sha256(archive) != sha:
+        raise BatchPlanError("private successor archive not verified", kind="private_predecessor_review_required")
+    entry = _private_successor_entry(entries, binding)
+    entry["resolved"] = True
+    entry["resolved_at"] = _utc_now()
+    entry["resolution"] = "private_successor_pass"
+    entry["successor_run_id"] = report.get("run_id")
+    entry["successor_sha256"] = sha
+
 def _update_unresolved_registry(root: Path, report: dict[str, object]) -> None:
     data = _load_unresolved_registry(root)
     entries = [x for x in (data.get("entries") or []) if isinstance(x, dict)]
@@ -572,7 +642,7 @@ def _update_unresolved_registry(root: Path, report: dict[str, object]) -> None:
                 kind == okind and sha and osha and sha == osha
                 and ((pid and opid == pid) or (not pid and name == oname))
             )
-            if match:
+            if match and (not _agent_private_queue_name(oname) or name == oname):
                 entry["resolved"] = True
                 entry["resolved_at"] = now
                 entry["resolution"] = f"PASS in run {report.get('run_id','')}"
@@ -598,6 +668,9 @@ def _update_unresolved_registry(root: Path, report: dict[str, object]) -> None:
             existing["last_failed_at"] = now
             existing["last_run_id"] = report.get("run_id")
             existing["row"] = frozen
+    # Private predecessor remains unresolved until the exact successor
+    # has completed successfully and the private archive is verified.
+    _private_successor_pass(root, report, entries)
     # Keep resolved history bounded while never dropping unresolved entries.
     unresolved = [x for x in entries if x.get("resolved") is not True]
     resolved = [x for x in entries if x.get("resolved") is True][-100:]
@@ -7021,6 +7094,14 @@ def _build_batch_plan(root: Path, chosen: list[QueueItem], available: list[Queue
         if observed_meta is not None:
             observed_meta[item.name] = meta
     related_contexts: list[dict[str, object]] = []
+    private_binding = _private_successor_binding(root)
+    private_runtime = exact_agent_runtime_queue(root)
+    private_matched = False
+    if private_binding is not None:
+        registry = _unresolved_registry_path(root)
+        if registry.is_symlink() or not registry.is_file() or registry.stat().st_size > 8 * 1024 * 1024:
+            raise BatchPlanError("private predecessor registry unavailable", kind="private_predecessor_review_required")
+        _private_successor_entry(_load_unresolved_registry(root)["entries"], private_binding)
     for failed_row in _merged_failed_recovery_rows(root, previous):
         if _agent_retired_predecessor_for_plan(root, failed_row, previous):
             continue
@@ -7061,7 +7142,18 @@ def _build_batch_plan(root: Path, chosen: list[QueueItem], available: list[Queue
                 related.append((idx, meta))
         if related:
             if _agent_private_queue_name(failed_name) or _agent_private_queue_name(failed_queue_name):
+                if (private_binding is not None and len(work) == 1 and len(related) == 1 and not private_matched
+                        and failed_name == private_binding["predecessor_name"]
+                        and _failed_sha == private_binding["predecessor_sha256"]
+                        and work[0].name == private_binding["successor_name"]
+                        and initial_meta[work[0].name].package_sha256 == private_binding["successor_sha256"]):
+                    declaration = validate_previous_failure_declaration(initial_meta[work[0].name], failed_name, failed_id or None)
+                    if declaration.get("action") == "delete" and initial_meta[work[0].name].previous_failure.get("patch_file") == failed_name:
+                        private_matched = True
+                        continue
                 raise BatchPlanError("Related private Agent predecessor requires owner-bound recovery", kind="private_predecessor_review_required")
+            if private_runtime is not None:
+                raise BatchPlanError("private successor cannot mutate or replay another predecessor", kind="private_predecessor_review_required")
             related_contexts.append({
                 "failed_row": failed_row,
                 "bound_failed": bound_failed,
@@ -7071,6 +7163,9 @@ def _build_batch_plan(root: Path, chosen: list[QueueItem], available: list[Queue
                 "failed_targets": failed_targets,
                 "related": related,
             })
+
+    if private_binding is not None and not private_matched:
+        raise BatchPlanError("approved private predecessor no longer matches planner", kind="private_predecessor_review_required")
 
     if len(related_contexts) > 1:
         names = ", ".join(str(x.get("failed_name") or "?") for x in related_contexts)
