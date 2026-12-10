@@ -325,3 +325,16 @@ func TestAgentCLP20DebugTraceRetentionKeepsRecentEvidence(t *testing.T) {
 		t.Fatal("event retention lost sequence/omission evidence")
 	}
 }
+
+
+func TestAgentDebugAfterClearKeepsFreshCallsDespiteArchive(t *testing.T){
+ at:=time.Now().UTC()
+ x:=agentchat.Session{
+  History:[]agentchat.HistoryItem{{Type:"function_call",CallID:"old",Name:"taskdeck_edit"},{Type:"function_call",CallID:"new",Name:"taskdeck_edit"},{Type:"function_call_output",CallID:"new",Content:"new rejection"}},
+  ToolCalls:[]agentchat.ToolCallRecord{{CallID:"old",Status:"rejected"},{CallID:"new",Status:"rejected"}},
+  Events:[]agentchat.SessionEvent{{Seq:1,At:at.Add(-time.Second),CallID:"old"},{Seq:11,At:at.Add(time.Second),Kind:"tool_rejected",CallID:"new"}},
+ }
+ projected:=agentDebugAfterClearSession(x,agentDebugClearCursor{HistoryItems:200,ToolCalls:32,EventSeq:10},at)
+ if len(projected.History)!=2||len(projected.ToolCalls)!=1||projected.ToolCalls[0].CallID!="new"||len(projected.Events)!=1{t.Fatalf("fresh diagnostics lost or historical record exposed: %+v",projected)}
+ if len(x.History)!=3||len(x.ToolCalls)!=2||len(x.Events)!=2{t.Fatal("debug projection changed canonical journal")}
+}
