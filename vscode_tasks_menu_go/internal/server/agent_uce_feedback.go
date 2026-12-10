@@ -88,6 +88,18 @@ func agentUCERejectionFeedback(err error) string {
 	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; exact validation cause unavailable. No file was changed. Inspect current UCE contract once and verify the failed operation/ref; do not blindly repeat the call or COLLECT the entire workspace. If a corrected call still fails, report the precise blocker.", true)
 }
 
+func agentUCEDenialCode(raw string)string{
+ code:=agentReliabilityReason(raw)
+ if strings.HasPrefix(code,"UCE_"){return code}
+ return ""
+}
+func agentRecordUCEDenialDiagnostic(x *agentchat.Session,callID,raw string){
+ if x==nil||callID==""{return}
+ if code:=agentUCEDenialCode(raw);code!=""{
+  x.AppendEvent("uce_denial_diagnostic","tool_rejected",callID,code)
+ }
+}
+
 func asUCError(err error, target **uce.UCError) bool {
 	for err != nil {
 		if typed, ok := err.(*uce.UCError); ok {
