@@ -248,6 +248,23 @@ func buildUCEWireProjection(x Session, runID string, attempt uint64, digest stri
 	return p
 }
 
+// Only restore archived evidence when the actual attempt includes a tool
+// output absent from the active journal. A compacted summary or an omitted
+// output does not qualify; the exact digest match is still required later.
+func uceWireNeedsArchive(history []HistoryItem,payload []byte)bool{
+ active:=map[string]bool{}
+ for _,h:=range history{if h.Type=="function_call_output"{active[h.CallID]=true}}
+ var wire struct{
+  Input []struct{Type string;CallID string `json:"call_id"`} `json:"input"`
+  Messages []struct{Role string;CallID string `json:"tool_call_id"`} `json:"messages"`
+ }
+ // Legacy string input has no tool outputs. No archive proof is needed.
+ if json.Unmarshal(payload,&wire)!=nil{return false}
+ for _,h:=range wire.Input{if h.Type=="function_call_output"&&h.CallID!=""&&!active[h.CallID]{return true}}
+ for _,h:=range wire.Messages{if h.Role=="tool"&&h.CallID!=""&&!active[h.CallID]{return true}}
+ return false
+}
+
 // ProjectUCEWire is a read-only projection of exact canonical tool outputs
 // present in a payload. It is not a proof that the provider returned.
 func ProjectUCEWire(projectID string, history []HistoryItem, runID string, attempt uint64, payload []byte) *UCEWireProjection {
