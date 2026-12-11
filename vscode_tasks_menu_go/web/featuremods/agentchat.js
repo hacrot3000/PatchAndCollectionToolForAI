@@ -243,6 +243,9 @@ agentCSS.textContent=[
 '.agentchat-run-selector-mount:empty{display:none}',
 '.agentchat-composer-buttons{display:flex;flex:none;align-items:center;gap:4px;margin-left:auto}',
 '.agentchat-composer-buttons button{white-space:nowrap;padding:6px 8px}',
+'.agentchat-message-queue{display:flex;flex:none;flex-direction:column;gap:1px;max-height:112px;overflow:auto;min-width:0;padding:0 2px;font-size:11px}.agentchat-message-queue[hidden]{display:none}.agentchat-message-queue-row{display:flex;align-items:center;min-width:0;gap:6px;height:25px;flex:none}.agentchat-message-queue-number{flex:none;opacity:.65;text-align:right;min-width:14px}.agentchat-message-queue-text{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agentchat-message-queue-text[data-state="blocked"]{color:#f3ba6d}.agentchat-message-queue-text[data-priority="true"]{font-weight:600}.agentchat-window .agentchat-message-queue-row button{flex:none;white-space:nowrap;font-size:11px;line-height:16px;padding:1px 5px;border:0;background:transparent;color:inherit}.agentchat-window .agentchat-message-queue-row button:hover{background:#30465e}.agentchat-window .agentchat-message-queue-row .agentchat-message-queue-send{color:#9bd0ff}.agentchat-window .agentchat-message-queue-row .agentchat-message-queue-remove{opacity:.72;font-size:15px}.agentchat-message-queue-paused{display:flex;align-items:center;gap:6px;font-size:11px;flex:none;color:#f3ba6d}',
+'.agentchat-send-split{display:flex;align-items:stretch;gap:0;flex:none}.agentchat-send-split>button{border-top-right-radius:0;border-bottom-right-radius:0}.agentchat-send-mode{position:relative;display:flex;align-items:center;justify-content:center;width:24px;min-width:24px;border:1px solid #647991;border-left:0;border-radius:0 5px 5px 0;box-sizing:border-box;background:#24374c;color:#dbeafe;cursor:pointer}.agentchat-send-mode:focus-within{outline:2px solid #79b7ed;outline-offset:1px}.agentchat-send-mode>span{pointer-events:none;font-size:13px}.agentchat-send-mode select{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;min-width:0;padding:0;margin:0}.agentchat-send-mode select:disabled{cursor:default}.agentchat-send-mode:has(select:disabled){opacity:.5}',
+'html[data-taskmenu-theme="light"] .agentchat-send-mode{background:#e6eef7;color:#23435f;border-color:#b3c4d6}html[data-taskmenu-theme="light"] .agentchat-window .agentchat-message-queue-row .agentchat-message-queue-send{color:#1769a6}html[data-taskmenu-theme="light"] .agentchat-window .agentchat-message-queue-row button:hover{background:#e5eef7}html[data-taskmenu-theme="light"] .agentchat-message-queue-text[data-state="blocked"],html[data-taskmenu-theme="light"] .agentchat-message-queue-paused{color:#9b5c14}',
 '.agentchat-footer-status{flex:none;min-width:0;overflow:hidden;white-space:nowrap;line-height:1.5;height:1.5em;box-sizing:content-box}',
 '.agentchat-footer-status>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
 '.agentchat-footer-status>span[hidden]{display:none}',
@@ -540,8 +543,20 @@ const send=agentButton('Send',()=>{
  // Return focus immediately, not after the provider finishes. Never steal
  // focus from another conversation or control on asynchronous completion.
  prompt.focus();
- return sendAgentMessage().catch(showAgentError);
+ return agentSubmitComposerMode().catch(showAgentError);
 });
+const agentMessageQueuePanel=agentEl('div','agentchat-message-queue');
+agentMessageQueuePanel.hidden=true;
+agentMessageQueuePanel.setAttribute('aria-label','Queued messages');
+const agentSendModeSelect=agentEl('select');
+agentSendModeSelect.append(agentOption('send','Send now'),agentOption('queue','Add to queue'));
+agentSendModeSelect.value='send';agentSendModeSelect.disabled=true;
+agentSendModeSelect.title='Choose Send or Queue mode';
+agentSendModeSelect.setAttribute('aria-label','Message send mode');
+agentSendModeSelect.addEventListener('change',()=>agentChangeQueueMode(agentSendModeSelect.value).catch(showAgentError));
+const agentSendModeArrow=agentEl('span','','▾');agentSendModeArrow.setAttribute('aria-hidden','true');
+const agentSendModeWrap=agentEl('label','agentchat-send-mode');agentSendModeWrap.append(agentSendModeArrow,agentSendModeSelect);
+const agentSendSplit=agentEl('div','agentchat-send-split');agentSendSplit.append(send,agentSendModeWrap);
 send.title='Send message (Ctrl+Enter / Cmd+Enter)';
 send.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
 prompt.addEventListener('keydown',event=>{
@@ -656,9 +671,9 @@ const agentHeaderGroups=[conversationGroup,automationGroup,toolsGroup,layoutGrou
 for(const group of agentHeaderGroups)toolbarActions.append(group);
 heading.append(title,toolbarActions,moreButton,close,moreMenu);
 const composerButtons=agentEl('div','agentchat-composer-buttons');
-composerButtons.append(cancel,send);
+composerButtons.append(cancel,agentSendSplit);
 actionLine.append(agentRunSelectorMount,composerButtons);
-composer.append(attachToggle,prompt,actionLine);
+composer.append(attachToggle,agentMessageQueuePanel,prompt,actionLine);
 main.append(tabbar,agentStatusDetails,agentProviderEgressNotice,transcript,agentExecutionPanel,agentTaskPlanPanel,agentTokenUsageLine,composer,attachPopup);layout.append(main);
 const footer=agentEl('div','agentchat-info agentchat-footer-status');
 footer.append(status,sessionStatus);
@@ -799,8 +814,12 @@ function agentServerTurnBusy(session){
 }
 function agentUpdateSendAvailability(session){
  const busy=agentSessionBusy(session?.id)||agentServerTurnBusy(session)||Boolean(session?.native_work_wait);
- send.disabled=busy||agentPendingQuestions(session);
- cancel.disabled=!agentSessionBusy(session?.id)&&session?.status!=='requesting_ai'&&!session?.native_work_wait&&!agentCanStopNative(session);
+ const queue=agentQueueFor(session?.id);
+ const enabled=Boolean(queue&&!session?.archived);
+ send.disabled=enabled?agentQueueComposerWrites.has(agentQueueScope(session)):busy||agentPendingQuestions(session);
+ if(session?.archived)send.disabled=true;
+ agentSendModeSelect.disabled=!enabled;
+ cancel.disabled=!agentSessionBusy(session?.id)&&session?.status!=='requesting_ai'&&!session?.native_work_wait&&!agentCanStopNative(session)&&!(queue?.entries?.length&&!queue.paused);
 }
 function agentTurnAdmissionBusy(error){
  const status=Number(error?.httpStatus||0);
@@ -3612,7 +3631,10 @@ async function selectAgentSession(id){
  openAgentTab(id);
  saveAgentSelection();
  displayAgentSession(sess);
-  scheduleAgentMonitor(sess);
+ agentSyncMessageQueue(sess,data.message_queue,data.message_queue_error===true);
+ agentUpdateSendAvailability(sess);
+ scheduleAgentMonitor(sess);
+ agentKickMessageQueue(sess);
  return sess;
 }
 async function agentToolDecision(session,callID,action){
@@ -3864,7 +3886,7 @@ async function continueAgentTool(session,callID){
 function agentMonitorNeedsWork(sess){
  if(!sess)return false;
  const calls=sess.tool_calls||[];
- return Boolean(sess.native_work_wait)||sess.auto_continue_monitor===true||['ready','retry_deferred'].includes(sess.collection_auto_recovery)||
+ return agentQueueNeedsMonitor(sess)||Boolean(sess.native_work_wait)||sess.auto_continue_monitor===true||['ready','retry_deferred'].includes(sess.collection_auto_recovery)||
   ['requesting_ai','tool_queuing'].includes(sess.status)||
   calls.some(call=>['queuing','running','dispatching','queued','unknown'].includes(call.status))||
   (sess.status==='waiting_tool'&&calls.some(call=>call.name==='taskdeck_submit_patch'&&call.status==='pending'&&!call.manual_retry_only&&(sess.auto_patch||call.auto_run_once)))||
@@ -3891,7 +3913,7 @@ function scheduleAgentMonitor(sess,delay=sess?.live_preview?.streaming?1200:2800
   let nextDelay=sess?.live_preview?.streaming?1200:2800;
   try{
    const current=agentCurrentSession?.id===id?agentCurrentSession:sess;
-   if(current.native_work_wait||current.auto_continue_monitor===true||agentSessionBusy(id)||['requesting_ai','tool_queuing'].includes(current.status)||
+   if(agentQueueCanDispatch(current)||current.native_work_wait||current.auto_continue_monitor===true||agentSessionBusy(id)||['requesting_ai','tool_queuing'].includes(current.status)||
       (current.tool_calls||[]).some(call=>call.status==='queuing')){
     // QUEUING is a durable intermediate state. Use GET while approval may
     // still own the turn lock, then reconcile an unchanged marker via /sync.
@@ -3921,6 +3943,174 @@ async function createSession(){
  await selectAgentSession(result.session.id);
  prompt.focus();
  if(agentPendingAttachments.length){const pending=agentPendingAttachments.slice();try{const merged=normalizeStagedAttachments(mergeStagedContexts(agentAttachments,pending));agentAttachments=merged;agentAttachmentDrafts.set(result.session.id,merged.map(a=>({...a})));agentSaveComposerDraft(result.session.id);agentPendingAttachments.splice(0,pending.length);renderAgentAttachments();}catch(error){setAgentStatusNotice('Pending attachments need room in this session: '+String(error?.message||error));}}
+}
+// The server owns this queue. Only a current, authenticated conversation
+// snapshot can enable enqueue/dispatch; no cross-user localStorage payload.
+let agentQueueSnapshot=null;
+const agentQueueComposerWrites=new Set(),agentQueueDispatches=new Set(),agentQueueDraftRequests=new Map();
+function agentQueueScope(session){
+ return session?JSON.stringify([session.id,session.owner||'',session.project_id||'',session.workspace||'',agentApp.currentUser?.user_id||'',agentApp.currentUser?.project_id||'']):'';
+}
+function agentQueueFor(id){
+ return id&&agentQueueSnapshot?.id===id?agentQueueSnapshot.view:null;
+}
+function agentQueueEndpoint(id){return '/api/agent/sessions/'+encodeURIComponent(id)+'/message-queue';}
+function agentQueuePost(id,body){
+ return agentApp.jsonFetch(agentQueueEndpoint(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+}
+function agentSyncMessageQueue(session,view,failed=false){
+ if(agentActive!==session?.id)return;
+ const scope=agentQueueScope(session);
+ if(!view||failed||!Array.isArray(view.entries)){
+  agentQueueSnapshot=null;session.message_queue=null;
+  agentRenderMessageQueue(session);
+  if(failed)setAgentStatusNotice('Message queue storage unavailable. Existing queued messages were not discarded.');
+  return;
+ }
+ if(agentQueueSnapshot?.scope===scope&&Number(agentQueueSnapshot.view.revision)>Number(view.revision))view=agentQueueSnapshot.view;
+ agentQueueSnapshot={id:session.id,scope,view};
+ session.message_queue=view;
+ agentRenderMessageQueue(session);
+}
+function agentRenderMessageQueue(session){
+ const q=agentQueueFor(session?.id);
+ const mode=q?.mode==='queue'?'queue':'send';
+ send.textContent=mode==='queue'?'Queue':'Send';
+ send.title=(mode==='queue'?'Add to message queue':'Send now')+' (Ctrl+Enter / Cmd+Enter)';
+ agentSendModeSelect.value=mode;
+ agentSendModeSelect.disabled=!q||Boolean(session?.archived);
+ agentMessageQueuePanel.replaceChildren();
+ const entries=q?.entries||[];
+ agentMessageQueuePanel.hidden=!entries.length;
+ if(!entries.length)return;
+ if(q.paused){
+  const paused=agentEl('div','agentchat-message-queue-paused');
+  paused.append(agentEl('span','','Queue paused'),agentButton('Resume',()=>agentChangeMessageQueue(session,{action:'resume'}).catch(showAgentError)));
+  agentMessageQueuePanel.append(paused);
+ }
+ entries.forEach((item,i)=>{
+  const row=agentEl('div','agentchat-message-queue-row');
+  const label=agentEl('span','agentchat-message-queue-text',item.message);
+  label.dataset.state=item.state;label.dataset.priority=String(!!item.priority);
+  label.title=item.message+(item.attachment_count?' · '+item.attachment_count+' attachment(s)':'')+
+   '\n'+(item.priority?'Priority · ':'')+item.state+' · '+item.provider_id+'/'+item.model_id;
+  const now=agentButton('Send now',()=>agentChangeMessageQueue(session,{action:'promote',id:item.id}).catch(showAgentError));
+  now.classList.add('agentchat-message-queue-send');now.title='Send at the next safe checkpoint';
+  const remove=agentButton('×',()=>agentChangeMessageQueue(session,{action:'remove',id:item.id}).catch(showAgentError));
+  remove.classList.add('agentchat-message-queue-remove');remove.setAttribute('aria-label','Remove queued message '+(i+1));
+  now.disabled=remove.disabled=Boolean(session.archived);
+  row.append(agentEl('span','agentchat-message-queue-number',String(i+1)+'.'),label,now,remove);
+  agentMessageQueuePanel.append(row);
+ });
+}
+async function agentChangeMessageQueue(session,action){
+ const id=session.id,scope=agentQueueScope(session);
+ if(agentActive!==id||agentQueueSnapshot?.scope!==scope)return;
+ const view=await agentQueuePost(id,action);
+ if(agentActive!==id||agentQueueSnapshot?.scope!==scope)return;
+ agentSyncMessageQueue(agentCurrentSession?.id===id?agentCurrentSession:session,view);
+ agentUpdateSendAvailability(agentCurrentSession);
+ scheduleAgentMonitor(agentCurrentSession);
+ agentKickMessageQueue(agentCurrentSession);
+ return view;
+}
+async function agentChangeQueueMode(mode){
+ const session=agentCurrentSession;
+ if(!session||!agentQueueFor(session.id))return;
+ try{await agentChangeMessageQueue(session,{action:'mode',mode});}
+ catch(error){if(agentActive===session.id)agentRenderMessageQueue(session);throw error;}
+}
+function agentQueueCanDispatch(session){
+ const q=session?.message_queue;
+ return Boolean(q&&!q.paused&&q.entries?.[0]?.state==='queued'&&!q.entries.some(e=>e.state==='dispatching')&&
+  !session.archived&&!session.pending_user_turn&&!session.native_work_wait&&
+  ['created','ready','completed'].includes(session.status)&&
+  (!session.provider_run||session.provider_run.phase==='completed'));
+}
+function agentQueueNeedsMonitor(session){
+ const q=session?.message_queue;
+ if(!q||q.paused||!q.entries?.length)return false;
+ return agentQueueCanDispatch(session)||q.entries.some(e=>e.state==='dispatching')||
+  ['requesting_ai','tool_queuing','waiting_tool'].includes(session.status);
+}
+function agentKickMessageQueue(session){
+ if(!agentQueueCanDispatch(session)||agentActive!==session.id||!root.classList.contains('visible')||agentSessionBusy(session.id))return;
+ const id=session.id,scope=agentQueueScope(session);
+ if(agentQueueDispatches.has(scope))return;
+ agentQueueDispatches.add(scope);
+ // The backend's lease and queue claim arbitrate other tabs and the local
+ // daemon worker. This async request never replaces the active turn UI.
+ void (async()=>{
+  try{await agentQueuePost(id,{action:'dispatch'});}
+  catch(error){if(agentActive===id&&agentQueueSnapshot?.scope===scope&&!agentTurnAdmissionBusy(error)&&Number(error?.httpStatus)!==409)setAgentStatusNotice('Queued message: '+String(error?.message||error));}
+  finally{
+   agentQueueDispatches.delete(scope);
+   if(agentActive===id&&agentQueueSnapshot?.scope===scope){
+    try{await selectAgentSession(id);}catch{}
+   }
+  }
+ })();
+}
+async function agentSubmitComposerMode(){
+ const session=agentCurrentSession,id=agentActive;
+ const q=agentQueueFor(id);
+ if(!q||!session||session.id!==id)return sendAgentMessage();
+ if(q.mode!=='queue'&&!q.entries.length&&!agentSessionBusy(id)&&!agentServerTurnBusy(session)&&
+    !session.native_work_wait&&!agentPendingQuestions(session)&&['created','ready','completed','failed','cancelled','tool_rejected'].includes(session.status)){
+  try{return await sendAgentMessage();}
+  catch(error){
+   // A known pre-admission conflict can race with the ready snapshot.
+   // Never convert an ambiguous provider failure into a new queued request.
+   if(agentActive!==id||!agentTurnAdmissionBusy(error)&&!String(error?.message||error).includes('queued messages have priority'))throw error;
+   if(!agentMessageWithPastedAttachments(prompt.value,agentAttachments))throw error;
+  }
+ }
+ return agentEnqueueComposer(q.mode!=='queue');
+}
+async function agentEnqueueComposer(priority){
+ const session=agentCurrentSession,id=agentActive,scope=agentQueueScope(session);
+ if(!session||session.id!==id||!agentQueueFor(id)||session.archived)throw new Error('Choose an active conversation.');
+ if(agentQueueComposerWrites.has(scope))return;
+ agentQueueComposerWrites.add(scope);agentUpdateSendAvailability(session);
+ try{
+  const selection=agentSelectionWrites.get(id);if(selection)await selection;
+  if(agentActive!==id||agentQueueSnapshot?.scope!==scope)throw new Error('Conversation changed before queueing.');
+  agentPrepareComposerTextForSend();
+  const value=prompt.value,attachments=normalizeStagedAttachments(agentAttachments||[]);
+  const message=agentMessageWithPastedAttachments(value,attachments);
+  if(!message||attachmentByteLength(message)>agentMessageTextLimit)throw new Error('Enter a valid message within 16 KiB. Your draft is preserved.');
+  const wire=attachments.map(({name,mime,text})=>({name,mime,text}));
+  const attachmentKey=JSON.stringify(wire);
+  const provider=providerSelect.value||session.provider_id,model=modelSelect.value||session.model_id;
+  const effort=effortSelect.value||'';
+  const body={action:'enqueue',message,attachments:wire,provider_id:provider,model_id:model,reasoning_effort:effort,priority,confirm_external:true};
+  const fingerprint=JSON.stringify(body);
+  let request=agentQueueDraftRequests.get(scope);
+  if(!request||request.fingerprint!==fingerprint){
+   request={fingerprint,id:'mq-'+id+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)};
+   agentQueueDraftRequests.set(scope,request);
+  }
+  const view=await agentQueuePost(id,{...body,id:request.id});
+  agentQueueDraftRequests.delete(scope);
+  // Only clear the exact acknowledged composer draft; a newly typed draft
+  // or another conversation's input remains untouched.
+  const active=agentActive===id&&agentQueueSnapshot?.scope===scope;
+  const savedValue=active?prompt.value:(agentDrafts.get(id)||'');
+  const savedAttachments=active?agentAttachments:(agentAttachmentDrafts.get(id)||[]);
+  if(savedValue===value&&JSON.stringify(savedAttachments.map(({name,mime,text})=>({name,mime,text})))===attachmentKey){
+   agentDrafts.set(id,'');agentAttachmentDrafts.delete(id);agentRequestIDs.delete(id);
+   if(active){setAgentPromptValue('');agentAttachments=[];renderAgentAttachments();}
+   agentSaveComposerDraft(id);
+  }
+  if(active){
+   agentSyncMessageQueue(agentCurrentSession,view);
+   setAgentStatusNotice(priority?'Message accepted for the next safe checkpoint.':'Message added to queue.');
+   scheduleAgentMonitor(agentCurrentSession);agentKickMessageQueue(agentCurrentSession);
+  }
+ }finally{
+  agentQueueComposerWrites.delete(scope);
+  if(agentActive===id&&agentQueueSnapshot?.scope===scope)agentUpdateSendAvailability(agentCurrentSession);
+ }
 }
 async function sendAgentMessage(resumeCollectionRunID=""){
  if(typeof resumeCollectionRunID!=="string")resumeCollectionRunID="";
