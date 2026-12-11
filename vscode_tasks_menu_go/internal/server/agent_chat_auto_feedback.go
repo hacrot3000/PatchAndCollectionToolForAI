@@ -425,11 +425,12 @@ func (s *Server) processAgentAutoFeedbackSession(ctx context.Context, store *age
 	if _, ok := agentAutoFeedbackCandidate(fresh); ok {
 		s.autoFeedbackOne(ctx, store, id)
 	}
+	// Explicit queued user messages take precedence over automatic checks
+	// and automatic continuation. Native result reconciliation remains first.
+	if s.agentMessageQueueWorker(ctx,store,id){return}
 	// Check exact user-authorized Native Patch/Collection receipt rules
 	// before advancing to the next unfinished milestone.
 	s.autoCheckTaskPlanOne(ctx,store,id)
-	// Explicit queued user messages take precedence over automatic continuation.
-	if s.agentMessageQueueWorker(ctx,store,id){return}
 	// A finished model turn is not an accepted whole plan. Continue only
 	// when the LOCAL user explicitly enabled automatic plan continuation.
 	s.autoContinueTaskPlanOne(ctx,store,id)
