@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// MaxSubmissionBytes matches the canonical Agent Chat per-history-item ceiling.
+const MaxSubmissionBytes = 512 << 10
+
 type Status string
 
 const (
@@ -229,8 +232,7 @@ func(l *Ledger) Preview(note string)(Submission,error){
 		}
 		r:=Result{ID:e.Block.ID,Target:e.Block.Target,Status:e.Status,Note:e.Note}
 		if e.Status!=Rejected{
-			r.ReviewedScript=e.Block.Script
-			if e.Status==Success||e.Status==Failed{r.ExecutedScript=e.Block.Script}
+			if e.Status==Success||e.Status==Failed{r.ExecutedScript=e.Block.Script}else{r.ReviewedScript=e.Block.Script}
 			if e.ExitCode!=nil{v:=*e.ExitCode;r.ExitCode=&v}
 			if e.Console!=nil&&!e.ResultOmitted{v:=*e.Console;r.Console=&v}
 			r.ConsoleRedacted=e.ResultRedacted
@@ -247,7 +249,7 @@ func SubmissionBytes(p Submission)([]byte,string,error){
 	b,err:=json.Marshal(p)
 	if err!=nil{return nil,"",err}
 	// Bound provider payload separately from per-process capture storage.
-	if len(b)>2*MaxConsoleBytes{return nil,"",fmt.Errorf("submission too large; select a smaller console projection")}
+	if len(b)>MaxSubmissionBytes{return nil,"",fmt.Errorf("submission too large; select a smaller console projection")}
 	h:=sha256.Sum256(b)
 	return b,hex.EncodeToString(h[:]),nil
 }
