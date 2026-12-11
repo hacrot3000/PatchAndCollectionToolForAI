@@ -62,6 +62,7 @@ func commandRequestJournalValid(j CommandRequestJournal,x Session,req commandreq
 		if e.Original!=req.Blocks[i]||e.Block.ID!=e.Original.ID||e.Block.Target!=e.Original.Target||e.Block.Validate()!=nil||
 			e.Scope.Validate()!=nil||e.Scope.Owner!=x.Owner||e.Scope.Workspace!=x.Workspace||e.Scope.ProjectID!=x.ProjectID||e.Scope.SessionID!=x.ID||e.Scope.CallID!=callID{return false}
 		if i>0&&e.Scope.Generation!=l.Entries[0].Scope.Generation{return false}
+		if e.Archive!=nil&&e.Archive.Validate()!=nil{return false}
 		switch e.Status {
 		case commandrequest.Pending,commandrequest.Rejected:
 			if e.ApprovalDigest!=""||!e.StartedAt.IsZero(){return false}
@@ -72,7 +73,12 @@ func commandRequestJournalValid(j CommandRequestJournal,x Session,req commandreq
 		}
 	}
 	if l.SubmissionDigest==""{return len(j.SealedResult)==0}
-	return len(j.SealedResult)>0&&BodyDigest(j.SealedResult)==l.SubmissionDigest
+	if len(j.SealedResult)==0||BodyDigest(j.SealedResult)!=l.SubmissionDigest{return false}
+	var p commandrequest.Submission
+	if json.Unmarshal(j.SealedResult,&p)!=nil||!commandrequest.ValidSubmission(req,p){return false}
+	preview,err:=l.Preview(p.UserNote);if err!=nil{return false}
+	b,_,err:=commandrequest.SubmissionBytes(preview)
+	return err==nil&&string(b)==string(j.SealedResult)
 }
 
 func(s *Store) readCommandRequestLocked(id,callID string)(CommandRequestJournal,error){
@@ -172,4 +178,37 @@ func(s *Store) MutateCommandRequest(id,owner,callID string,expected uint64,mutat
 		out=j;return nil
 	})
 	return out,err
+}
+
+
+// AdmitCommandRequestResult copies only the exact owner-sealed result into
+// canonical history admission. The caller must hold the conversation turn
+// lease, recheck live owner/project/workspace and explicit external sharing
+// confirmation. It must not call provider egress when this transaction fails.
+// Retrying this method cannot spawn any shell or mutate the private receipt.
+func(s *Store) AdmitCommandRequestResult(id,owner,callID,submissionDigest string,expectedSessionRevision uint64)(Session,error){
+	var saved Session
+	err:=s.withLock(func()error{
+		x,req,digest,err:=s.commandRequestSessionLocked(id,owner,callID)
+		if err!=nil{return err}
+		if x.Revision!=expectedSessionRevision{return ErrStaleRevision}
+		j,err:=s.readCommandRequestLocked(id,callID)
+		if err!=nil{return err}
+		if submissionDigest==""||j.Ledger.SubmissionDigest!=submissionDigest||
+			!commandRequestJournalValid(j,x,req,digest,callID){return ErrInvalidSession}
+		// Flush a prior ambiguous sidecar directory rename before admitting
+		// the exact result. Never infer permission from browser result text.
+		if err=s.syncDirectory();err!=nil{return err}
+		for i:=range x.ToolCalls{
+			if x.ToolCalls[i].CallID!=callID{continue}
+			x.ToolCalls[i].Status="done"
+			x.ToolCalls[i].Result=string(j.SealedResult)
+			if !ValidCommandRequestRecord(x.ToolCalls[i],x.History){return ErrInvalidSession}
+			x.AppendEvent("command_result_reviewed","waiting_tool",callID,"explicit_send")
+			saved,err=s.saveSessionLocked(x,x.Revision)
+			return err
+		}
+		return ErrInvalidSession
+	})
+	return saved,err
 }
