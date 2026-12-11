@@ -91,6 +91,15 @@ func TestSharedExecutorRealSSHFixture(t *testing.T){
   logs,_:=os.ReadFile(logPath);t.Fatalf("real SSH receipt %+v, err=%v, sshd=%s",got,err,logs)
  }
  if ValidateSharedReceipt(got,e.Block)!=nil{t.Fatal("invalid real SSH receipt")}
+ // Verify the same multiline script in both policies over real SSH.
+ for _,stop:=range []bool{false,true}{
+  aa,rr,ee:=prepare("policy","localvar=shared\nexport CER_MODE=exported\nfalse\nrc=$?\nprintf '%s:%s:%s\\n' \"$localvar\" \"$CER_MODE\" \"$rc\"\nexit \"$rc\"\n",10)
+  ee.Block.StopOnError=stop
+  ee.ApprovalDigest,err=ApprovalDigest(ee.Scope,ee.Block);if err!=nil{t.Fatal(err)}
+  got,err:=runSharedApproved(ctx,aa,rr,ee)
+  want:="shared:exported:1\n";if stop{want=""}
+  if err!=nil||got.Status!=Failed||got.ExitCode==nil||*got.ExitCode!=1||got.Console.Console!=want{t.Fatalf("remote stop_on_error=%v: %+v %v",stop,got,err)}
+ }
  // Change the pin, first prove the original approval is stale, then prove
  // even a newly reviewed wrong host pin does not execute the script.
  if err=os.WriteFile(known,append([]byte(hostPort),clientPub...),0644);err!=nil{t.Fatal(err)}
