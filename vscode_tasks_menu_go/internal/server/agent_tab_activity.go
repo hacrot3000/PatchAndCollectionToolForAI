@@ -133,7 +133,7 @@ func agentTabOwnerInput(x agentchat.Session,runs []agentrun.Record)(string,strin
  kind:=func(name string)string{
   switch name{
   case agentchat.AskUserToolName:return "question"
-  case agentdb.PermissionTool,agentchat.AutomationPermissionToolName,"taskdeck_submit_patch":return "approval"
+  case agentdb.PermissionTool,agentchat.AutomationPermissionToolName,"taskdeck_submit_patch",commandrequest.ToolName:return "approval"
   }
   return ""
  }
