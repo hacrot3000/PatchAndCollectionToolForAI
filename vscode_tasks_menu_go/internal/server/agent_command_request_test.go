@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"runtime"
+ "os"
+ "path/filepath"
 	"strings"
 	"testing"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/commandrequest"
+ "bletonfc/vscode_tasks_menu/internal/sshprofile"
 )
 
 const cerFixture = `{"title":"Inspect local fixture","reason":"Confirm manually reviewed evidence","blocks":[{"id":"one","title":"Inspect","target":{"type":"local"},"shell":"sh","script":"printf 'first\\nsecret=fixture\\nlast\\n'","timeout_seconds":10,"capture":{"mode":"full"}},{"id":"two","title":"Optional check","target":{"type":"local"},"shell":"sh","script":"printf 'must not run\\n'","timeout_seconds":10,"capture":{"mode":"full"}}]}`
@@ -156,4 +159,56 @@ func TestCommandRequestAutomationPreference(t *testing.T){
   if err!=nil||enabled.CommandRequestEnabled{t.Fatal("stale journal resurrected CER",err)}
   set(true,true,200);enabled=get()
  }
+}
+
+
+func TestCommandRequestReviewUnknownSSHFailure(t *testing.T){
+ if runtime.GOOS!="linux"&&runtime.GOOS!="darwin"{t.Skip("local executor")}
+ s,id:=newAgentConversationFixture(t,"stateless")
+ enableCERFixture(t,s,id)
+ // Persist a real saved SSH profile. A local fixture executable returns
+ // the same error as the production incident; never contact a real host.
+ profiles,err:=s.sshProfileStore();if err!=nil{t.Fatal(err)}
+ p:=sshprofile.Profile{ID:"cer-ssh-fixture",Name:"Fixture",Host:"fixture.invalid",Username:"root",AuthMethod:sshprofile.AuthAgent}
+ if _,err=profiles.Create(p);err!=nil{t.Fatal(err)}
+ fake:=filepath.Join(t.TempDir(),"ssh")
+ if err=os.WriteFile(fake,[]byte("#!/bin/sh\nprintf 'root@fixture.invalid: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).\\n' >&2\nexit 255\n"),0700);err!=nil{t.Fatal(err)}
+ t.Setenv("PATH",filepath.Dir(fake)+string(os.PathListSeparator)+os.Getenv("PATH"))
+ proposal,err:=commandrequest.Parse(cerFixture);if err!=nil{t.Fatal(err)}
+ for i:=range proposal.Blocks{proposal.Blocks[i].Target=commandrequest.Target{Type:"ssh",ProfileID:p.ID}}
+ raw,_:=json.Marshal(proposal)
+ calls:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  calls++
+  if calls==1{return agentchat.ResponsesResult{ResponseID:"ssh-failure-proposal",Calls:[]agentchat.FunctionCall{{CallID:"ssh-failure",Name:commandrequest.ToolName,Arguments:string(raw)}}},nil}
+  if calls!=2||!strings.Contains(string(payload),"Permission denied")||!strings.Contains(string(payload),"ssh_exit_255_outcome_unknown"){t.Fatalf("missing exact failure feedback %d",calls)}
+  return agentchat.ResponsesResult{ResponseID:"ssh-failure-reviewed",Text:"Authentication failed; inspect SSH profile."},nil
+ }
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":"Request reviewed SSH check","expected_revision":1,"confirm_external":true})
+ if w.Code!=200||calls!=1{t.Fatalf("proposal: %d %s",w.Code,w.Body)}
+ endpoint:="/api/agent/sessions/"+id+"/tools/ssh-failure/command-request"
+ type view struct{Revision uint64 `json:"revision"`;Digest string `json:"arguments_sha256"`;Blocks []commandRequestBlockView `json:"blocks"`;Ready bool `json:"ready_to_send"`}
+ read:=func()view{
+  w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodGet,endpoint,nil)
+  var v view;if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&v)!=nil{t.Fatalf("GET %d %s",w.Code,w.Body)};return v
+ }
+ v:=read()
+ post:=func(a map[string]any,want int)string{
+  a["revision"]=v.Revision;a["arguments_sha256"]=v.Digest
+  w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint,a)
+  if w.Code!=want{t.Fatalf("%v: %d %s",a["action"],w.Code,w.Body)}
+  return w.Body.String()
+ }
+ post(map[string]any{"action":"execute_all","confirm_execution":true,"review_digests":map[string]string{"one":v.Blocks[0].ReviewDigest,"two":v.Blocks[1].ReviewDigest}},200)
+ v=read()
+ if v.Blocks[0].Status!=commandrequest.Unknown||v.Blocks[1].Status!=commandrequest.Pending||v.Ready||calls!=1{t.Fatal("batch did not stop at ambiguous SSH error")}
+ post(map[string]any{"action":"finalize_review"},403)
+ post(map[string]any{"action":"finalize_review","confirm_finalize":true},200)
+ v=read()
+ if !v.Ready||v.Blocks[0].Status!=commandrequest.Unknown||!v.Blocks[0].UnknownAcknowledged||v.Blocks[1].Status!=commandrequest.Rejected||calls!=1{t.Fatal("finalization did not preserve actual outcome")}
+ result:=post(map[string]any{"action":"preview","note":"SSH failed"},200)
+ var preview struct{Digest string `json:"submission_digest"`}
+ if json.Unmarshal([]byte(result),&preview)!=nil||preview.Digest==""{t.Fatal("missing preview")}
+ post(map[string]any{"action":"send","note":"SSH failed","submission_digest":preview.Digest,"confirm_external":true},200)
+ if calls!=2{t.Fatal("failure was not delivered exactly once")}
 }
