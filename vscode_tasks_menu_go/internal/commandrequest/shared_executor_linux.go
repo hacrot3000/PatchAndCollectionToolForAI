@@ -186,6 +186,7 @@ type sharedSupervisor struct{
  config SharedExecutorConfig
  mu sync.Mutex
  active map[string]bool
+ consoles map[SharedExecution]*Console
 }
 // A one-shot intent is persisted in the trusted supervisor before launching.
 // No timeout, disconnect, crash or repeat HTTP request may replay an intent.
@@ -224,6 +225,12 @@ func(s *sharedSupervisor) ServeHTTP(w http.ResponseWriter,r *http.Request){
   if !decodeSharedRequest(w,r,&b){http.Error(w,"invalid binding",400);return}
   _,v,err:=s.config.resolve(b);if err!=nil{http.Error(w,"binding unavailable",403);return}
   _=json.NewEncoder(w).Encode(v)
+ case "/v1/live-tail":
+  var e SharedExecution
+  if !decodeSharedRequest(w,r,&e){http.Error(w,"invalid live console request",400);return}
+  s.mu.Lock();console:=s.consoles[e];s.mu.Unlock()
+  if console==nil{http.Error(w,"live console unavailable",404);return}
+  _=json.NewEncoder(w).Encode(console.LiveTail())
  case "/v1/execute":
   var e SharedExecution
   if !decodeSharedRequest(w,r,&e){http.Error(w,"invalid execution",400);return}
@@ -231,7 +238,10 @@ func(s *sharedSupervisor) ServeHTTP(w http.ResponseWriter,r *http.Request){
   if !s.claim(a.Binding){http.Error(w,"executor busy",409);return};defer s.release(a.Binding)
   if err=s.reserve(e);err!=nil{http.Error(w,"intent refused or already admitted",409);return}
   a,v,err=s.config.resolve(e.Binding());if err!=nil||e.Validate(v)!=nil{http.Error(w,"binding changed after intent",409);return}
-  receipt,err:=runSharedApproved(r.Context(),a,v,e);if err!=nil{http.Error(w,"execution refused",409);return}
+  console:=&Console{}
+  s.mu.Lock();if s.consoles==nil{s.consoles=make(map[SharedExecution]*Console)};s.consoles[e]=console;s.mu.Unlock()
+  defer func(){s.mu.Lock();delete(s.consoles,e);s.mu.Unlock()}()
+  receipt,err:=runSharedApproved(WithLiveConsole(r.Context(),console),a,v,e);if err!=nil{http.Error(w,"execution refused",409);return}
   _=json.NewEncoder(w).Encode(receipt)
  default:http.NotFound(w,r)
  }
