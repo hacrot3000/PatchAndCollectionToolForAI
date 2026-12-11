@@ -42,8 +42,9 @@ type commandRequestTarget struct{
 	Available bool
 }
 
-func(s *Server) commandRequestResolve(base commandrequest.Scope,b commandrequest.Block)commandRequestTarget{
-	t:=commandRequestTarget{Scope:base,Label:b.Target.Type}
+func(s *Server) commandRequestResolve(base commandrequest.Scope,b commandrequest.Block)(t commandRequestTarget){
+	t=commandRequestTarget{Scope:base,Label:b.Target.Type}
+	defer func(){t.Scope.TargetLabel=t.Label}()
 	if b.Target.Type=="local"{
 		t.Scope.TargetRevision=base.Generation
 		host,err:=os.Hostname()
@@ -82,6 +83,9 @@ type commandRequestBlockView struct{
 	Original commandrequest.Block `json:"original"`
 	Status commandrequest.Status `json:"status"`
 	TargetLabel string `json:"target_label"`
+	CurrentTargetLabel string `json:"current_target_label,omitempty"`
+	Diagnostic string `json:"diagnostic,omitempty"`
+	ReviewedCapture *commandrequest.Capture `json:"reviewed_capture,omitempty"`
 	CanExecute bool `json:"can_execute"`
 	ReviewDigest string `json:"review_digest,omitempty"`
 	Console *commandrequest.ConsoleResult `json:"console,omitempty"`
@@ -93,14 +97,16 @@ type commandRequestBlockView struct{
 	UnknownAcknowledged bool `json:"unknown_acknowledged,omitempty"`
 }
 
-func(s *Server) commandRequestView(base commandrequest.Scope,j agentchat.CommandRequestJournal)map[string]any{
+func(s *Server) commandRequestView(x agentchat.Session,base commandrequest.Scope,j agentchat.CommandRequestJournal)map[string]any{
 	blocks:=make([]commandRequestBlockView,0,len(j.Ledger.Entries))
 	for _,e:=range j.Ledger.Entries{
 		t:=s.commandRequestResolve(base,e.Block)
-		v:=commandRequestBlockView{Block:e.Block,Original:e.Original,Status:e.Status,TargetLabel:t.Label,
+		v:=commandRequestBlockView{Block:e.Block,Original:e.Original,Status:e.Status,TargetLabel:e.Scope.TargetLabel,Diagnostic:e.Diagnostic,ReviewedCapture:e.ReviewedCapture,
 			Console:e.Console,CanReviewConsole:e.Archive!=nil,ConsoleOmitted:e.ResultOmitted,ConsoleRedacted:e.ResultRedacted,
 			ExitCode:e.ExitCode,Note:e.Note,UnknownAcknowledged:e.UnknownAcknowledged}
-		if e.Status==commandrequest.Pending&&t.Available&&t.Scope==e.Scope&&j.Ledger.SubmissionDigest==""{
+		if v.TargetLabel==""{v.TargetLabel="Previously reviewed "+e.Block.Target.Type+" target (label unavailable)"}
+		if t.Scope!=e.Scope{v.CurrentTargetLabel=t.Label}
+		if s.commandRequestEnabled(x)&&e.Status==commandrequest.Pending&&t.Available&&t.Scope==e.Scope&&j.Ledger.SubmissionDigest==""{
 			v.ReviewDigest,_=commandrequest.ApprovalDigest(t.Scope,e.Block)
 			v.CanExecute=v.ReviewDigest!=""
 		}
@@ -138,6 +144,7 @@ func commandRequestEntry(j agentchat.CommandRequestJournal,id string)(commandreq
 // Begin is durably committed before process launch; the lease remains held
 // throughout execution, independent of the browser HTTP connection.
 func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session,base commandrequest.Scope,j agentchat.CommandRequestJournal,id,digest string)(agentchat.CommandRequestJournal,error){
+	if !s.commandRequestEnabled(x){return j,errors.New("command execution capability disabled")}
 	e,ok:=commandRequestEntry(j,id)
 	if !ok{return j,errors.New("unknown block")}
 	t:=s.commandRequestResolve(base,e.Block)
@@ -153,6 +160,7 @@ func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session
 	// Resolve again after the durable intent. Use the exact profile snapshot
 	// passed to the executor, not a second mutable hostname from the browser.
 	live,runErr:=s.commandRequestBase(x,base.CallID)
+	if runErr==nil&&!s.commandRequestEnabled(x){runErr=errors.New("command execution capability disabled")}
 	if runErr==nil{
 		target:=s.commandRequestResolve(live,e.Block)
 		if target.Available&&target.Scope==e.Scope{
@@ -229,7 +237,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 			if err!=nil{http.Error(w,"execution recovery requires review",409);return}
 		}
 	}
-	if r.Method==http.MethodGet{writeJSON(w,200,s.commandRequestView(base,j));return}
+	if r.Method==http.MethodGet{writeJSON(w,200,s.commandRequestView(x,base,j));return}
 	var a commandRequestAction
 	dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,512<<10));dec.DisallowUnknownFields()
 	var extra any
@@ -312,5 +320,5 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 	default:http.Error(w,"unknown command review action",400);return
 	}
 	if err!=nil{http.Error(w,"command action refused or persistence uncertain; refresh before further action",409);return}
-	writeJSON(w,200,s.commandRequestView(base,j))
+	writeJSON(w,200,s.commandRequestView(x,base,j))
 }
