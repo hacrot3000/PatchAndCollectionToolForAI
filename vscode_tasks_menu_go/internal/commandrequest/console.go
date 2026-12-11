@@ -52,19 +52,19 @@ func (c *Console) Write(p []byte) (int, error) {
 		} else {
 			c.clipped = true
 		}
-		if b == '\n' { c.flush() }
+		if b == '\n' { c.flush(true) }
 	}
 	return len(p), nil
 }
 
-func (c *Console) flush() {
+func (c *Console) flush(terminated bool) {
 	c.totalLines++
 	// Preserve line separation even if the newline fell outside the retained
 	// window. Mark any lossy UTF-8 conversion as a clipped line too.
 	raw := string(c.current)
 	text := strings.ToValidUTF8(raw, "\uFFFD")
 	clipped := c.clipped || text != raw
-	if c.clipped && !strings.HasSuffix(text,"\n") { text += "\n" }
+	if terminated && c.clipped && !strings.HasSuffix(text,"\n") { text += "\n" }
 	line := consoleLine{number:c.totalLines,text:text,clipped:clipped}
 	c.current = c.current[:0]
 	c.clipped = false
@@ -88,7 +88,7 @@ func (c *Console) Finish() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.finished { return }
-	if len(c.current)>0 || c.clipped { c.flush() }
+	if len(c.current)>0 || c.clipped { c.flush(false) }
 	c.finished=true
 }
 
