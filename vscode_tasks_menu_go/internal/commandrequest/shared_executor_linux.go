@@ -131,7 +131,7 @@ func(c SharedExecutorConfig) resolve(b SharedBinding)(SharedAccount,SharedResolu
    key,err:=trustedRegular(p.IdentityFile,a.GID,true);if err!=nil{continue}
    known,err:=trustedRegular(p.KnownHostsFile,0,false);if err!=nil{continue}
    n,err:=sshprofile.Normalize(p.profile());if err!=nil{continue}
-   r.SSH=append(r.SSH,SharedTarget{Target:Target{Type:"ssh",ProfileID:p.ID},Label:fmt.Sprintf("Isolated SSH: %s (%s@%s:%d)",p.Name,n.Username,n.Host,n.Port),Revision:hashShared([]any{generation,p,sharedFileRevision(key),sharedFileRevision(known)})})
+   r.SSH=append(r.SSH,SharedTarget{Target:Target{Type:"ssh",ProfileID:p.ID},Label:fmt.Sprintf("Isolated SSH: %s (%s@%s:%d)",p.Name,n.Username,n.Host,n.Port),Name:p.Name,Revision:hashShared([]any{generation,p,sharedFileRevision(key),sharedFileRevision(known)})})
   }
   return a,r,r.Validate(b)
  }
