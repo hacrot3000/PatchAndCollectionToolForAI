@@ -14,6 +14,7 @@ func TestLocalExecutorRequiresExactAdmission(t *testing.T){
 	if _,err:=os.Stat("/bin/bash");err!=nil{t.Skip("bash not installed")}
 	root,err:=filepath.EvalSymlinks(t.TempDir());if err!=nil{t.Fatal(err)}
 	r,s:=fixture()
+ s.Owner="local"
 	s.Workspace=root
 	r.Blocks[0].Script="printf 'out\\n'; printf 'err\\n' >&2; exit 7"
 	l,err:=NewLedger(r,[]Scope{s});if err!=nil{t.Fatal(err)}
