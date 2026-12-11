@@ -135,6 +135,7 @@ func (s *Server) agentChatObservedCall(ctx context.Context, owner, action, sessi
 		requestDisplay = agentCompletedRequestDisplay(requestDisplay,result)
 	}
 	result.RequestDisplay = requestDisplay
+	result.CommandRequestAdvertised = err == nil && commandRequestAdvertised(payload) && !s.Config.SharedServerEnabled && owner == "local"
 	return result, err, traceID
 }
 
