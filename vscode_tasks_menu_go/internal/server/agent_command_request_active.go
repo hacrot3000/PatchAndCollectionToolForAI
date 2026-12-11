@@ -9,6 +9,7 @@ import (
  "sync"
 
  "bletonfc/vscode_tasks_menu/internal/commandrequest"
+ "bletonfc/vscode_tasks_menu/internal/agentchat"
 )
 
 // Active entries are process-local cancellation handles only, not execution
@@ -98,4 +99,27 @@ func(s *Server) cerLocalLiveTail(e commandrequest.Entry)(commandrequest.LiveCons
  cerActiveExecutions.Unlock()
  if a==nil||e.Status!=commandrequest.Running||a.console==nil{return commandrequest.LiveConsoleTail{},false}
  return a.console.LiveTail(),true
+}
+
+// The browser explicitly opts into one block's preview. Only the existing
+// authenticated, owner-scoped journal GET reaches this helper. No raw output
+// is added to AI history, and no executor or provider is triggered.
+func(s *Server) cerAddLiveTail(r *http.Request,j agentchat.CommandRequestJournal,view map[string]any)map[string]any{
+ id:=r.URL.Query().Get("live_console")
+ if r.Method!=http.MethodGet||id==""{return view}
+ e,ok:=commandRequestEntry(j,id)
+ if !ok||e.Status!=commandrequest.Running{return view}
+ if s.sharedCERAdmission(r.Context(),e.Scope.Owner,e.Block.Target)!=nil{return view}
+ var tail commandrequest.LiveConsoleTail
+ if e.Scope.SharedProjectID!=""{
+  if !s.Config.SharedServerEnabled{return view}
+  client,err:=s.sharedCERClient();if err!=nil{return view}
+  tail,err=client.LiveTail(r.Context(),e,e.Scope);if err!=nil{return view}
+ }else{
+  if s.Config.SharedServerEnabled||e.Scope.Owner!="local"{return view}
+  tail,ok=s.cerLocalLiveTail(e);if !ok{return view}
+ }
+ view["live_console_block"]=id
+ view["live_console"]=tail
+ return view
 }
