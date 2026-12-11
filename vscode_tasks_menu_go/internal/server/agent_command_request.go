@@ -343,6 +343,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 		j,err=store.MutateCommandRequest(id,x.Owner,callID,j.Ledger.Revision,fn)
 	}
 	var auto *cerAutoBatch
+	var finishAuto func()
 	var stoppedByCommand bool
 	switch a.Action{
 	case "edit","reject","review_console","ack_unknown":
@@ -376,9 +377,8 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 		}
 		if a.Action=="execute_all_send"{
 			if !a.ConfirmExternal||s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"explicit execution and provider consent required",403);return}
-			var finish func()
-			ctx,auto,finish,err=s.cerAutoStart(ctx,s.cerAutoKey(owner,"session",id,callID),a.BatchID,a.ArgumentsSHA256)
-			if err!=nil{http.Error(w,"auto batch unavailable",409);return};defer finish()
+			ctx,auto,finishAuto,err=s.cerAutoStart(ctx,s.cerAutoKey(owner,"session",id,callID),a.BatchID,a.ArgumentsSHA256)
+			if err!=nil{http.Error(w,"auto batch unavailable",409);return};defer finishAuto()
 		}
 		for _,b:=range pending{
 			if auto.stopped(){break}
@@ -452,5 +452,6 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 	
  }
 	if err!=nil{http.Error(w,"command action refused or persistence uncertain; refresh before further action",409);return}
+	if finishAuto!=nil{finishAuto()}
 	writeJSON(w,200,s.commandRequestView(x,base,j))
 }
