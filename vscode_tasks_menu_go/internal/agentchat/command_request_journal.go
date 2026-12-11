@@ -74,7 +74,7 @@ func commandRequestJournalValid(j CommandRequestJournal,x Session,req commandreq
 	if j.ArgumentsSHA256!=digest||l.Revision==0||l.Title!=req.Title||l.Reason!=req.Reason||len(l.Entries)!=len(req.Blocks){return false}
 	for i,e:=range l.Entries {
 		if e.Original!=req.Blocks[i]||e.Block.ID!=e.Original.ID||e.Block.Target!=e.Original.Target||e.Block.Validate()!=nil||
-			e.Scope.Validate()!=nil||e.Scope.Owner!=x.Owner||e.Scope.Workspace!=x.Workspace||e.Scope.ProjectID!=x.ProjectID||e.Scope.SessionID!=x.ID||e.Scope.CallID!=callID{return false}
+			e.Scope.Validate()!=nil||e.Scope.Owner!=x.Owner||e.Scope.Workspace!=x.Workspace||e.Scope.ProjectID!=x.ProjectID||e.Scope.SessionID!=x.ID||e.Scope.CallID!=callID||e.Scope.RunID!=""||e.Scope.AttemptID!=""||e.Scope.SnapshotID!=""{return false}
 		if i>0&&e.Scope.Generation!=l.Entries[0].Scope.Generation{return false}
 		if e.Archive!=nil&&e.Archive.Validate()!=nil{return false}
 		switch e.Status {
