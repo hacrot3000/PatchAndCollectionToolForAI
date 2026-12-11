@@ -1842,7 +1842,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  notice.setAttribute('role','status');
  box.append(notice,body);
  let state=null,busy=false,sent=false,executionPending=false,pollTimer=null,loadGeneration=0,pollFailures=0;
- let autoControl=null,localBatch=null,cancelWanted=false,cancelBusy=false,cancelPhase='';
+ let autoControl=null,localBatch=null,cancelWanted=false,cancelBusy=false,cancelPhase='',cancelTarget='';
  const live=agentEl('div','agentchat-question-actions');box.insertBefore(live,body);
  function schedulePoll(){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,1200);}
  async function pollExecution(){
@@ -1861,10 +1861,10 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   }
  }
  function autoIdentity(current=state){return current?.auto_batch_id||localBatch?.id||'';}
- function autoPhase(current=state){return cancelPhase||current?.auto_batch_phase||'running';}
+ function autoPhase(current=state){return (cancelTarget===autoIdentity(current)?cancelPhase:'')||current?.auto_batch_phase||'running';}
  async function cancelAuto(current=state){
   const id=autoIdentity(current);if(!id||cancelBusy||['cancelled','sending','too_late'].includes(autoPhase(current)))return;
-  cancelWanted=true;cancelBusy=true;
+  cancelWanted=true;cancelBusy=true;cancelTarget=id;
   if(autoControl){autoControl.textContent='Cancelling auto-send…';autoControl.disabled=true;}
   try{
    const result=await agentApp.jsonFetch(endpoint+'-cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch_id:id,arguments_sha256:current?.arguments_sha256||localBatch?.digest,confirm_cancel:true})});
@@ -1877,12 +1877,12 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  function syncAutoControl(current=state){
   if(!autoControl||!autoIdentity(current))return;
   const phase=autoPhase(current);
-  autoControl.textContent=phase==='cancelled'?'Auto-send cancelled — finishing current block':phase==='sending'||phase==='too_late'?'Sending results…':cancelBusy||cancelWanted?'Cancelling auto-send…':'Cancel auto-send';
-  autoControl.disabled=cancelBusy||cancelWanted||phase!=='running';
+  autoControl.textContent=phase==='cancelled'?'Auto-send cancelled — finishing current block':phase==='sending'||phase==='too_late'?'Sending results…':(cancelTarget===autoIdentity(current)&&(cancelBusy||cancelWanted))?'Cancelling auto-send…':'Cancel auto-send';
+  autoControl.disabled=(cancelTarget===autoIdentity(current)&&(cancelBusy||cancelWanted))||phase!=='running';
  }
  function showLive(current){
   syncAutoControl(current);
-  if(cancelWanted&&!cancelBusy&&!cancelPhase&&current.auto_batch_id&&current.auto_batch_id===autoIdentity(current))void cancelAuto(current);
+  if(cancelWanted&&!cancelBusy&&!cancelPhase&&current.auto_batch_id&&current.auto_batch_id===cancelTarget)void cancelAuto(current);
   live.replaceChildren();
   const v=current.blocks.find(v=>v.status==='running');
   if(!v)return;
@@ -1910,7 +1910,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(busy||sent||!state||state.auto_batch_id||agentActive!==session.id||(!run&&agentSessionBusy(session.id)))return;
   busy=true;loadGeneration++;
   const auto=a.action==='execute_all_send';
-  if(auto){localBatch={id:a.batch_id,digest:state.arguments_sha256};cancelWanted=false;cancelPhase='';}
+  if(auto){localBatch={id:a.batch_id,digest:state.arguments_sha256};cancelWanted=false;cancelPhase='';cancelTarget='';}
   executionPending=a.action==='execute'||a.action==='execute_all'||auto;
   if(executionPending)schedulePoll();
   for(const b of body.querySelectorAll('button'))b.disabled=true;
@@ -2081,6 +2081,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    });
    autoControl.dataset.cerOutbound='true';
    autoControl.title='Execute all approved pending blocks, then send captured results and notes to the AI without another confirmation. Cancel stops unstarted blocks and auto-send, not the current command.';
+   if(!state.auto_batch_id)batch.append(agentEl('p','agentchat-tool-summary','Execute & send sends captured console output and current notes to the AI without another review. Cancel leaves the current block running.'));
    autoControl.disabled=!canAuto();
    const updateAuto=()=>{if(!autoIdentity())autoControl.disabled=!canAuto();};
    for(const el of body.querySelectorAll('input,textarea,select')){el.addEventListener('input',updateAuto);el.addEventListener('change',updateAuto);}
