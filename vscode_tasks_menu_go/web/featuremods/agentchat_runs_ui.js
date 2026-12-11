@@ -58,6 +58,7 @@
   let providers=[],currentSession=null,runs=[],ucePreviews={},toolCalls=[],toolCallLoadError='',timer=0,loading=false;
   const pendingSpecs=new Map(),attemptedRunIDs=new Set();
   const databaseDrafts=new Map();
+  const commandReviewNodes=new Map();
   let databaseToolsEnabled=false,sessionRevision=null,databaseReviewBindings={};
   function pendingDatabaseCall(run){
    const pending=new Map(),seen=new Set();
@@ -264,6 +265,7 @@
    card.append(details);
   }
   function render(){
+   const retainedCommandNodes=new Set();
    runsMount.replaceChildren(heading,status);
    const scoped=runs.filter(run=>run.spec?.conversation_id===currentSession?.id)
     .sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||''))||String(a.spec.run_id).localeCompare(String(b.spec.run_id)));
@@ -312,8 +314,15 @@
     const databaseCall=databaseToolsEnabled?pendingDatabaseCall(run):null;
     const cerCall=pendingCommandReview(run);
     if(cerCall&&['waiting_tool','interrupted'].includes(run.status)&&typeof options.renderCommandReview==='function'){
-     const review=doc.createElement('div');review.className='agentchat-bubble tool';card.append(review);
-     options.renderCommandReview(currentSession,run,cerCall,review);
+     const key=JSON.stringify([currentSession.id,run.spec.run_id,run.spec.attempt_id,run.spec.context_snapshot_id,cerCall.call_id,run.status]);
+     retainedCommandNodes.add(key);
+     let review=commandReviewNodes.get(key);
+     if(!review){
+      review=doc.createElement('div');review.className='agentchat-bubble tool';
+      commandReviewNodes.set(key,review);
+      options.renderCommandReview(currentSession,run,cerCall,review);
+     }
+     card.append(review);
     }else if(['waiting_tool','interrupted'].includes(run.status)&&databaseCall?.name==='taskdeck_database_permission'){
      appendDatabasePermission(card,run,databaseCall);
     }else if(['stopped','interrupted','failed'].includes(run.status)&&databaseCall?.name==='taskdeck_database_execute'){
@@ -330,7 +339,9 @@
     }
     if(events.error){const failure=doc.createElement('div');failure.className='agentchat-run-error';failure.textContent=events.error;card.append(failure);}
     const actions=doc.createElement('div');actions.className='agentchat-run-actions';
-    if(activeStatuses.has(run.status)){
+    if(cerCall&&['waiting_tool','interrupted'].includes(run.status)){
+     const note=doc.createElement('div');note.className='agentchat-run-info';note.textContent='Resolve the command review above; provider Stop/Retry does not cancel a shell.';card.append(note);
+    }else if(activeStatuses.has(run.status)){
      const stop=doc.createElement('button');stop.type='button';stop.textContent='Stop request';
      stop.title='Cancels TaskDeck’s local request. The provider may continue processing if its API has no remote-cancel operation.';
      stop.onclick=()=>stopRun(run.spec.run_id).catch(showError);actions.append(stop);
@@ -344,6 +355,7 @@
     }
     card.append(actions);runsMount.append(card);
    }
+   for(const key of commandReviewNodes.keys()){if(!retainedCommandNodes.has(key))commandReviewNodes.delete(key);}
   }
   function showError(error){status.textContent='Run error: '+String(error?.message||error);}
   async function decideTool(runID,callID,action){
