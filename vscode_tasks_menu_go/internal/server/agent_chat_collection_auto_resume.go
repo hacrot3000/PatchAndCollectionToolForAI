@@ -107,20 +107,27 @@ func(s *Server)autoResumeUnknownCollection(ctx context.Context,store *agentchat.
 }
 
 
-// Definite rejected message delivery is safe to rebase as a NEW inference
-// request, never a replay of an old provider ID or an executed native tool.
+// A failed inference may be rebased as a NEW stateless request once the
+// canonical message or read-only Manifest receipt is present. Delivery of
+// the old provider request remains unconfirmed; no native replay.
 type rejectedMessageAutoResumeKey struct{}
-const rejectedMessageResumeInstruction="TaskDeck user-authorized continuation of the ORIGINAL unfinished task after a provider rejected the previous AI request. Use the retained conversation, source and native receipts. Continue the next feasible step using currently advertised tools. Do not repeat any completed or uncertain native operation, infer new permission or treat the previous provider error as completion."
+const rejectedMessageResumeInstruction="TaskDeck user-authorized continuation of the ORIGINAL unfinished task after the previous AI request failed or its response could not be committed. Use the retained conversation, source and native receipts. Continue the next feasible step using currently advertised tools. Do not repeat any completed or uncertain native operation, infer new permission or treat the previous provider error as completion."
 
 func agentRejectedMessageResumeState(x agentchat.Session,now time.Time)string{
  r:=x.ProviderRun
- if x.Status!="failed"||r==nil||r.Kind!="message"||r.Phase!="rejected"||
-  r.UsageRecorded||!agentchat.DefiniteProviderHTTPRejection(r.RejectionHTTPStatus){return "not_definite_message_rejection"}
+ if x.Status!="failed"||r==nil||(r.Kind!="message"&&r.Kind!="ai_manifest"){return "not_recoverable_inference"}
+ switch r.Phase{
+ case "rejected","unknown","acknowledged":
+ default:return "not_recoverable_inference"
+ }
  if x.Owner!="local"||x.Archived||x.TaskPlan!=nil||!x.AutoContinueText||x.RetryMode!=agentchat.RetryUnlimited{return "owner_grant_unavailable"}
  if x.PendingUserTurn!=nil||agentchat.HasUnresolvedWork(x)||agentDBUnconfirmedSinceOwnerMessage(x){return "unresolved_work"}
  if len(x.History)==0||r.ProviderFingerprint==""{return "missing_canonical_request"}
  tail:=x.History[len(x.History)-1]
- if tail.Type!="user"||tail.OriginRunID!=""{return "missing_canonical_request"}
+ if tail.OriginRunID!=""{return "missing_canonical_request"}
+ if r.Kind=="message"{
+  if tail.Type!="user"||r.CallID!=""{return "missing_canonical_request"}
+ }else if _,ok:=agentFailedManifestPair(x);!ok{return "missing_canonical_request"}
  for _,call:=range x.ToolCalls{
   if (call.Status=="done"||call.Status=="error"||call.Status=="rejected")&&
    (!call.FeedbackSent||call.FeedbackStatus!="acknowledged"){return "unacknowledged_feedback"}
@@ -164,4 +171,31 @@ func(s *Server)autoResumeRejectedMessageOne(ctx context.Context,store *agentchat
   }
  }
  return true
+}
+
+
+// The manifest receipt is local read-only evidence, not proof of delivery.
+// Keep its exact pair mandatory on the fresh inference wire.
+func agentFailedManifestPair(x agentchat.Session)(int,bool){
+ r:=x.ProviderRun
+ n:=len(x.History)
+ if r==nil||r.Kind!="ai_manifest"||r.CallID==""||n<2{return -1,false}
+ out:=x.History[n-1]
+ if out.Type!="function_call_output"||out.CallID!=r.CallID||out.OriginRunID!=""||out.Content==""{return -1,false}
+ source:=-1
+ for i,it:=range x.History[:n-1]{
+  if it.CallID!=r.CallID{continue}
+  if source>=0||it.Type!="function_call"||it.Name!=agentchat.AIManifestToolName||it.OriginRunID!=""{return -1,false}
+  source=i
+ }
+ return source,source>=0
+}
+func agentFailedManifestResumeProjection(x agentchat.Session,history []agentchat.HistoryItem,next agentchat.HistoryItem)([]agentchat.HistoryItem,[]agentchat.HistoryItem,bool){
+ source,ok:=agentFailedManifestPair(x)
+ if !ok||len(history)<len(x.History){return nil,nil,false}
+ for i,it:=range x.History{if history[i]!=it{return nil,nil,false}}
+ last:=len(x.History)-1
+ retained:=make([]agentchat.HistoryItem,0,len(history)-2)
+ for i,it:=range history{if i!=source&&i!=last{retained=append(retained,it)}}
+ return retained,[]agentchat.HistoryItem{history[source],history[last],next},true
 }

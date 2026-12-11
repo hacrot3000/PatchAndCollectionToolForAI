@@ -647,6 +647,11 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	if manualReceiptResend {
 		requestNext[0].Content = resendWireText
 	}
+	if autoResumeRejectedMessage&&session.ProviderRun.Kind=="ai_manifest"{
+		var ok bool
+		failureProjection.History,requestNext,ok=agentFailedManifestResumeProjection(session,failureProjection.History,next)
+		if !ok{http.Error(w,"cannot project exact saved Manifest receipt",409);return}
+	}
 	if autoResumePatchFeedback {
 		var ok bool
 		failureProjection.History, requestNext, ok = agentPatchFeedbackResumeProjection(session, failureProjection.History, next)
@@ -821,7 +826,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	if statusCheck {
 		result=agentFinishStandaloneStatusCheck(&session,result)
 		if requestKey!=""{session.LastRequestCode=200}
-		session,err=s.saveAgentReceivedResponse(store,session)
+		session,err=s.saveAgentReceivedResponse(store,session,ctx)
 		if err!=nil{http.Error(w,"Status check response save failed; inspect saved checkpoint, do not resend",409);return}
 		w.Header().Set("Cache-Control","no-store")
 		writeJSON(w,200,map[string]any{"session_id":id,"trace_id":traceID,"revision":session.Revision,"status":session.Status,"answer":result.Text,"tool_calls":result.Calls,"response_id":result.ResponseID,"input_tokens":result.InputTokens,"output_tokens":result.OutputTokens,"execution_enabled":false})
@@ -930,7 +935,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	if requestKey != "" {
 		session.LastRequestCode = 200
 	}
-	session, err = s.saveAgentReceivedResponse(store, session)
+	session, err = s.saveAgentReceivedResponse(store, session,ctx)
 	if err != nil {
 		http.Error(w, "Provider responded; local response save failed ("+agentchat.ProviderResponseSaveErrorCode(err)+"). Recovery will inspect the saved checkpoint; do not resend this request.", 409)
 		return

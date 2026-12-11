@@ -537,7 +537,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	appendAgentTextPatchProposal(&x, result, identity)
 	markAgentProviderOutcome(&x, "completed")
 	x.AppendEvent("feedback_turn_finished", x.Status, call.CallID, "")
-	x, err = s.saveAgentReceivedResponse(store, x)
+	x, err = s.saveAgentReceivedResponse(store, x,continuationCtx)
 	if err != nil {
 		return agentDeliverResult{}, agentContinueError{409, "Provider responded; local response save failed (" + agentchat.ProviderResponseSaveErrorCode(err) + "). Recovery will inspect the checkpoint; do not resend tool feedback."}
 	}

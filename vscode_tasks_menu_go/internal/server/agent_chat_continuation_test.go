@@ -483,3 +483,25 @@ func TestAgentManifestUnknownContinuesUntilExplicitCompletion(t *testing.T){
  for i:=0;i<4;i++{s.processAgentAutoFeedbackSession(context.Background(),store,id)}
  if calls!=5{t.Fatal("continuation stopped early",calls)}
 }
+
+func TestAgentFailedInferenceFreshResumeIgnoresErrorClass(t *testing.T){
+ for _,kind:=range []string{"message","ai_manifest"}{
+  for _,phase:=range []string{"rejected","unknown","acknowledged"}{
+   now:=time.Now().UTC()
+   x:=agentchat.Session{Owner:"local",Status:"failed",AutoContinueText:true,RetryMode:agentchat.RetryUnlimited,
+    ProviderRun:&agentchat.ProviderRun{Kind:kind,Phase:phase,ProviderFingerprint:"p",UpdatedAt:now.Add(-time.Minute)},
+    History:[]agentchat.HistoryItem{{Type:"user",Content:"Original goal"}}}
+   if kind=="ai_manifest"{
+    x.ProviderRun.CallID="manifest"
+    x.History=append(x.History,agentchat.HistoryItem{Type:"function_call",Name:agentchat.AIManifestToolName,CallID:"manifest",Arguments:`{"name":"UCC"}`},agentchat.HistoryItem{Type:"function_call_output",CallID:"manifest",Content:"exact manifest"})
+   }
+   if !agentRejectedMessageResumeCandidate(x){t.Fatal("failed inference stranded",kind,phase,agentRejectedMessageResumeState(x,now))}
+   if kind=="ai_manifest"{
+    h,n,ok:=agentFailedManifestResumeProjection(x,x.History,agentchat.HistoryItem{Type:"user",Content:rejectedMessageResumeInstruction})
+    if !ok||len(n)!=3||agentMandatoryRetrySuffix(append(h,n...))!=1{t.Fatal("manifest receipt not mandatory")}
+   }
+   x.RetryMode=agentchat.RetryOff
+   if agentRejectedMessageResumeCandidate(x){t.Fatal("opt out ignored")}
+  }
+ }
+}

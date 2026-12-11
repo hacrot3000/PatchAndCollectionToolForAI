@@ -58,6 +58,9 @@ func agentMandatoryRetrySuffix(items []agentchat.HistoryItem)int{
  if items[cut].Type=="user"&&items[cut].Content==agentPatchFeedbackResumeInstruction&&cut>=2&&
   items[cut-1].Type=="function_call_output"&&items[cut-2].Type=="function_call"&&(items[cut-2].Name=="taskdeck_submit_patch"||items[cut-2].Name=="taskdeck_edit")&&
   items[cut-2].CallID==items[cut-1].CallID{return cut-2}
+ if items[cut].Type=="user"&&items[cut].Content==rejectedMessageResumeInstruction&&cut>=2&&
+  items[cut-1].Type=="function_call_output"&&items[cut-2].Type=="function_call"&&items[cut-2].Name==agentchat.AIManifestToolName&&
+  items[cut-2].CallID==items[cut-1].CallID{return cut-2}
  if items[cut].Type=="user"&&items[cut].Content==agentCollectionResumeInstruction&&cut>0{
   prior:=cut-1
   if items[prior].Type=="function_call_output"&&prior>0&&items[prior-1].Type=="function_call"&&items[prior-1].Name=="taskdeck_collect_workspace"&&items[prior-1].CallID==items[prior].CallID{return prior-1}

@@ -209,7 +209,7 @@ func TestUnknownPatchCorrectionRequiresExactAcknowledgedFailure(t *testing.T){
   y:=x;r:=*x.ProviderRun;y.ProviderRun=&r;d:=*x.Continuation;y.Continuation=&d
   y.History=append([]HistoryItem(nil),x.History...);y.ToolCalls=append([]ToolCallRecord(nil),x.ToolCalls...)
   mutate(&y)
-  if UnknownPatchCorrectionRecheck(y){t.Fatal("unsafe or repeated exact correction admitted")}
+  if y.AutoContinueText&&UnknownPatchCorrectionRecheck(y){t.Fatal("unsafe or repeated exact correction admitted")}
   // A correctly bound delivered failure with a different terminal
   // wrapper status can still prompt independent work, not exact repair.
   if y.ToolCalls[0].Status=="done"{

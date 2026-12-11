@@ -135,7 +135,7 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
  if statusCheck{
   agentFinishStandaloneStatusCheck(&x,result)
   x.AppendEvent("provider_resume_finished",x.Status,run.CallID,"prepared_only")
-  if _,err=s.saveAgentReceivedResponse(store,x);err==nil{_=store.DeleteProviderPayload(id)}
+  if _,err=s.saveAgentReceivedResponse(store,x,turnCtx);err==nil{_=store.DeleteProviderPayload(id)}
   return true
  }
  result,statelessCollection,err:=s.agentChatRunCollection(turnCtx,store,&x,
@@ -174,7 +174,7 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
  }
  markAgentProviderOutcome(&x,"completed")
  x.AppendEvent("provider_resume_finished",x.Status,run.CallID,"prepared_only")
- if _,err=s.saveAgentReceivedResponse(store,x);err==nil{
+ if _,err=s.saveAgentReceivedResponse(store,x,turnCtx);err==nil{
   _=store.DeleteProviderPayload(id)
  }
  return true

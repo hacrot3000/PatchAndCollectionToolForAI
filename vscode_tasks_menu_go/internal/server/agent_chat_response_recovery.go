@@ -14,7 +14,7 @@ const agentResponseSaveAttempts = 3
 // This path retries ONLY local journal storage. It has no provider client,
 // execution callback or native queue access. Serialize once before Save so
 // failed archive compaction cannot mutate the next retry's candidate.
-func (s *Server) saveAgentReceivedResponse(store *agentchat.Store, candidate agentchat.Session)(saved agentchat.Session,saveErr error){
+func (s *Server) saveAgentReceivedResponse(store *agentchat.Store, candidate agentchat.Session,liveContext ...context.Context)(saved agentchat.Session,saveErr error){
  defer func(){if saveErr==nil{s.agentReportUCECommittedLegacy(store,saved)}}()
  raw,err:=json.Marshal(candidate)
  if err!=nil{return agentchat.Session{},err}
@@ -27,7 +27,7 @@ func (s *Server) saveAgentReceivedResponse(store *agentchat.Store, candidate age
   if errors.Is(stageErr,agentchat.ErrInvalidSession)||errors.Is(stageErr,agentchat.ErrStaleRevision){return agentchat.Session{},stageErr}
  }
  var last error
- for attempt:=0;attempt<agentResponseSaveAttempts;attempt++{
+ for attempt:=0;;attempt++{
   // A previous rename may have committed even when directory sync failed.
   // Accept only the canonical same-run completed projection.
   current,e:=store.Get(candidate.ID,candidate.Owner)
@@ -52,8 +52,19 @@ func (s *Server) saveAgentReceivedResponse(store *agentchat.Store, candidate age
    }
   }
   s.recordAgentResponseSaveDiagnostic(candidate,"response.save_failed",last)
-  if errors.Is(last,agentchat.ErrStaleRevision)||errors.Is(last,agentchat.ErrInvalidSession){break}
-  if attempt+1<agentResponseSaveAttempts{time.Sleep(time.Duration(attempt+1)*50*time.Millisecond)}
+  if errors.Is(last,agentchat.ErrStaleRevision)||errors.Is(last,agentchat.ErrInvalidSession)||errors.Is(last,agentchat.ErrSessionSizeLimit){break}
+  if attempt+1<agentResponseSaveAttempts{
+   time.Sleep(time.Duration(attempt+1)*50*time.Millisecond)
+   continue
+  }
+  if len(liveContext)==0||liveContext[0]==nil||candidate.RetryMode!=agentchat.RetryUnlimited{break}
+  latest,readErr:=store.Get(candidate.ID,candidate.Owner)
+  if readErr==nil&&(latest.Revision!=candidate.Revision||latest.RetryMode!=agentchat.RetryUnlimited||latest.Status!="requesting_ai"||latest.Archived){break}
+  timer:=time.NewTimer(10*time.Second)
+  select{
+  case <-liveContext[0].Done():timer.Stop();return agentchat.Session{},liveContext[0].Err()
+  case <-timer.C:
+  }
  }
  if current,e:=store.Get(candidate.ID,candidate.Owner);e==nil&&agentResponseAlreadyCommitted(current,candidate){
   _=store.ClearCommittedProviderResponse(candidate.ID,candidate.Owner,runID)
@@ -118,7 +129,15 @@ func (s *Server) recoverAgentReceivedResponseLocked(store *agentchat.Store,x age
  fresh,e:=store.Get(x.ID,x.Owner)
  if e!=nil{return x,true,e}
  if fresh.Revision!=x.Revision||fresh.Status!="requesting_ai"{return fresh,true,nil}
- if found&&err!=nil{s.recordAgentResponseSaveDiagnostic(fresh,"response.recovery_failed",err)}
+ if found&&err!=nil{
+  s.recordAgentResponseSaveDiagnostic(fresh,"response.recovery_failed",err)
+  // A durable response exists. Retry storage under the same lease instead
+  // of converting a transient I/O error into a lost response.
+  if fresh.RetryMode==agentchat.RetryUnlimited&&!errors.Is(err,agentchat.ErrInvalidSession)&&!errors.Is(err,agentchat.ErrStaleRevision)&&!errors.Is(err,agentchat.ErrSessionSizeLimit){
+   s.agentRememberResponseRecoveryFailure(fresh,err)
+   return fresh,true,err
+  }
+ }
  code:="orphaned_provider_run"
  if found{
   code="provider_response_save_failed"
