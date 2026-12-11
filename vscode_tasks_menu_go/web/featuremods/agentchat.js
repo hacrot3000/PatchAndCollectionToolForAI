@@ -1816,18 +1816,49 @@ function renderAgentCommandRequest(session,item,record,box){
  const body=agentEl('div','agentchat-questions'),notice=agentEl('p','agentchat-info','Loading reviewed request…');
  notice.setAttribute('role','status');
  box.append(notice,body);
- let state=null,busy=false,preview=null;
+ let state=null,busy=false,preview=null,executionPending=false,pollTimer=null,loadGeneration=0;
+ const live=agentEl('div','agentchat-question-actions');box.insertBefore(live,body);
+ function schedulePoll(){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,1200);}
+ async function pollExecution(){
+  pollTimer=null;if(!box.isConnected)return;
+  const generation=loadGeneration;
+  try{
+   const current=await agentApp.jsonFetch(endpoint);
+   if(!box.isConnected||generation!==loadGeneration)return;
+   showLive(current);
+   if(executionPending||current.blocks.some(v=>v.status==='running'))schedulePoll();
+   else if(!busy){state=current;preview=null;draw();}
+  }catch(e){if(executionPending||!busy)schedulePoll();}
+ }
+ function showLive(current){
+  live.replaceChildren();
+  const v=current.blocks.find(v=>v.status==='running');
+  if(!v)return;
+  live.append(agentEl('span','agentchat-tool-summary',v.block.title+' · '+Math.floor((v.elapsed_ms||0)/1000)+'s'+(v.cancel_requested?' · cancellation requested':'')));
+  if(v.can_cancel&&!v.cancel_requested){
+   const stop=agentButton('Cancel running command',async()=>{
+    if(!window.confirm('Request cancellation of this command? Remote or detached processes may continue. Remaining batch blocks will not be launched after cancellation is observed.'))return;
+    stop.disabled=true;
+    try{await agentApp.jsonFetch(endpoint+'-cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:current.revision,arguments_sha256:current.arguments_sha256,block_id:v.block.id,approval_digest:v.approval_digest,confirm_cancel:true})});}
+    catch(e){notice.textContent=String(e?.message||e);}
+    schedulePoll();
+   });live.append(stop);
+  }
+ }
  const request=async a=>agentApp.jsonFetch(endpoint,{
   method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({revision:state.revision,arguments_sha256:state.arguments_sha256,...a})
  });
  async function load(){
-  try{state=await agentApp.jsonFetch(endpoint);preview=null;draw();}
+  const generation=++loadGeneration;
+  try{const next=await agentApp.jsonFetch(endpoint);if(generation!==loadGeneration)return;state=next;preview=null;draw();}
   catch(e){notice.textContent=String(e?.message||e);body.replaceChildren(agentButton('Refresh request',()=>load()));}
  }
  async function action(a){
   if(busy||!state||agentActive!==session.id||agentSessionBusy(session.id))return;
-  busy=true;preview=null;
+  busy=true;preview=null;loadGeneration++;
+  executionPending=a.action==='execute'||a.action==='execute_all';
+  if(executionPending)schedulePoll();
   for(const b of body.querySelectorAll('button'))b.disabled=true;
   notice.textContent=a.action.startsWith('execute')?'Executing approved script(s). The server retains execution if this tab closes.':'Saving review…';
   try{
@@ -1838,13 +1869,13 @@ function renderAgentCommandRequest(session,item,record,box){
     return;
    }
    if(a.action==='preview'){preview=result;}else{state=result;if(a.action==='edit')draft.scripts.delete(a.block_id);}
-   busy=false;draw();
+   executionPending=false;loadGeneration++;busy=false;draw();
   }catch(e){
    notice.textContent=String(e?.message||e);
    try{state=await agentApp.jsonFetch(endpoint);busy=false;draw();notice.textContent=String(e?.message||e);}
    catch{body.replaceChildren(agentButton('Refresh request',()=>load()));}
    if(a.action==='send'&&agentActive===session.id){try{await selectAgentSession(session.id);}catch{}}
-  }finally{busy=false;}
+  }finally{busy=false;executionPending=false;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(state?.blocks?.some(v=>v.status==='running'))schedulePoll();}
  }
  function draw(){
   if(!state)return;
@@ -1852,6 +1883,7 @@ function renderAgentCommandRequest(session,item,record,box){
   notice.textContent=state.sealed?'Results already reviewed; execution cannot be repeated.':'Review each exact script and target. Execute and Send are independent.';
   body.append(agentEl('strong','',state.title),agentEl('p','agentchat-tool-summary',state.reason));
   const blocks=state.blocks||[],pending=blocks.filter(v=>v.status==='pending'),running=blocks.some(v=>v.status==='running');
+  showLive(state);
   for(const v of blocks){
    const b=v.block,field=agentEl('fieldset','agentchat-question');
    field.append(agentEl('legend','',b.title+' · '+v.status),agentEl('p','agentchat-tool-summary',v.target_label+' · '+b.shell+' · '+b.timeout_seconds+'s'));
@@ -1943,7 +1975,7 @@ function renderAgentCommandRequest(session,item,record,box){
    notes.addEventListener('input',()=>{draft.note=notes.value;send.disabled=true;});
    body.append(send);
   }else{notes.addEventListener('input',()=>{draft.note=notes.value;});}
-  if(running&&!busy)setTimeout(()=>{if(box.isConnected&&!busy)load();},2000);
+  if(running&&!busy)schedulePoll();
  }
  load();
  return box;
