@@ -411,9 +411,9 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
  if auto!=nil&&errors.Is(err,errCERAutoCancelled){err=nil}
  if auto!=nil&&err==nil&&!auto.stopped()&&!stoppedByCommand{
   latest,e:=store.Get(id,owner)
-  if e!=nil||!s.commandRequestEnabled(latest){writeJSON(w,200,s.commandRequestView(x,base,j));return}
+  if e!=nil||!s.commandRequestEnabled(latest){finishAuto();writeJSON(w,200,s.commandRequestView(x,base,j));return}
   live,e:=s.commandRequestBase(latest,callID)
-  if e!=nil||live.Generation!=base.Generation{writeJSON(w,200,s.commandRequestView(latest,base,j));return}
+  if e!=nil||live.Generation!=base.Generation{finishAuto();writeJSON(w,200,s.commandRequestView(latest,base,j));return}
   x=latest
   if s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"provider permission revoked; results retained",403);return}
   if auto.commitSend(){
