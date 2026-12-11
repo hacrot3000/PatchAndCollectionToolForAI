@@ -167,7 +167,7 @@ type Scope struct {
 	SessionID string
 	CallID string
 	TargetRevision string
-	TargetLabel string // private immutable human-reviewed executor label
+	TargetLabel string `json:",omitempty"` // private immutable human-reviewed executor label
 }
 
 func (s Scope) Validate() error {
