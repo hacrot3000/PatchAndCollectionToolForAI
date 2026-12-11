@@ -89,6 +89,16 @@ for(const failure of [false,true])test(failure?'SSH unknown result sends directl
  vm.runInNewContext(source.slice(start,end)+'\nthis.render=renderAgentCommandRequest;',local);
  const card=local.render(session,item,record,new Element('div'));await tick();
  assert.equal(requests.length,1,'shared renderer must consult the authenticated endpoint');
+ const batchRow=walk(card).find(n=>n.className.split(' ').includes('agentchat-cer-batch-actions'));
+ assert.ok(batchRow,'single batch action row');
+ assert.deepEqual(batchRow.children.map(n=>n.textContent),['Execute all pending','Execute all & send after finish','Reject all pending','Refresh request']);
+ assert.ok(batchRow.children.every(n=>n.tag==='button'),'no notes interrupt the button row');
+ for(const removed of ['Command Execution Request','Review each exact script and target. Execute and Send are independent.','Unchecked: continue in one shell, preserving variables, exports and working directory. Checked: shell -e stops on unhandled errors.','Execute & send sends captured console output and current notes to the AI without another review. Cancel leaves the current block running.']){
+  assert.ok(!walk(card).some(n=>n.textContent===removed),'obsolete label: '+removed);
+ }
+ assert.match(source,/agentchat-cer-batch-actions\{flex-wrap:nowrap;/);
+ assert.match(source,/agentchat-cer-notice:empty\{display:none\}/);
+
  assert.equal(card.scrolls,1,'new CER card focused after loading');
  assert.equal(button(card,'Send results to AI').disabled,true,'no completed data yet');
  assert.equal(button(card,'Review results to send'),undefined,'no intermediate button');
