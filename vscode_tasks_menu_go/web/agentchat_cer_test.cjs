@@ -12,11 +12,12 @@ const end=source.indexOf('\nfunction renderAgentTool(',start);
 assert.ok(start>=0&&end>start);
 
 class Element{
- constructor(tag,cls='',text=''){this.tag=tag;this.className=cls;this.textContent=text;this.children=[];this.dataset={};this.listeners={};this.value='';this.disabled=false;this.checked=false;this.isConnected=true;}
+ constructor(tag,cls='',text=''){this.tag=tag;this.className=cls;this.textContent=text;this.children=[];this.dataset={};this.style={};this.scrolls=0;this.listeners={};this.value='';this.disabled=false;this.checked=false;this.isConnected=true;}
  append(...nodes){this.children.push(...nodes);}
  replaceChildren(...nodes){this.children=[...nodes];}
  insertBefore(node,ref){this.children.splice(this.children.indexOf(ref),0,node);}
  setAttribute(){}
+ scrollIntoView(){this.scrolls++;}
  addEventListener(k,fn){(this.listeners[k]??=[]).push(fn);}
  input(value){this.value=value;for(const f of this.listeners.input||[])f();}
  querySelectorAll(selector){
@@ -24,6 +25,7 @@ class Element{
    if(selector==='button'||selector==='textarea')return n.tag===selector;
    if(selector==='textarea[data-cer-script]')return n.tag==='textarea'&&'cerScript' in n.dataset;
    if(selector==='button[data-cer-outbound]')return n.tag==='button'&&'cerOutbound' in n.dataset;
+   if(selector==='[data-cer-policy]')return 'cerPolicy' in n.dataset;
    if(selector==='[data-cer-review-dirty]')return 'cerReviewDirty' in n.dataset;
    throw Error('unsupported selector '+selector);
   };
@@ -86,15 +88,23 @@ for(const failure of [false,true])test(failure?'SSH unknown result sends directl
  vm.runInNewContext(source.slice(start,end)+'\nthis.render=renderAgentCommandRequest;',local);
  const card=local.render(session,item,record,new Element('div'));await tick();
  assert.equal(requests.length,1,'shared renderer must consult the authenticated endpoint');
+ assert.equal(card.scrolls,1,'new CER card focused after loading');
  assert.equal(button(card,'Send results to AI').disabled,true,'no completed data yet');
  assert.equal(button(card,'Review results to send'),undefined,'no intermediate button');
  let script=walk(card).find(n=>n.dataset.cerScript==='one');
+ const policy=walk(card).find(n=>n.dataset.cerPolicy==='one');
+ policy.checked=true;for(const listener of policy.listeners.change||[])listener();
+ assert.equal(button(card,'Execute').disabled,true,'policy change requires saving');
+ assert.equal(button(card,'Execute all pending').disabled,true,'batch cannot bypass unsaved policy');
  script.input('printf edited');
  assert.equal(button(card,'Execute').disabled,true);assert.equal(button(card,'Execute all pending').disabled,true);
  await click(card,'Refresh request');
  script=walk(card).find(n=>n.dataset.cerScript==='one');assert.equal(script.value,'printf edited');
+ assert.equal(walk(card).find(n=>n.dataset.cerPolicy==='one').checked,true,'policy draft retained');
+ assert.equal(card.scrolls,1,'refresh must not steal scroll');
  await click(card,'Save edited script');
  assert.equal(state.blocks[0].block.script,'printf edited');
+ assert.equal(state.blocks[0].block.stop_on_error,true);
  await click(card,'Execute');
  assert.equal(requests.filter(a=>a.action==='send').length,0);
  assert.equal(button(card,'Send results to AI').disabled,false,'completed result can be sent immediately');
