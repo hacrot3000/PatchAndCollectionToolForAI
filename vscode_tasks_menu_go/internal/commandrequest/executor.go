@@ -62,6 +62,7 @@ func shellArgs(shell string)(string,[]string,error){
 // The server must validate the live owner/generation and durably commit Begin
 // before using this function. No caller may retry an admitted Entry.
 func RunLocal(ctx context.Context,e Entry,live Scope)(ExecutionReceipt,error){
+	if live.SharedProjectID!=""||live.Owner!="local"{return ExecutionReceipt{},errors.New("shared principal requires isolated supervisor")}
 	if err:=validateRunning(e,live,"local");err!=nil{return ExecutionReceipt{},err}
 	root,err:=filepath.EvalSymlinks(live.Workspace)
 	if err!=nil||!filepath.IsAbs(root)||filepath.Clean(root)!=filepath.Clean(live.Workspace){return ExecutionReceipt{},errors.New("workspace path changed")}
@@ -84,6 +85,7 @@ func RunLocal(ctx context.Context,e Entry,live Scope)(ExecutionReceipt,error){
 // accept a hostname, executable, secret or env map from the model/browser.
 // Use verified known_hosts entries; enroll a new host separately.
 func RunSSH(ctx context.Context,e Entry,live Scope,p sshprofile.Profile,askpassEnv []string)(ExecutionReceipt,error){
+	if live.SharedProjectID!=""||live.Owner!="local"{return ExecutionReceipt{},errors.New("shared principal requires isolated supervisor")}
 	if err:=validateRunning(e,live,"ssh");err!=nil{return ExecutionReceipt{},err}
 	p,err:=sshprofile.Normalize(p)
 	if err!=nil{return ExecutionReceipt{},err}
