@@ -104,6 +104,10 @@ type commandRequestBlockView struct{
 }
 
 func(s *Server) commandRequestView(x agentchat.Session,base commandrequest.Scope,j agentchat.CommandRequestJournal)map[string]any{
+	return s.commandRequestViewEnabled(base,j,s.commandRequestEnabled(x))
+}
+
+func(s *Server) commandRequestViewEnabled(base commandrequest.Scope,j agentchat.CommandRequestJournal,enabled bool)map[string]any{
 	blocks:=make([]commandRequestBlockView,0,len(j.Ledger.Entries))
 	drift:=false
 	for _,e:=range j.Ledger.Entries{
@@ -120,7 +124,7 @@ func(s *Server) commandRequestView(x agentchat.Session,base commandrequest.Scope
 			v.ElapsedMS=time.Since(e.StartedAt).Milliseconds()
 			if v.ElapsedMS<0{v.ElapsedMS=0}
 		}
-		if s.commandRequestEnabled(x)&&e.Status==commandrequest.Pending&&t.Available&&t.Scope==e.Scope&&j.Ledger.SubmissionDigest==""{
+		if enabled&&e.Status==commandrequest.Pending&&t.Available&&t.Scope==e.Scope&&j.Ledger.SubmissionDigest==""{
 			v.ReviewDigest,_=commandrequest.ApprovalDigest(t.Scope,e.Block)
 			v.CanExecute=v.ReviewDigest!=""
 		}
@@ -171,14 +175,25 @@ func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session
 	if err!=nil{return j,err}
 	e,ok=commandRequestEntry(j,id)
 	if !ok{return j,errors.New("admitted block missing")}
+	receipt:=s.commandRequestRunApproved(e,func()(commandrequest.Scope,error){
+		if !s.commandRequestEnabled(x){return commandrequest.Scope{},errors.New("command execution capability disabled")}
+		return s.commandRequestBase(x,base.CallID)
+	})
+	return store.MutateCommandRequest(x.ID,x.Owner,base.CallID,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
+		return nil,l.FinishReceipt(id,e.Scope,l.Revision,receipt)
+	})
+}
+
+// Common executor adapter; callers must persist Begin and hold their
+// conversation lease until FinishReceipt has been persisted.
+func(s *Server) commandRequestRunApproved(e commandrequest.Entry,resolveLive func()(commandrequest.Scope,error))commandrequest.ExecutionReceipt{
 	receipt:=commandrequest.ExecutionReceipt{Status:commandrequest.NotStarted,EndedAt:time.Now().UTC()}
 	// Resolve again after the durable intent. Use the exact profile snapshot
 	// passed to the executor, not a second mutable hostname from the browser.
 	runCtx,finishActive,runErr:=s.cerRegister(e)
 	if runErr==nil{defer finishActive()}
-	live,liveErr:=s.commandRequestBase(x,base.CallID)
+	live,liveErr:=resolveLive()
 	if runErr==nil{runErr=liveErr}
-	if runErr==nil&&!s.commandRequestEnabled(x){runErr=errors.New("command execution capability disabled")}
 	if runErr==nil{
 		target:=s.commandRequestResolve(live,e.Block)
 		if target.Available&&target.Scope==e.Scope{
@@ -203,9 +218,7 @@ func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session
 		// another block in the same batch after an explicit stop.
 		if receipt.Status!=commandrequest.Unknown{receipt.Diagnostic="cancel_requested"}
 	}
-	return store.MutateCommandRequest(x.ID,x.Owner,base.CallID,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
-		return nil,l.FinishReceipt(id,e.Scope,l.Revision,receipt)
-	})
+	return receipt
 }
 
 func(s *Server) commandRequestRunSSH(ctx context.Context,e commandrequest.Entry,t commandRequestTarget)(commandrequest.ExecutionReceipt,error){
