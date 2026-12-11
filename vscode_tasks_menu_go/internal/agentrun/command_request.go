@@ -313,3 +313,14 @@ func RunCommandRequestAdvertised(run Record)bool{
  }
  return count==1
 }
+
+// Read-only polling never creates or rebinds a ledger.
+func(m *Manager) ReadRunCommandRequest(b CommandReviewBinding)(CommandRequestJournal,error){
+ release,err:=AcquireRunFence(m.dir,b.RunID);if err!=nil{return CommandRequestJournal{},err};defer release()
+ m.mu.Lock();defer m.mu.Unlock()
+ r,err:=m.commandRunLocked(b);if err!=nil{return CommandRequestJournal{},err}
+ path,err:=m.commandJournalPath(b);if err!=nil{return CommandRequestJournal{},err}
+ j,err:=readCommandJournal(path);if err!=nil{return j,err}
+ if !commandJournalValid(j,r){return CommandRequestJournal{},ErrCommandReview}
+ return j,nil
+}
