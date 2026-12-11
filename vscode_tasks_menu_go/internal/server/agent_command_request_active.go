@@ -51,6 +51,9 @@ func(s *Server) cerCancel(e commandrequest.Entry)bool{
  defer cerActiveExecutions.Unlock()
  a:=cerActiveExecutions.entries[s.cerKey(e)]
  if a==nil{return false}
+ // An explicit legacy per-command stop also revokes a combined batch.
+ // Normally its control is hidden while auto-send is active.
+ if b:=s.cerAutoLookup(s.cerAutoScopeKey(e.Scope));b!=nil{b.mu.Lock();if !b.sending{b.cancelled=true};b.mu.Unlock()}
  a.cancel()
  return true
 }
