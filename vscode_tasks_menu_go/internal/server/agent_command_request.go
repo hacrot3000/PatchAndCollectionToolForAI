@@ -157,6 +157,7 @@ type commandRequestAction struct{
 	Note string `json:"note,omitempty"`
 	ConfirmExecution bool `json:"confirm_execution,omitempty"`
 	ConfirmExternal bool `json:"confirm_external,omitempty"`
+	ConfirmFinalize bool `json:"confirm_finalize,omitempty"`
 	ConfirmHistoricalScope bool `json:"confirm_historical_scope,omitempty"`
 	SubmissionDigest string `json:"submission_digest,omitempty"`
 }
@@ -376,6 +377,9 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 				if updated.Status==commandrequest.Unknown||updated.Diagnostic=="cancel_requested"{break}
 			}
 		}
+	case "finalize_review":
+		if !a.ConfirmFinalize{http.Error(w,"explicit skip/unknown acknowledgment required",403);return}
+		mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.FinalizeForReview(l.Revision,time.Now())})
 	case "preview":
 		if j.Ledger.SubmissionDigest!=""{writeJSON(w,200,map[string]any{"result":j.SealedResult,"submission_digest":j.Ledger.SubmissionDigest});return}
 		p,e:=j.Ledger.Preview(a.Note)
