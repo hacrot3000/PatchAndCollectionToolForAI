@@ -99,6 +99,8 @@ jobs:
           go test -v -race -count=1 ./internal/agentrun -run '^TestRunCommandRequest'
           go test -v -race -count=1 ./internal/server -run '^TestCommandRequest'
           node --check web/featuremods/agentchat.js
+          node --check web/featuremods/agentchat_runs_ui.js
+          node --test web/agentchat_cer_test.cjs
       - name: Verify shared CER supervisor UID and peer isolation (ephemeral Linux fixture)
         working-directory: vscode_tasks_menu_go
         run: |
