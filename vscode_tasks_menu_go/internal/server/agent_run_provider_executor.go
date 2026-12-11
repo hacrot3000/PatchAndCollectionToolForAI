@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/commandrequest"
 	"bletonfc/vscode_tasks_menu/internal/agentdb"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
@@ -183,6 +184,9 @@ func (o serverAgentRunPromptOptions) ToolSupport(spec agentchat.RunSpec, provide
 	// The run worker resolves it through the existing native COLLECT backend.
 	support.CollectionTool = o.server.agentRunCollectionAllowed(o.owner, spec, inputs)
 	support.CompactCollection = support.CollectionTool && agentUCPCompactCollectEnabled()
+	if store,err:=o.server.agentChatStore();err==nil{
+		if x,err:=store.Get(spec.ConversationID,o.owner);err==nil{support.CommandRequestTool=o.server.runCommandEnabled(o.owner,x,inputs)}
+	}
 	if o.databaseEnabled && support.CollectionTool {
 		if store, err := o.server.agentChatStore(); err == nil {
 			if x, err := store.Get(spec.ConversationID, o.owner); err == nil {
@@ -289,10 +293,11 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 		instructions+=agentchat.AutoContinueCompletionPolicy
 	}
 	reasoning := agentProviderReasoningEffort(provider, policy.ReasoningEffort, model)
-	limit := agentInitialOutputBudget(model, reasoning, support.PatchTool || support.EditTool || support.CollectionTool || support.DatabaseTools)
+	limit := agentInitialOutputBudget(model, reasoning, support.PatchTool || support.EditTool || support.CollectionTool || support.DatabaseTools || support.CommandRequestTool)
 	return agentchat.RequestConfig{
 		Instructions: instructions, CurrentInstructions:currentAdvice, TrustedCurrentSuffix:useSuffix, Mode: agentchat.Stateless, MaxOutputTokens: limit,
 		ReasoningEffort:          reasoning,
+		CommandRequestTargets: func() []commandrequest.TargetDescription {if support.CommandRequestTool{return o.server.commandRequestCatalog()};return nil}(),
 		NativeCollectionContract: agentInstalledCollectionContract(inputs.ExecutionWorkspacePath),
 	}, nil
 }
