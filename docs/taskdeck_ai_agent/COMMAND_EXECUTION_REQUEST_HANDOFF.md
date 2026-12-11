@@ -175,3 +175,35 @@ All source changes are committed directly to main.
 3. Verify controlled real SSH login/timeout/cancel, privacy retention including run admission crash leftovers, full CI regression and release default only after evidence. Keep TASKDECK_COMMAND_REQUEST opt-in. Do not change unrelated Auto Continue, UCE/UCC/UCR or cache/compaction policy without evidence.
 
 This checkpoint supersedes previous "Run Manager API/UI not wired" statements. It is not a completed/released CER feature.
+
+## Source checkpoint — provisioned Shared Server executor (2026-12-11)
+
+All changes committed directly to main. This supersedes the previous Shared Server "not implemented" checkpoint; **experimental, not released or deployed**.
+
+### Implemented
+
+- f0ebf497, cfe7b662, 65594de3, b8294271, 1574a4c3, 97485c54, e729dedd: shared executor protocol, immutable RBAC project ID in approval digest, trusted Linux supervisor and peer-authenticated Unix client. Corrected process-group setup to preserve explicit UID/GID credential drop. Non-Linux client fails closed.
+- 930df000, 8526d1d1, 63678786, afd967c9, 372dc098, c3ece8d1: standalone supervisor executable, config/identity/replay tests, reject shared scopes at daemon-local runners, provisioned SSH metadata only.
+- 83b732bd, 27a5df09, 37448daf, 139a0688, 2d948a0a, a6301478, ae87ea67, cd29cc19: connect Shared Legacy review, native and existing strict text fallback, actual-wire admission, live browser binding, owner/project-scoped review and provider Send. Shared local/SSH execution only via supervisor; no fallback to daemon credentials.
+- 9ddd83bf, 121bbfd1, cc17e803, 2cedd92f, 504bb8f8: Shared Run Manager native path, fresh browser admission on successor Send, route RBAC mapping, verified model hot-switch capability, stable root-controlled workspace parents and no private-home overlap.
+- b4cdb9c9, 253679dc, dbde2ac1, 315db036, 1c281bd6: real privileged ephemeral Linux fixture and dedicated CI step, executable build, zero ambient/effective capabilities, securebits/NoNewPrivileges guard. Initial CI YAML replacement was malformed; fixed in 1c281bd6.
+- 43997ad4, 4ff191a0: sample restricted systemd unit and explicit administrator deployment documentation.
+- 87e742de, 7cd19e94, 35515b5b: malformed shared scope and missing supervisor fail-closed, no daemon SSH catalog, actual shared browser/terminal/SSH permission-revocation fixtures.
+- 3e23374b, 6eb86814, c461a220: one-shot intent key is stable logical owner/project/conversation/run/call/block, excluding attempt/snapshot/script; even new provider attempts cannot replay the same logical block. Approval digest still binds attempt/snapshot/script. Latest change awaiting CI.
+
+### Verification
+
+- Previous source ad4c47a6, workflow 48717269419: dedicated CER step PASS, broad Agent Chat step FAIL.
+- [48720418936](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/48720418936), source 1c281bd6: dedicated CER step PASS; **Verify shared CER supervisor UID and peer isolation (ephemeral Linux fixture)** PASS. This compiles the executable and uses a real root supervisor under inherited NoNewPrivileges, a non-root daemon-client UID, two distinct workload UIDs/GIDs, zero child effective/ambient capabilities, private synthetic files, wrong-peer denial, and duplicate intent rejection. No production host or real SSH was used.
+- [48720650692](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/48720650692), source 35515b5b: both dedicated CER and privileged supervisor steps PASS, including new shared live owner/SSH permission/no-fallback tests. Broad job still in progress at check. Final stable replay key changes after this source are not yet verified.
+- No full CI/release pass claimed, no deployment performed, no real browser end-to-end or actual SSH login acceptance.
+
+### Provisioning choices and limits
+
+See [COMMAND_EXECUTION_SHARED_DEPLOYMENT.md](COMMAND_EXECUTION_SHARED_DEPLOYMENT.md) and vscode_tasks_menu_go/deploy/taskdeck-cer-executor.service. Separate opt-ins TASKDECK_COMMAND_REQUEST=1, TASKDECK_SHARED_COMMAND_REQUEST=1, explicit TASKDECK_SHARED_CER_SOCKET. Daemon must be non-root. Administrator must provision root-controlled supervisor/config/intent state, exclusive workload UID/GID/private home per principal and exact RBAC project/native project/workspace binding. No existing global SSH secrets copied. Shared SSH is initial provisioned noninteractive private-key mode only (no password/passphrase/daemon agent). Scope is OS UID/GID/ACL isolation, not a full per-user filesystem/network/container sandbox. Shared project files remain shared; deployment must protect daemon/private/service data. Neither supervisor nor daemon should be enabled by default yet.
+
+### Remaining work (priority)
+
+1. Complete native-unavailable Run Manager structured text fallback through the same exact run journal/approval/explicit successor Send. Do not parse free-form shell snippets; prove actual outgoing no-tools guidance and project binding; keep synthetic calls off provider wire. Keep public Unified creation suspended.
+2. Verify actual Shared browser/API-to-supervisor integration (Legacy and Run Manager, wrong principal/project, revoked login, exact cancel, no replay), controlled actual SSH server fixture/strict known_hosts, detached workspace and browser behavior. Decide whether additional shared SSH auth methods are required; never inherit daemon password/agent credentials.
+3. Verify latest stable replay-key CI. Handle run journal crash/retention and root intent quota without allowing replays. Investigate broad existing continuation failures against pre-CER baseline and fix only proven regressions. Do not change UCE/UCC/UCR or cache/compaction policy. Do not mark feature complete until requested code and evidence are sufficient. No deployment or release activation in this checkpoint.
