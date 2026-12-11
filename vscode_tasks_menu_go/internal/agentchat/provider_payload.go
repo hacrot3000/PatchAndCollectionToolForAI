@@ -42,6 +42,7 @@ type ToolSupport struct {
 	CollectionTool    bool
 	CompactCollection   bool
 	DatabaseTools bool
+	CommandRequestTool bool
 }
 
 type ProviderToolSupportProvider interface {
@@ -91,7 +92,8 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	options.EnableCollectionTool = tools.CollectionTool
 	options.EnableCompactCollectionTool = tools.CompactCollection
 	options.EnableDatabaseTools = tools.DatabaseTools
-	if !model.ToolCalling && (options.EnablePatchTool || options.EnableEditTool || options.EnableCollectionTool || options.EnableDatabaseTools || historyRequiresTools(history) || historyRequiresTools(options.Next)) {
+	options.EnableCommandRequestTool = tools.CommandRequestTool
+	if !model.ToolCalling && (options.EnablePatchTool || options.EnableEditTool || options.EnableCollectionTool || options.EnableDatabaseTools || options.EnableCommandRequestTool || historyRequiresTools(history) || historyRequiresTools(options.Next)) {
 		return nil, ErrProviderCapabilityMismatch
 	}
 	options.Model = model.ID
