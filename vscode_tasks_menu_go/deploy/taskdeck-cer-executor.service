@@ -1,0 +1,41 @@
+# Example trusted supervisor for shared CER on Linux.
+# Review and adapt the explicit writable project/home roots before enabling.
+[Unit]
+Description=TaskDeck isolated reviewed command supervisor
+After=local-fs.target network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/local/libexec/taskdeck-cer-executor -config /etc/taskdeck/cer-executor.json
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE CAP_KILL
+AmbientCapabilities=
+UMask=0077
+RuntimeDirectory=taskdeck-cer
+RuntimeDirectoryMode=0755
+StateDirectory=taskdeck-cer
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/taskdeck-workspaces /srv/taskdeck-cer-homes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+TasksMax=128
+MemoryMax=1G
+KillMode=control-group
+TimeoutStopSec=10s
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target
