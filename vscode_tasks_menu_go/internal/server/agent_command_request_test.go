@@ -38,8 +38,8 @@ func TestCommandRequestActualWireAdmission(t *testing.T){
 
 func TestCommandRequestLocalReviewExecuteRejectSend(t *testing.T){
 	if runtime.GOOS!="linux"&&runtime.GOOS!="darwin"{t.Skip("local execution platform")}
-	t.Setenv("TASKDECK_COMMAND_REQUEST","1")
 	s,id:=newAgentConversationFixture(t,"stateless")
+	enableCERFixture(t,s,id)
 	calls:=0
 	var delivered commandrequest.Submission
 	s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
@@ -100,4 +100,14 @@ func TestCommandRequestLocalReviewExecuteRejectSend(t *testing.T){
 	post(map[string]any{"action":"send","note":"owner note","submission_digest":preview.Digest,"confirm_external":true},200)
 	if calls!=2||len(delivered.Results)!=2||delivered.Results[1].Status!=commandrequest.Rejected||delivered.UserNote!="owner note"||
 		delivered.Results[0].Console==nil||delivered.Results[0].Console.Console!="secret=[REDACTED]\nlast\n"{t.Fatalf("incorrect explicit output %+v calls=%d",delivered,calls)}
+}
+
+func enableCERFixture(t *testing.T,s *Server,id string){
+ t.Helper()
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ w:=invokeAI(t,s.agentChatSessionItemAPI,"POST","/api/agent/sessions/"+id+"/automation",map[string]any{
+  "option":"command_request","enabled":true,"expected_revision":x.Revision,"confirm_execution":true,
+ })
+ if w.Code!=200{t.Fatalf("enable CER: %d %s",w.Code,w.Body)}
 }
