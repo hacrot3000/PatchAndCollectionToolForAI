@@ -12,7 +12,7 @@ import (
 )
 
 // MaxSubmissionBytes matches the canonical Agent Chat per-history-item ceiling.
-const MaxSubmissionBytes = 512 << 10
+const MaxSubmissionBytes = (512 << 10) - 256 // leave space for text-only receipt envelope
 
 type Status string
 
