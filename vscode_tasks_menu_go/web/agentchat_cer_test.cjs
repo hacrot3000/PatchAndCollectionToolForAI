@@ -39,10 +39,12 @@ const click=async(card,label)=>{
 };
 const clone=x=>JSON.parse(JSON.stringify(x));
 
-test('shared CER review uses server authority, preserves edits and sends only the exact applied preview',async()=>{
+for(const failure of [false,true])test(failure?'SSH unknown result sends directly and skips remaining block without replay':'CER sends directly with current notes and applied masks',async()=>{
  const block={id:'one',title:'Inspect',target:{type:'local'},shell:'sh',script:'printf fixture',timeout_seconds:10,capture:{mode:'full'}};
  let state={title:'Review',reason:'Fixture',revision:1,arguments_sha256:'args',ready_to_send:false,sealed:false,workspace_generation_changed:false,blocks:[{block,status:'pending',target_label:'Isolated local',can_execute:true,review_digest:'d1'}]};
  const requests=[];
+ const confirmations=[];let consent=true;
+ if(failure)state.blocks.push({block:{...block,id:'two',title:'Remaining'},status:'pending',target_label:'Isolated local',can_execute:true,review_digest:'other'});
  const session={id:'session',owner:'user:alice',project_id:'p',workspace:'/fixture',status:'waiting_tool',history:[]};
  const item={call_id:'call'};
  const record={status:'pending'};
@@ -54,7 +56,7 @@ test('shared CER review uses server authority, preserves edits and sends only th
   agentButton:(text,fn)=>{const b=new Element('button','',text);b.onclick=fn;return b;},
   agentOption:(value,label)=>{const n=new Element('option','',label);n.value=value;return n;},
   agentToolIO:(label,content)=>new Element('pre','',label+' '+content),
-  window:{confirm:()=>true},setTimeout:()=>1,clearTimeout:()=>{},
+  window:{confirm:message=>{confirmations.push(message);return consent;}},setTimeout:()=>1,clearTimeout:()=>{},
   selectAgentSession:async()=>{},agentRunUI:{refresh:async()=>{}},continueAgentTool:async()=>{},showAgentError:e=>{throw e;},
   agentApp:{sharedMode:true,currentUser:{user_id:'alice',project_id:'rbac'},jsonFetch:async(url,opts)=>{
    assert.equal(url,endpoint);
@@ -65,12 +67,16 @@ test('shared CER review uses server authority, preserves edits and sends only th
     state.blocks[0].block=a.edited_block;state.blocks[0].review_digest='d2';
    }else if(a.action==='execute'){
     assert.equal(a.review_digest,'d2');assert.equal(a.confirm_execution,true);
-    state.blocks[0]={...state.blocks[0],status:'success',can_execute:false,can_review_console:true,console:{console:'fixture\n',capture_mode:'full',returned_lines:1,total_lines:1},reviewed_capture:{mode:'full'},note:''};
-    state.ready_to_send=true;
+    state.blocks[0]={...state.blocks[0],status:failure?'unknown':'success',can_execute:false,can_review_console:true,console:{console:'fixture\n',capture_mode:'full',returned_lines:1,total_lines:1},reviewed_capture:{mode:'full'},note:''};
+    state.ready_to_send=!failure;
+   }else if(a.action==='ack_unknown'){
+    assert.equal(failure,true);assert.equal(a.note,'authentication denied');state.blocks[0].unknown_acknowledged=true;
+   }else if(a.action==='finalize_review'){
+    assert.equal(failure,true);assert.equal(a.confirm_finalize,true);assert.equal(state.blocks[0].unknown_acknowledged,true);state.blocks[1].status='rejected';state.ready_to_send=true;
    }else if(a.action==='review_console'){
     assert.equal(a.note,'operator checked');assert.deepEqual(a.redact,['fixture']);state.blocks[0].note=a.note;
    }else if(a.action==='preview'){
-    assert.equal(a.note,'final note');return {submission_digest:'sealed-preview',result:{note:a.note}};
+    assert.equal(state.ready_to_send,true);assert.equal(a.note,'final note');return {submission_digest:'sealed-preview',result:{note:a.note}};
    }else if(a.action==='send'){
     assert.equal(a.submission_digest,'sealed-preview');assert.equal(a.confirm_external,true);return {status:'accepted'};
    }else throw Error('unexpected '+a.action);
@@ -80,6 +86,8 @@ test('shared CER review uses server authority, preserves edits and sends only th
  vm.runInNewContext(source.slice(start,end)+'\nthis.render=renderAgentCommandRequest;',local);
  const card=local.render(session,item,record,new Element('div'));await tick();
  assert.equal(requests.length,1,'shared renderer must consult the authenticated endpoint');
+ assert.equal(button(card,'Send results to AI').disabled,true,'no completed data yet');
+ assert.equal(button(card,'Review results to send'),undefined,'no intermediate button');
  let script=walk(card).find(n=>n.dataset.cerScript==='one');
  script.input('printf edited');
  assert.equal(button(card,'Execute').disabled,true);assert.equal(button(card,'Execute all pending').disabled,true);
@@ -89,22 +97,33 @@ test('shared CER review uses server authority, preserves edits and sends only th
  assert.equal(state.blocks[0].block.script,'printf edited');
  await click(card,'Execute');
  assert.equal(requests.filter(a=>a.action==='send').length,0);
+ assert.equal(button(card,'Send results to AI').disabled,false,'completed result can be sent immediately');
+ if(failure)walk(card).find(n=>n.placeholder==='What was verified / why the result is unknown').input('authentication denied');
  let review=walk(card).find(n=>n.tag==='details');
  let note=walk(review).find(n=>n.tag==='textarea'&&n.placeholder!=='One literal to redact per line; leave blank to keep saved rules');
  let mask=walk(review).find(n=>n.tag==='textarea'&&n!==note);
  note.input('operator checked');mask.input('fixture');
- assert.equal(button(card,'Review results to send').disabled,true);
+ assert.equal(button(card,'Send results to AI').disabled,true);
  await click(card,'Refresh request');
  review=walk(card).find(n=>n.tag==='details');
  note=walk(review).find(n=>n.tag==='textarea'&&n.placeholder!=='One literal to redact per line; leave blank to keep saved rules');
  mask=walk(review).find(n=>n.tag==='textarea'&&n!==note);
  assert.equal(note.value,'operator checked');assert.equal(mask.value,'fixture');
- assert.equal(button(card,'Review results to send').disabled,true);
+ assert.equal(button(card,'Send results to AI').disabled,true);
  await click(card,'Apply console review');
  walk(card).find(n=>n.placeholder==='Additional notes for AI').input('final note');
- await click(card,'Review results to send');
- assert.equal(requests.filter(a=>a.action==='send').length,0);
+ assert.equal(button(card,'Review results to send'),undefined);
+ assert.equal(requests.filter(a=>a.action==='preview'||a.action==='send').length,0);
+ consent=false;
  await click(card,'Send results to AI');
+ assert.equal(requests.filter(a=>a.action==='preview'||a.action==='send'||a.action==='finalize_review').length,0,'declining confirmation must not finalize or send');
+ consent=true;
+ await click(card,'Send results to AI');
+ assert.equal(requests.filter(a=>a.action==='preview').length,1);
+ assert.equal(requests.filter(a=>a.action==='finalize_review').length,failure?1:0);
+ assert.equal(requests.filter(a=>a.action==='ack_unknown').length,failure?1:0);
+ if(failure){assert.equal(state.blocks[0].status,'unknown');assert.equal(state.blocks[1].status,'rejected');assert.match(confirmations.at(-1),/UNKNOWN/);}
+
  assert.equal(requests.filter(a=>a.action==='execute').length,1);
  assert.equal(requests.filter(a=>a.action==='send').length,1);
 });
