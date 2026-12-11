@@ -1,0 +1,83 @@
+package server
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "io"
+ "net/http"
+ "sync"
+
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
+)
+
+// Active entries are process-local cancellation handles only, not execution
+// authority. Durable Begin plus the cross-daemon turn lease remain authoritative.
+type cerActiveKey struct{ Namespace,Owner,Session,Call,Block,Digest string }
+type cerActive struct{ ctx context.Context; cancel context.CancelFunc }
+var cerActiveExecutions=struct{
+ sync.Mutex
+ entries map[cerActiveKey]*cerActive
+}{entries:map[cerActiveKey]*cerActive{}}
+
+func(s *Server) cerKey(e commandrequest.Entry)cerActiveKey{
+ return cerActiveKey{s.agentRuntimeNamespace(e.Scope.Workspace),e.Scope.Owner,e.Scope.SessionID,e.Scope.CallID,e.Block.ID,e.ApprovalDigest}
+}
+func(s *Server) cerRegister(e commandrequest.Entry)(context.Context,func(),error){
+ k:=s.cerKey(e)
+ cerActiveExecutions.Lock()
+ defer cerActiveExecutions.Unlock()
+ if e.Status!=commandrequest.Running||e.ApprovalDigest==""||cerActiveExecutions.entries[k]!=nil{return nil,nil,errors.New("active command registration refused")}
+ ctx,cancel:=context.WithCancel(s.agentServerContext())
+ a:=&cerActive{ctx:ctx,cancel:cancel}
+ cerActiveExecutions.entries[k]=a
+ return ctx,func(){
+  cerActiveExecutions.Lock()
+  if cerActiveExecutions.entries[k]==a{delete(cerActiveExecutions.entries,k)}
+  cerActiveExecutions.Unlock()
+  cancel()
+ },nil
+}
+func(s *Server) cerActiveState(e commandrequest.Entry)(active,stopping bool){
+ cerActiveExecutions.Lock()
+ defer cerActiveExecutions.Unlock()
+ a:=cerActiveExecutions.entries[s.cerKey(e)]
+ return a!=nil,a!=nil&&a.ctx.Err()!=nil
+}
+func(s *Server) cerCancel(e commandrequest.Entry)bool{
+ cerActiveExecutions.Lock()
+ defer cerActiveExecutions.Unlock()
+ a:=cerActiveExecutions.entries[s.cerKey(e)]
+ if a==nil{return false}
+ a.cancel()
+ return true
+}
+
+// Cancel must not wait for the execution's turn lease. It can only signal a
+// matching process-local handle after re-reading the exact durable RUNNING
+// entry under the owner-scoped Store lock. Never infer a PID or kill by name.
+func(s *Server) agentCommandRequestCancelAPI(w http.ResponseWriter,r *http.Request,id,callID string){
+ w.Header().Set("Cache-Control","no-store")
+ if aiPlanOwner(r)!="local"||s.Config.SharedServerEnabled{http.Error(w,"local owner authority required",403);return}
+ if r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
+ var a struct{
+  Revision uint64 `json:"revision"`
+  ArgumentsSHA256 string `json:"arguments_sha256"`
+  BlockID string `json:"block_id"`
+  ApprovalDigest string `json:"approval_digest"`
+  ConfirmCancel bool `json:"confirm_cancel"`
+ }
+ d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));d.DisallowUnknownFields()
+ var extra any
+ if d.Decode(&a)!=nil||d.Decode(&extra)!=io.EOF||!a.ConfirmCancel{http.Error(w,"explicit cancellation confirmation required",400);return}
+ store,err:=s.agentChatStore();if err!=nil{http.Error(w,"journal unavailable",503);return}
+ x,err:=store.Get(id,"local");if err!=nil{http.Error(w,"conversation unavailable",404);return}
+ base,err:=s.commandRequestBase(x,callID);if err!=nil{http.Error(w,"command scope unavailable",409);return}
+ j,err:=store.ReadCommandRequest(id,x.Owner,callID)
+ if err!=nil||j.Ledger.Revision!=a.Revision||j.ArgumentsSHA256!=a.ArgumentsSHA256{http.Error(w,"execution changed; refresh",409);return}
+ e,ok:=commandRequestEntry(j,a.BlockID)
+ if !ok||e.Status!=commandrequest.Running||e.Scope.Generation!=base.Generation||e.ApprovalDigest!=a.ApprovalDigest||!s.cerCancel(e){
+  http.Error(w,"exact active execution unavailable; refresh or reconcile",409);return
+ }
+ writeJSON(w,200,map[string]any{"cancel_requested":true,"note":"Cancellation signal requested. Wait for receipt; remote/detached process termination is not guaranteed."})
+}
