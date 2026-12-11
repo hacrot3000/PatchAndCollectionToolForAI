@@ -884,6 +884,11 @@ func (m *Manager) appendEvent(runID string, event agentchat.RunEvent) error {
 		if len(record.History) >= 256 {
 			return errors.New("run history capacity reached")
 		}
+		if strings.HasPrefix(call.CallID,agentchat.RunCommandTextPrefix){
+			var proof agentchat.RunCommandTextProposal
+			if len(record.History)>=255||json.Unmarshal(event.Payload,&proof)!=nil||!proof.Valid(record.Spec){return errors.New("invalid synthetic command proposal")}
+			record.History=append(record.History,agentchat.HistoryItem{Type:"assistant",Content:proof.TextEnvelope,OriginRunID:runID,ProviderID:record.Spec.ProviderID,ModelID:record.Spec.ModelID,ParentTurnID:record.Spec.ParentTurnID})
+		}
 		for _, previous := range record.History {
 			if previous.Type == "function_call" && previous.CallID == call.CallID {
 				return errors.New("duplicate provider tool-call ID")
