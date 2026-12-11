@@ -199,7 +199,7 @@ agentCSS.textContent=[
 'html[data-taskmenu-theme="light"] .agentchat-attachments-popup{background:#fff;color:#17283a;border-color:#bac8d8}',
 'html[data-taskmenu-theme="light"] .agentchat-attachment-preview-full{background:#f5f8fc;border-color:#bac8d8}',
 '.agentchat-cer-target{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;padding:7px 9px;border:1px solid #71839b;border-radius:5px;background:#182638;min-width:0}.agentchat-cer-target[data-target-type="local"]{border-color:#328d79;background:#143c36;color:#b8f4e1}.agentchat-cer-target[data-target-type="ssh"]{border-color:#bc8d48;background:#3e3020;color:#ffe0a8}.agentchat-cer-target-badge{font-size:11px;font-weight:800;letter-spacing:.05em;border:1px solid currentColor;border-radius:4px;padding:2px 5px;flex:none}.agentchat-cer-target-name{font-size:13px;font-weight:700;min-width:0;overflow-wrap:anywhere}.agentchat-cer-target-meta{font-size:11px;opacity:.85;margin-left:auto;white-space:nowrap}',
-'.agentchat-cer-policy{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:2px 8px;min-width:0;cursor:pointer}.agentchat-window .agentchat-cer-policy input[type="checkbox"]{appearance:auto;box-sizing:border-box;width:16px;min-width:16px;max-width:16px;height:16px;padding:0;margin:1px 0 0;justify-self:start;align-self:start;accent-color:#438ae0}.agentchat-cer-policy-title{font-size:12px;font-weight:600;line-height:17px}.agentchat-cer-policy-help{grid-column:2;font-size:11px;line-height:1.4;opacity:.82;overflow-wrap:anywhere}',
+'.agentchat-cer-policy{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:2px 8px;min-width:0;cursor:pointer}.agentchat-window .agentchat-cer-policy input[type="checkbox"]{appearance:auto;box-sizing:border-box;width:16px;min-width:16px;max-width:16px;height:16px;padding:0;margin:1px 0 0;justify-self:start;align-self:start;accent-color:#438ae0}.agentchat-cer-policy-title{font-size:12px;font-weight:600;line-height:17px}.agentchat-cer-notice:empty{display:none}.agentchat-question-actions.agentchat-cer-batch-actions{flex-wrap:nowrap;align-items:center;min-width:0;max-width:100%;overflow-x:auto}.agentchat-cer-batch-actions>button{flex:0 0 auto;white-space:nowrap}',
 'html[data-taskmenu-theme="light"] .agentchat-cer-target{background:#edf3fa;color:#223650;border-color:#9aacc0}html[data-taskmenu-theme="light"] .agentchat-cer-target[data-target-type="local"]{background:#e7f7ef;color:#155c47;border-color:#66a994}html[data-taskmenu-theme="light"] .agentchat-cer-target[data-target-type="ssh"]{background:#fff2dd;color:#804b12;border-color:#c99a55}',
 '.agentchat-questions{display:flex;flex-direction:column;gap:10px;margin:8px 0}.agentchat-question{min-width:0;border:1px solid #65758a;border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px}.agentchat-question legend{font-weight:650;max-width:100%;white-space:normal;overflow-wrap:anywhere}.agentchat-question-choice{display:flex;align-items:flex-start;gap:8px;cursor:pointer}.agentchat-question-choice input{flex:none;margin-top:3px}.agentchat-question-text{display:flex;flex-direction:column;gap:4px}.agentchat-question-text textarea{box-sizing:border-box;width:100%;resize:vertical;font:inherit;min-height:64px;color:inherit;background:transparent;border:1px solid #65758a;border-radius:4px;padding:6px}.agentchat-question-actions{display:flex;flex-wrap:wrap;gap:8px}.agentchat-question-summary{display:flex;flex-direction:column;gap:4px;white-space:pre-wrap;overflow-wrap:anywhere}',
 '.agentchat-attachment-card{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 8px;padding:6px 8px;border:1px solid #465365;border-radius:6px;font-size:11px}',
@@ -1817,7 +1817,6 @@ function agentFocusCommandReview(session,key,box,run){
 function renderAgentCommandRequest(session,item,record,box,run=null){
  const key=agentCommandReviewKey(session,item,run);
  const endpoint=(run?'/api/agent/runs/'+encodeURIComponent(run.spec.run_id):'/api/agent/sessions/'+encodeURIComponent(session.id))+'/tools/'+encodeURIComponent(item.call_id)+'/command-request';
- box.append(agentEl('strong','','Command Execution Request'));
  if(record?.status==='rejected'){
   box.append(agentEl('p','agentchat-tool-summary',String(record.result||'Request rejected')));
   if(!record.feedback_sent&&!record.feedback_status)box.append(agentButton('Send rejection to AI',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
@@ -1841,7 +1840,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  if(!draft.reviews)draft.reviews=new Map();
  if(!draft.unknownNotes)draft.unknownNotes=new Map();
  agentCommandRequestDrafts.set(key,draft);
- const body=agentEl('div','agentchat-questions'),notice=agentEl('p','agentchat-info','Loading reviewed request…');
+ const body=agentEl('div','agentchat-questions'),notice=agentEl('p','agentchat-info agentchat-cer-notice','Loading reviewed request…');
  notice.setAttribute('role','status');
  box.append(notice,body);
  let state=null,busy=false,sent=false,executionPending=false,pollTimer=null,loadGeneration=0,pollFailures=0;
@@ -1970,7 +1969,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  function draw(){
   if(!state||sent)return;
   body.replaceChildren();
-  notice.textContent=state.sealed?'Results already reviewed; execution cannot be repeated.':'Review each exact script and target. Execute and Send are independent.';
+  notice.textContent=state.sealed?'Results already reviewed; execution cannot be repeated.':'';
   body.append(agentEl('strong','',state.title),agentEl('p','agentchat-tool-summary',state.reason));
   if(state.workspace_generation_changed)body.append(agentEl('p','agentchat-info','Workspace changed since review. Execution and editing are disabled. Reject pending blocks and review only the historical results.'));
   const blocks=state.blocks||[],pending=blocks.filter(v=>v.status==='pending'),running=blocks.some(v=>v.status==='running');
@@ -1990,8 +1989,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    const stopOnError=agentEl('input');stopOnError.type='checkbox';stopOnError.checked=v.status==='pending'?(draft.scripts.get(b.id)?.stopOnError??!!b.stop_on_error):!!b.stop_on_error;
    stopOnError.disabled=v.status!=='pending'||state.sealed||state.workspace_generation_changed||running;
    const policyLabel=agentEl('label','agentchat-cer-policy');
-   policyLabel.append(stopOnError,agentEl('span','agentchat-cer-policy-title','Stop on error (dependent commands)'),
-    agentEl('span','agentchat-cer-policy-help','Unchecked: continue in one shell, preserving variables, exports and working directory. Checked: shell -e stops on unhandled errors.'));
+   policyLabel.append(stopOnError,agentEl('span','agentchat-cer-policy-title','Stop on error (dependent commands)'));
    field.append(policyLabel);
    const dirty=()=>script.value!==b.script||stopOnError.checked!==!!b.stop_on_error;
    script.dataset.cerDirty=String(dirty());
@@ -2064,7 +2062,8 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    }
    field.append(controls);body.append(field);
   }
-  const batch=agentEl('div','agentchat-question-actions');
+  const batch=agentEl('div','agentchat-question-actions agentchat-cer-batch-actions');
+  let rejectAll=null;
   autoControl=null;
   if(pending.length&&!state.sealed){
    const all=agentButton('Execute all pending',()=>{
@@ -2080,9 +2079,10 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    const updateBatch=()=>{all.disabled=running||pending.some(v=>!v.can_execute)||scripts.some(s=>s.dataset.cerDirty==='true');};
    scripts.forEach(t=>t.addEventListener('input',updateBatch));
    for(const policy of body.querySelectorAll('[data-cer-policy]')){policy.addEventListener('input',updateBatch);policy.addEventListener('change',updateBatch);}
-   batch.append(all,agentButton('Reject all pending',()=>{if(window.confirm('Reject every remaining pending block?'))action({action:'reject_all',note:''});}));
+   batch.append(all);
+   rejectAll=agentButton('Reject all pending',()=>{if(window.confirm('Reject every remaining pending block?'))action({action:'reject_all',note:''});});
   }
-  batch.append(agentButton('Refresh request',()=>load()));body.append(batch);
+  body.append(batch);
   const notes=agentEl('textarea');notes.rows=4;notes.value=draft.note;notes.readOnly=!!state.sealed;notes.placeholder='Additional notes for AI';
   const noteLabel=agentEl('label','agentchat-question-text','Additional notes');noteLabel.append(notes);body.append(noteLabel);
   const hasUnsavedReview=()=>[...body.querySelectorAll('[data-cer-review-dirty]')].some(n=>n.dataset.cerReviewDirty==='true');
@@ -2096,12 +2096,13 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    });
    autoControl.dataset.cerOutbound='true';
    autoControl.title='Execute all approved pending blocks, then send captured results and notes to the AI without another confirmation. Cancel stops unstarted blocks and auto-send, not the current command.';
-   if(!state.auto_batch_id)batch.append(agentEl('p','agentchat-tool-summary','Execute & send sends captured console output and current notes to the AI without another review. Cancel leaves the current block running.'));
    autoControl.disabled=!canAuto();
    const updateAuto=()=>{if(!autoIdentity())autoControl.disabled=!canAuto();};
    for(const el of body.querySelectorAll('input,textarea,select')){el.addEventListener('input',updateAuto);el.addEventListener('change',updateAuto);}
    batch.append(autoControl);
   }
+  if(rejectAll)batch.append(rejectAll);
+  batch.append(agentButton('Refresh request',()=>load()));
   const unknown=blocks.filter(v=>v.status==='unknown'&&!v.unknown_acknowledged);
   const hasResult=blocks.some(v=>!['pending','running'].includes(v.status));
   const canFinalize=!state.sealed&&!running&&hasResult&&(pending.length+unknown.length)>0;
