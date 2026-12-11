@@ -378,6 +378,8 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 	autoContinueMonitor:=false
 	if !s.Config.SharedServerEnabled&&attemptErr==nil&&!s.agentConversationRequiresRunContinuation(item.Owner,id){
 		_,autoContinueMonitor=agentPatchFeedbackResumeReceipt(item)
+		restartState:=agentRejectedMessageResumeState(item,time.Now().UTC())
+		autoContinueMonitor=autoContinueMonitor||restartState=="ready"||restartState=="retry_deferred"
 	}
 	if !s.Config.SharedServerEnabled && attemptErr==nil && item.Status=="completed" {
 		candidate:=item
@@ -585,6 +587,23 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 		writeJSON(w,200,map[string]any{"session_id":id,"cancelled":false,"status":x.Status,"note":"A command request is awaiting review or execution. Use its review card; provider Stop does not prove the shell process stopped."});return
 	}
 	cancelled := cancelAgentRequest(s.agentRuntimeNamespace(s.Workspace), owner, id)
+	// An interrupted turn awaiting a fresh startup continuation has no
+	// active cancellation handle yet. Stop must still be durable.
+	if !cancelled && agentRestartInterruptedInference(x) {
+		unlock,ok:=s.lockAgentTurn(owner,id)
+		if !ok{http.Error(w,"Recovery admission in progress; retry Stop",409);return}
+		fresh,e:=store.Get(id,owner)
+		if e==nil&&agentRestartInterruptedInference(fresh){
+			fresh.Status="cancelled"
+			fresh.AppendEvent("turn_cancelled","cancelled",fresh.ProviderRun.CallID,"user_stop_restart_recovery")
+			_,e=store.Save(fresh,fresh.Revision)
+			unlock()
+			if e!=nil{http.Error(w,"Cannot persist Stop for restart recovery",409);return}
+			writeJSON(w,200,map[string]any{"session_id":id,"cancelled":true,"status":"cancelled","note":"Automatic restart recovery stopped. Existing history and provider UNKNOWN evidence retained."});return
+		}
+		unlock()
+		if e!=nil{http.Error(w,"Cannot read restart recovery state",409);return}
+	}
 	recoveredCollection := false
 	// A PREPARED request has not crossed the network and may be waiting in
 	// the recovery queue with no active request cancellation handle yet.
