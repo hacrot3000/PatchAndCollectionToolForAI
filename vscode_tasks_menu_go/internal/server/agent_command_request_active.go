@@ -23,12 +23,12 @@ var cerActiveExecutions=struct{
 func(s *Server) cerKey(e commandrequest.Entry)cerActiveKey{
  return cerActiveKey{s.agentRuntimeNamespace(e.Scope.Workspace),e.Scope.Owner,e.Scope.SessionID,e.Scope.CallID,e.Block.ID,e.ApprovalDigest}
 }
-func(s *Server) cerRegister(e commandrequest.Entry)(context.Context,func()bool,error){
+func(s *Server) cerRegister(parent context.Context,e commandrequest.Entry)(context.Context,func()bool,error){
  k:=s.cerKey(e)
  cerActiveExecutions.Lock()
  defer cerActiveExecutions.Unlock()
  if e.Status!=commandrequest.Running||e.ApprovalDigest==""||cerActiveExecutions.entries[k]!=nil{return nil,nil,errors.New("active command registration refused")}
- ctx,cancel:=context.WithCancel(s.agentServerContext())
+ ctx,cancel:=context.WithCancel(parent)
  a:=&cerActive{ctx:ctx,cancel:cancel}
  cerActiveExecutions.entries[k]=a
  return ctx,func()bool{
@@ -60,7 +60,7 @@ func(s *Server) cerCancel(e commandrequest.Entry)bool{
 // entry under the owner-scoped Store lock. Never infer a PID or kill by name.
 func(s *Server) agentCommandRequestCancelAPI(w http.ResponseWriter,r *http.Request,id,callID string){
  w.Header().Set("Cache-Control","no-store")
- if aiPlanOwner(r)!="local"||s.Config.SharedServerEnabled{http.Error(w,"local owner authority required",403);return}
+ owner,authorized:=s.commandReviewOwner(w,r);if !authorized{return}
  if r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
  var a struct{
   Revision uint64 `json:"revision"`
@@ -73,7 +73,7 @@ func(s *Server) agentCommandRequestCancelAPI(w http.ResponseWriter,r *http.Reque
  var extra any
  if d.Decode(&a)!=nil||d.Decode(&extra)!=io.EOF||!a.ConfirmCancel{http.Error(w,"explicit cancellation confirmation required",400);return}
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"journal unavailable",503);return}
- x,err:=store.Get(id,"local");if err!=nil{http.Error(w,"conversation unavailable",404);return}
+ x,err:=store.Get(id,owner);if err!=nil{http.Error(w,"conversation unavailable",404);return}
  _,err=s.commandRequestBase(x,callID);if err!=nil{http.Error(w,"command scope unavailable",409);return}
  j,err:=store.ReadCommandRequest(id,x.Owner,callID)
  if err!=nil||j.Ledger.Revision!=a.Revision||j.ArgumentsSHA256!=a.ArgumentsSHA256{http.Error(w,"execution changed; refresh",409);return}
