@@ -300,7 +300,7 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	return agentchat.RequestConfig{
 		Instructions: instructions, CurrentInstructions:currentAdvice, TrustedCurrentSuffix:useSuffix, Mode: agentchat.Stateless, MaxOutputTokens: limit,
 		ReasoningEffort:          reasoning,
-		CommandRequestTargets: func() []commandrequest.TargetDescription {if support.CommandRequestTool{return o.server.commandRequestCatalog()};return nil}(),
+		CommandRequestTargets: func() []commandrequest.TargetDescription {if support.CommandRequestTool{if o.server.Config.SharedServerEnabled{return o.server.sharedCERCatalog(session,inputs.ExecutionWorkspacePath)};return o.server.commandRequestCatalog()};return nil}(),
 		NativeCollectionContract: agentInstalledCollectionContract(inputs.ExecutionWorkspacePath),
 	}, nil
 }
