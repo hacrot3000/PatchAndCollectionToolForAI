@@ -153,7 +153,7 @@ for(const failure of [false,true])test(failure?'SSH unknown result sends directl
 for(const cancel of [false,true])test(cancel?'combined execute/send cancels future blocks without interrupting current':'combined execute/send uses one approval and no extra confirmation',async()=>{
  const b={id:'one',title:'First',target:{type:'local'},shell:'sh',script:'printf one',timeout_seconds:10,capture:{mode:'full'}};
  const state={title:'Batch',reason:'Fixture',revision:1,arguments_sha256:'args',ready_to_send:false,sealed:false,blocks:[{block:b,status:'pending',target_label:'Local',can_execute:true,review_digest:'one'},{block:{...b,id:'two'},status:'pending',target_label:'Local',can_execute:true,review_digest:'two'}]};
- let finish;
+ let finish,nextPoll=null;
  const posts=[];let confirms=0,refreshes=0;
  const session={id:'batch-session',status:'waiting_tool'};
  const endpoint='/api/agent/sessions/batch-session/tools/batch-call/command-request';
@@ -161,7 +161,7 @@ for(const cancel of [false,true])test(cancel?'combined execute/send cancels futu
   agentActive:session.id,agentSessionBusy:()=>false,agentHasRecordedToolOutput:()=>false,
   agentEl:(...a)=>new Element(...a),agentButton:(label,fn)=>{const n=new Element('button','',label);n.onclick=fn;return n;},
   agentOption:(v,l)=>{const n=new Element('option','',l);n.value=v;return n;},agentToolIO:(l,v)=>new Element('pre','',l+' '+v),
-  window:{confirm:()=>{confirms++;return true;}},setTimeout:()=>1,clearTimeout:()=>{},
+  window:{confirm:()=>{confirms++;return true;}},setTimeout:fn=>{nextPoll=fn;return 1;},clearTimeout:()=>{nextPoll=null;},
   selectAgentSession:async()=>{refreshes++;},agentApp:{jsonFetch:async(url,opts)=>{
    if(!opts)return clone(state);
    const a=JSON.parse(opts.body);posts.push(a);
@@ -186,7 +186,21 @@ for(const cancel of [false,true])test(cancel?'combined execute/send cancels futu
  const startButton=button(card,'Execute all & send after finish');assert.ok(startButton);assert.equal(startButton.disabled,false);
  const running=startButton.onclick();await tick();
  assert.equal(startButton.textContent,'Cancel auto-send');assert.equal(startButton.disabled,false);
+ const progress=()=>walk(card).filter(n=>n.className==='agentchat-cer-progress-row').map(n=>[n.dataset.status,n.children[1].textContent]);
+ assert.deepEqual(progress(),[['running','Running · 0s'],['pending','Pending']]);
+ const row=walk(card).find(n=>n.className.split(' ').includes('agentchat-cer-batch-actions'));
+ const progressPanel=walk(card).find(n=>n.className==='agentchat-cer-progress');
+ assert.ok(walk(card).some(n=>n.children.includes(row)&&n.children[n.children.indexOf(row)-1]===progressPanel),'progress directly above controls');
  if(cancel){await startButton.onclick();assert.match(startButton.textContent,/cancelled/);}
+ else{
+  state.blocks[0].status='success';state.blocks[0].exit_code=0;state.blocks[1].status='running';state.blocks[1].elapsed_ms=2500;
+  assert.ok(nextPoll);await nextPoll();await tick();
+  assert.deepEqual(progress(),[['success','Completed · exit 0'],['running','Running · 2s']]);
+  state.blocks[1].status='success';state.auto_batch_phase='sending';
+  assert.ok(nextPoll);await nextPoll();await tick();
+  assert.match(progressPanel.children[0].textContent,/Sending results.*2\/2/);
+  assert.equal(startButton.disabled,true);
+ }
  finish();await running;await tick();
  assert.equal(confirms,0,'combined action requires no extra confirmation');
  assert.equal(posts.length,cancel?2:1,'no second execute or send HTTP action');
@@ -233,10 +247,9 @@ for(const switchChat of [false,true])test(switchChat?'CER batch completion never
  const policies=walk(card).filter(n=>n.className==='agentchat-cer-policy');
  assert.equal(policies.length,2);
  for(const p of policies){
-  assert.equal(p.tag,'label');assert.equal(p.children.length,3);
+  assert.equal(p.tag,'label');assert.equal(p.children.length,2);
   assert.equal(p.children[0].type,'checkbox');
   assert.equal(p.children[1].textContent,'Stop on error (dependent commands)');
-  assert.match(p.children[2].textContent,/shell -e/);
  }
  await click(card,'Refresh request');
  assert.deepEqual(jumps,[],'refresh must not jump to latest');
