@@ -83,22 +83,35 @@ func TestCommandRequestCancelExactActiveBlock(t *testing.T){
  type view struct{Revision uint64 `json:"revision"`;Digest string `json:"arguments_sha256"`;Blocks []commandRequestBlockView `json:"blocks"`}
  read:=func()view{w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodGet,endpoint,nil);var v view;if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&v)!=nil{t.Fatalf("review %d %s",w.Code,w.Body)};return v}
  v:=read()
- done:=make(chan int,1)
+ type reply struct{code int;body string}
+ done:=make(chan reply,1)
  go func(){
   w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint,map[string]any{"action":"execute_all","revision":v.Revision,"arguments_sha256":v.Digest,"confirm_execution":true,"review_digests":map[string]string{"one":v.Blocks[0].ReviewDigest,"two":v.Blocks[1].ReviewDigest}})
-  done<-w.Code
+  done<-reply{w.Code,w.Body.String()}
  }()
+ // Observe registration without competing for the nonblocking turn
+ // lease. A concurrent initializing GET can legitimately win admission
+ // and cause the Execute POST to return 409 before any process starts.
  deadline:=time.Now().Add(5*time.Second)
- var active view
- for time.Now().Before(deadline){active=read();if active.Blocks[0].CanCancel{break};time.Sleep(20*time.Millisecond)}
- if !active.Blocks[0].CanCancel{t.Fatal("active handle missing")}
+ registered:=false
+ for time.Now().Before(deadline){
+  select{case result:=<-done:t.Fatalf("execution exited before active registration: %d %s",result.code,result.body);default:}
+  cerActiveExecutions.Lock()
+  for k:=range cerActiveExecutions.entries{if k.Session==id&&k.Call=="cer-cancel"&&k.Block=="one"{registered=true;break}}
+  cerActiveExecutions.Unlock()
+  if registered{break}
+  time.Sleep(20*time.Millisecond)
+ }
+ if !registered{t.Fatal("active handle missing")}
+ active:=read()
+ if !active.Blocks[0].CanCancel{t.Fatalf("registered command not visible: %+v",active.Blocks[0])}
  cancel:=map[string]any{"revision":active.Revision,"arguments_sha256":active.Digest,"block_id":"one","approval_digest":"wrong","confirm_cancel":true}
  w=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint+"-cancel",cancel)
  if w.Code!=409{t.Fatal("wrong digest cancelled command")}
  cancel["approval_digest"]=active.Blocks[0].ApprovalDigest
  w=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint+"-cancel",cancel)
  if w.Code!=200{t.Fatalf("cancel %d %s",w.Code,w.Body)}
- select{case code:=<-done:if code!=200{t.Fatalf("execution response %d",code)}
+ select{case result:=<-done:if result.code!=200{t.Fatalf("execution response %d %s",result.code,result.body)}
  case <-time.After(5*time.Second):t.Fatal("cancel did not return")}
  final:=read()
  if final.Blocks[0].Status==commandrequest.Running||final.Blocks[0].Status==commandrequest.Pending||final.Blocks[1].Status!=commandrequest.Pending{t.Fatalf("cancel failed or next block dispatched: %+v",final)}
