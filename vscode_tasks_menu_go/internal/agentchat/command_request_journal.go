@@ -51,13 +51,19 @@ func (s *Store) commandRequestSessionLocked(id,owner,callID string)(Session,comm
 			call=c
 		}
 	}
-	if call==nil||call.Name!=commandrequest.ToolName||call.Status!="pending"||call.Result!=""||call.FeedbackSent||call.FeedbackStatus!=""||call.TextFallback||call.AgentRunID!=""{
+	if call==nil||call.Name!=commandrequest.ToolName||call.Status!="pending"||call.Result!=""||call.FeedbackSent||call.FeedbackStatus!=""||call.AgentRunID!=""{
 		return x,req,"",ErrInvalidSession
 	}
 	if len(x.History)==0{return x,req,"",ErrInvalidSession}
 	source:=x.History[len(x.History)-1]
 	if source.Type!="function_call"||source.CallID!=callID||source.Name!=commandrequest.ToolName||BodyDigest([]byte(source.Arguments))!=call.ArgumentsSHA256{
 		return x,req,"",ErrInvalidSession
+	}
+	if !ValidCommandRequestRecord(*call,x.History){return x,req,"",ErrInvalidSession}
+	if call.TextFallback{
+		if len(x.History)<2{return x,req,"",ErrInvalidSession}
+		p,_,e:=commandrequest.ParseText(x.History[len(x.History)-2].Content)
+		if e!=nil||p.ID!=x.ProjectID{return x,req,"",ErrInvalidSession}
 	}
 	req,err=commandrequest.Parse(source.Arguments)
 	return x,req,call.ArgumentsSHA256,err
