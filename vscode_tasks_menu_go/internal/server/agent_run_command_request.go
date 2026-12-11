@@ -6,7 +6,6 @@ import (
  "errors"
  "io"
  "net/http"
- "os"
  "runtime"
  "strings"
  "time"
@@ -21,9 +20,9 @@ import (
 // Unified creation policy remains suspended. Only an existing authorized
 // local run with verified native tool support may advertise this tool.
 func(s *Server) runCommandEnabled(owner string,x agentchat.Session,inputs AgentRunInputs)bool{
- if x.Owner!=owner||x.Archived||x.ProjectID!=inputs.ProjectID||x.Workspace!=inputs.OwnerWorkspacePath||inputs.Snapshot.Policy==nil||!scopeIncludes(inputs.Binding.PermissionScope,"command.execute.review_required"){return false}
+ if !x.CommandRequestEnabled||x.Owner!=owner||x.Archived||x.ProjectID!=inputs.ProjectID||x.Workspace!=inputs.OwnerWorkspacePath||inputs.Snapshot.Policy==nil||!scopeIncludes(inputs.Binding.PermissionScope,"command.execute.review_required"){return false}
  if s.Config.SharedServerEnabled{return s.sharedCEREnabled(x,inputs.ExecutionWorkspacePath)}
- return os.Getenv("TASKDECK_COMMAND_REQUEST")=="1"&&(runtime.GOOS=="linux"||runtime.GOOS=="darwin")&&owner=="local"
+ return (runtime.GOOS=="linux"||runtime.GOOS=="darwin")&&owner=="local"
 }
 
 type runCERContext struct{
