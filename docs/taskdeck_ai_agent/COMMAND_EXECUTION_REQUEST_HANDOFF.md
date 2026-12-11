@@ -21,7 +21,7 @@ Local legacy Agent Chat now has native tool advertisement, actual-wire admission
 | CER-11 | PARTIAL | Auto Feedback fence, input activity, stranded-tool recovery, archive/delete/Stop guards, process-group timeout; explicit running cancellation, UI poll and recovery regressions pending |
 | CER-12 | PARTIAL | server scope and profile binding; shared-server authorization and broker isolation pending; do not expose direct OS-user executor to shared mode |
 | CER-13 | PARTIAL | Native schema, actual-wire proof, provider hot switch, once-only canonical feedback and archive label; structured fallback, shared Run Manager and full cache/recovery verification pending |
-| CER-14 | CI_RUNNING | Core + native local route integration regression authored and existing CI targeted step added; no final CER PASS yet |
+| CER-14 | TARGETED_PASS | Dedicated CER core, local integration fixture and JS syntax step passed on aa33d409; full CI still in progress; actual SSH/shared/browser regression pending |
 
 ## Commit references
 
@@ -104,3 +104,7 @@ Remaining source work, in priority order:
 4. Finish active Cancel/progress, privacy retention/cleanup and explicit scope drift reconciliation. Final regression and release default enable only after evidence; no changes to UCE/UCC/UCR/cache/compaction policy.
 
 Continue code implementation, not planning. Do not count authored tests as verified; stop when requested feature code is complete.
+
+### Verified CI receipt
+
+Push workflow [48712053357](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/48712053357) at source SHA `aa33d409361f10648ad1ff6e4f99d57f864843ba`: step **Verify reviewed command execution (local fixture only)** completed with conclusion **success**. Commands in that step: `go test -v -race -count=1 ./internal/commandrequest`, `go test -v -race -count=1 ./internal/server -run '^TestCommandRequest'`, and `node --check web/featuremods/agentchat.js`. Earlier push workflow 48711928465 at fe1b4478 also reported the same targeted step success. Full jobs still in progress when inspected. This supersedes earlier statements about unexecuted CER tests, but does not establish full release, browser behavior or actual SSH/shared execution PASS. Subsequent changes are documentation only.
