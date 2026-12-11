@@ -4,6 +4,7 @@ import (
  "encoding/json"
  "errors"
  "os"
+ "path/filepath"
  "testing"
  "time"
 
@@ -95,4 +96,57 @@ func TestRunCommandRequestActualWireProof(t *testing.T){
  r.Events[0]=event
  r.Events=append(r.Events,event)
  if RunCommandRequestAdvertised(r){t.Fatal("ambiguous repeated proof accepted")}
+}
+
+
+func TestRunCommandRequestReclaimOnlyCanonicalAdmission(t *testing.T){
+ m,r,b,s:=runCommandFixture(t)
+ j,err:=m.InitRunCommandRequest(b,[]commandrequest.Scope{s});if err!=nil{t.Fatal(err)}
+ path,err:=m.commandJournalPath(b);if err!=nil{t.Fatal(err)}
+ if m.reclaimRunCommandJournal(b){t.Fatal("pending journal reclaimed")}
+ j,err=m.MutateRunCommandRequest(b,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){return nil,l.Reject("one",s,l.Revision,"not needed",time.Now())})
+ if err!=nil{t.Fatal(err)}
+ p,err:=j.Ledger.Preview("");if err!=nil{t.Fatal(err)}
+ _,d,err:=commandrequest.SubmissionBytes(p);if err!=nil{t.Fatal(err)}
+ j,err=m.MutateRunCommandRequest(b,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){return l.SealSubmission(s,l.Revision,"",d)})
+ if err!=nil{t.Fatal(err)}
+ if m.reclaimRunCommandJournal(b){t.Fatal("sealed but unadmitted evidence reclaimed")}
+ result,err:=m.ReadRunCommandResult(b,d);if err!=nil{t.Fatal(err)}
+ next,err:=m.ContinueWithCommandRequestResult(b,d,"next",nil);if err!=nil{t.Fatal(err)}
+ // Model a crash after the canonical record was fsynced but before unlink.
+ if err=writeCommandJournal(path,j);err!=nil{t.Fatal(err)}
+ bad:=next;bad.History=append([]agentchat.HistoryItem(nil),next.History...)
+ bad.History[len(bad.History)-1].Content="different"
+ if admittedRunCommandJournal(j,bad){t.Fatal("mismatched output reclaimed")}
+ bad=next;bad.Events=nil
+ if admittedRunCommandJournal(j,bad){t.Fatal("missing continuation event accepted")}
+ if !admittedRunCommandJournal(j,next)||next.History[len(next.History)-1]!=result{t.Fatal("exact canonical admission not recognized")}
+ count,err:=m.reclaimRunCommandJournalsLocked(filepath.Dir(path))
+ if err!=nil||count!=0{t.Fatal("crash sidecar retained",count,err)}
+ if _,err=os.Stat(path);!errors.Is(err,os.ErrNotExist){t.Fatal("raw sidecar remains",err)}
+ // A subsequent cleanup must not need provider or worker activity.
+ if _,err=m.ReadRunCommandResult(b,d);err==nil{t.Fatal("retired review reused")}
+ _=r
+}
+
+func TestRunCommandRequestQueueFullKeepsCanonicalReceipt(t *testing.T){
+ m,r,b,s:=runCommandFixture(t)
+ j,err:=m.InitRunCommandRequest(b,[]commandrequest.Scope{s});if err!=nil{t.Fatal(err)}
+ j,err=m.MutateRunCommandRequest(b,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){return nil,l.Reject("one",s,l.Revision,"not needed",time.Now())})
+ if err!=nil{t.Fatal(err)}
+ p,err:=j.Ledger.Preview("");if err!=nil{t.Fatal(err)}
+ _,d,err:=commandrequest.SubmissionBytes(p);if err!=nil{t.Fatal(err)}
+ j,err=m.MutateRunCommandRequest(b,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){return l.SealSubmission(s,l.Revision,"",d)})
+ if err!=nil{t.Fatal(err)}
+ r.Status=Interrupted
+ m.waiting=map[string]chan struct{}{};m.scheduled=map[string]bool{}
+ m.queue=make(chan string,1);m.queue<-"another-run"
+ m.runs[b.RunID]=r;if err=m.saveLocked(r);err!=nil{t.Fatal(err)}
+ next,err:=m.ContinueWithCommandRequestResult(b,d,"next",nil)
+ if err==nil||next.Status!=Queued{t.Fatal("expected persisted queue-full result",next.Status,err)}
+ disk,err:=readRunRecord(m.file(b.RunID))
+ if err!=nil||!admittedRunCommandJournal(j,disk){t.Fatal("queue-full lost canonical receipt",err)}
+ path,err:=m.commandJournalPath(b);if err!=nil{t.Fatal(err)}
+ if _,err=os.Stat(path);!errors.Is(err,os.ErrNotExist){t.Fatal("queue-full retained raw journal",err)}
+ if _,err=m.ContinueWithCommandRequestResult(b,d,"next",nil);err==nil{t.Fatal("duplicate Send accepted")}
 }
