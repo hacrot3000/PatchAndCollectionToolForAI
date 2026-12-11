@@ -86,6 +86,7 @@ type commandRequestBlockView struct{
 	CurrentTargetLabel string `json:"current_target_label,omitempty"`
 	Diagnostic string `json:"diagnostic,omitempty"`
 	ReviewedCapture *commandrequest.Capture `json:"reviewed_capture,omitempty"`
+	RedactionCount int `json:"redaction_count"`
 	CanExecute bool `json:"can_execute"`
 	ReviewDigest string `json:"review_digest,omitempty"`
 	Console *commandrequest.ConsoleResult `json:"console,omitempty"`
@@ -101,7 +102,7 @@ func(s *Server) commandRequestView(x agentchat.Session,base commandrequest.Scope
 	blocks:=make([]commandRequestBlockView,0,len(j.Ledger.Entries))
 	for _,e:=range j.Ledger.Entries{
 		t:=s.commandRequestResolve(base,e.Block)
-		v:=commandRequestBlockView{Block:e.Block,Original:e.Original,Status:e.Status,TargetLabel:e.Scope.TargetLabel,Diagnostic:e.Diagnostic,ReviewedCapture:e.ReviewedCapture,
+		v:=commandRequestBlockView{Block:e.Block,Original:e.Original,Status:e.Status,TargetLabel:e.Scope.TargetLabel,Diagnostic:e.Diagnostic,ReviewedCapture:e.ReviewedCapture,RedactionCount:len(e.Redactions),
 			Console:e.Console,CanReviewConsole:e.Archive!=nil,ConsoleOmitted:e.ResultOmitted,ConsoleRedacted:e.ResultRedacted,
 			ExitCode:e.ExitCode,Note:e.Note,UnknownAcknowledged:e.UnknownAcknowledged}
 		if v.TargetLabel==""{v.TargetLabel="Previously reviewed "+e.Block.Target.Type+" target (label unavailable)"}
@@ -203,7 +204,7 @@ func(s *Server) commandRequestRunSSH(e commandrequest.Entry,t commandRequestTarg
 // journal; a GET holding the turn lease may initialize/reconcile an orphaned
 // RUNNING intent. POST requires a fresh revision, proposal digest, and the
 // separate explicit execution/egress confirmation for the selected action.
-// Route registration must wait until provider/UI gates are wired.
+// The experimental opt-in gates execution, not review/rejection of saved calls.
 func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,callID string){
 	w.Header().Set("Cache-Control","no-store")
 	if aiPlanOwner(r)!="local"||s.Config.SharedServerEnabled{http.Error(w,"reviewed execution requires local owner authority",403);return}
