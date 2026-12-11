@@ -75,6 +75,13 @@
    if(call.name!=='taskdeck_database_permission'&&call.name!=='taskdeck_database_execute')return null;
    return call.origin_run_id===run.spec.run_id&&call.provider_id===run.spec.provider_id&&call.model_id===run.spec.model_id&&call.parent_turn_id===run.spec.parent_turn_id?call:null;
   }
+  function pendingCommandReview(run){
+   const pending=new Map(),seen=new Set();
+   for(const item of run.history||[]){if(item.type==='function_call'){if(!item.call_id||seen.has(item.call_id))return null;seen.add(item.call_id);pending.set(item.call_id,item);}else if(item.type==='function_call_output'){if(!pending.has(item.call_id))return null;pending.delete(item.call_id);}}
+   if(pending.size!==1)return null;
+   const c=pending.values().next().value;
+   return c.name==='taskdeck_request_command_execution'&&c.origin_run_id===run.spec.run_id&&c.provider_id===run.spec.provider_id&&c.model_id===run.spec.model_id&&c.parent_turn_id===run.spec.parent_turn_id?c:null;
+  }
   function databaseKey(run,call){return JSON.stringify([run.spec.run_id,run.spec.attempt_id,run.spec.context_snapshot_id,call.call_id]);}
   function databaseDigest(run,call){
    const b=Object.hasOwn(databaseReviewBindings,run.spec.run_id)?databaseReviewBindings[run.spec.run_id]:null;
@@ -303,7 +310,11 @@
     const nativeCalls=toolCalls.filter(call=>runCallIDs.has(call.call_id));
     for(const call of nativeCalls)appendNativePatch(card,run,call);
     const databaseCall=databaseToolsEnabled?pendingDatabaseCall(run):null;
-    if(['waiting_tool','interrupted'].includes(run.status)&&databaseCall?.name==='taskdeck_database_permission'){
+    const cerCall=pendingCommandReview(run);
+    if(cerCall&&['waiting_tool','interrupted'].includes(run.status)&&typeof options.renderCommandReview==='function'){
+     const review=doc.createElement('div');review.className='agentchat-bubble tool';card.append(review);
+     options.renderCommandReview(currentSession,run,cerCall,review);
+    }else if(['waiting_tool','interrupted'].includes(run.status)&&databaseCall?.name==='taskdeck_database_permission'){
      appendDatabasePermission(card,run,databaseCall);
     }else if(['stopped','interrupted','failed'].includes(run.status)&&databaseCall?.name==='taskdeck_database_execute'){
      const note=doc.createElement('div');note.textContent='Recover only an existing known receipt; otherwise inspect database state. Never repeat the write.';card.append(note);
