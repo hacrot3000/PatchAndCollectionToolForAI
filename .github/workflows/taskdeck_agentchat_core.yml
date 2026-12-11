@@ -105,6 +105,12 @@ jobs:
           go build -o "$RUNNER_TEMP/taskdeck-cer-executor" ./cmd/taskdeck_cer_executor
           go test -c -o "$RUNNER_TEMP/cer-supervisor.test" ./internal/commandrequest
           sudo -n env TASKDECK_CER_PRIVILEGED_FIXTURE=1 setpriv --no-new-privs "$RUNNER_TEMP/cer-supervisor.test" -test.run '^TestSharedExecutorPrivilegedFixture$' -test.v -test.timeout=45s
+      - name: Verify real SSH host pin and reviewed execution (loopback fixture)
+        working-directory: vscode_tasks_menu_go
+        run: |
+          if [ ! -x /usr/sbin/sshd ]; then sudo -n apt-get update -qq && sudo -n apt-get install -y --no-install-recommends openssh-server; fi
+          sudo -n install -d -m 0755 -o root -g root /run/sshd
+          sudo -n env TASKDECK_CER_SSH_FIXTURE=1 CER_SSH_FIXTURE_USER="$(id -un)" setpriv --no-new-privs "$RUNNER_TEMP/cer-supervisor.test" -test.run '^TestSharedExecutorRealSSHFixture$' -test.v -test.timeout=45s
       - name: Measure bounded Collection coverage metadata
         working-directory: vscode_tasks_menu_go
         run: |
