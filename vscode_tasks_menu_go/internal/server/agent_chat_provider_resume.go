@@ -159,7 +159,7 @@ func (s *Server) resumePreparedAgentProviderRun(ctx context.Context,store *agent
   x.PreviousResponseID=""
   x.ConversationID=""
  }
- appendAgentTextPatchProposal(&x,result,identity)
+ if !s.appendCommandRequestText(&x,result,identity){appendAgentTextPatchProposal(&x,result,identity)}
  if len(x.ToolCalls)>0{
   if snap,e:=agentWorkspaceSnapshotOf(turnCtx,s.Workspace);e==nil{
    for i:=range x.ToolCalls{
