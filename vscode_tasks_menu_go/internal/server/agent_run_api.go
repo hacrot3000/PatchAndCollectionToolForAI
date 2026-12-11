@@ -268,6 +268,8 @@ func (s *Server) agentRunItemAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch segments[3] {
+		case "command-request","command-request-cancel":
+			s.agentRunCommandRequestAPI(w,r,owner,segments[0],segments[2],segments[3]=="command-request-cancel");return
 		case "database-permission":
 			s.agentRunDatabasePermissionAPI(w, r, owner, segments[0], segments[2], agentRunDatabaseToolsEnabled)
 			return
