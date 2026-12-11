@@ -159,7 +159,7 @@ func noNewPrivileges()bool{
 // to a child. No supplementary groups; NNP is inherited from the service.
 func runSharedApproved(ctx context.Context,a SharedAccount,r SharedResolution,e SharedExecution)(ExecutionReceipt,error){
  if os.Geteuid()!=0||!noNewPrivileges()||a.UID==0||a.GID==0||e.Validate(r)!=nil{return ExecutionReceipt{},errors.New("shared execution refused")}
- shell,args,err:=shellArgs(e.Block.Shell);if err!=nil{return ExecutionReceipt{},err}
+ shell,args,err:=shellArgsForBlock(e.Block);if err!=nil{return ExecutionReceipt{},err}
  executable:=shell
  remote:=e.Block.Target.Type=="ssh"
  if remote{
