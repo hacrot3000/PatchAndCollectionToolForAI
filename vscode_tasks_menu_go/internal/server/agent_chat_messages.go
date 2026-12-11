@@ -366,6 +366,22 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "stale session revision", 409)
 		return
 	}
+	queueID,_:=r.Context().Value(agentMessageQueueContextKey{}).(string)
+	var queued agentchat.QueuedMessage
+	if queueID!="" {
+		if requestKey!=queueID||admitPending||req.ResumeCollectionRunID!=""||req.ResendReceipt!=nil||!agentQueueReady(session){
+			http.Error(w,"queued turn is not at a safe checkpoint",409);return
+		}
+		queued,err=agentClaimMessageQueue(store,session,queueID)
+		if err!=nil{http.Error(w,"queued turn changed; refresh",409);return}
+		defer agentFinishMessageQueueClaim(store,owner,id,queueID)
+	} else if strings.HasPrefix(requestKey,"mq-"){
+		http.Error(w,"queue request ID requires queue admission",409);return
+	} else if agentQueueReady(session)&&!admitPending&&req.ResumeCollectionRunID==""&&req.ResendReceipt==nil{
+		q,e:=store.GetMessageQueue(id,owner)
+		if e!=nil{http.Error(w,"message queue unavailable",409);return}
+		if !q.Paused&&len(q.Entries)>0{http.Error(w,"queued messages have priority; use Send now in the queue",409);return}
+	}
 	if digest, ok := r.Context().Value(standaloneContinuationContextKey{}).(string); ok {
 		if s.Config.SharedServerEnabled || owner != "local" || !agentchat.StandaloneAutoContinueCandidate(session) || session.Continuation.ResponseDigest != digest {
 			http.Error(w, "automatic continuation no longer authorized or eligible", 409)
@@ -509,6 +525,10 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	if err != nil || len(secret) == 0 {
 		http.Error(w, "Agent provider API key unavailable", 503)
 		return
+	}
+	if queueID!=""&&(queued.ProviderID!=p.ID||queued.ModelID!=model.ID||queued.ReasoningEffort!=reasoning||
+		queued.ConfigVersion!=agentchat.RunProviderConfigVersion(p,model)||queued.CredentialFingerprint!=agentchat.RunCredentialFingerprint(secret)){
+		http.Error(w,"queued provider or credential changed; remove and queue again",409);return
 	}
 	// Automatic recovery may not silently route prior project context through
 	// a changed endpoint or credential. Explicit Send may choose a new agent.
@@ -760,7 +780,13 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		session.LastRequestCode = 0
 		session.LastRequestResponse = ""
 	}
-	session, err = store.AdmitNewUserMessage(session, owner, oldRevision)
+	_,autoPlanQueueFence:=r.Context().Value(planContinuationContextKey{}).(string)
+	_,autoTextQueueFence:=r.Context().Value(standaloneContinuationContextKey{}).(string)
+	if queueID!=""||autoPlanQueueFence||autoTextQueueFence{
+		session,err=store.AdmitMessageQueueTurn(session,owner,oldRevision,queueID,autoPlanQueueFence||autoTextQueueFence)
+	}else{
+		session,err=store.AdmitNewUserMessage(session, owner, oldRevision)
+	}
 	if err != nil {
 		http.Error(w, "cannot persist user message", 409)
 		return
