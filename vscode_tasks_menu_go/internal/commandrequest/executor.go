@@ -32,6 +32,7 @@ type ExecutionReceipt struct {
 	Status Status
 	ExitCode *int
 	Console ConsoleResult
+	Archive ConsoleArchive
 	StartedAt time.Time
 	EndedAt time.Time
 	// Fixed machine code, not raw credential/backend errors.
@@ -151,6 +152,7 @@ func runProcess(parent context.Context,b Block,remote bool,makeCommand func(cont
 	}
 	r.EndedAt=time.Now().UTC()
 	console.Finish()
-	r.Console,_=console.Project(b.Capture)
+	r.Archive,_=console.Snapshot()
+	r.Console,_=r.Archive.Project(b.Capture)
 	return r
 }
