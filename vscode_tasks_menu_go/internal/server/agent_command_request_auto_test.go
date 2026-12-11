@@ -50,7 +50,7 @@ func testCERAutoBatch(t *testing.T,runMode,cancel bool){
  second:=filepath.Join(dir,"second")
  defer os.WriteFile(release,[]byte("release"),0600)
  req,err:=commandrequest.Parse(cerFixture);if err!=nil{t.Fatal(err)}
- req.Blocks[0].Script=fmt.Sprintf("printf started > %q\nwhile [ ! -f %q ]; do sleep 0.05; done\nprintf finished > %q\nprintf 'first completed\\n'\n",started,release,finished)
+ req.Blocks[0].Script=fmt.Sprintf("printf 'line1\\nline2\\nline3\\nline4\\nline5\\n'\nprintf started > %q\nwhile [ ! -f %q ]; do sleep 0.05; done\nprintf finished > %q\nprintf 'first completed\\n'\n",started,release,finished)
  req.Blocks[1].Script=fmt.Sprintf("printf second > %q\nprintf 'second completed\\n'\n",second)
  raw,_:=json.Marshal(req)
  var calls atomic.Int32
@@ -75,6 +75,8 @@ func testCERAutoBatch(t *testing.T,runMode,cancel bool){
   Digest string `json:"arguments_sha256"`
   Blocks []commandRequestBlockView `json:"blocks"`
   BatchID string `json:"auto_batch_id"`
+  LiveBlock string `json:"live_console_block"`
+  LiveConsole *commandrequest.LiveConsoleTail `json:"live_console"`
  }
  read:=func()view{
   deadline:=time.Now().Add(4*time.Second)
@@ -101,6 +103,20 @@ func testCERAutoBatch(t *testing.T,runMode,cancel bool){
  }
  current:=read()
  if current.BatchID!=batchID||current.Blocks[0].Status!=commandrequest.Running||calls.Load()!=1{t.Fatal("batch not exposed as live")}
+ if current.LiveConsole!=nil||current.LiveBlock!=""{t.Fatal("collapsed console exposed")}
+ tailDeadline:=time.Now().Add(3*time.Second)
+ for{
+  w:=invokeAI(t,handler,http.MethodGet,endpoint+"?live_console=one",nil)
+  var live view
+  if w.Code==200&&json.Unmarshal(w.Body.Bytes(),&live)==nil&&live.LiveBlock=="one"&&live.LiveConsole!=nil&&strings.Join(live.LiveConsole.Lines,",")=="line2,line3,line4,line5"{break}
+  if time.Now().After(tailDeadline){t.Fatalf("missing live tail: %d %s",w.Code,w.Body)}
+  time.Sleep(20*time.Millisecond)
+ }
+ w:=invokeAI(t,handler,http.MethodGet,endpoint+"?live_console=two",nil)
+ var pending view
+ if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&pending)!=nil||pending.LiveConsole!=nil{t.Fatal("pending block exposed live tail",w.Code,w.Body)}
+ if calls.Load()!=1{t.Fatal("console inspection contacted provider")}
+
  cancelReq:=func(token string)string{
   w:=invokeAI(t,handler,http.MethodPost,endpoint+"-cancel",map[string]any{"batch_id":token,"arguments_sha256":v.Digest,"confirm_cancel":true})
   if w.Code!=200{t.Fatalf("cancel %d %s",w.Code,w.Body)}
