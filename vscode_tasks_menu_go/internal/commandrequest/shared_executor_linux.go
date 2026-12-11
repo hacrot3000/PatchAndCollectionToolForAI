@@ -59,7 +59,7 @@ func(c SharedExecutorConfig) Validate()error{
  owners:=map[SharedBinding]bool{}
  uidOwner:=map[uint32]string{};gidOwner:=map[uint32]string{};ownerUID:=map[string]uint32{};ownerGID:=map[string]uint32{};homes:=map[string]string{};ownerHome:=map[string]string{}
  for _,a:=range c.Accounts{
-  if a.Binding.Validate()!=nil||owners[a.Binding]||a.UID<1000||a.GID<1000||a.UID==c.ClientUID||a.GID==c.ClientGID||!cleanAbsolute(a.Home)||len(a.SSH)>32{return errors.New("invalid shared workload account")}
+  if a.Binding.Validate()!=nil||owners[a.Binding]||a.UID<1000||a.GID<1000||a.UID==^uint32(0)||a.GID==^uint32(0)||a.UID==c.ClientUID||a.GID==c.ClientGID||!cleanAbsolute(a.Home)||len(a.SSH)>32{return errors.New("invalid shared workload account")}
   key:=a.Binding.SharedProjectID+"\x00"+a.Binding.Owner
   if old,ok:=uidOwner[a.UID];ok&&old!=key{return errors.New("workload UID shared across principals")}
   if old,ok:=gidOwner[a.GID];ok&&old!=key{return errors.New("workload GID shared across principals")}
@@ -78,7 +78,7 @@ func(c SharedExecutorConfig) Validate()error{
  }
  return nil
 }
-func(p SharedSSHProfile)profile()sshprofile.Profile{return sshprofile.Profile{ID:p.ID,Name:p.Name,Host:p.Host,Port:p.Port,Username:p.Username,AuthMethod:sshprofile.AuthKey,IdentityFile:p.IdentityFile}}
+func(p SharedSSHProfile)profile()sshprofile.Profile{return sshprofile.Profile{ID:p.ID,Name:p.Name,Host:p.Host,Port:p.Port,Username:p.Username,AuthMethod:sshprofile.AuthPrivateKey,IdentityFile:p.IdentityFile}}
 func pathWithin(root,p string)bool{rel,err:=filepath.Rel(root,p);return err==nil&&rel!=".."&&!strings.HasPrefix(rel,"../")}
 func statIdentity(st os.FileInfo)(*syscall.Stat_t,error){v,ok:=st.Sys().(*syscall.Stat_t);if !ok{return nil,errors.New("missing filesystem identity")};return v,nil}
 
