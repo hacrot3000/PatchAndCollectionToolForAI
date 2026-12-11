@@ -9,22 +9,30 @@ import (
 // is structural validation only, not an authorization or proof of execution.
 // Only the private journal admission path may create a completed record.
 func ValidCommandRequestRecord(call ToolCallRecord,history []HistoryItem)bool{
-	if call.Name!=commandrequest.ToolName||call.AgentRunID!=""||call.TextFallback||
+	if call.Name!=commandrequest.ToolName||call.AgentRunID!=""||
 		call.QueuePath!=""||call.PackageSHA256!=""||call.PackageSize!=0||call.PatchSessionID!=""||
 		call.NativeStartedAt!=nil||call.AutoRunOnce||call.SendAfterRetry||call.PromptID!=""||call.SelectedIndex!=0||call.RunID!=""||
 		call.ExpectedHead!=""||call.ExpectedBranch!=""||call.WorkspaceStatusSHA256!=""||call.GitIsRepo||
 		call.ApprovalExpiresAt!=nil||call.ManualRetryOnly||len(call.Attempts)!=0||call.FailedQueueRetirement!=nil{return false}
 	var source *HistoryItem
+	index:=-1
 	for i:=range history{
 		h:=&history[i]
 		if h.Type=="function_call"&&h.CallID==call.CallID{
 			if source!=nil||h.Name!=call.Name||h.OriginRunID!=""||BodyDigest([]byte(h.Arguments))!=call.ArgumentsSHA256{return false}
-			source=h
+			source=h;index=i
 		}
 	}
 	if source==nil{return false}
 	req,err:=commandrequest.Parse(source.Arguments)
 	if err!=nil{return false}
+	if call.TextFallback{
+		if index<1||history[index-1].Type!="assistant"||history[index-1].OriginRunID!=""{return false}
+		_,proposal,err:=commandrequest.ParseText(history[index-1].Content)
+		if err!=nil{return false}
+		b,err:=json.Marshal(proposal)
+		if err!=nil||string(b)!=source.Arguments{return false}
+	}
 	if call.Status=="pending"{return call.Result==""&&!call.FeedbackSent&&call.FeedbackStatus==""}
 	if call.Status!="done"||len(call.Result)>commandrequest.MaxSubmissionBytes{return false}
 	var p commandrequest.Submission
