@@ -138,9 +138,11 @@ func(s *Server) commandRequestViewEnabled(base commandrequest.Scope,j agentchat.
 		blocks=append(blocks,v)
 	}
 	_,readyErr:=j.Ledger.Preview("")
-	return map[string]any{"title":j.Ledger.Title,"reason":j.Ledger.Reason,"revision":j.Ledger.Revision,
+	v:=map[string]any{"title":j.Ledger.Title,"reason":j.Ledger.Reason,"revision":j.Ledger.Revision,
 		"arguments_sha256":j.ArgumentsSHA256,"blocks":blocks,"ready_to_send":readyErr==nil,
 		"sealed":j.Ledger.SubmissionDigest!="","submission_digest":j.Ledger.SubmissionDigest,"workspace_generation_changed":drift}
+	s.cerAutoView(base,v)
+	return v
 }
 
 type commandRequestAction struct{
@@ -158,6 +160,7 @@ type commandRequestAction struct{
 	ConfirmExecution bool `json:"confirm_execution,omitempty"`
 	ConfirmExternal bool `json:"confirm_external,omitempty"`
 	ConfirmFinalize bool `json:"confirm_finalize,omitempty"`
+	BatchID string `json:"batch_id,omitempty"`
 	ConfirmHistoricalScope bool `json:"confirm_historical_scope,omitempty"`
 	SubmissionDigest string `json:"submission_digest,omitempty"`
 }
@@ -179,8 +182,12 @@ func(s *Server) commandRequestExecute(ctx context.Context,store *agentchat.Store
 	if err:=s.sharedCERAdmission(ctx,x.Owner,e.Block.Target);err!=nil{return j,err}
 	t:=s.commandRequestResolve(base,e.Block)
 	if !t.Available||t.Scope!=e.Scope{return j,errors.New("execution target changed; reject and request a fresh proposal")}
-	j,err=store.MutateCommandRequest(x.ID,x.Owner,base.CallID,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
-		_,err:=l.Begin(id,t.Scope,l.Revision,digest,time.Now());return nil,err
+	err=cerAutoBegin(ctx,func()error{
+		var e error
+		j,e=store.MutateCommandRequest(x.ID,x.Owner,base.CallID,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
+			_,err:=l.Begin(id,t.Scope,l.Revision,digest,time.Now());return nil,err
+		})
+		return e
 	})
 	if err!=nil{return j,err}
 	e,ok=commandRequestEntry(j,id)
@@ -323,7 +330,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 	// Never silently rebind a pending script to the new workspace.
 	drift:=false
 	for _,e:=range j.Ledger.Entries{if e.Scope.Generation!=base.Generation{drift=true}}
-	if drift&&(a.Action=="execute"||a.Action=="execute_all"||a.Action=="edit"){http.Error(w,"workspace generation changed; reject pending blocks",409);return}
+	if drift&&(a.Action=="execute"||a.Action=="execute_all"||a.Action=="execute_all_send"||a.Action=="edit"){http.Error(w,"workspace generation changed; reject pending blocks",409);return}
 	if drift&&a.Action=="send"&&!a.ConfirmHistoricalScope{http.Error(w,"explicit confirmation of historical workspace results required",403);return}
 	sealScope:=base
 	if drift{
@@ -335,6 +342,8 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 	mutate:=func(fn func(*commandrequest.Ledger)([]byte,error)){
 		j,err=store.MutateCommandRequest(id,x.Owner,callID,j.Ledger.Revision,fn)
 	}
+	var auto *cerAutoBatch
+	var stoppedByCommand bool
 	switch a.Action{
 	case "edit","reject","review_console","ack_unknown":
 		if !found{http.Error(w,"unknown command block",400);return}
@@ -353,11 +362,11 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 	case "execute":
 		if !found||!a.ConfirmExecution{http.Error(w,"explicit execution confirmation required",403);return}
 		j,err=s.commandRequestExecute(ctx,store,x,base,j,a.BlockID,a.ReviewDigest)
-	case "execute_all","reject_all":
+	case "execute_all","execute_all_send","reject_all":
 		pending:=[]commandrequest.Entry{}
 		for _,b:=range j.Ledger.Entries{if b.Status==commandrequest.Pending{pending=append(pending,b)}}
 		if len(pending)==0{http.Error(w,"no pending blocks",409);return}
-		if a.Action=="execute_all"{
+		if a.Action!="reject_all"{
 			if !a.ConfirmExecution||len(a.ReviewDigests)!=len(pending){http.Error(w,"explicit review of every pending block required",403);return}
 			for _,b:=range pending{
 				t:=s.commandRequestResolve(base,b.Block)
@@ -365,16 +374,24 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 				if !t.Available||t.Scope!=b.Scope||digest==""||digest!=a.ReviewDigests[b.Block.ID]{http.Error(w,"one or more block reviews changed",409);return}
 			}
 		}
+		if a.Action=="execute_all_send"{
+			if !a.ConfirmExternal||s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"explicit execution and provider consent required",403);return}
+			var finish func()
+			ctx,auto,finish,err=s.cerAutoStart(ctx,s.cerAutoKey(owner,"session",id,callID),a.BatchID,a.ArgumentsSHA256)
+			if err!=nil{http.Error(w,"auto batch unavailable",409);return};defer finish()
+		}
 		for _,b:=range pending{
-			if a.Action=="execute_all"{
+			if auto.stopped(){break}
+			if a.Action!="reject_all"{
 				j,err=s.commandRequestExecute(ctx,store,x,base,j,b.Block.ID,a.ReviewDigests[b.Block.ID])
 			}else{
 				mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.Reject(b.Block.ID,b.Scope,l.Revision,a.Note,time.Now())})
 			}
 			if err!=nil{break}
-			if a.Action=="execute_all"{
+			if a.Action!="reject_all"{
 				updated,_:=commandRequestEntry(j,b.Block.ID)
-				if updated.Status==commandrequest.Unknown||updated.Diagnostic=="cancel_requested"{break}
+				if updated.Diagnostic=="cancel_requested"{stoppedByCommand=true;break}
+				if updated.Status==commandrequest.Unknown{break}
 			}
 		}
 	case "finalize_review":
@@ -388,6 +405,32 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 		if e!=nil{http.Error(w,e.Error(),413);return}
 		writeJSON(w,200,map[string]any{"result":json.RawMessage(raw),"submission_digest":digest});return
 	case "send":
+  // Common send admission below (manual or explicitly authorized batch).
+ default:http.Error(w,"unknown command review action",400);return
+	}
+ if auto!=nil&&errors.Is(err,errCERAutoCancelled){err=nil}
+ if auto!=nil&&err==nil&&!auto.stopped()&&!stoppedByCommand{
+  latest,e:=store.Get(id,owner)
+  if e!=nil||!s.commandRequestEnabled(latest){writeJSON(w,200,s.commandRequestView(x,base,j));return}
+  live,e:=s.commandRequestBase(latest,callID)
+  if e!=nil||live.Generation!=base.Generation{writeJSON(w,200,s.commandRequestView(latest,base,j));return}
+  x=latest
+  if s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"provider permission revoked; results retained",403);return}
+  if auto.commitSend(){
+   // UNKNOWN stops the existing batch for safety. The original combined
+   // approval allows reporting UNKNOWN and skipping any unstarted blocks.
+   if _,e:=j.Ledger.Preview(a.Note);e!=nil{
+    mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.FinalizeForReview(l.Revision,time.Now())})
+   }
+   if err==nil{
+    var p commandrequest.Submission
+    p,err=j.Ledger.Preview(a.Note)
+    if err==nil{_,a.SubmissionDigest,err=commandrequest.SubmissionBytes(p)}
+   }
+   if err==nil{a.Action="send"}
+  }
+ }
+ if err==nil&&a.Action=="send"{
 		if !a.ConfirmExternal||a.SubmissionDigest==""{http.Error(w,"explicit external sharing confirmation required",403);return}
 		if s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"provider permission revoked",403);return}
 		if j.Ledger.SubmissionDigest==""{
@@ -406,8 +449,8 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 				err=errors.New("admitted result not found")
 			}
 		}
-	default:http.Error(w,"unknown command review action",400);return
-	}
+	
+ }
 	if err!=nil{http.Error(w,"command action refused or persistence uncertain; refresh before further action",409);return}
 	writeJSON(w,200,s.commandRequestView(x,base,j))
 }
