@@ -14,15 +14,40 @@ import (
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
  "bletonfc/vscode_tasks_menu/internal/commandrequest"
+ "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
-func TestCommandRequestRunManagerLifecycle(t *testing.T){
+func TestCommandRequestRunManagerLifecycle(t *testing.T){runCommandRequestLifecycle(t,false)}
+func TestCommandRequestRunManagerTextLifecycle(t *testing.T){runCommandRequestLifecycle(t,true)}
+func runCommandRequestLifecycle(t *testing.T,textMode bool){
  if runtime.GOOS!="linux"&&runtime.GOOS!="darwin"{t.Skip("local executor")}
  t.Setenv("TASKDECK_COMMAND_REQUEST","1")
  s,_,_,spec:=providerToolRunFixture(t,"run-cer-native")
+ var envelope []byte
+ if textMode{
+  project,err:=patchtool.ReadProjectIdentity(s.Workspace);if err!=nil{t.Fatal(err)}
+  registry,err:=s.agentChatProviders();if err!=nil{t.Fatal(err)}
+  provider,err:=registry.Get("local",spec.ProviderID);if err!=nil{t.Fatal(err)}
+  for i:=range provider.Models{if provider.Models[i].ID==spec.ModelID{provider.Models[i].ToolCalling=false}}
+  if err=registry.Put("local",provider);err!=nil{t.Fatal(err)}
+  model,ok:=provider.FindModel(spec.ModelID);if !ok{t.Fatal("model missing")}
+  spec.ProviderConfigVersion=agentchat.RunProviderConfigVersion(provider,model)
+  snapshots,err:=s.agentContextSnapshotStore("local");if err!=nil{t.Fatal(err)}
+  original,err:=snapshots.Get(spec.ContextSnapshotID,spec.OwnerWorkspaceID,spec.ConversationID,project.ID);if err!=nil{t.Fatal(err)}
+  original.Policy.RunBinding.ProviderConfigVersion=spec.ProviderConfigVersion
+  updated,err:=snapshots.CreateWithPolicy(spec.OwnerWorkspaceID,spec.ConversationID,project.ID,original.History,original.SourceRefs,original.Policy);if err!=nil{t.Fatal(err)}
+  spec.ContextSnapshotID=updated.ID
+  envelope,err=json.Marshal(map[string]any{"type":commandrequest.TextProposalType,"project":commandrequest.TextProject{Key:project.Key,ID:project.ID},"request":json.RawMessage(cerFixture)});if err!=nil{t.Fatal(err)}
+ }
  var requests atomic.Int32
  s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
   n:=requests.Add(1)
+  if textMode{
+   if _,ok:=agentchat.RunCommandTextWireProject(payload);!ok||commandrequest.WireAdvertised(payload){return agentchat.ResponsesResult{},fmt.Errorf("missing exact no-tools CER guidance")}
+   if n==1{return agentchat.ResponsesResult{ResponseID:"run-cer-1",Text:string(envelope)},nil}
+   if strings.Contains(string(payload),`"type":"function_call"`)||strings.Contains(string(payload),`"type":"function_call_output"`)||strings.Contains(string(payload),agentchat.RunCommandTextPrefix)||!strings.Contains(string(payload),"TaskDeck owner-reviewed command execution result")||!strings.Contains(string(payload),"owner fixture note")||!strings.Contains(string(payload),"secret=[REDACTED]"){return agentchat.ResponsesResult{},fmt.Errorf("wrong text receipt")}
+   return agentchat.ResponsesResult{ResponseID:"run-cer-2",Text:"Reviewed results received."},nil
+  }
   if !commandrequest.WireAdvertised(payload){return agentchat.ResponsesResult{},fmt.Errorf("missing CER schema")}
   if n==1{return agentchat.ResponsesResult{ResponseID:"run-cer-1",Calls:[]agentchat.FunctionCall{{Name:commandrequest.ToolName,CallID:"run-cer-call",Arguments:cerFixture}}},nil}
   if n!=2||!strings.Contains(string(payload),"run-cer-call")||!strings.Contains(string(payload),"owner fixture note")||!strings.Contains(string(payload),"secret=[REDACTED]"){return agentchat.ResponsesResult{},fmt.Errorf("wrong explicit continuation %d",n)}
@@ -34,7 +59,9 @@ func TestCommandRequestRunManagerLifecycle(t *testing.T){
  waitForAgentRunStatus(t,manager,spec.RunID,agentrun.WaitingTool)
  run,_:=manager.Get(spec.RunID)
  if !agentrun.RunCommandRequestAdvertised(run){t.Fatal("missing actual wire proof")}
- endpoint:="/api/agent/runs/"+spec.RunID+"/tools/run-cer-call/command-request"
+ call,ok:=agentrun.PendingCommandRequest(run);if !ok{t.Fatal("no pending CER")}
+ if textMode!=strings.HasPrefix(call.CallID,agentchat.RunCommandTextPrefix){t.Fatal("wrong proposal lane")}
+ endpoint:="/api/agent/runs/"+spec.RunID+"/tools/"+call.CallID+"/command-request"
  type view struct{
   Revision uint64 `json:"revision"`
   Digest string `json:"arguments_sha256"`
