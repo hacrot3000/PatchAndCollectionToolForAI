@@ -99,10 +99,45 @@ func(s *Store) commandRequestCapacityLocked()error{
 	entries,err:=os.ReadDir(s.dir);if err!=nil{return err}
 	count:=0
 	for _,e:=range entries{
-		if strings.Contains(e.Name(),".cer.")&&strings.HasSuffix(e.Name(),".json"){count++}
+		if strings.Contains(e.Name(),".cer.")&&strings.HasSuffix(e.Name(),".json"){
+			// A completed canonical admission is the durable copy of the
+			// exact outbound bytes. Recover a sidecar left by a crash between
+			// canonical admission and private cleanup. Never evict pending,
+			// unknown or unmatched evidence merely to make quota available.
+			if s.reclaimAdmittedCommandRequestLocked(e.Name()){continue}
+			count++
+		}
 	}
 	if count>=maxCommandRequestJournals{return errors.New("private command request quota reached; delete resolved conversations before new requests")}
 	return nil
+}
+
+func(s *Store) reclaimAdmittedCommandRequestLocked(name string)bool{
+	id,hash,ok:=strings.Cut(strings.TrimSuffix(name,".json"),".cer.")
+	if !ok||!validID(id)||len(hash)!=64{return false}
+	x,err:=s.readLocked(id)
+	if err!=nil||!s.matchesProject(x){return false}
+	for _,call:=range x.ToolCalls{
+		if call.Name!=commandrequest.ToolName||call.Status!="done"||
+			!ValidCommandRequestRecord(call,x.History)||filepath.Base(s.commandRequestPath(id,call.CallID))!=name{continue}
+		j,err:=s.readCommandRequestLocked(id,call.CallID)
+		if err!=nil||j.Ledger.SubmissionDigest==""||j.ArgumentsSHA256!=call.ArgumentsSHA256||
+			BodyDigest(j.SealedResult)!=j.Ledger.SubmissionDigest||string(j.SealedResult)!=call.Result{return false}
+		// Revalidate every binding against the original proposal before
+		// removing private raw console or persisted masking literals.
+		for _,h:=range x.History{
+			if h.Type!="function_call"||h.CallID!=call.CallID{continue}
+			req,err:=commandrequest.Parse(h.Arguments)
+			if err!=nil||!commandRequestJournalValid(j,x,req,call.ArgumentsSHA256,call.CallID){return false}
+			if err=s.syncDirectory();err!=nil{return false}
+			if err=os.Remove(s.commandRequestPath(id,call.CallID));err!=nil{return false}
+			// Cleanup is optional; a failed directory sync can leave the
+			// already-admitted private copy after a crash, never a replay.
+			_ = s.syncDirectory()
+			return true
+		}
+	}
+	return false
 }
 
 func(s *Store) readCommandRequestLocked(id,callID string)(CommandRequestJournal,error){
@@ -242,7 +277,13 @@ func(s *Store) AdmitCommandRequestResult(id,owner,callID,submissionDigest string
 			if !ValidCommandRequestRecord(x.ToolCalls[i],x.History){return ErrInvalidSession}
 			x.AppendEvent("command_result_reviewed","waiting_tool",callID,"explicit_send")
 			saved,err=s.saveSessionLocked(x,x.Revision)
-			return err
+			if err!=nil{return err}
+			// At this point the canonical journal owns the exact sealed
+			// result; provider reconciliation uses that copy, not raw output.
+			// Best-effort cleanup must not turn a successful CAS into a
+			// failed admission. Quota recovery handles crash leftovers.
+			s.reclaimAdmittedCommandRequestLocked(filepath.Base(s.commandRequestPath(id,callID)))
+			return nil
 		}
 		return ErrInvalidSession
 	})
