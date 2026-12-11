@@ -10,6 +10,7 @@ import (
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
+	"bletonfc/vscode_tasks_menu/internal/commandrequest"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
@@ -330,7 +331,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		if sibling.Name != "taskdeck_submit_patch" && sibling.Name != uce.ToolName && !agentHistoryCallIsUCE(x.History, sibling.CallID) && !agentCanDeliverRejectedToolCall(x, sibling) && !agentchat.ValidUserDecisionRecord(sibling,x.History) {
 			return agentDeliverResult{}, agentContinueError{409, "unsupported tool has no source call"}
 		}
-		if !sibling.TextFallback && sibling.Status == "done" {
+		if !sibling.TextFallback && sibling.Status == "done" && sibling.Name != commandrequest.ToolName {
 			sibling.Result = s.agentPrepareUCEPostState(owner, x.ID, sibling,func(proof *ucePostState){
 				agentRecordNativeSourceChange(&x,sibling,proof)
 			})
@@ -343,7 +344,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		// egress and strands the same denial on every scheduler tick.
 		// BuildResponsesRequest compacts UCE call/output pairs at wire time.
 		// For a stateful delta or a tool-disabled model, send the full denial.
-		if sibling.Status != "rejected" {
+		if sibling.Status != "rejected" && sibling.Name != commandrequest.ToolName {
 			if compact := s.agentUCEProviderFeedback(owner, x.ID, sibling, x.History); compact != "" && len(compact) <= agentPatchFeedbackLimit {
 				sibling.Result = compact
 				x.ToolCalls[i].Result = compact
@@ -356,6 +357,9 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		// keep their original limits.
 		if sibling.Name == agentchat.AskUserToolName && sibling.Status == "done" && agentchat.ValidAskUserRecord(sibling, x.History) {
 			feedbackLimit = agentchat.MaxAskUserResultBytes
+		}
+		if sibling.Name == commandrequest.ToolName && agentchat.ValidCommandRequestRecord(sibling,x.History) {
+			feedbackLimit = commandrequest.MaxSubmissionBytes
 		}
 		if output == "" || len(output) > feedbackLimit {
 			return agentDeliverResult{}, agentContinueError{409, "tool feedback is missing or too large"}
@@ -376,7 +380,8 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	// actual recovery/plan facts may vary between these otherwise equal turns.
 	if agentchat.ValidAutomationPermissionRecord(call,x.History) ||
 		agentchat.ValidDatabasePermissionRecord(call,x.History) ||
-		(call.Name == agentchat.AskUserToolName && call.Status == "done") {
+		(call.Name == agentchat.AskUserToolName && call.Status == "done") ||
+		agentchat.ValidCommandRequestRecord(call,x.History) {
 		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, "")
 	} else {
 		currentInstructions += s.agentRetireKnownFailedPatches(ctx, &x, identity, call.CallID)
