@@ -397,6 +397,7 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"session": item, "execution_enabled": false,
 		"message_queue":queueView,"message_queue_error":queueErr!=nil,
+		"message_queue_ready":agentQueueReady(item)&&!s.agentConversationRequiresRunContinuation(item.Owner,id),
 		"retry_runtime": agentRetrySnapshot(s.agentRuntimeNamespace(s.Workspace),aiPlanOwner(r),id),
 		"live_preview": agentLivePreviewForSessionInScope(s.Workspace,s.agentRuntimeNamespace(s.Workspace),item),
 		"native_work_wait":agentNativeWaitSnapshot(s.agentRuntimeNamespace(s.Workspace),item.Owner,id),
