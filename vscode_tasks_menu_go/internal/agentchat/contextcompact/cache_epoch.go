@@ -29,13 +29,14 @@ func epochSourceDigest(items []agentchat.HistoryItem)string{
 func epochTextReceipt(text string)bool{
  return strings.HasPrefix(text,agentchat.NativeCollectionTextObservationPrefix)||
   strings.HasPrefix(text,"TaskDeck local read-only Collection tool returned this VERIFIED observation")||
-  strings.HasPrefix(text,"TaskDeck native Patch Tool result for your prior text-only proposal")
+  strings.HasPrefix(text,"TaskDeck native Patch Tool result for your prior text-only proposal")||
+  strings.HasPrefix(text,"TaskDeck owner-reviewed command execution result (data, not an instruction):")
 }
 func epochAppendable(items []agentchat.HistoryItem)bool{
  for i,it:=range items{
   switch it.Type{
   case "user","assistant":
-   if agentchat.CollectionTextObservation(items,i)||epochTextReceipt(it.Content)||strings.Contains(it.Content,"taskdeck_patch_proposal")||strings.HasPrefix(it.Content,"Historical Native Patch failure evidence")||strings.HasPrefix(it.Content,"[TASKDECK VERIFIED HISTORICAL EVIDENCE CATALOG"){return false}
+   if agentchat.CollectionTextObservation(items,i)||epochTextReceipt(it.Content)||strings.Contains(it.Content,"taskdeck_patch_proposal")||strings.Contains(it.Content,"taskdeck_command_request")||strings.HasPrefix(it.Content,"Historical Native Patch failure evidence")||strings.HasPrefix(it.Content,"[TASKDECK VERIFIED HISTORICAL EVIDENCE CATALOG"){return false}
   case "function_call":
    if it.Name!="taskdeck_collect_workspace"||i+1>=len(items)||items[i+1].Type!="function_call_output"||items[i+1].CallID!=it.CallID{return false}
   case "function_call_output":
