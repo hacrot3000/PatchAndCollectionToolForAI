@@ -1,6 +1,10 @@
 package agentchat
 
-import "errors"
+import (
+ "errors"
+ "strings"
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
+)
 
 var (
 	ErrProviderCapabilityMismatch = errors.New("provider model cannot represent required run context")
@@ -43,6 +47,7 @@ type ToolSupport struct {
 	CompactCollection   bool
 	DatabaseTools bool
 	CommandRequestTool bool
+	CommandRequestText bool
 }
 
 type ProviderToolSupportProvider interface {
@@ -93,6 +98,10 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	options.EnableCompactCollectionTool = tools.CompactCollection
 	options.EnableDatabaseTools = tools.DatabaseTools
 	options.EnableCommandRequestTool = tools.CommandRequestTool
+	// Verify the immutable snapshot above, then project synthetic reviewed
+	// pairs only for provider transport. Never modify canonical run history.
+	history,err=ProjectRunCommandTextHistory(history)
+	if err!=nil{return nil,err}
 	if !model.ToolCalling && (options.EnablePatchTool || options.EnableEditTool || options.EnableCollectionTool || options.EnableDatabaseTools || options.EnableCommandRequestTool || historyRequiresTools(history) || historyRequiresTools(options.Next)) {
 		return nil, ErrProviderCapabilityMismatch
 	}
@@ -121,7 +130,12 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	}
 	// A status-only check is not a command proposal opportunity.
 	for i:=len(options.Next)-1;i>=0;i--{
-		if options.Next[i].Type=="user"{if IsStandaloneStatusCheckMessage(options.Next[i].Content){options.EnableCommandRequestTool=false};break}
+		if options.Next[i].Type=="user"&&!strings.HasPrefix(options.Next[i].Content,commandrequest.TextReceiptPrefix){if IsStandaloneStatusCheckMessage(options.Next[i].Content){options.EnableCommandRequestTool=false;tools.CommandRequestText=false};break}
+	}
+	if !tools.CommandRequestText{
+		lines:=strings.Split(options.Instructions,"\n");kept:=lines[:0]
+		for _,line:=range lines{if !strings.HasPrefix(line,commandrequest.TextGuidancePrefix){kept=append(kept,line)}}
+		options.Instructions=strings.Join(kept,"\n")
 	}
 	options.Mode = Stateless
 	options.PreviousResponseID = ""
