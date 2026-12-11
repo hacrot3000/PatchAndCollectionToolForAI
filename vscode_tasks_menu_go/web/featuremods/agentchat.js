@@ -199,7 +199,7 @@ agentCSS.textContent=[
 'html[data-taskmenu-theme="light"] .agentchat-attachments-popup{background:#fff;color:#17283a;border-color:#bac8d8}',
 'html[data-taskmenu-theme="light"] .agentchat-attachment-preview-full{background:#f5f8fc;border-color:#bac8d8}',
 '.agentchat-cer-target{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;padding:7px 9px;border:1px solid #71839b;border-radius:5px;background:#182638;min-width:0}.agentchat-cer-target[data-target-type="local"]{border-color:#328d79;background:#143c36;color:#b8f4e1}.agentchat-cer-target[data-target-type="ssh"]{border-color:#bc8d48;background:#3e3020;color:#ffe0a8}.agentchat-cer-target-badge{font-size:11px;font-weight:800;letter-spacing:.05em;border:1px solid currentColor;border-radius:4px;padding:2px 5px;flex:none}.agentchat-cer-target-name{font-size:13px;font-weight:700;min-width:0;overflow-wrap:anywhere}.agentchat-cer-target-meta{font-size:11px;opacity:.85;margin-left:auto;white-space:nowrap}',
-'.agentchat-cer-policy{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:2px 8px;min-width:0;cursor:pointer}.agentchat-window .agentchat-cer-policy input[type="checkbox"]{appearance:auto;box-sizing:border-box;width:16px;min-width:16px;max-width:16px;height:16px;padding:0;margin:1px 0 0;justify-self:start;align-self:start;accent-color:#438ae0}.agentchat-cer-policy-title{font-size:12px;font-weight:600;line-height:17px}.agentchat-cer-notice:empty{display:none}.agentchat-question-actions.agentchat-cer-batch-actions{flex-wrap:nowrap;align-items:center;min-width:0;max-width:100%;overflow-x:auto}.agentchat-cer-batch-actions>button{flex:0 0 auto;white-space:nowrap}',
+'.agentchat-cer-policy{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:2px 8px;min-width:0;cursor:pointer}.agentchat-window .agentchat-cer-policy input[type="checkbox"]{appearance:auto;box-sizing:border-box;width:16px;min-width:16px;max-width:16px;height:16px;padding:0;margin:1px 0 0;justify-self:start;align-self:start;accent-color:#438ae0}.agentchat-cer-policy-title{font-size:12px;font-weight:600;line-height:17px}.agentchat-cer-notice:empty{display:none}.agentchat-cer-progress:empty{display:none}.agentchat-cer-progress{display:flex;flex-direction:column;gap:4px;border:1px solid #65758a;border-radius:6px;padding:8px;min-width:0}.agentchat-cer-progress-heading{font-size:12px}.agentchat-cer-progress-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12px}.agentchat-cer-progress-name{min-width:0;overflow-wrap:anywhere}.agentchat-cer-progress-state{flex:none;font-weight:600}.agentchat-cer-progress-row[data-status=running] .agentchat-cer-progress-state{color:#438ae0}.agentchat-cer-progress-row[data-status=success] .agentchat-cer-progress-state{color:#22865b}.agentchat-cer-progress-row[data-status=failed] .agentchat-cer-progress-state{color:#d9534f}.agentchat-question-actions.agentchat-cer-batch-actions{flex-wrap:nowrap;align-items:center;min-width:0;max-width:100%;overflow-x:auto}.agentchat-cer-batch-actions>button{flex:0 0 auto;white-space:nowrap}',
 'html[data-taskmenu-theme="light"] .agentchat-cer-target{background:#edf3fa;color:#223650;border-color:#9aacc0}html[data-taskmenu-theme="light"] .agentchat-cer-target[data-target-type="local"]{background:#e7f7ef;color:#155c47;border-color:#66a994}html[data-taskmenu-theme="light"] .agentchat-cer-target[data-target-type="ssh"]{background:#fff2dd;color:#804b12;border-color:#c99a55}',
 '.agentchat-questions{display:flex;flex-direction:column;gap:10px;margin:8px 0}.agentchat-question{min-width:0;border:1px solid #65758a;border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px}.agentchat-question legend{font-weight:650;max-width:100%;white-space:normal;overflow-wrap:anywhere}.agentchat-question-choice{display:flex;align-items:flex-start;gap:8px;cursor:pointer}.agentchat-question-choice input{flex:none;margin-top:3px}.agentchat-question-text{display:flex;flex-direction:column;gap:4px}.agentchat-question-text textarea{box-sizing:border-box;width:100%;resize:vertical;font:inherit;min-height:64px;color:inherit;background:transparent;border:1px solid #65758a;border-radius:4px;padding:6px}.agentchat-question-actions{display:flex;flex-wrap:wrap;gap:8px}.agentchat-question-summary{display:flex;flex-direction:column;gap:4px;white-space:pre-wrap;overflow-wrap:anywhere}',
 '.agentchat-attachment-card{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 8px;padding:6px 8px;border:1px solid #465365;border-radius:6px;font-size:11px}',
@@ -1845,7 +1845,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  box.append(notice,body);
  let state=null,busy=false,sent=false,executionPending=false,pollTimer=null,loadGeneration=0,pollFailures=0;
  let autoControl=null,localBatch=null,cancelWanted=false,cancelBusy=false,cancelPhase='',cancelTarget='';
- const live=agentEl('div','agentchat-question-actions');box.insertBefore(live,body);
+ const live=agentEl('div','agentchat-cer-progress');
  function schedulePoll(){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,1200);}
  async function pollExecution(){
   pollTimer=null;if(!box.isConnected)return;
@@ -1886,9 +1886,25 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   syncAutoControl(current);
   if(cancelWanted&&!cancelBusy&&!cancelPhase&&current.auto_batch_id&&current.auto_batch_id===cancelTarget)void cancelAuto(current);
   live.replaceChildren();
-  const v=current.blocks.find(v=>v.status==='running');
+  const blocks=current.blocks||[];
+  const v=blocks.find(v=>v.status==='running');
+  if(!executionPending&&!autoIdentity(current)&&!v)return;
+  // This snapshot is read from the server while the execute POST is still
+  // outstanding. Never infer that a pending block has already started.
+  const phase=autoIdentity(current)?autoPhase(current):'running';
+  const resolved=blocks.filter(b=>!['pending','running'].includes(b.status)).length;
+  const heading=phase==='sending'||phase==='too_late'?'Sending results…':phase==='cancelled'?'Auto-send cancelled':'Executing commands';
+  live.append(agentEl('strong','agentchat-cer-progress-heading',heading+' · '+resolved+'/'+blocks.length));
+  const labels={pending:'Pending',running:'Running',success:'Completed',failed:'Failed',unknown:'Unknown',rejected:'Rejected',cancelled:'Cancelled',not_started:'Not started'};
+  for(let index=0;index<blocks.length;index++){
+   const block=blocks[index];
+   const row=agentEl('div','agentchat-cer-progress-row');row.dataset.status=block.status;
+   const label=agentEl('span','agentchat-cer-progress-name','Block '+(index+1)+' · '+block.block.title);
+   const detail=block.status==='running'?' · '+Math.floor((block.elapsed_ms||0)/1000)+'s':block.exit_code!==undefined&&block.exit_code!==null?' · exit '+block.exit_code:'';
+   const status=agentEl('span','agentchat-cer-progress-state',(labels[block.status]||String(block.status))+detail);
+   row.append(label,status);live.append(row);
+  }
   if(!v)return;
-  live.append(agentEl('span','agentchat-tool-summary',v.block.title+' · '+Math.floor((v.elapsed_ms||0)/1000)+'s'+(v.cancel_requested?' · cancellation requested':'')));
   if(v.can_cancel&&!v.cancel_requested&&!autoIdentity(current)){
    const stop=agentButton('Cancel running command',async()=>{
     if(!window.confirm('Request cancellation of this command? Remote or detached processes may continue. Remaining batch blocks will not be launched after cancellation is observed.'))return;
@@ -1917,7 +1933,8 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(executionPending)schedulePoll();
   for(const b of body.querySelectorAll('button'))b.disabled=true;
   if(auto){for(const el of body.querySelectorAll('input,textarea,select'))el.disabled=true;syncAutoControl();}
-  notice.textContent=a.action.startsWith('execute')?'Executing approved script(s). The server retains execution if this tab closes.':'Saving review…';
+  notice.textContent=a.action.startsWith('execute')?'Executing approved script(s).':'Saving review…';
+  if(executionPending)showLive(state);
   try{
    if(a.action==='send'){
     // One explicit Send click, one immutable outbound note. The preview
@@ -1943,18 +1960,24 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
     return;
    }
-   const result=await request(a);
+   const resultPromise=request(a);
+   // Refresh promptly after dispatch, then continue normal timed polling.
+   // The server may not have registered the batch yet; Pending is honest.
+   if(executionPending){if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}void pollExecution();}
+   const result=await resultPromise;
    if(auto&&!Array.isArray(result?.blocks)){
-    sent=true;notice.textContent='Results submitted.';agentCommandRequestDrafts.delete(key);
+    sent=true;live.replaceChildren();notice.textContent='Results submitted.';agentCommandRequestDrafts.delete(key);
     if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
     return;
    }
    state=result;
+   const wasCancelled=auto&&cancelTarget===localBatch?.id&&cancelPhase==='cancelled';
    if(auto){localBatch=null;cancelWanted=false;cancelPhase='';}
    if(a.action==='edit')draft.scripts.delete(a.block_id);
    if(a.action==='review_console')draft.reviews.delete(a.block_id);
    if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);
    executionPending=false;loadGeneration++;busy=false;draw();
+   if(wasCancelled)notice.textContent='Auto-send cancelled. Results retained for manual Send.';
    // Only an explicitly executed batch requests a jump. Background polls,
    // editing and refreshing must continue preserving the reading position.
    if(a.action==='execute_all'&&agentActive===session.id&&!state.blocks?.some(v=>v.status==='running'))agentScrollToLatest(session.id);
@@ -2082,7 +2105,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    batch.append(all);
    rejectAll=agentButton('Reject all pending',()=>{if(window.confirm('Reject every remaining pending block?'))action({action:'reject_all',note:''});});
   }
-  body.append(batch);
+  body.append(live,batch);
   const notes=agentEl('textarea');notes.rows=4;notes.value=draft.note;notes.readOnly=!!state.sealed;notes.placeholder='Additional notes for AI';
   const noteLabel=agentEl('label','agentchat-question-text','Additional notes');noteLabel.append(notes);body.append(noteLabel);
   const hasUnsavedReview=()=>[...body.querySelectorAll('[data-cer-review-dirty]')].some(n=>n.dataset.cerReviewDirty==='true');
