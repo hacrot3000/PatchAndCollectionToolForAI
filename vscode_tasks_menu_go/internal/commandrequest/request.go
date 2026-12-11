@@ -167,12 +167,14 @@ type Scope struct {
 	SessionID string
 	CallID string
 	TargetRevision string
+	TargetLabel string // private immutable human-reviewed executor label
 }
 
 func (s Scope) Validate() error {
 	for _, v := range []string{s.Owner,s.ProjectID,s.Workspace,s.Generation,s.SessionID,s.CallID,s.TargetRevision} {
 		if !validText(v, 4096) { return errors.New("incomplete execution scope") }
 	}
+	if s.TargetLabel!=""&&!validText(s.TargetLabel,4096){return errors.New("invalid target label")}
 	return nil
 }
 
