@@ -23,6 +23,7 @@ class Element{
  querySelectorAll(selector){
   const matches=n=>{
    if(selector==='button'||selector==='textarea')return n.tag===selector;
+   if(selector==='input,textarea,select')return ['input','textarea','select'].includes(n.tag);
    if(selector==='textarea[data-cer-script]')return n.tag==='textarea'&&'cerScript' in n.dataset;
    if(selector==='button[data-cer-outbound]')return n.tag==='button'&&'cerOutbound' in n.dataset;
    if(selector==='[data-cer-policy]')return 'cerPolicy' in n.dataset;
@@ -136,4 +137,49 @@ for(const failure of [false,true])test(failure?'SSH unknown result sends directl
 
  assert.equal(requests.filter(a=>a.action==='execute').length,1);
  assert.equal(requests.filter(a=>a.action==='send').length,1);
+});
+
+
+for(const cancel of [false,true])test(cancel?'combined execute/send cancels future blocks without interrupting current':'combined execute/send uses one approval and no extra confirmation',async()=>{
+ const b={id:'one',title:'First',target:{type:'local'},shell:'sh',script:'printf one',timeout_seconds:10,capture:{mode:'full'}};
+ const state={title:'Batch',reason:'Fixture',revision:1,arguments_sha256:'args',ready_to_send:false,sealed:false,blocks:[{block:b,status:'pending',target_label:'Local',can_execute:true,review_digest:'one'},{block:{...b,id:'two'},status:'pending',target_label:'Local',can_execute:true,review_digest:'two'}]};
+ let finish;
+ const posts=[];let confirms=0,refreshes=0;
+ const session={id:'batch-session',status:'waiting_tool'};
+ const endpoint='/api/agent/sessions/batch-session/tools/batch-call/command-request';
+ const ctx={Map,Set,JSON,Array,Object,String,Boolean,Number,Math,Date,encodeURIComponent,
+  agentActive:session.id,agentSessionBusy:()=>false,agentHasRecordedToolOutput:()=>false,
+  agentEl:(...a)=>new Element(...a),agentButton:(label,fn)=>{const n=new Element('button','',label);n.onclick=fn;return n;},
+  agentOption:(v,l)=>{const n=new Element('option','',l);n.value=v;return n;},agentToolIO:(l,v)=>new Element('pre','',l+' '+v),
+  window:{confirm:()=>{confirms++;return true;}},setTimeout:()=>1,clearTimeout:()=>{},
+  selectAgentSession:async()=>{refreshes++;},agentApp:{jsonFetch:async(url,opts)=>{
+   if(!opts)return clone(state);
+   const a=JSON.parse(opts.body);posts.push(a);
+   if(url===endpoint+'-cancel'){
+    assert.equal(a.batch_id,state.auto_batch_id);assert.equal(a.confirm_cancel,true);
+    state.auto_batch_phase='cancelled';return {auto_batch_phase:'cancelled'};
+   }
+   assert.equal(url,endpoint);assert.equal(a.action,'execute_all_send');
+   assert.equal(a.confirm_execution,true);assert.equal(a.confirm_external,true);
+   assert.deepEqual(a.review_digests,{one:'one',two:'two'});assert.equal(a.note,'batch note');
+   state.auto_batch_id=a.batch_id;state.auto_batch_phase='running';state.blocks[0].status='running';
+   return new Promise(resolve=>{finish=()=>{
+    delete state.auto_batch_id;delete state.auto_batch_phase;
+    state.blocks[0].status='success';state.blocks[0].can_execute=false;state.revision++;
+    if(cancel)resolve(clone(state));else resolve({session_id:session.id,status:'idle'});
+   };});
+  }}
+ };
+ vm.runInNewContext(source.slice(start,end)+'\nthis.render=renderAgentCommandRequest;',ctx);
+ const card=ctx.render(session,{call_id:'batch-call'},{status:'pending'},new Element('div'));await tick();
+ walk(card).find(n=>n.placeholder==='Additional notes for AI').input('batch note');
+ const startButton=button(card,'Execute all & send after finish');assert.ok(startButton);assert.equal(startButton.disabled,false);
+ const running=startButton.onclick();await tick();
+ assert.equal(startButton.textContent,'Cancel auto-send');assert.equal(startButton.disabled,false);
+ if(cancel){await startButton.onclick();assert.match(startButton.textContent,/cancelled/);}
+ finish();await running;await tick();
+ assert.equal(confirms,0,'combined action requires no extra confirmation');
+ assert.equal(posts.length,cancel?2:1,'no second execute or send HTTP action');
+ if(cancel){assert.equal(state.blocks[1].status,'pending');assert.equal(refreshes,0);assert.ok(button(card,'Send results to AI'));}
+ else assert.equal(refreshes,1);
 });
