@@ -183,3 +183,58 @@ for(const cancel of [false,true])test(cancel?'combined execute/send cancels futu
  if(cancel){assert.equal(state.blocks[1].status,'pending');assert.equal(refreshes,0);assert.ok(button(card,'Send results to AI'));}
  else assert.equal(refreshes,1);
 });
+
+for(const switchChat of [false,true])test(switchChat?'CER batch completion never scrolls another conversation':'CER target badges, compact policy and one post-batch scroll',async()=>{
+ const localBlock={id:'local',title:'Inspect local',target:{type:'local'},shell:'bash',script:'printf local',timeout_seconds:10,capture:{mode:'full'}};
+ const sshBlock={...localBlock,id:'remote',title:'Inspect remote',target:{type:'ssh',profile_id:'m3'},script:'printf remote',timeout_seconds:70};
+ const state={title:'Batch',reason:'Fixture',revision:1,arguments_sha256:'args',ready_to_send:false,sealed:false,blocks:[
+  {block:localBlock,status:'pending',target_label:'Local workspace',can_execute:true,review_digest:'local-digest'},
+  {block:sshBlock,status:'pending',target_label:'SSH: m3-local1 (root@m3-local1:22)',can_execute:true,review_digest:'remote-digest'}
+ ]};
+ const session={id:'cer-batch',status:'waiting_tool'};
+ const jumps=[],posts=[];let finish;
+ const ctx={Map,Set,JSON,Array,Object,String,Boolean,Number,Math,encodeURIComponent,
+  agentActive:session.id,agentSessionBusy:()=>false,agentHasRecordedToolOutput:()=>false,
+  agentEl:(...a)=>new Element(...a),agentButton:(label,fn)=>{const n=new Element('button','',label);n.onclick=fn;return n;},
+  agentOption:(v,l)=>{const n=new Element('option','',l);n.value=v;return n;},agentToolIO:(l,v)=>new Element('pre','',l+' '+v),
+  agentScrollToLatest:id=>jumps.push(id),
+  window:{confirm:()=>true},setTimeout:()=>1,clearTimeout:()=>{},
+  agentApp:{jsonFetch:async(url,opts)=>{
+   if(!opts)return clone(state);
+   const a=JSON.parse(opts.body);posts.push(a);
+   assert.equal(a.action,'execute_all');assert.equal(a.confirm_execution,true);
+   assert.deepEqual(a.review_digests,{local:'local-digest',remote:'remote-digest'});
+   return new Promise(resolve=>{finish=()=>{
+    state.blocks=state.blocks.map(v=>({...v,status:'success',can_execute:false}));
+    state.revision++;state.ready_to_send=true;resolve(clone(state));
+   };});
+  }}
+ };
+ vm.runInNewContext(source.slice(start,end)+'\nthis.render=renderAgentCommandRequest;',ctx);
+ const card=ctx.render(session,{call_id:'batch-call'},{status:'pending'},new Element('div'));await tick();
+ const targets=walk(card).filter(n=>n.className==='agentchat-cer-target');
+ assert.equal(targets.length,2);
+ assert.equal(targets[0].dataset.targetType,'local');
+ assert.equal(targets[0].children[0].textContent,'LOCAL');
+ assert.equal(targets[1].dataset.targetType,'ssh');
+ assert.equal(targets[1].children[0].textContent,'SSH');
+ assert.equal(targets[1].children[1].textContent,state.blocks[1].target_label);
+ assert.equal(targets[1].children[2].textContent,'bash · 70s');
+ const policies=walk(card).filter(n=>n.className==='agentchat-cer-policy');
+ assert.equal(policies.length,2);
+ for(const p of policies){
+  assert.equal(p.tag,'label');assert.equal(p.children.length,3);
+  assert.equal(p.children[0].type,'checkbox');
+  assert.equal(p.children[1].textContent,'Stop on error (dependent commands)');
+  assert.match(p.children[2].textContent,/shell -e/);
+ }
+ await click(card,'Refresh request');
+ assert.deepEqual(jumps,[],'refresh must not jump to latest');
+ const executing=button(card,'Execute all pending').onclick();await tick();
+ assert.equal(posts.length,1);assert.deepEqual(jumps,[],'no jump before execution finishes');
+ if(switchChat)ctx.agentActive='another-conversation';
+ finish();await executing;await tick();
+ assert.deepEqual(jumps,switchChat?[]:[session.id]);
+ assert.equal(button(card,'Execute all pending'),undefined);
+ assert.ok(button(card,'Send results to AI'));
+});
