@@ -178,7 +178,6 @@ func(s *Server) commandRequestExecute(ctx context.Context,store *agentchat.Store
 	if err:=s.sharedCERAdmission(ctx,x.Owner,e.Block.Target);err!=nil{return j,err}
 	t:=s.commandRequestResolve(base,e.Block)
 	if !t.Available||t.Scope!=e.Scope{return j,errors.New("execution target changed; reject and request a fresh proposal")}
-	var err error
 	j,err=store.MutateCommandRequest(x.ID,x.Owner,base.CallID,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
 		_,err:=l.Begin(id,t.Scope,l.Revision,digest,time.Now());return nil,err
 	})
