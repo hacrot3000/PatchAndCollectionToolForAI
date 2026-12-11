@@ -28,6 +28,7 @@ func(b SharedBinding)Validate()error{
 type SharedTarget struct{
  Target Target `json:"target"`
  Label string `json:"label"`
+ Name string `json:"name,omitempty"`
  Revision string `json:"revision"`
 }
 type SharedResolution struct{
@@ -41,7 +42,7 @@ func(r SharedResolution)Validate(b SharedBinding)error{
  if b.Validate()!=nil||r.Version!=SharedProtocolVersion||r.Binding!=b||!identifier.MatchString(r.Generation)||r.Local.Target!=(Target{Type:"local"})||!validText(r.Local.Label,4096)||!identifier.MatchString(r.Local.Revision)||len(r.SSH)>32{return errors.New("invalid shared executor resolution")}
  seen:=map[string]bool{}
  for _,t:=range r.SSH{
-  if t.Target.Type!="ssh"||!identifier.MatchString(t.Target.ProfileID)||seen[t.Target.ProfileID]||!validText(t.Label,4096)||!identifier.MatchString(t.Revision){return errors.New("invalid shared SSH resolution")}
+  if t.Target.Type!="ssh"||!identifier.MatchString(t.Target.ProfileID)||seen[t.Target.ProfileID]||!validText(t.Label,4096)||!validText(t.Name,128)||!identifier.MatchString(t.Revision){return errors.New("invalid shared SSH resolution")}
   seen[t.Target.ProfileID]=true
  }
  return nil
