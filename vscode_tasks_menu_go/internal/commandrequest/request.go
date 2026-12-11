@@ -171,6 +171,7 @@ type Scope struct {
 	RunID string `json:",omitempty"`
 	AttemptID string `json:",omitempty"`
 	SnapshotID string `json:",omitempty"`
+	SharedProjectID string `json:",omitempty"`
 }
 
 func (s Scope) Validate() error {
@@ -178,6 +179,7 @@ func (s Scope) Validate() error {
 		if !validText(v, 4096) { return errors.New("incomplete execution scope") }
 	}
 	if s.TargetLabel!=""&&!validText(s.TargetLabel,4096){return errors.New("invalid target label")}
+	if s.SharedProjectID!=""&&!identifier.MatchString(s.SharedProjectID){return errors.New("invalid shared project binding")}
 	if s.RunID!=""||s.AttemptID!=""||s.SnapshotID!=""{
 		for _,v:=range []string{s.RunID,s.AttemptID,s.SnapshotID}{if !validText(v,256){return errors.New("incomplete run execution scope")}}
 	}
