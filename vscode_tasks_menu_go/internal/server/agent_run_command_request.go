@@ -132,12 +132,12 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
   if j,err:=c.manager.ReadRunCommandRequest(c.binding);err==nil{
    recover:=false
    for _,e:=range j.Ledger.Entries{if e.Status==commandrequest.Running{active,_:=s.cerActiveState(e);recover=recover||!active}}
-   if !recover{writeJSON(w,200,s.commandRequestViewEnabled(c.base,runCERView(j),c.enabled));return}
+   if !recover{writeJSON(w,200,s.cerAddLiveTail(r,runCERView(j),s.commandRequestViewEnabled(c.base,runCERView(j),c.enabled)));return}
   }
  }
  release,locked:=s.lockAgentTurn(owner,c.session.ID)
  if locked{defer release()}else{
-  if r.Method==http.MethodGet{if j,err:=c.manager.ReadRunCommandRequest(c.binding);err==nil{writeJSON(w,200,s.commandRequestViewEnabled(c.base,runCERView(j),false));return}}
+  if r.Method==http.MethodGet{if j,err:=c.manager.ReadRunCommandRequest(c.binding);err==nil{writeJSON(w,200,s.cerAddLiveTail(r,runCERView(j),s.commandRequestViewEnabled(c.base,runCERView(j),false)));return}}
   http.Error(w,"conversation busy",409);return
  }
  c,err=s.resolveRunCER(r.Context(),owner,runID,callID);if err!=nil{http.Error(w,"run binding changed",409);return}
@@ -154,7 +154,7 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
   }
  }
  view:=func(){writeJSON(w,200,s.commandRequestViewEnabled(c.base,runCERView(j),c.enabled))}
- if r.Method==http.MethodGet{view();return}
+ if r.Method==http.MethodGet{writeJSON(w,200,s.cerAddLiveTail(r,runCERView(j),s.commandRequestViewEnabled(c.base,runCERView(j),c.enabled)));return}
  var a commandRequestAction
  d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,512<<10));d.DisallowUnknownFields()
  var extra any
