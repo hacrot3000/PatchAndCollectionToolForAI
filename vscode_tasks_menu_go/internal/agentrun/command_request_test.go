@@ -80,3 +80,19 @@ func TestRunCommandRequestInterruptedNeverReplays(t *testing.T){
  if json.Unmarshal([]byte(out.Content),&submitted)!=nil||submitted.Results[0].Status!=commandrequest.Unknown||submitted.Results[0].ExecutedScript!=""{t.Fatal("invalid unknown receipt")}
  if _,err=m.ContinueWithCommandRequestResult(b,digest,"next",nil);err!=nil{t.Fatal(err)}
 }
+
+
+func TestRunCommandRequestActualWireProof(t *testing.T){
+ _,r,b,_:=runCommandFixture(t)
+ if RunCommandRequestAdvertised(r){t.Fatal("bare history is not advertisement")}
+ c,_:=PendingCommandRequest(r)
+ payload,_:=json.Marshal(map[string]any{"call_id":c.CallID,"name":c.Name,"arguments":c.Arguments,"command_request_advertised":true})
+ event:=Event{RunID:b.RunID,AttemptID:b.AttemptID,ProviderID:r.Spec.ProviderID,Type:agentchat.RunEventToolCall,Payload:payload}
+ r.Events=[]Event{event}
+ if !RunCommandRequestAdvertised(r){t.Fatal("exact final event refused")}
+ r.Events[0].AttemptID="old"
+ if RunCommandRequestAdvertised(r){t.Fatal("stale attempt accepted")}
+ r.Events[0]=event
+ r.Events=append(r.Events,event)
+ if RunCommandRequestAdvertised(r){t.Fatal("ambiguous repeated proof accepted")}
+}
