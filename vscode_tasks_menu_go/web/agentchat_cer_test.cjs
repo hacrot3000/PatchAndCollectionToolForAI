@@ -91,7 +91,15 @@ for(const failure of [false,true])test(failure?'SSH unknown result sends directl
  assert.equal(requests.length,1,'shared renderer must consult the authenticated endpoint');
  const batchRow=walk(card).find(n=>n.className.split(' ').includes('agentchat-cer-batch-actions'));
  assert.ok(batchRow,'single batch action row');
- assert.deepEqual(batchRow.children.map(n=>n.textContent),['Execute all pending','Execute all & send after finish','Reject all pending','Refresh request']);
+ assert.deepEqual(batchRow.children.map(n=>n.textContent),failure?['Execute all pending','Execute all & send after finish','Reject all pending','Refresh request']:['Save edited script','Execute','Execute & auto send','Reject','Refresh request']);
+ if(!failure){
+  const fields=walk(card).filter(n=>n.tag==='fieldset');
+  assert.equal(fields.length,1);
+  assert.ok(fields[0].children.includes(batchRow),'single command has one action row inside its review');
+  assert.ok(walk(fields[0]).some(n=>n.placeholder==='Additional notes for AI'));
+  assert.equal(button(card,'Execute all pending'),undefined);
+  assert.equal(button(card,'Reject all pending'),undefined);
+ }
  assert.ok(batchRow.children.every(n=>n.tag==='button'),'no notes interrupt the button row');
  for(const removed of ['Command Execution Request','Review each exact script and target. Execute and Send are independent.','Unchecked: continue in one shell, preserving variables, exports and working directory. Checked: shell -e stops on unhandled errors.','Execute & send sends captured console output and current notes to the AI without another review. Cancel leaves the current block running.']){
   assert.ok(!walk(card).some(n=>n.textContent===removed),'obsolete label: '+removed);
@@ -106,9 +114,9 @@ for(const failure of [false,true])test(failure?'SSH unknown result sends directl
  const policy=walk(card).find(n=>n.dataset.cerPolicy==='one');
  policy.checked=true;for(const listener of policy.listeners.change||[])listener();
  assert.equal(button(card,'Execute').disabled,true,'policy change requires saving');
- assert.equal(button(card,'Execute all pending').disabled,true,'batch cannot bypass unsaved policy');
+ assert.equal(button(card,failure?'Execute all pending':'Execute & auto send').disabled,true,'combined execution cannot bypass unsaved policy');
  script.input('printf edited');
- assert.equal(button(card,'Execute').disabled,true);assert.equal(button(card,'Execute all pending').disabled,true);
+ assert.equal(button(card,'Execute').disabled,true);assert.equal(button(card,failure?'Execute all pending':'Execute & auto send').disabled,true);
  await click(card,'Refresh request');
  script=walk(card).find(n=>n.dataset.cerScript==='one');assert.equal(script.value,'printf edited');
  assert.equal(walk(card).find(n=>n.dataset.cerPolicy==='one').checked,true,'policy draft retained');
@@ -288,4 +296,33 @@ for(const switchChat of [false,true])test(switchChat?'CER batch completion never
  assert.deepEqual(jumps,switchChat?[]:[session.id]);
  assert.equal(button(card,'Execute all pending'),undefined);
  assert.ok(button(card,'Send results to AI'));
+});
+
+
+test('single command auto-send uses the reviewed digest and current notes exactly once',async()=>{
+ const block={id:'one',title:'Inspect',target:{type:'local'},shell:'sh',script:'printf fixture',timeout_seconds:10,capture:{mode:'full'}};
+ const state={title:'Review',reason:'Fixture',revision:1,arguments_sha256:'args',ready_to_send:false,sealed:false,blocks:[{block,status:'pending',target_label:'Local',can_execute:true,review_digest:'d1'}]};
+ const session={id:'single-auto',status:'waiting_tool'};
+ const posts=[];let finish,refreshes=0;
+ const ctx={Map,Set,JSON,Array,Object,String,Boolean,Number,Math,Date,encodeURIComponent,
+  agentActive:session.id,agentSessionBusy:()=>false,agentHasRecordedToolOutput:()=>false,
+  agentEl:(...a)=>new Element(...a),agentButton:(label,fn)=>{const n=new Element('button','',label);n.onclick=fn;return n;},
+  agentOption:(v,l)=>{const n=new Element('option','',l);n.value=v;return n;},agentToolIO:(l,v)=>new Element('pre','',l+' '+v),
+  window:{confirm:()=>{throw Error('unexpected extra confirmation');}},setTimeout:()=>1,clearTimeout:()=>{},
+  selectAgentSession:async()=>{refreshes++;},agentApp:{jsonFetch:async(url,opts)=>{
+   if(!opts)return clone(state);
+   const a=JSON.parse(opts.body);posts.push(a);
+   assert.equal(a.action,'execute_all_send');assert.deepEqual(a.review_digests,{one:'d1'});
+   assert.equal(a.note,'single note');assert.equal(a.confirm_execution,true);assert.equal(a.confirm_external,true);
+   state.auto_batch_id=a.batch_id;state.auto_batch_phase='running';state.blocks[0].status='running';
+   return new Promise(resolve=>{finish=()=>resolve({session_id:session.id,status:'idle'});});
+  }}
+ };
+ vm.runInNewContext(source.slice(start,end)+'\\nthis.render=renderAgentCommandRequest;',ctx);
+ const card=ctx.render(session,{call_id:'single-call'},{status:'pending'},new Element('div'));await tick();
+ walk(card).find(n=>n.placeholder==='Additional notes for AI').input('single note');
+ const startButton=button(card,'Execute & auto send');assert.ok(startButton);assert.equal(startButton.disabled,false);
+ const running=startButton.onclick();await tick();
+ assert.equal(startButton.textContent,'Cancel auto-send');assert.equal(posts.length,1);
+ finish();await running;await tick();assert.equal(posts.length,1);assert.equal(refreshes,1);
 });
