@@ -1,0 +1,210 @@
+package server
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "io"
+ "net/http"
+ "os"
+ "runtime"
+ "time"
+
+ "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/agentrun"
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
+ "bletonfc/vscode_tasks_menu/internal/patchtool"
+)
+
+// Separate manual scope: COLLECT/PATCH grants do not grant CER. The public
+// Unified creation policy remains suspended. Only an existing authorized
+// local run with verified native tool support may advertise this tool.
+func(s *Server) runCommandEnabled(owner string,x agentchat.Session,inputs AgentRunInputs)bool{
+ return os.Getenv("TASKDECK_COMMAND_REQUEST")=="1"&&(runtime.GOOS=="linux"||runtime.GOOS=="darwin")&&
+  owner=="local"&&!s.Config.SharedServerEnabled&&x.Owner==owner&&!x.Archived&&
+  x.ProjectID==inputs.ProjectID&&x.Workspace==inputs.OwnerWorkspacePath&&
+  inputs.Snapshot.Policy!=nil&&scopeIncludes(inputs.Binding.PermissionScope,"command.execute.review_required")
+}
+
+type runCERContext struct{
+ manager *agentrun.Manager
+ run agentrun.Record
+ binding agentrun.CommandReviewBinding
+ inputs AgentRunInputs
+ session agentchat.Session
+ base commandrequest.Scope
+ enabled bool
+}
+
+func(s *Server) resolveRunCER(ctx context.Context,owner,runID,callID string)(runCERContext,error){
+ var c runCERContext
+ if owner!="local"||s.Config.SharedServerEnabled{return c,agentrun.ErrCommandReview}
+ var err error
+ c.manager,err=s.agentRunManager(owner);if err!=nil{return c,err}
+ var ok bool
+ c.run,ok=c.manager.Get(runID);if !ok{return c,agentrun.ErrCommandReview}
+ c.binding,err=agentrun.CommandRequestBinding(c.run)
+ if err!=nil||c.binding.CallID!=callID||!agentrun.RunCommandRequestAdvertised(c.run){return c,agentrun.ErrCommandReview}
+ c.inputs,err=s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,owner),c.run.Spec);if err!=nil{return c,err}
+ if err=agentRunDBInputBinding(c.run,c.inputs,callID);err!=nil{return c,err}
+ store,err:=s.agentChatStore();if err!=nil{return c,err}
+ c.session,err=store.Get(c.run.Spec.ConversationID,owner)
+ if err!=nil||c.session.Archived||c.session.ProjectID!=c.inputs.ProjectID||c.session.Workspace!=c.inputs.OwnerWorkspacePath{return c,agentrun.ErrCommandReview}
+ root,err:=agentrun.WorkspacePath(c.inputs.ExecutionWorkspacePath);if err!=nil||root!=c.inputs.ExecutionWorkspacePath{return c,agentrun.ErrCommandReview}
+ project,err:=patchtool.ReadProjectIdentity(root);if err!=nil||project.ID!=c.inputs.ProjectID{return c,agentrun.ErrCommandReview}
+ generation,err:=commandRequestWorkspaceGeneration(root,project.ID);if err!=nil{return c,err}
+ c.base=commandrequest.Scope{Owner:owner,ProjectID:project.ID,Workspace:root,Generation:generation,SessionID:c.session.ID,CallID:callID,RunID:runID,AttemptID:c.binding.AttemptID,SnapshotID:c.binding.SnapshotID}
+ c.enabled=s.runCommandEnabled(owner,c.session,c.inputs)&&c.run.Status==agentrun.WaitingTool
+ return c,nil
+}
+
+func runCERView(j agentrun.CommandRequestJournal)agentchat.CommandRequestJournal{
+ return agentchat.CommandRequestJournal{ArgumentsSHA256:j.Binding.ArgumentsSHA256,Ledger:j.Ledger,SealedResult:j.SealedResult}
+}
+func(s *Server) runCERExecute(c runCERContext,j agentrun.CommandRequestJournal,id,digest string)(agentrun.CommandRequestJournal,error){
+ if !c.enabled{return j,agentrun.ErrCommandReview}
+ e,ok:=commandRequestEntry(runCERView(j),id);if !ok{return j,agentrun.ErrCommandReview}
+ t:=s.commandRequestResolve(c.base,e.Block)
+ if !t.Available||t.Scope!=e.Scope{return j,agentrun.ErrCommandReview}
+ next,err:=c.manager.MutateRunCommandRequest(c.binding,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
+  _,err:=l.Begin(id,t.Scope,l.Revision,digest,time.Now());return nil,err
+ })
+ if err!=nil{return j,err}
+ e,ok=commandRequestEntry(runCERView(next),id);if !ok{return next,agentrun.ErrCommandReview}
+ receipt:=s.commandRequestRunApproved(e,func()(commandrequest.Scope,error){
+  live,err:=s.resolveRunCER(s.agentServerContext(),c.base.Owner,c.binding.RunID,c.binding.CallID)
+  if err!=nil||!live.enabled||live.binding!=c.binding{return commandrequest.Scope{},agentrun.ErrCommandReview}
+  return live.base,nil
+ })
+ return c.manager.MutateRunCommandRequest(c.binding,next.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
+  return nil,l.FinishReceipt(id,e.Scope,l.Revision,receipt)
+ })
+}
+
+func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,owner,runID,callID string,cancel bool){
+ w.Header().Set("Cache-Control","no-store")
+ if owner!="local"||aiPlanOwner(r)!=owner||s.Config.SharedServerEnabled{http.Error(w,"local owner authority required",403);return}
+ if r.Method!=http.MethodGet&&r.Method!=http.MethodPost||cancel&&r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
+ c,err:=s.resolveRunCER(r.Context(),owner,runID,callID)
+ if err!=nil{http.Error(w,"run command review unavailable",409);return}
+ if cancel{
+  var a struct{
+   Revision uint64 `json:"revision"`
+   ArgumentsSHA256 string `json:"arguments_sha256"`
+   BlockID string `json:"block_id"`
+   ApprovalDigest string `json:"approval_digest"`
+   ConfirmCancel bool `json:"confirm_cancel"`
+  }
+  d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));d.DisallowUnknownFields()
+  var extra any
+  if d.Decode(&a)!=nil||d.Decode(&extra)!=io.EOF||!a.ConfirmCancel{http.Error(w,"explicit cancel required",400);return}
+  j,err:=c.manager.ReadRunCommandRequest(c.binding)
+  if err!=nil||j.Ledger.Revision!=a.Revision||j.Binding.ArgumentsSHA256!=a.ArgumentsSHA256{http.Error(w,"review changed",409);return}
+  e,ok:=commandRequestEntry(runCERView(j),a.BlockID)
+  if !ok||e.Status!=commandrequest.Running||e.ApprovalDigest!=a.ApprovalDigest||!s.cerCancel(e){http.Error(w,"exact active command unavailable",409);return}
+  writeJSON(w,200,map[string]any{"cancel_requested":true});return
+ }
+ if r.Method==http.MethodGet{
+  if j,err:=c.manager.ReadRunCommandRequest(c.binding);err==nil{
+   recover:=false
+   for _,e:=range j.Ledger.Entries{if e.Status==commandrequest.Running{active,_:=s.cerActiveState(e);recover=recover||!active}}
+   if !recover{writeJSON(w,200,s.commandRequestViewEnabled(c.base,runCERView(j),c.enabled));return}
+  }
+ }
+ release,locked:=s.lockAgentTurn(owner,c.session.ID)
+ if locked{defer release()}else{
+  if r.Method==http.MethodGet{if j,err:=c.manager.ReadRunCommandRequest(c.binding);err==nil{writeJSON(w,200,s.commandRequestViewEnabled(c.base,runCERView(j),false));return}}
+  http.Error(w,"conversation busy",409);return
+ }
+ c,err=s.resolveRunCER(r.Context(),owner,runID,callID);if err!=nil{http.Error(w,"run binding changed",409);return}
+ call,_:=agentrun.PendingCommandRequest(c.run)
+ proposal,err:=commandrequest.Parse(call.Arguments);if err!=nil{http.Error(w,"invalid command proposal",409);return}
+ scopes:=make([]commandrequest.Scope,0,len(proposal.Blocks))
+ for _,b:=range proposal.Blocks{scopes=append(scopes,s.commandRequestResolve(c.base,b).Scope)}
+ j,err:=c.manager.InitRunCommandRequest(c.binding,scopes);if err!=nil{http.Error(w,"run review journal unavailable",409);return}
+ mutate:=func(fn func(*commandrequest.Ledger)([]byte,error)){j,err=c.manager.MutateRunCommandRequest(c.binding,j.Ledger.Revision,fn)}
+ for _,e:=range j.Ledger.Entries{
+  if e.Status==commandrequest.Running{
+   mutate(func(l *commandrequest.Ledger)([]byte,error){if !l.Recover(time.Now()){return nil,agentrun.ErrCommandReview};return nil,nil})
+   if err!=nil{http.Error(w,"run recovery unavailable",409);return};break
+  }
+ }
+ view:=func(){writeJSON(w,200,s.commandRequestViewEnabled(c.base,runCERView(j),c.enabled))}
+ if r.Method==http.MethodGet{view();return}
+ var a commandRequestAction
+ d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,512<<10));d.DisallowUnknownFields()
+ var extra any
+ if d.Decode(&a)!=nil||d.Decode(&extra)!=io.EOF{http.Error(w,"invalid review action",400);return}
+ if a.Revision!=j.Ledger.Revision||a.ArgumentsSHA256!=c.binding.ArgumentsSHA256{http.Error(w,"review changed",409);return}
+ drift:=false
+ for _,e:=range j.Ledger.Entries{if e.Scope.Generation!=c.base.Generation{drift=true}}
+ if drift&&(a.Action=="edit"||a.Action=="execute"||a.Action=="execute_all"){http.Error(w,"workspace generation changed; reject pending blocks",409);return}
+ if drift&&a.Action=="send"&&!a.ConfirmHistoricalScope{http.Error(w,"historical result confirmation required",403);return}
+ sealScope:=c.base
+ if drift{sealScope.Generation=j.Ledger.Entries[0].Scope.Generation}
+ e,found:=commandRequestEntry(runCERView(j),a.BlockID)
+ switch a.Action{
+ case "edit","reject","review_console","ack_unknown":
+  if !found{http.Error(w,"unknown block",400);return}
+  mutate(func(l *commandrequest.Ledger)([]byte,error){
+   switch a.Action{
+   case "edit":
+    if a.EditedBlock==nil{return nil,agentrun.ErrCommandReview}
+    return nil,l.Edit(a.BlockID,e.Scope,l.Revision,*a.EditedBlock)
+   case "reject":return nil,l.Reject(a.BlockID,e.Scope,l.Revision,a.Note,time.Now())
+   case "review_console":
+    if a.Capture==nil{return nil,agentrun.ErrCommandReview}
+    return nil,l.ReviewConsole(a.BlockID,e.Scope,l.Revision,*a.Capture,a.Redact,a.OmitConsole,a.Note)
+   default:return nil,l.AcknowledgeUnknown(a.BlockID,e.Scope,l.Revision,a.Note)
+   }
+  })
+ case "execute":
+  if !found||!a.ConfirmExecution{http.Error(w,"explicit execution confirmation required",403);return}
+  j,err=s.runCERExecute(c,j,a.BlockID,a.ReviewDigest)
+ case "execute_all","reject_all":
+  pending:=[]commandrequest.Entry{}
+  for _,e:=range j.Ledger.Entries{if e.Status==commandrequest.Pending{pending=append(pending,e)}}
+  if len(pending)==0{http.Error(w,"no pending blocks",409);return}
+  if a.Action=="execute_all"{
+   if !c.enabled||!a.ConfirmExecution||len(a.ReviewDigests)!=len(pending){http.Error(w,"explicit batch review required",403);return}
+   for _,e:=range pending{
+    t:=s.commandRequestResolve(c.base,e.Block);digest,_:=commandrequest.ApprovalDigest(t.Scope,e.Block)
+    if !t.Available||t.Scope!=e.Scope||digest==""||digest!=a.ReviewDigests[e.Block.ID]{http.Error(w,"batch review changed",409);return}
+   }
+  }
+  for _,e:=range pending{
+   if a.Action=="reject_all"{mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.Reject(e.Block.ID,e.Scope,l.Revision,a.Note,time.Now())})}else{j,err=s.runCERExecute(c,j,e.Block.ID,a.ReviewDigests[e.Block.ID])}
+   if err!=nil{break}
+   updated,_:=commandRequestEntry(runCERView(j),e.Block.ID)
+   if a.Action=="execute_all"&&(updated.Status==commandrequest.Unknown||updated.Diagnostic=="cancel_requested"){break}
+  }
+ case "preview":
+  if j.Ledger.SubmissionDigest!=""{writeJSON(w,200,map[string]any{"result":j.SealedResult,"submission_digest":j.Ledger.SubmissionDigest});return}
+  p,err:=j.Ledger.Preview(a.Note);if err!=nil{http.Error(w,err.Error(),409);return}
+  raw,digest,err:=commandrequest.SubmissionBytes(p);if err!=nil{http.Error(w,err.Error(),413);return}
+  writeJSON(w,200,map[string]any{"result":json.RawMessage(raw),"submission_digest":digest});return
+ case "send":
+  if !a.ConfirmExternal||a.SubmissionDigest==""{http.Error(w,"explicit provider consent required",403);return}
+  if j.Ledger.SubmissionDigest==""{mutate(func(l *commandrequest.Ledger)([]byte,error){return l.SealSubmission(sealScope,l.Revision,a.Note,a.SubmissionDigest)})}
+  if err==nil&&j.Ledger.SubmissionDigest!=a.SubmissionDigest{err=errors.New("sealed result changed")}
+  if err==nil{
+   result,e:=c.manager.ReadRunCommandResult(c.binding,a.SubmissionDigest)
+   if e!=nil{err=e}else{
+    history:=append(append([]agentchat.HistoryItem(nil),c.run.History...),result)
+    snapshots,e:=s.agentContextSnapshotStore(owner)
+    if e!=nil{err=e}else{
+     refs:=append(append([]string(nil),c.inputs.Snapshot.SourceRefs...),"native-tool-result:"+callID)
+     snapshot,e:=snapshots.CreateWithPolicy(c.run.Spec.OwnerWorkspaceID,c.session.ID,c.inputs.ProjectID,history,refs,c.inputs.Snapshot.Policy)
+     if e!=nil{err=e}else{
+      updated,e:=c.manager.ContinueWithCommandRequestResult(c.binding,a.SubmissionDigest,snapshot.ID,nil)
+      if e==nil{s.resumeWorkflowForContinuedRun(owner,runID);writeJSON(w,202,map[string]any{"run":updated});return}
+      err=e
+     }
+    }
+   }
+  }
+ default:http.Error(w,"unknown action",400);return
+ }
+ if err!=nil{http.Error(w,"run review refused or persistence uncertain; refresh",409);return}
+ view()
+}
