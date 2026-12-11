@@ -61,7 +61,7 @@ func agentMandatoryRetrySuffix(items []agentchat.HistoryItem)int{
  if items[cut].Type=="user"&&items[cut].Content==rejectedMessageResumeInstruction&&cut>=2&&
   items[cut-1].Type=="function_call_output"&&items[cut-2].Type=="function_call"&&items[cut-2].Name==agentchat.AIManifestToolName&&
   items[cut-2].CallID==items[cut-1].CallID{return cut-2}
- if items[cut].Type=="user"&&items[cut].Content==agentCollectionResumeInstruction&&cut>0{
+ if items[cut].Type=="user"&&(items[cut].Content==agentCollectionResumeInstruction||items[cut].Content==rejectedMessageResumeInstruction)&&cut>0{
   prior:=cut-1
   if items[prior].Type=="function_call_output"&&prior>0&&items[prior-1].Type=="function_call"&&items[prior-1].Name=="taskdeck_collect_workspace"&&items[prior-1].CallID==items[prior].CallID{return prior-1}
   if agentchat.CollectionTextObservation(items,prior){
@@ -108,7 +108,7 @@ func agentPatchFeedbackResumeReceipt(x agentchat.Session)(int,bool){
    // failure, may be followed by NEW inference using the retained receipt.
    // Never infer provider acknowledgement from these events.
    if e.Kind=="feedback_unknown"&&e.CallID==r.CallID&&strings.HasPrefix(e.Detail,"provider_acknowledgement_unconfirmed: "){failed=true}
-   if e.Kind=="turn_interrupted"&&e.CallID==""&&(e.Detail=="provider_response_not_saved"||e.Detail=="provider_response_save_failed"||e.Detail=="orphaned_provider_run"){failed=true}
+   if e.Kind=="turn_interrupted"&&e.CallID==""&&(e.Detail=="provider_response_not_saved"||e.Detail=="provider_response_save_failed"||e.Detail=="orphaned_provider_run"||e.Detail=="provider_egress_after_restart_unknown"){failed=true}
   }
  }
  if !egress||!failed{return -1,false}
