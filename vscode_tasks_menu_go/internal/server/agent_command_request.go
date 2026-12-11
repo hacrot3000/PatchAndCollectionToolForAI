@@ -283,7 +283,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 								if !active{needsRecovery=true;break}
 							}
 						}
-						if !needsRecovery{writeJSON(w,200,s.commandRequestView(x,base,j));return}
+						if !needsRecovery{writeJSON(w,200,s.cerAddLiveTail(r,j,s.commandRequestView(x,base,j)));return}
 					}
 				}
 			}
@@ -318,7 +318,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 			if err!=nil{http.Error(w,"execution recovery requires review",409);return}
 		}
 	}
-	if r.Method==http.MethodGet{writeJSON(w,200,s.commandRequestView(x,base,j));return}
+	if r.Method==http.MethodGet{writeJSON(w,200,s.cerAddLiveTail(r,j,s.commandRequestView(x,base,j)));return}
 	var a commandRequestAction
 	dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,512<<10));dec.DisallowUnknownFields()
 	var extra any
