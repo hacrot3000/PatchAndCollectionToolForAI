@@ -279,3 +279,31 @@ func(l *Ledger) SealSubmission(live Scope,rev uint64,note,digest string)([]byte,
 	l.SubmissionDigest=h;l.Revision++
 	return b,nil
 }
+
+
+// FinalizeForReview is an explicit owner decision, never an executor result.
+// It permits reporting a failed/ambiguous request without launching the
+// remaining blocks. Preserve the actual outcome and previously saved notes.
+func(l *Ledger) FinalizeForReview(rev uint64,now time.Time)error{
+ if l.Revision!=rev||l.SubmissionDigest!=""{return errors.New("stale or submitted request")}
+ for _,e:=range l.Entries{if e.Status==Running{return errors.New("command still running")}}
+ changed:=false
+ for i:=range l.Entries{
+  e:=&l.Entries[i]
+  switch e.Status{
+  case Pending:
+   e.Status=Rejected;e.EndedAt=now.UTC()
+   if e.Note==""{e.Note="Owner skipped the remaining command without executing it."}
+   changed=true
+  case Unknown:
+   if !e.UnknownAcknowledged{
+    e.UnknownAcknowledged=true
+    if e.Note==""{e.Note="Owner acknowledges that execution outcome is unknown; no retry was authorized."}
+    changed=true
+   }
+  }
+ }
+ if !changed{return errors.New("no unresolved review decisions")}
+ l.Revision++
+ return nil
+}
