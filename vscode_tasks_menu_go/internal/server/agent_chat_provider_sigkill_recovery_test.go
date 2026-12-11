@@ -175,9 +175,9 @@ func TestAgentProviderRealSIGKILLAtEgressBoundaries(t *testing.T){
     agentchat.ResponsesResult,error,
    ){
     calls++
-    if key!="TEST-KEY"||!bytes.Equal(body,payload){
-     t.Fatal("recovered PREPARED provider request changed its exact bytes")
-    }
+    if key!="TEST-KEY"{t.Fatal("credential changed")}
+    if phase=="prepared"&&!bytes.Equal(body,payload){t.Fatal("recovered PREPARED provider request changed its exact bytes")}
+    if phase!="prepared"&&(bytes.Equal(body,payload)||!strings.Contains(string(body),"Synthetic crash-safety objective")||!strings.Contains(string(body),"ORIGINAL unfinished task")){t.Fatal("UNKNOWN replayed or fresh continuation lost the original goal")}
     return agentchat.ResponsesResult{ResponseID:"only-verified-prepared-recovery",
      Text:"Synthetic response; no native tool call"},nil
    }
@@ -189,8 +189,8 @@ func TestAgentProviderRealSIGKILLAtEgressBoundaries(t *testing.T){
     if current.Status!="failed"||current.ProviderRun.Phase!="unknown"{
      t.Fatalf("restarted ambiguous run not fenced: %+v",current.ProviderRun)
     }
-    if agentAutoFeedbackNeedsWork(current){
-     t.Fatal("ambiguous provider run was scheduled for replay")
+    if !agentAutoFeedbackNeedsWork(current)||!agentRestartInterruptedInference(current){
+     t.Fatal("fresh restart continuation was not scheduled")
     }
     review:=agentchat.ProviderEgressReviewForSession(current)
     if review==nil||review.AutomaticReplayAllowed||!review.RequiresReconciliation{
@@ -199,6 +199,12 @@ func TestAgentProviderRealSIGKILLAtEgressBoundaries(t *testing.T){
    }else if current.ProviderRun.Phase!="prepared"{
     t.Fatalf("provably unsent PREPARED request was changed: %+v",current.ProviderRun)
    }
+   // Startup reconciliation itself must retain the old audit and never
+   // send. Only the subsequent scheduler admits a distinct new run.
+   retainedBefore,err:=reopened.ProviderAttempts(id,"local");if err!=nil{t.Fatal(err)}
+   if phase=="sending_attempt"&&(retainedBefore==nil||retainedBefore.Total!=1||retainedBefore.RunID!=originalRun){t.Fatal("startup reconciliation erased prior audit")}
+   if phase!="sending_attempt"&&retainedBefore!=nil{t.Fatal("startup fabricated pre-network audit")}
+   if calls!=0{t.Fatal("startup reconciliation contacted provider")}
    // Exercise the actual Agent scheduler, not a fabricated replay stub.
    s.processAgentAutoFeedbackSession(context.Background(),store,id)
    s.processAgentAutoFeedbackSession(context.Background(),store,id)
@@ -209,9 +215,9 @@ func TestAgentProviderRealSIGKILLAtEgressBoundaries(t *testing.T){
      t.Fatalf("PREPARED exact-once resumption failed: calls=%d phase=%+v",calls,after.ProviderRun)
     }
    }else{
-    if calls!=0||after.ProviderRun.Phase!="unknown"||
-     after.Status!="failed"||after.ProviderRun.ID!=originalRun{
-     t.Fatalf("ambiguous provider was silently replayed: calls=%d phase=%+v",calls,after.ProviderRun)
+    if calls!=1||after.ProviderRun.Phase!="completed"||
+     after.Status!="completed"||after.ProviderRun.ID==originalRun{
+     t.Fatalf("fresh continuation failed or replayed old run: calls=%d phase=%+v",calls,after.ProviderRun)
     }
     if _,e:=reopened.RecordProviderAttempt(id,"local",originalRun,2,payload,true);
      !errors.Is(e,agentchat.ErrInvalidSession){
@@ -219,11 +225,7 @@ func TestAgentProviderRealSIGKILLAtEgressBoundaries(t *testing.T){
     }
    }
    retained,err:=reopened.ProviderAttempts(id,"local");if err!=nil{t.Fatal(err)}
-   if phase=="sending_attempt"{
-    if retained==nil||retained.Total!=1||retained.RunID!=originalRun{
-     t.Fatal("restart reconciliation erased or replaced prior pre-network audit")
-    }
-   }else if phase=="prepared"{
+   if phase=="prepared"{
     // PREPARED legitimately resumed its exact payload ONCE through the
     // native provider retry wrapper; that authorized send must create
     // exactly one new pre-network audit (not zero and not two).
@@ -232,8 +234,8 @@ func TestAgentProviderRealSIGKILLAtEgressBoundaries(t *testing.T){
      retained.Attempts[0].PayloadSHA256!=agentchat.ProviderPayloadDigest(payload){
      t.Fatalf("legitimate PREPARED resumption lacks exact one-attempt audit: %+v",retained)
     }
-   }else if retained!=nil{
-    t.Fatal("SENDING before first audit acquired a synthetic receipt after restart")
+   }else if retained==nil||retained.Total!=1||retained.RunID!=after.ProviderRun.ID||retained.RunID==originalRun{
+    t.Fatal("fresh continuation lacks its own distinct attempt ledger")
    }
   })
  }
