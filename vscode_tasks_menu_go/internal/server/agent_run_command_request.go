@@ -71,7 +71,7 @@ func(s *Server) runCERExecute(c runCERContext,j agentrun.CommandRequestJournal,i
  })
  if err!=nil{return j,err}
  e,ok=commandRequestEntry(runCERView(next),id);if !ok{return next,agentrun.ErrCommandReview}
- receipt:=s.commandRequestRunApproved(e,func()(commandrequest.Scope,error){
+ receipt:=s.commandRequestRunApproved(s.agentServerContext(),e,func()(commandrequest.Scope,error){
   live,err:=s.resolveRunCER(s.agentServerContext(),c.base.Owner,c.binding.RunID,c.binding.CallID)
   if err!=nil||!live.enabled||live.binding!=c.binding{return commandrequest.Scope{},agentrun.ErrCommandReview}
   return live.base,nil
