@@ -1902,25 +1902,36 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   try{
    const current=await agentApp.jsonFetch(endpoint+(liveConsoleID?'?live_console='+encodeURIComponent(liveConsoleID):''));
    if(sent||!box.isConnected||generation!==loadGeneration)return;
+   if(pollFailures)notice.textContent=executionPending?'Executing approved script(s).':'';
    pollFailures=0;showLive(current);
    if(executionPending||current.auto_batch_id||current.blocks.some(v=>v.status==='running')){if(!busy){state=current;draw();}schedulePoll();}
    else if(!busy){state=current;draw();}
   }catch(e){
    if(sent||!box.isConnected||generation!==loadGeneration)return;
    const phase=lastLive?.auto_batch_phase;
+   const active=executionPending||busy||localBatch||lastLive?.auto_batch_id||state?.auto_batch_id||lastLive?.blocks?.some(v=>v.status==='running')||state?.blocks?.some(v=>v.status==='running');
+   // A failed status GET is not evidence of a failed script. Keep the last
+   // confirmed progress and retry only reads, never the execution POST.
+   pollFailures=Math.min(pollFailures+1,8);
+   const retryDelay=Math.min(15000,1200*2**Math.min(pollFailures-1,4));
    if(phase==='sending'){
     // Canonical admission may consume the CER journal before the long POST
     // finishes. A missing review endpoint is not a failed execution.
     notice.textContent='Sending command results to AI… awaiting confirmation.';
     setCERPhase(notice.textContent);
     if(agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
-    if(!sent&&box.isConnected&&(executionPending||busy))schedulePoll();
-   }else if(++pollFailures<3&&(executionPending||!busy))schedulePoll();
-   else{
-    notice.textContent='Live status unavailable. The execution may still be running; refresh to reconcile. Do not submit the script again.';
-    if(executionPending||lastLive?.auto_batch_id||lastLive?.blocks?.some(v=>v.status==='running'))setCERPhase(notice.textContent,true);
-   }
-  }finally{pollInFlight=false;if(pollAgain){pollAgain=false;if(!sent&&box.isConnected&&generation===loadGeneration)schedulePoll(0);}}
+    if(!sent&&box.isConnected&&generation===loadGeneration&&active)schedulePoll(retryDelay);
+   }else if(active){
+    // Short interruptions are silent. Longer ones retain the live card and
+    // display a neutral reconnecting state, without inviting resubmission.
+    if(pollFailures>=3){
+     notice.textContent='Reconnecting to live execution status…';
+     setCERPhase(notice.textContent);
+    }
+    schedulePoll(retryDelay);
+   }else if(pollFailures<3)schedulePoll(retryDelay);
+   else notice.textContent='Live status unavailable. Refresh request to reconcile.';
+  }finally{pollInFlight=false;if(pollAgain){pollAgain=false;if(!sent&&box.isConnected)schedulePoll(0);}}
  }
  function autoIdentity(current=state){return current?.auto_batch_id||localBatch?.id||'';}
  function autoPhase(current=state){return (cancelTarget===autoIdentity(current)?cancelPhase:'')||current?.auto_batch_phase||'running';}
