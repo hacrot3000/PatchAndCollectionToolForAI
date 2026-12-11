@@ -191,6 +191,9 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
    updated,_:=commandRequestEntry(runCERView(j),e.Block.ID)
    if a.Action=="execute_all"&&(updated.Status==commandrequest.Unknown||updated.Diagnostic=="cancel_requested"){break}
   }
+ case "finalize_review":
+  if !a.ConfirmFinalize{http.Error(w,"explicit skip/unknown acknowledgment required",403);return}
+  mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.FinalizeForReview(l.Revision,time.Now())})
  case "preview":
   if j.Ledger.SubmissionDigest!=""{writeJSON(w,200,map[string]any{"result":j.SealedResult,"submission_digest":j.Ledger.SubmissionDigest});return}
   p,err:=j.Ledger.Preview(a.Note);if err!=nil{http.Error(w,err.Error(),409);return}
