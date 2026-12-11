@@ -144,12 +144,12 @@ func runProcess(parent context.Context,b Block,remote bool,makeCommand func(cont
 	r:=ExecutionReceipt{Status:NotStarted,StartedAt:time.Now().UTC()}
 	ctx,cancel:=context.WithTimeout(parent,time.Duration(b.TimeoutSeconds)*time.Second)
 	defer cancel()
-	var console Console
+	console:=liveConsole(parent)
 	cmd:=makeCommand(ctx)
 	configureProcessGroup(cmd)
 	cmd.Stdin=strings.NewReader(b.Script)
-	cmd.Stdout=&console
-	cmd.Stderr=&console
+	cmd.Stdout=console
+	cmd.Stderr=console
 	// Bound inherited pipe waits even if descendants outlive the shell.
 	cmd.WaitDelay=2*time.Second
 	if err:=cmd.Start();err!=nil{
