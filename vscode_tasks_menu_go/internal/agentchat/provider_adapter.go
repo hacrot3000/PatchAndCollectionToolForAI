@@ -2,6 +2,7 @@ package agentchat
 
 import (
 	"context"
+	"bletonfc/vscode_tasks_menu/internal/commandrequest"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -228,6 +229,13 @@ func (a ConfiguredProviderAdapter) Execute(ctx context.Context, spec RunSpec, hi
 			continue
 		}
 		encoded, err := json.Marshal(call)
+		if call.Name==commandrequest.ToolName{
+			// Locally generated evidence, not a field trusted from provider JSON.
+			encoded,err=json.Marshal(struct{
+				FunctionCall
+				CommandRequestAdvertised bool `json:"command_request_advertised"`
+			}{call,result.CommandRequestAdvertised&&len(result.Calls)==1})
+		}
 		if err != nil {
 			return err
 		}
@@ -374,7 +382,7 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 				seen[call.CallID] = true
 			}
 			for _, callID := range streamedCallIDs {
-				if !seen[callID] && !isUCEStreamTool(streamedCalls[callID].Name) && !isDatabaseStreamTool(streamedCalls[callID].Name) {
+				if !seen[callID] && !isUCEStreamTool(streamedCalls[callID].Name) && !isDatabaseStreamTool(streamedCalls[callID].Name) && streamedCalls[callID].Name!=commandrequest.ToolName {
 					result.Calls = append(result.Calls, streamedCalls[callID])
 				}
 			}
@@ -385,7 +393,7 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 				hints.RememberOutputBudgetHint(ctx,spec,resolved,measurement.OutputBudget)
 			}
 		}
-		if err==nil{observeUCEWireResponse(ctx,spec,history,attempt,payload);observeManifestWireResponse(ctx,payload)}
+		if err==nil{result.CommandRequestAdvertised=commandrequest.WireAdvertised(payload);observeUCEWireResponse(ctx,spec,history,attempt,payload);observeManifestWireResponse(ctx,payload)}
 		if err == nil || errors.Is(err,context.Canceled) || (spec.RetryMode!=RetryLimited && spec.RetryMode!=RetryUnlimited) || (spec.RetryMode==RetryLimited && attempt>=6) {
 			return result, streamedText, publishedCalls, err
 		}
