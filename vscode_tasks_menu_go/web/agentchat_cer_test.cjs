@@ -34,14 +34,14 @@ const walk=n=>[n,...n.children.flatMap(walk)];
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const button=(card,label)=>walk(card).find(n=>n.tag==='button'&&n.textContent===label);
 const click=async(card,label)=>{
- const b=button(card,label);assert.ok(b,label);assert.equal(b.disabled,false,label+' disabled');
+ const b=button(card,label);assert.ok(b,label);assert.equal(Boolean(b.disabled),false,label+' disabled');
  await b.onclick();await tick();await tick();
 };
 const clone=x=>JSON.parse(JSON.stringify(x));
 
 test('shared CER review uses server authority, preserves edits and sends only the exact applied preview',async()=>{
  const block={id:'one',title:'Inspect',target:{type:'local'},shell:'sh',script:'printf fixture',timeout_seconds:10,capture:{mode:'full'}};
- let state={title:'Review',reason:'Fixture',revision:1,arguments_sha256:'args',ready_to_send:false,sealed:false,blocks:[{block,status:'pending',target_label:'Isolated local',can_execute:true,review_digest:'d1'}]};
+ let state={title:'Review',reason:'Fixture',revision:1,arguments_sha256:'args',ready_to_send:false,sealed:false,workspace_generation_changed:false,blocks:[{block,status:'pending',target_label:'Isolated local',can_execute:true,review_digest:'d1'}]};
  const requests=[];
  const session={id:'session',owner:'user:alice',project_id:'p',workspace:'/fixture',status:'waiting_tool',history:[]};
  const item={call_id:'call'};
