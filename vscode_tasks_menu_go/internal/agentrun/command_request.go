@@ -1,0 +1,205 @@
+package agentrun
+
+import (
+ "encoding/json"
+ "errors"
+ "io"
+ "os"
+ "path/filepath"
+ "reflect"
+
+ "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
+)
+
+// A run proposal belongs to precisely one provider attempt and immutable
+// input snapshot. Owner authorization and workspace/profile resolution are
+// separate obligations of the server adapter.
+type CommandReviewBinding struct {
+ RunID string `json:"run_id"`
+ AttemptID string `json:"attempt_id"`
+ SnapshotID string `json:"snapshot_id"`
+ ConversationID string `json:"conversation_id"`
+ CallID string `json:"call_id"`
+ ArgumentsSHA256 string `json:"arguments_sha256"`
+}
+var ErrCommandReview=errors.New("run command request requires exact owner review and sealed result")
+
+func PendingCommandRequest(run Record)(agentchat.HistoryItem,bool){
+ pending:=map[string]agentchat.HistoryItem{}
+ seen:=map[string]bool{}
+ for _,it:=range run.History{
+  switch it.Type{
+  case "function_call":
+   if it.CallID==""||seen[it.CallID]{return agentchat.HistoryItem{},false}
+   seen[it.CallID]=true
+   pending[it.CallID]=it
+  case "function_call_output":
+   if _,ok:=pending[it.CallID];!ok{return agentchat.HistoryItem{},false}
+   delete(pending,it.CallID)
+  }
+ }
+ if len(pending)!=1{return agentchat.HistoryItem{},false}
+ for _,c:=range pending{
+  if c.Name==commandrequest.ToolName&&c.OriginRunID==run.Spec.RunID&&c.ProviderID==run.Spec.ProviderID&&c.ModelID==run.Spec.ModelID&&c.ParentTurnID==run.Spec.ParentTurnID{
+   if _,err:=commandrequest.Parse(c.Arguments);err==nil{return c,true}
+  }
+ }
+ return agentchat.HistoryItem{},false
+}
+
+func CommandRequestBinding(run Record)(CommandReviewBinding,error){
+ c,ok:=PendingCommandRequest(run)
+ if !ok||(run.Status!=WaitingTool&&run.Status!=Interrupted){return CommandReviewBinding{},ErrCommandReview}
+ return CommandReviewBinding{run.Spec.RunID,run.Spec.AttemptID,run.Spec.ContextSnapshotID,run.Spec.ConversationID,c.CallID,agentchat.BodyDigest([]byte(c.Arguments))},nil
+}
+
+// Block generic retry even if the malformed tool cannot be displayed as a
+// valid review. Unsupported tool denial may be handled without execution.
+func hasPendingCommandRequest(run Record)bool{
+ pending:=map[string]bool{}
+ for _,it:=range run.History{
+  if it.Type=="function_call"&&it.Name==commandrequest.ToolName{pending[it.CallID]=true}
+  if it.Type=="function_call_output"{delete(pending,it.CallID)}
+ }
+ return len(pending)!=0
+}
+
+type CommandRequestJournal struct{
+ Binding CommandReviewBinding `json:"binding"`
+ Ledger commandrequest.Ledger `json:"ledger"`
+ SealedResult json.RawMessage `json:"sealed_result,omitempty"`
+}
+const maxRunCommandJournalBytes=48<<20
+
+func commandJournalValid(j CommandRequestJournal,run Record)bool{
+ b,err:=CommandRequestBinding(run)
+ if err!=nil||j.Binding!=b{return false}
+ c,_:=PendingCommandRequest(run)
+ req,err:=commandrequest.Parse(c.Arguments)
+ l:=j.Ledger
+ if err!=nil||l.Revision==0||l.Title!=req.Title||l.Reason!=req.Reason||len(l.Entries)!=len(req.Blocks){return false}
+ for i,e:=range l.Entries{
+  if e.Original!=req.Blocks[i]||e.Block.ID!=e.Original.ID||e.Block.Target!=e.Original.Target||e.Block.Validate()!=nil||e.Scope.Validate()!=nil||e.Scope.SessionID!=b.ConversationID||e.Scope.CallID!=b.CallID{return false}
+  if i>0{
+   a,z:=l.Entries[0].Scope,e.Scope
+   a.TargetRevision="";a.TargetLabel="";z.TargetRevision="";z.TargetLabel=""
+   if a!=z{return false}
+  }
+  if e.Archive!=nil&&e.Archive.Validate()!=nil{return false}
+  switch e.Status{
+  case commandrequest.Pending,commandrequest.Rejected:
+   if e.ApprovalDigest!=""||!e.StartedAt.IsZero(){return false}
+  case commandrequest.Running,commandrequest.Success,commandrequest.Failed,commandrequest.Unknown,commandrequest.Cancelled,commandrequest.NotStarted:
+   d,err:=commandrequest.ApprovalDigest(e.Scope,e.Block)
+   if err!=nil||d!=e.ApprovalDigest||e.StartedAt.IsZero(){return false}
+  default:return false
+  }
+ }
+ if l.SubmissionDigest==""{return len(j.SealedResult)==0}
+ if len(j.SealedResult)==0||agentchat.BodyDigest(j.SealedResult)!=l.SubmissionDigest{return false}
+ var p commandrequest.Submission
+ if json.Unmarshal(j.SealedResult,&p)!=nil||!commandrequest.ValidSubmission(req,p){return false}
+ v,err:=l.Preview(p.UserNote);if err!=nil{return false}
+ raw,_,err:=commandrequest.SubmissionBytes(v)
+ return err==nil&&string(raw)==string(j.SealedResult)
+}
+
+func(m *Manager) commandJournalDir()(string,error){
+ dir:=filepath.Join(m.dir,"command-requests")
+ if err:=os.MkdirAll(dir,0700);err!=nil{return "",err}
+ st,err:=os.Lstat(dir)
+ if err!=nil||!st.IsDir()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()&0077!=0{return "",ErrCommandReview}
+ return dir,nil
+}
+func(m *Manager) commandJournalPath(b CommandReviewBinding)(string,error){
+ dir,err:=m.commandJournalDir()
+ if err!=nil{return "",err}
+ raw,_:=json.Marshal(b)
+ return filepath.Join(dir,agentchat.BodyDigest(raw)+".json"),nil
+}
+func readCommandJournal(path string)(CommandRequestJournal,error){
+ var j CommandRequestJournal
+ st,err:=os.Lstat(path)
+ if err!=nil{return j,err}
+ if !st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()>maxRunCommandJournalBytes{return j,ErrCommandReview}
+ f,err:=os.Open(path);if err!=nil{return j,err};defer f.Close()
+ d:=json.NewDecoder(io.LimitReader(f,maxRunCommandJournalBytes+1));d.DisallowUnknownFields()
+ if err=d.Decode(&j);err!=nil{return j,err}
+ var extra any
+ if d.Decode(&extra)!=io.EOF{return j,ErrCommandReview}
+ return j,nil
+}
+func writeCommandJournal(path string,j CommandRequestJournal)error{
+ body,err:=json.Marshal(j);if err!=nil{return err}
+ if len(body)>maxRunCommandJournalBytes{return ErrCommandReview}
+ dir:=filepath.Dir(path)
+ f,err:=os.CreateTemp(dir,".cer-*.tmp");if err!=nil{return err}
+ defer os.Remove(f.Name());defer f.Close()
+ if err=f.Chmod(0600);err!=nil{return err}
+ if _,err=f.Write(body);err!=nil{return err}
+ if err=f.Sync();err!=nil{return err}
+ if err=f.Close();err!=nil{return err}
+ if err=os.Rename(f.Name(),path);err!=nil{return err}
+ return syncRunDir(dir)
+}
+
+// Caller holds the OS run fence and manager mutex. Verify durable record,
+// not only a stale in-memory view left by another manager/process.
+func(m *Manager) commandRunLocked(b CommandReviewBinding)(Record,error){
+ r,ok:=m.runs[b.RunID]
+ if !ok{return Record{},ErrCommandReview}
+ actual,err:=CommandRequestBinding(r)
+ if err!=nil||actual!=b{return Record{},ErrCommandReview}
+ disk,err:=readRunRecord(m.file(b.RunID))
+ if err!=nil||disk.Status!=r.Status||disk.WorkerEpoch!=r.WorkerEpoch||!reflect.DeepEqual(disk.History,r.History){return Record{},ErrCommandReview}
+ if actual,err=CommandRequestBinding(disk);err!=nil||actual!=b{return Record{},ErrCommandReview}
+ if r.Status==WaitingTool&&(r.WorkerEpoch!=m.epoch||m.waiting[b.RunID]==nil){return Record{},ErrCommandReview}
+ if r.Status==Interrupted&&(m.scheduled[b.RunID]||m.waiting[b.RunID]!=nil){return Record{},ErrCommandReview}
+ return r,nil
+}
+
+// InitRunCommandRequest never spawns. The authenticated server must resolve
+// the scopes from the exact run input and owner permission before calling.
+func(m *Manager) InitRunCommandRequest(b CommandReviewBinding,scopes []commandrequest.Scope)(CommandRequestJournal,error){
+ release,err:=AcquireRunFence(m.dir,b.RunID);if err!=nil{return CommandRequestJournal{},err};defer release()
+ m.mu.Lock();defer m.mu.Unlock()
+ r,err:=m.commandRunLocked(b);if err!=nil{return CommandRequestJournal{},err}
+ path,err:=m.commandJournalPath(b);if err!=nil{return CommandRequestJournal{},err}
+ j,err:=readCommandJournal(path)
+ if err==nil{
+  if !commandJournalValid(j,r){return CommandRequestJournal{},ErrCommandReview}
+  return j,nil
+ }
+ if !errors.Is(err,os.ErrNotExist){return CommandRequestJournal{},err}
+ entries,err:=os.ReadDir(filepath.Dir(path));if err!=nil{return CommandRequestJournal{},err}
+ // Fail closed until admitted result cleanup; never evict unknown evidence.
+ if len(entries)>=12{return CommandRequestJournal{},errors.New("run command journal quota reached")}
+ c,_:=PendingCommandRequest(r)
+ req,err:=commandrequest.Parse(c.Arguments);if err!=nil{return CommandRequestJournal{},err}
+ l,err:=commandrequest.NewLedger(req,scopes);if err!=nil{return CommandRequestJournal{},err}
+ j=CommandRequestJournal{Binding:b,Ledger:*l}
+ if !commandJournalValid(j,r){return CommandRequestJournal{},ErrCommandReview}
+ if err=writeCommandJournal(path,j);err!=nil{return CommandRequestJournal{},err}
+ return j,nil
+}
+
+// Mutate is an internal pure state transition, never a shell invocation or
+// provider request. A durable Begin receipt is required before spawning.
+func(m *Manager) MutateRunCommandRequest(b CommandReviewBinding,revision uint64,mutate func(*commandrequest.Ledger)([]byte,error))(CommandRequestJournal,error){
+ release,err:=AcquireRunFence(m.dir,b.RunID);if err!=nil{return CommandRequestJournal{},err};defer release()
+ m.mu.Lock();defer m.mu.Unlock()
+ r,err:=m.commandRunLocked(b);if err!=nil{return CommandRequestJournal{},err}
+ path,err:=m.commandJournalPath(b);if err!=nil{return CommandRequestJournal{},err}
+ j,err:=readCommandJournal(path)
+ if err!=nil||!commandJournalValid(j,r)||j.Ledger.Revision!=revision||j.Ledger.SubmissionDigest!=""{return CommandRequestJournal{},ErrCommandReview}
+ scopes:=make([]commandrequest.Scope,len(j.Ledger.Entries))
+ for i,e:=range j.Ledger.Entries{scopes[i]=e.Scope}
+ payload,err:=mutate(&j.Ledger);if err!=nil{return CommandRequestJournal{},err}
+ if j.Ledger.Revision!=revision+1||len(scopes)!=len(j.Ledger.Entries){return CommandRequestJournal{},ErrCommandReview}
+ for i,e:=range j.Ledger.Entries{if e.Scope!=scopes[i]{return CommandRequestJournal{},ErrCommandReview}}
+ if len(payload)>0{j.SealedResult=append(json.RawMessage(nil),payload...)}
+ if !commandJournalValid(j,r){return CommandRequestJournal{},ErrCommandReview}
+ if err=writeCommandJournal(path,j);err!=nil{return CommandRequestJournal{},err}
+ return j,nil
+}
