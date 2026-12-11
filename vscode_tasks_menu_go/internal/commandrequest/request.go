@@ -24,7 +24,7 @@ const (
 	MaxNoteBytes = 32 << 10
 )
 
-const Instructions = "Use taskdeck_request_command_execution for shell scripts outside the authorized native COLLECT/PATCH command lanes. Propose independent blocks with a reason, exact target and script, timeout and requested console capture. Use only an available target profile ID; never request credentials. A proposal is not permission to execute. Wait for the actual human-reviewed result; never infer approval or ask the user to paste output when this tool is available. Auto Continue and automatic feedback cannot approve or submit these requests."
+const Instructions = "Use taskdeck_request_command_execution for shell scripts outside the authorized native COLLECT/PATCH command lanes. Propose independent blocks with a reason, exact target and script, timeout and requested console capture. Use only an available target profile ID; never request credentials. A proposal is not permission to execute. Wait for the actual human-reviewed result; never infer approval or ask the user to paste output when this tool is available. Auto Continue and automatic feedback cannot approve or submit these requests. Format script as readable shell source with real newline characters (JSON \\n), one logical command per line, indentation, blank lines and short section comments. Do not compress independent commands onto one line with semicolons or && chains. Keep each dependent sequence, variables, exports, cd and shell functions in the same block. Set stop_on_error=true if subsequent commands require earlier commands to succeed; otherwise set stop_on_error=false to run sequentially in one shell even after ordinary nonzero exits. In stop_on_error mode TaskDeck enables shell errexit (-e); use explicit if/else or || for intentionally handled failures, and explicit pipefail for bash pipelines when required. For sequential diagnostic scripts, save $? immediately after the command and explicitly exit with the desired final status when needed. Do not use && solely to request stop-on-error; use the dedicated flag. Preserve necessary shell syntax (for example case terminators, loops, quoting, redirections and heredocs). Never split a block into per-line processes."
 
 var identifier = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
@@ -46,6 +46,8 @@ type Block struct {
 	Target Target `json:"target"`
 	Shell string `json:"shell"`
 	Script string `json:"script"`
+	// Omitted/false preserves legacy sequential shell semantics and digest.
+	StopOnError bool `json:"stop_on_error,omitempty"`
 	TimeoutSeconds int `json:"timeout_seconds"`
 	Capture Capture `json:"capture"`
 }
