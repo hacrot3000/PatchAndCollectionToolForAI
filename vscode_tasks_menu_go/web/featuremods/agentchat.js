@@ -821,7 +821,7 @@ function agentUpdateSendAvailability(session){
  send.disabled=enabled?agentQueueComposerWrites.has(agentQueueScope(session)):busy||agentPendingQuestions(session);
  if(session?.archived)send.disabled=true;
  agentSendModeSelect.disabled=!enabled;
- cancel.disabled=!agentSessionBusy(session?.id)&&session?.status!=='requesting_ai'&&!session?.native_work_wait&&!agentCanStopNative(session)&&!(queue?.entries?.length&&!queue.paused);
+ cancel.disabled=!agentSessionBusy(session?.id)&&session?.status!=='requesting_ai'&&!session?.native_work_wait&&!agentCanStopNative(session)&&!(queue?.entries?.length&&!queue.paused)&&!(session?.status==='failed'&&session?.auto_continue_monitor===true);
 }
 function agentTurnAdmissionBusy(error){
  const status=Number(error?.httpStatus||0);
