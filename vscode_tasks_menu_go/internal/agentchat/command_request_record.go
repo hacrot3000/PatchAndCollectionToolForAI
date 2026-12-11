@@ -32,3 +32,12 @@ func ValidCommandRequestRecord(call ToolCallRecord,history []HistoryItem)bool{
 	raw,_,err:=commandrequest.SubmissionBytes(p)
 	return err==nil&&string(raw)==call.Result
 }
+
+// CommandRequestAwaitingOwner marks unresolved CER evidence independently of
+// the generic session status label. Do not hide or discard this request.
+func CommandRequestAwaitingOwner(x Session)bool{
+	for _,c:=range x.ToolCalls{
+		if c.Name==commandrequest.ToolName&&(c.Status=="pending"||c.Status=="done"&&!c.FeedbackSent&&c.FeedbackStatus==""){return true}
+	}
+	return false
+}
