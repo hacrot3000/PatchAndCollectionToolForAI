@@ -3,6 +3,7 @@ package agentchat
 import (
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/agentdb"
+	"bletonfc/vscode_tasks_menu/internal/commandrequest"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -496,6 +497,7 @@ func validateSession(x Session) error {
 		resultLimit := 4096
 		// Only canonical completed owner questionnaires may carry long results.
 		if call.Name == AskUserToolName && call.Status == "done" { resultLimit = MaxAskUserResultBytes }
+		if call.Name == commandrequest.ToolName && call.Status == "done" { resultLimit = commandrequest.MaxSubmissionBytes }
 		if call.CallID == "" || len(call.CallID) > 256 || call.Name == "" || len(call.Name) > 128 || seenCalls[call.CallID] || len(call.QueuePath) > 512 || len(call.PackageSHA256) > 64 || call.PackageSize < 0 || call.PackageSize > 2<<20 || len(call.PatchSessionID) > 256 || len(call.Result) > resultLimit {
 			return ErrInvalidSession
 		}
@@ -506,6 +508,8 @@ func validateSession(x Session) error {
 			if !ValidAskUserRecord(call, x.History) {
 				return invalidSessionField("ask_user_record")
 			}
+		} else if call.Name == commandrequest.ToolName && call.Status != "rejected" {
+			if !ValidCommandRequestRecord(call,x.History){return invalidSessionField("command_request_record")}
 		} else if call.Name == AutomationPermissionToolName && call.Status != "rejected" {
 			if !ValidAutomationPermissionRecord(call,x.History){return invalidSessionField("automation_permission_record")}
 		} else if call.Name == agentdb.PermissionTool && call.Status != "rejected" {
