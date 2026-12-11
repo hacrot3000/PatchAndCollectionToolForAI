@@ -224,7 +224,15 @@ func (a ConfiguredProviderAdapter) Execute(ctx context.Context, spec RunSpec, hi
 			return err
 		}
 	}
+	if result.CommandRequestTextAdvertised&&len(result.Calls)==0{
+		project,_,err:=commandrequest.ParseText(result.Text)
+		if err!=nil{return err}
+		proposal,err:=NewRunCommandTextProposal(spec,result.Text,project);if err!=nil{return err}
+		raw,err:=json.Marshal(proposal);if err!=nil{return err}
+		if err=publishRunEvent(ctx,sink,RunEventToolCall,raw);err!=nil{return err}
+	}
 	for _, call := range result.Calls {
+		if strings.HasPrefix(call.CallID,RunCommandTextPrefix){return errors.New("provider used reserved synthetic call ID")}
 		if publishedCalls[call.CallID] {
 			continue
 		}
@@ -393,7 +401,13 @@ func (a ConfiguredProviderAdapter) invokeWithRetry(ctx context.Context, spec Run
 				hints.RememberOutputBudgetHint(ctx,spec,resolved,measurement.OutputBudget)
 			}
 		}
-		if err==nil{result.CommandRequestAdvertised=commandrequest.WireAdvertised(payload);observeUCEWireResponse(ctx,spec,history,attempt,payload);observeManifestWireResponse(ctx,payload)}
+		if err==nil{
+			result.CommandRequestTextAdvertised=false
+			if project,ok:=RunCommandTextWireProject(payload);ok&&len(result.Calls)==0&&len(streamedCalls)==0{
+				_,e:=NewRunCommandTextProposal(spec,result.Text,project)
+				result.CommandRequestTextAdvertised=e==nil
+			}
+			result.CommandRequestAdvertised=commandrequest.WireAdvertised(payload);observeUCEWireResponse(ctx,spec,history,attempt,payload);observeManifestWireResponse(ctx,payload)}
 		if err == nil || errors.Is(err,context.Canceled) || (spec.RetryMode!=RetryLimited && spec.RetryMode!=RetryUnlimited) || (spec.RetryMode==RetryLimited && attempt>=6) {
 			return result, streamedText, publishedCalls, err
 		}
