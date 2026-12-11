@@ -2,6 +2,7 @@ package server
 
 import (
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
 )
 
 // A stale session label is not itself proof of ambiguous execution. Restore
@@ -26,6 +27,7 @@ func agentStrandedToolStatus(x agentchat.Session) string {
  if idx<0{return ""}
  c:=x.ToolCalls[idx]
  if c.AgentRunID!=""||c.FeedbackSent||c.FeedbackStatus!=""{return ""}
+ if c.Name==commandrequest.ToolName&&agentchat.ValidCommandRequestRecord(c,x.History){return "waiting_tool"}
  if (c.Status=="pending"||c.Status=="done")&&agentchat.ValidUserDecisionRecord(c,x.History){return "waiting_tool"}
  if c.Status!="pending"||c.Name!="taskdeck_submit_patch"||!agentPatchHasNoNativeAttempt(c)||!agentRejectedCallMatchesWire(c,tail){return ""}
  if x.EventSeq==0||uint64(len(x.Events))!=x.EventSeq{return ""}
@@ -59,6 +61,7 @@ func agentBlockedMessageNotice(x agentchat.Session) string {
   for i:=len(x.ToolCalls)-1;i>=0;i--{
    c:=x.ToolCalls[i]
    if !agentFeedbackCallIsCurrent(x,c.CallID)||c.FeedbackSent||c.FeedbackStatus!=""{continue}
+   if c.Name==commandrequest.ToolName&&c.Status=="pending"{return "Command Execution Request requires explicit review: execute or reject each block, then review and Send results. Auto Continue cannot resolve this request. Your new message was not sent."}
    if c.Status=="pending"&&agentchat.ValidUserDecisionRecord(c,x.History){
     return "Conversation requires tool recovery: answer the pending question or permission card in chat. Changing the menu alone does not answer a pending permission request. Your new message was not sent."
    }
