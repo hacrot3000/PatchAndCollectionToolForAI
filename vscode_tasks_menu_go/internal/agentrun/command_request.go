@@ -80,7 +80,7 @@ func commandJournalValid(j CommandRequestJournal,run Record)bool{
  l:=j.Ledger
  if err!=nil||l.Revision==0||l.Title!=req.Title||l.Reason!=req.Reason||len(l.Entries)!=len(req.Blocks){return false}
  for i,e:=range l.Entries{
-  if e.Original!=req.Blocks[i]||e.Block.ID!=e.Original.ID||e.Block.Target!=e.Original.Target||e.Block.Validate()!=nil||e.Scope.Validate()!=nil||e.Scope.SessionID!=b.ConversationID||e.Scope.CallID!=b.CallID{return false}
+  if e.Original!=req.Blocks[i]||e.Block.ID!=e.Original.ID||e.Block.Target!=e.Original.Target||e.Block.Validate()!=nil||e.Scope.Validate()!=nil||e.Scope.SessionID!=b.ConversationID||e.Scope.CallID!=b.CallID||e.Scope.RunID!=b.RunID||e.Scope.AttemptID!=b.AttemptID||e.Scope.SnapshotID!=b.SnapshotID{return false}
   if i>0{
    a,z:=l.Entries[0].Scope,e.Scope
    a.TargetRevision="";a.TargetLabel="";z.TargetRevision="";z.TargetLabel=""
@@ -283,4 +283,13 @@ func(m *Manager) guardRunCommandContinuationLocked(r Record,results []agentchat.
  }
  if len(pending)!=0{return ErrCommandReview}
  return nil
+}
+
+// A provider Stop is not a CER cancellation signal. Do not remove the
+// waiting state required to durably finish an already reviewed request.
+func(m *Manager) hasRunCommandJournal(r Record)bool{
+ b,err:=CommandRequestBinding(r);if err!=nil{return false}
+ path,err:=m.commandJournalPath(b);if err!=nil{return true}
+ _,err=os.Lstat(path)
+ return !errors.Is(err,os.ErrNotExist)
 }
