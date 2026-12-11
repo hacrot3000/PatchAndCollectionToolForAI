@@ -45,7 +45,12 @@ type commandRequestTarget struct{
 }
 
 func(s *Server) commandRequestResolve(base commandrequest.Scope,b commandrequest.Block)(t commandRequestTarget){
-	if base.SharedProjectID!=""{return s.sharedCERTarget(base,b)}
+	if s.Config.SharedServerEnabled||base.SharedProjectID!=""{
+		if base.SharedProjectID==""||!s.Config.SharedServerEnabled{
+			return commandRequestTarget{Scope:base,Label:"Unbound isolated executor"}
+		}
+		return s.sharedCERTarget(base,b)
+	}
 	t=commandRequestTarget{Scope:base,Label:b.Target.Type}
 	defer func(){t.Scope.TargetLabel=t.Label}()
 	if b.Target.Type=="local"{
