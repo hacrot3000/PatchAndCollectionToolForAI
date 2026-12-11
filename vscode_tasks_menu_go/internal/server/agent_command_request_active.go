@@ -23,7 +23,7 @@ var cerActiveExecutions=struct{
 func(s *Server) cerKey(e commandrequest.Entry)cerActiveKey{
  return cerActiveKey{s.agentRuntimeNamespace(e.Scope.Workspace),e.Scope.Owner,e.Scope.SessionID,e.Scope.CallID,e.Block.ID,e.ApprovalDigest}
 }
-func(s *Server) cerRegister(e commandrequest.Entry)(context.Context,func(),error){
+func(s *Server) cerRegister(e commandrequest.Entry)(context.Context,func()bool,error){
  k:=s.cerKey(e)
  cerActiveExecutions.Lock()
  defer cerActiveExecutions.Unlock()
@@ -31,11 +31,13 @@ func(s *Server) cerRegister(e commandrequest.Entry)(context.Context,func(),error
  ctx,cancel:=context.WithCancel(s.agentServerContext())
  a:=&cerActive{ctx:ctx,cancel:cancel}
  cerActiveExecutions.entries[k]=a
- return ctx,func(){
+ return ctx,func()bool{
   cerActiveExecutions.Lock()
+  stopped:=ctx.Err()!=nil
   if cerActiveExecutions.entries[k]==a{delete(cerActiveExecutions.entries,k)}
   cerActiveExecutions.Unlock()
   cancel()
+  return stopped
  },nil
 }
 func(s *Server) cerActiveState(e commandrequest.Entry)(active,stopping bool){
