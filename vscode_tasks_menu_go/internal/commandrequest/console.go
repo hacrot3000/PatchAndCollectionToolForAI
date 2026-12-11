@@ -1,6 +1,8 @@
 package commandrequest
 
 import (
+ "context"
+ "unicode/utf8"
 	"errors"
 	"strings"
 	"sync"
@@ -172,4 +174,49 @@ func (a ConsoleArchive) Project(spec Capture) (ConsoleResult,error) {
 	out.Console=b.String()
 	out.Truncated=out.Truncated||int64(out.ReturnedLines)!=out.TotalLines
 	return out,nil
+}
+
+
+// LiveTail is a private, bounded browser preview, independent of the final
+// receipt's capture selection. It never finishes or mutates the writer.
+const LiveTailLines=4
+const LiveTailLineBytes=2048
+type LiveConsoleTail struct{
+ Lines []string `json:"lines"`
+}
+func(c *Console) LiveTail()LiveConsoleTail{
+ c.mu.Lock();defer c.mu.Unlock()
+ out:=LiveConsoleTail{Lines:make([]string,0,LiveTailLines)}
+ partial:=len(c.current)>0||c.clipped
+ n:=LiveTailLines;if partial{n--}
+ start:=len(c.tail)-n;if start<0{start=0}
+ add:=func(text string,clipped bool){
+  text=strings.TrimSuffix(strings.TrimSuffix(text,"\n"),"\r")
+  if len(text)>LiveTailLineBytes-3{
+   text=text[:LiveTailLineBytes-3]
+   // Do not split a UTF-8 character at the preview boundary.
+   for !utf8.ValidString(text)&&len(text)>0{text=text[:len(text)-1]}
+   clipped=true
+  }
+  if clipped{text+="..."}
+  out.Lines=append(out.Lines,text)
+ }
+ for _,line:=range c.tail[start:]{add(line.Text,line.Clipped)}
+ if partial{add(strings.ToValidUTF8(string(c.current),"\uFFFD"),c.clipped)}
+ return out
+}
+func(t LiveConsoleTail) Validate()error{
+ if t.Lines==nil||len(t.Lines)>LiveTailLines{return errors.New("invalid live console lines")}
+ for _,line:=range t.Lines{if len(line)>LiveTailLineBytes||!utf8.ValidString(line)||strings.ContainsRune(line,'\n'){return errors.New("invalid live console line")}}
+ return nil
+}
+
+// Only trusted executor adapters attach a console to a context.
+type liveConsoleKey struct{}
+func WithLiveConsole(ctx context.Context,c *Console)context.Context{
+ return context.WithValue(ctx,liveConsoleKey{},c)
+}
+func liveConsole(ctx context.Context)*Console{
+ if c,ok:=ctx.Value(liveConsoleKey{}).(*Console);ok&&c!=nil{return c}
+ return &Console{}
 }
