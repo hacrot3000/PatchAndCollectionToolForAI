@@ -20,10 +20,9 @@ import (
 // Unified creation policy remains suspended. Only an existing authorized
 // local run with verified native tool support may advertise this tool.
 func(s *Server) runCommandEnabled(owner string,x agentchat.Session,inputs AgentRunInputs)bool{
- return os.Getenv("TASKDECK_COMMAND_REQUEST")=="1"&&(runtime.GOOS=="linux"||runtime.GOOS=="darwin")&&
-  owner=="local"&&!s.Config.SharedServerEnabled&&x.Owner==owner&&!x.Archived&&
-  x.ProjectID==inputs.ProjectID&&x.Workspace==inputs.OwnerWorkspacePath&&
-  inputs.Snapshot.Policy!=nil&&scopeIncludes(inputs.Binding.PermissionScope,"command.execute.review_required")
+ if x.Owner!=owner||x.Archived||x.ProjectID!=inputs.ProjectID||x.Workspace!=inputs.OwnerWorkspacePath||inputs.Snapshot.Policy==nil||!scopeIncludes(inputs.Binding.PermissionScope,"command.execute.review_required"){return false}
+ if s.Config.SharedServerEnabled{return s.sharedCEREnabled(x,inputs.ExecutionWorkspacePath)}
+ return os.Getenv("TASKDECK_COMMAND_REQUEST")=="1"&&(runtime.GOOS=="linux"||runtime.GOOS=="darwin")&&owner=="local"
 }
 
 type runCERContext struct{
@@ -38,7 +37,7 @@ type runCERContext struct{
 
 func(s *Server) resolveRunCER(ctx context.Context,owner,runID,callID string)(runCERContext,error){
  var c runCERContext
- if owner!="local"||s.Config.SharedServerEnabled{return c,agentrun.ErrCommandReview}
+ if (!s.Config.SharedServerEnabled&&owner!="local")||(s.Config.SharedServerEnabled&&owner=="local"){return c,agentrun.ErrCommandReview}
  var err error
  c.manager,err=s.agentRunManager(owner);if err!=nil{return c,err}
  var ok bool
@@ -52,8 +51,9 @@ func(s *Server) resolveRunCER(ctx context.Context,owner,runID,callID string)(run
  if err!=nil||c.session.Archived||c.session.ProjectID!=c.inputs.ProjectID||c.session.Workspace!=c.inputs.OwnerWorkspacePath{return c,agentrun.ErrCommandReview}
  root,err:=agentrun.WorkspacePath(c.inputs.ExecutionWorkspacePath);if err!=nil||root!=c.inputs.ExecutionWorkspacePath{return c,agentrun.ErrCommandReview}
  project,err:=patchtool.ReadProjectIdentity(root);if err!=nil||project.ID!=c.inputs.ProjectID{return c,agentrun.ErrCommandReview}
- generation,err:=commandRequestWorkspaceGeneration(root,project.ID);if err!=nil{return c,err}
- c.base=commandrequest.Scope{Owner:owner,ProjectID:project.ID,Workspace:root,Generation:generation,SessionID:c.session.ID,CallID:callID,RunID:runID,AttemptID:c.binding.AttemptID,SnapshotID:c.binding.SnapshotID}
+ c.base=commandrequest.Scope{Owner:owner,ProjectID:project.ID,Workspace:root,SessionID:c.session.ID,CallID:callID,RunID:runID,AttemptID:c.binding.AttemptID,SnapshotID:c.binding.SnapshotID}
+ if s.Config.SharedServerEnabled{c.base,err=s.sharedCERBase(c.base)}else{c.base.Generation,err=commandRequestWorkspaceGeneration(root,project.ID)}
+ if err!=nil{return c,err}
  c.enabled=s.runCommandEnabled(owner,c.session,c.inputs)&&c.run.Status==agentrun.WaitingTool
  return c,nil
 }
@@ -61,9 +61,10 @@ func(s *Server) resolveRunCER(ctx context.Context,owner,runID,callID string)(run
 func runCERView(j agentrun.CommandRequestJournal)agentchat.CommandRequestJournal{
  return agentchat.CommandRequestJournal{ArgumentsSHA256:j.Binding.ArgumentsSHA256,Ledger:j.Ledger,SealedResult:j.SealedResult}
 }
-func(s *Server) runCERExecute(c runCERContext,j agentrun.CommandRequestJournal,id,digest string)(agentrun.CommandRequestJournal,error){
+func(s *Server) runCERExecute(ctx context.Context,c runCERContext,j agentrun.CommandRequestJournal,id,digest string)(agentrun.CommandRequestJournal,error){
  if !c.enabled{return j,agentrun.ErrCommandReview}
  e,ok:=commandRequestEntry(runCERView(j),id);if !ok{return j,agentrun.ErrCommandReview}
+ if err:=s.sharedCERAdmission(ctx,c.base.Owner,e.Block.Target);err!=nil{return j,err}
  t:=s.commandRequestResolve(c.base,e.Block)
  if !t.Available||t.Scope!=e.Scope{return j,agentrun.ErrCommandReview}
  next,err:=c.manager.MutateRunCommandRequest(c.binding,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
@@ -71,8 +72,8 @@ func(s *Server) runCERExecute(c runCERContext,j agentrun.CommandRequestJournal,i
  })
  if err!=nil{return j,err}
  e,ok=commandRequestEntry(runCERView(next),id);if !ok{return next,agentrun.ErrCommandReview}
- receipt:=s.commandRequestRunApproved(s.agentServerContext(),e,func()(commandrequest.Scope,error){
-  live,err:=s.resolveRunCER(s.agentServerContext(),c.base.Owner,c.binding.RunID,c.binding.CallID)
+ receipt:=s.commandRequestRunApproved(ctx,e,func()(commandrequest.Scope,error){
+  live,err:=s.resolveRunCER(ctx,c.base.Owner,c.binding.RunID,c.binding.CallID)
   if err!=nil||!live.enabled||live.binding!=c.binding{return commandrequest.Scope{},agentrun.ErrCommandReview}
   return live.base,nil
  })
@@ -83,7 +84,9 @@ func(s *Server) runCERExecute(c runCERContext,j agentrun.CommandRequestJournal,i
 
 func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,owner,runID,callID string,cancel bool){
  w.Header().Set("Cache-Control","no-store")
- if owner!="local"||aiPlanOwner(r)!=owner||s.Config.SharedServerEnabled{http.Error(w,"local owner authority required",403);return}
+ actual,authorized:=s.commandReviewOwner(w,r);if !authorized{return}
+ if actual!=owner{http.Error(w,"owner mismatch",403);return}
+ ctx:=s.agentServerContextForRequest(r.Context())
  if r.Method!=http.MethodGet&&r.Method!=http.MethodPost||cancel&&r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
  c,err:=s.resolveRunCER(r.Context(),owner,runID,callID)
  if err!=nil{http.Error(w,"run command review unavailable",409);return}
@@ -160,7 +163,7 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
   })
  case "execute":
   if !found||!a.ConfirmExecution{http.Error(w,"explicit execution confirmation required",403);return}
-  j,err=s.runCERExecute(c,j,a.BlockID,a.ReviewDigest)
+  j,err=s.runCERExecute(ctx,c,j,a.BlockID,a.ReviewDigest)
  case "execute_all","reject_all":
   pending:=[]commandrequest.Entry{}
   for _,e:=range j.Ledger.Entries{if e.Status==commandrequest.Pending{pending=append(pending,e)}}
@@ -173,7 +176,7 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
    }
   }
   for _,e:=range pending{
-   if a.Action=="reject_all"{mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.Reject(e.Block.ID,e.Scope,l.Revision,a.Note,time.Now())})}else{j,err=s.runCERExecute(c,j,e.Block.ID,a.ReviewDigests[e.Block.ID])}
+   if a.Action=="reject_all"{mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.Reject(e.Block.ID,e.Scope,l.Revision,a.Note,time.Now())})}else{j,err=s.runCERExecute(ctx,c,j,e.Block.ID,a.ReviewDigests[e.Block.ID])}
    if err!=nil{break}
    updated,_:=commandRequestEntry(runCERView(j),e.Block.ID)
    if a.Action=="execute_all"&&(updated.Status==commandrequest.Unknown||updated.Diagnostic=="cancel_requested"){break}
@@ -185,6 +188,8 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
   writeJSON(w,200,map[string]any{"result":json.RawMessage(raw),"submission_digest":digest});return
  case "send":
   if !a.ConfirmExternal||a.SubmissionDigest==""{http.Error(w,"explicit provider consent required",403);return}
+  admission,admissionErr:=s.agentRunRequestAdmission(r.Context(),owner)
+  if admissionErr!=nil||s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"provider admission revoked",403);return}
   if j.Ledger.SubmissionDigest==""{mutate(func(l *commandrequest.Ledger)([]byte,error){return l.SealSubmission(sealScope,l.Revision,a.Note,a.SubmissionDigest)})}
   if err==nil&&j.Ledger.SubmissionDigest!=a.SubmissionDigest{err=errors.New("sealed result changed")}
   if err==nil{
@@ -196,7 +201,7 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
      refs:=append(append([]string(nil),c.inputs.Snapshot.SourceRefs...),"native-tool-result:"+callID)
      snapshot,e:=snapshots.CreateWithPolicy(c.run.Spec.OwnerWorkspaceID,c.session.ID,c.inputs.ProjectID,history,refs,c.inputs.Snapshot.Policy)
      if e!=nil{err=e}else{
-      updated,e:=c.manager.ContinueWithCommandRequestResult(c.binding,a.SubmissionDigest,snapshot.ID,nil)
+      updated,e:=c.manager.ContinueWithCommandRequestResult(c.binding,a.SubmissionDigest,snapshot.ID,admission)
       if e==nil{s.resumeWorkflowForContinuedRun(owner,runID);writeJSON(w,202,map[string]any{"run":updated});return}
       err=e
      }
