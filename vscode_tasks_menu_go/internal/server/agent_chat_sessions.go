@@ -506,6 +506,7 @@ func (s *Server) agentChatSessionMetadataAPI(w http.ResponseWriter, r *http.Requ
 	}
 	if req.Archived != nil {
 		if *req.Archived {
+			if agentchat.CommandRequestAwaitingOwner(x){http.Error(w,"resolve the pending command request before archiving",409);return}
 			for _, call := range x.ToolCalls {
 				switch call.Status {
 				case "queuing", "queued", "dispatching", "running", "unknown":
@@ -559,6 +560,9 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 	if x.Workspace != s.Workspace {
 		http.Error(w, "workspace mismatch", 403)
 		return
+	}
+	if agentchat.CommandRequestAwaitingOwner(x){
+		writeJSON(w,200,map[string]any{"session_id":id,"cancelled":false,"status":x.Status,"note":"A command request is awaiting review or execution. Use its review card; provider Stop does not prove the shell process stopped."});return
 	}
 	cancelled := cancelAgentRequest(s.agentRuntimeNamespace(s.Workspace), owner, id)
 	recoveredCollection := false
