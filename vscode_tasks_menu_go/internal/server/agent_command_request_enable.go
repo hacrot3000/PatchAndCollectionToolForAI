@@ -5,6 +5,8 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strings"
+	"bletonfc/vscode_tasks_menu/internal/patchtool"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/commandrequest"
@@ -21,17 +23,30 @@ func(s *Server) commandRequestEnabled(x agentchat.Session)bool{
 }
 
 func(s *Server) commandRequestConfigure(x agentchat.Session,c *agentchat.RequestConfig,tools bool){
-	c.EnableCommandRequestTool=tools&&s.commandRequestEnabled(x)
+	// A provider switch can reuse old instructions. Remove prior generated
+	// text guidance before selecting the current lane.
+	lines:=strings.Split(c.Instructions,"\n")
+	kept:=lines[:0]
+	for _,line:=range lines{if !strings.HasPrefix(line,commandrequest.TextGuidancePrefix){kept=append(kept,line)}}
+	c.Instructions=strings.Join(kept,"\n")
+	c.EnableCommandRequestTool=false
 	c.CommandRequestTargets=nil
-	if !c.EnableCommandRequestTool{return}
-	store,err:=s.sshProfileStore()
-	if err!=nil{return}
-	profiles,err:=store.Load()
-	if err!=nil{return}
-	sort.Slice(profiles,func(i,j int)bool{return profiles[i].ID<profiles[j].ID})
-	for _,p:=range profiles{
-		if len(c.CommandRequestTargets)>=32{break}
-		c.CommandRequestTargets=append(c.CommandRequestTargets,commandrequest.TargetDescription{ProfileID:p.ID,Name:p.Name})
+	if !s.commandRequestEnabled(x)||agentchat.StandaloneStatusCheckTurn(x){return}
+	for _,it:=range c.Next{if it.Type=="user"&&agentchat.IsStandaloneStatusCheckMessage(it.Content){return}}
+	c.EnableCommandRequestTool=tools
+	if store,err:=s.sshProfileStore();err==nil{
+		if profiles,err:=store.Load();err==nil{
+			sort.Slice(profiles,func(i,j int)bool{return profiles[i].ID<profiles[j].ID})
+			for _,p:=range profiles{
+				if len(c.CommandRequestTargets)>=32{break}
+				c.CommandRequestTargets=append(c.CommandRequestTargets,commandrequest.TargetDescription{ProfileID:p.ID,Name:p.Name})
+			}
+		}
+	}
+	if !tools{
+		if project,err:=patchtool.ReadProjectIdentity(x.Workspace);err==nil&&project.ID==x.ProjectID{
+			c.Instructions+="\n"+commandrequest.TextGuidance(commandrequest.TextProject{Key:project.Key,ID:project.ID},c.CommandRequestTargets)+"\n"
+		}
 	}
 }
 
@@ -52,4 +67,18 @@ func commandRequestAdvertised(payload []byte)bool{
 		if t.Name==""&&t.Function!=nil&&t.Function.Name==commandrequest.ToolName{count++}
 	}
 	return count==1
+}
+
+
+// Only a trusted instruction line on the actual outgoing no-tools wire
+// authorizes a standalone text proposal. User/model history is not examined.
+func commandRequestTextAdvertised(payload []byte)bool{
+ var wire struct{
+  Instructions string `json:"instructions"`
+  Tools []json.RawMessage `json:"tools"`
+ }
+ if json.Unmarshal(payload,&wire)!=nil||len(wire.Tools)!=0{return false}
+ count:=0
+ for _,line:=range strings.Split(wire.Instructions,"\n"){if strings.HasPrefix(line,commandrequest.TextGuidancePrefix){count++}}
+ return count==1
 }
