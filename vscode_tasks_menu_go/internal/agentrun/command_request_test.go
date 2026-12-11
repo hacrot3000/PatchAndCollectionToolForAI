@@ -19,7 +19,7 @@ func runCommandFixture(t *testing.T)(*Manager,Record,CommandReviewBinding,comman
  m.runs[r.Spec.RunID]=r
  if err:=m.saveLocked(r);err!=nil{t.Fatal(err)}
  b,err:=CommandRequestBinding(r);if err!=nil{t.Fatal(err)}
- s:=commandrequest.Scope{Owner:"local",ProjectID:"project",Workspace:"/fixture",Generation:"fixture-generation",SessionID:r.Spec.ConversationID,CallID:b.CallID,TargetRevision:"local"}
+ s:=commandrequest.Scope{Owner:"local",ProjectID:"project",Workspace:"/fixture",Generation:"fixture-generation",SessionID:r.Spec.ConversationID,CallID:b.CallID,TargetRevision:"local",RunID:b.RunID,AttemptID:b.AttemptID,SnapshotID:b.SnapshotID}
  return m,r,b,s
 }
 func TestRunCommandRequestSealedContinuation(t *testing.T){
