@@ -1111,6 +1111,10 @@ func (s *Store) Delete(id, owner string, expectedRevision uint64) error {
 		if err := os.Remove(s.providerRunFile(id)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		// Remove private queues for this conversation (including prior owners).
+		queues,err:=filepath.Glob(filepath.Join(s.dir,id+".message-queue.*.json"))
+		if err!=nil{return err}
+		for _,path:=range queues{if err=os.Remove(path);err!=nil&&!os.IsNotExist(err){return err}}
 		// Remove only this resolved conversation's private CER journals.
 		commandJournals, err := filepath.Glob(filepath.Join(s.dir, id+".cer.*.json"))
 		if err != nil { return err }
