@@ -1882,6 +1882,7 @@ function renderAgentCommandRequest(session,item,record,box){
   body.replaceChildren();
   notice.textContent=state.sealed?'Results already reviewed; execution cannot be repeated.':'Review each exact script and target. Execute and Send are independent.';
   body.append(agentEl('strong','',state.title),agentEl('p','agentchat-tool-summary',state.reason));
+  if(state.workspace_generation_changed)body.append(agentEl('p','agentchat-info','Workspace changed since review. Execution and editing are disabled. Reject pending blocks and review only the historical results.'));
   const blocks=state.blocks||[],pending=blocks.filter(v=>v.status==='pending'),running=blocks.some(v=>v.status==='running');
   showLive(state);
   for(const v of blocks){
@@ -1890,7 +1891,7 @@ function renderAgentCommandRequest(session,item,record,box){
    const script=agentEl('textarea');script.rows=Math.min(18,Math.max(4,String(b.script).split('\n').length));script.dataset.cerScript=b.id;
    script.value=v.status==='pending'?(draft.scripts.get(b.id)?.value??b.script):b.script;
    script.dataset.cerDirty=String(script.value!==b.script);
-   script.readOnly=v.status!=='pending'||state.sealed;
+   script.readOnly=v.status!=='pending'||state.sealed||state.workspace_generation_changed;
    const label=agentEl('label','agentchat-question-text','Reviewed shell script');label.append(script);field.append(label);
    const controls=agentEl('div','agentchat-question-actions');
    if(v.status==='pending'&&!state.sealed){
@@ -1899,9 +1900,9 @@ function renderAgentCommandRequest(session,item,record,box){
      if(script.value!==b.script)return;
      if(window.confirm('Execute this exact reviewed script once on '+v.target_label+'?'))action({action:'execute',block_id:b.id,review_digest:v.review_digest,confirm_execution:true});
     });
-    save.disabled=script.value===b.script||running;
+    save.disabled=script.value===b.script||running||state.workspace_generation_changed;
     execute.disabled=script.value!==b.script||!v.can_execute||running;
-    script.addEventListener('input',()=>{draft.scripts.set(b.id,{value:script.value});script.dataset.cerDirty=String(script.value!==b.script);save.disabled=script.value===b.script||running;execute.disabled=script.value!==b.script||!v.can_execute||running;});
+    script.addEventListener('input',()=>{draft.scripts.set(b.id,{value:script.value});script.dataset.cerDirty=String(script.value!==b.script);save.disabled=script.value===b.script||running||state.workspace_generation_changed;execute.disabled=script.value!==b.script||!v.can_execute||running;});
     controls.append(save,execute,agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:''})));
     if(!v.can_execute)field.append(agentEl('p','agentchat-info','Execution disabled, target unavailable or changed. Reject and request a fresh proposal.'));
     if(v.current_target_label)field.append(agentEl('p','agentchat-info','Current target (not approved): '+v.current_target_label));
@@ -1970,7 +1971,8 @@ function renderAgentCommandRequest(session,item,record,box){
   if(preview){
    body.append(agentToolIO('Exact outbound result · view contents',JSON.stringify(preview.result,null,2)));
    const send=agentButton('Send results to AI',()=>{
-    if(window.confirm('Send this reviewed result and notes to the external AI provider? No command will be executed.'))action({action:'send',note:draft.note,submission_digest:preview.submission_digest,confirm_external:true});
+    if(state.workspace_generation_changed&&!window.confirm('These results belong to the previously reviewed workspace generation, not the current workspace. Send historical evidence only?'))return;
+    if(window.confirm('Send this reviewed result and notes to the external AI provider? No command will be executed.'))action({action:'send',note:draft.note,submission_digest:preview.submission_digest,confirm_external:true,confirm_historical_scope:!!state.workspace_generation_changed});
    });
    notes.addEventListener('input',()=>{draft.note=notes.value;send.disabled=true;});
    body.append(send);
