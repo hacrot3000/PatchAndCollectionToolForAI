@@ -119,6 +119,10 @@ func (b CanonicalProviderPayloadBuilder) Build(spec RunSpec, provider ProviderCo
 	} else {
 		options.History = append([]HistoryItem(nil), history...)
 	}
+	// A status-only check is not a command proposal opportunity.
+	for i:=len(options.Next)-1;i>=0;i--{
+		if options.Next[i].Type=="user"{if IsStandaloneStatusCheckMessage(options.Next[i].Content){options.EnableCommandRequestTool=false};break}
+	}
 	options.Mode = Stateless
 	options.PreviousResponseID = ""
 	options.ConversationID = ""
