@@ -143,8 +143,16 @@ func(c SharedExecutorConfig) resolve(b SharedBinding)(SharedAccount,SharedResolu
 }
 func noNewPrivileges()bool{
  raw,err:=os.ReadFile("/proc/self/status");if err!=nil{return false}
- for _,l:=range strings.Split(string(raw),"\n"){if strings.HasPrefix(l,"NoNewPrivs:"){return strings.TrimSpace(strings.TrimPrefix(l,"NoNewPrivs:"))=="1"}}
- return false
+ nnp,ambient:=false,false
+ for _,l:=range strings.Split(string(raw),"\n"){
+  if strings.HasPrefix(l,"NoNewPrivs:"){nnp=strings.TrimSpace(strings.TrimPrefix(l,"NoNewPrivs:"))=="1"}
+  if strings.HasPrefix(l,"CapAmb:"){v,err:=strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(l,"CapAmb:")),16,64);ambient=err==nil&&v==0}
+ }
+ // Linux securebits NO_SETUID_FIXUP or KEEP_CAPS can invalidate normal
+ // capability dropping on setuid. Do not run under such a supervisor.
+ const prGetSecurebits=27
+ bits,_,errno:=syscall.Syscall6(syscall.SYS_PRCTL,prGetSecurebits,0,0,0,0,0)
+ return nnp&&ambient&&errno==0&&bits&((1<<2)|(1<<4))==0
 }
 
 // Root supervisor never hands its environment, agent socket or credentials
