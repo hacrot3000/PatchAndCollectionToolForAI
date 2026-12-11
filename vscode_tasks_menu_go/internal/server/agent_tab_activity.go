@@ -7,6 +7,7 @@ import (
  "encoding/hex"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
  "bletonfc/vscode_tasks_menu/internal/agentdb"
 )
@@ -34,7 +35,7 @@ func agentTabLegacyState(x agentchat.Session,nativeWait string,automatic bool)st
    case "unknown":return "attention"
    case "pending":
     switch c.Name{
-    case agentchat.AskUserToolName,agentdb.PermissionTool,agentchat.AutomationPermissionToolName:return "input"
+    case agentchat.AskUserToolName,agentdb.PermissionTool,agentchat.AutomationPermissionToolName,commandrequest.ToolName:return "input"
     case "taskdeck_submit_patch":
      if c.ManualRetryOnly||!(x.AutoPatch||c.AutoRunOnce){return "input"}
      return "waiting"
@@ -42,6 +43,7 @@ func agentTabLegacyState(x agentchat.Session,nativeWait string,automatic bool)st
     }
    case "done","error","rejected":
     if c.FeedbackStatus=="unknown"||c.FeedbackStatus=="failed"{return "attention"}
+    if c.Name==commandrequest.ToolName{return "input"}
     if c.Name==agentchat.AskUserToolName||c.Name==agentdb.PermissionTool||c.Name==agentchat.AutomationPermissionToolName{return "waiting"}
     if automatic{return "waiting"}
     return "attention"
@@ -78,7 +80,7 @@ func agentTabRunState(r agentrun.Record)string{
    if item.Type=="function_call_output"{outputs[item.CallID]=true}
    if item.Type!="function_call"||outputs[item.CallID]||item.OriginRunID!=r.Spec.RunID{continue}
    switch item.Name{
-   case agentchat.AskUserToolName,agentdb.PermissionTool,agentchat.AutomationPermissionToolName:return "input"
+   case agentchat.AskUserToolName,agentdb.PermissionTool,agentchat.AutomationPermissionToolName,commandrequest.ToolName:return "input"
    }
   }
   return "waiting"
