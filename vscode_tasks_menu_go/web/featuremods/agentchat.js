@@ -1879,7 +1879,13 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
     return;
    }
-   if(a.action==='preview'){preview=result;}else{state=result;if(a.action==='edit')draft.scripts.delete(a.block_id);if(a.action==='review_console')draft.reviews.delete(a.block_id);if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);}
+   if(a.action==='preview'){preview=result;}else{state=result;
+    if(a.action==='finalize_review'){
+     // The explicit owner decision changes statuses, then preview the
+     // resulting exact receipt. Never execute or send automatically.
+     draft.unknownNotes.clear();
+     preview=await request({action:'preview',note:draft.note});
+    }if(a.action==='edit')draft.scripts.delete(a.block_id);if(a.action==='review_console')draft.reviews.delete(a.block_id);if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);}
    executionPending=false;loadGeneration++;busy=false;draw();
   }catch(e){
    notice.textContent=String(e?.message||e);
@@ -1922,10 +1928,10 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     const note=agentEl('textarea');note.rows=2;note.placeholder='What was verified / why the result is unknown';note.value=draft.unknownNotes.get(b.id)||'';
     note.addEventListener('input',()=>draft.unknownNotes.set(b.id,note.value));
     field.append(note,agentButton('Acknowledge unknown outcome',()=>{
-     if(!note.value.trim())return;
-     if(window.confirm('The remote/local process may still be running. Acknowledging does not stop it or retry it.'))action({action:'ack_unknown',block_id:b.id,note:note.value});
+     if(window.confirm('The remote/local process may still be running. Acknowledging does not stop it or retry it.'))action({action:'ack_unknown',block_id:b.id,note:note.value.trim()||'Owner acknowledges that execution outcome is unknown; no retry was authorized.'});
     }));
    }
+   if(v.diagnostic==='ssh_exit_255_outcome_unknown')field.append(agentEl('p','agentchat-info','SSH returned exit 255. Check the console for authentication or connection errors. The script outcome is not proven; you can review and send this error without retrying.'));
    if(v.diagnostic)field.append(agentEl('p','agentchat-tool-summary','Execution detail: '+v.diagnostic));
    if(v.exit_code!==undefined&&v.exit_code!==null)field.append(agentEl('p','agentchat-tool-summary','Exit code: '+v.exit_code));
    if(v.console){
@@ -1988,9 +1994,18 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   const notes=agentEl('textarea');notes.rows=4;notes.value=draft.note;notes.readOnly=!!state.sealed;notes.placeholder='Additional notes for AI';
   const noteLabel=agentEl('label','agentchat-question-text','Additional notes');noteLabel.append(notes);body.append(noteLabel);
   const hasUnsavedReview=()=>[...body.querySelectorAll('[data-cer-review-dirty]')].some(n=>n.dataset.cerReviewDirty==='true');
-  const reviewButton=agentButton('Review results to send',()=>{if(!hasUnsavedReview())action({action:'preview',note:draft.note});});
+  const unknown=blocks.filter(v=>v.status==='unknown'&&!v.unknown_acknowledged);
+  const canFinalize=!state.sealed&&!running&&(pending.length+unknown.length)>0;
+  const reviewButton=agentButton('Review results to send',()=>{
+   if(hasUnsavedReview()||running)return;
+   if(state.ready_to_send){action({action:'preview',note:draft.note});return;}
+   if(!canFinalize)return;
+   const explanation=[pending.length?pending.length+' pending block(s) will be rejected without execution.':'',unknown.length?unknown.length+' unknown outcome(s) will be acknowledged as UNKNOWN, not success or proof of termination.':''].filter(Boolean).join('\n');
+   if(window.confirm(explanation+'\nReview the result without executing or retrying any command?'))action({action:'finalize_review',confirm_finalize:true});
+  });
   reviewButton.dataset.cerOutbound='true';
-  reviewButton.disabled=!state.ready_to_send||running||hasUnsavedReview();
+  reviewButton.disabled=(!state.ready_to_send&&!canFinalize)||running||hasUnsavedReview();
+  if(canFinalize)body.append(agentEl('p','agentchat-info','You can review and send a failure or unknown outcome without running the remaining commands. Review will ask you to confirm skipping or acknowledging unresolved blocks.'));
   if(hasUnsavedReview())body.append(agentEl('p','agentchat-info','Apply edited console review and notes before previewing or sending.'));
   body.append(reviewButton);
   if(preview){
