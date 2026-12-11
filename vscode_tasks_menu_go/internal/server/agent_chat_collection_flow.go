@@ -473,6 +473,23 @@ func (s *Server) agentChatRunCollection(
 			x.AppendEvent("collect_repair_checkpoint", "failed", next.CallID, "native tool repair budget exhausted; no new verified evidence")
 			return result, clearProviderRefs, &agentCollectionLocalError{Stage: "repair_budget_exhausted", Round: round + 1, Cause: errors.New("Collection repair budget exhausted; resume this conversation with a narrower native action")}
 		}
+		// A priority owner message can steer a long COLLECT loop at this
+		// exact read/observation boundary. Preserve the provider's real call
+		// and its paired receipt; do not synthesize an assistant response,
+		// replay native work, or abandon a database write.
+		if !dbWrite&&x.ProviderRun!=nil&&x.ProviderRun.Phase=="acknowledged" {
+			if q,e:=store.GetMessageQueue(x.ID,x.Owner);e==nil {
+				if queued,ok:=q.Next();ok&&queued.Priority {
+					if !nextCommitted{x.History=append(x.History,next)}
+					x.PreviousResponseID="";x.ConversationID=""
+					x.AppendEvent("collect_observed",x.Status,next.CallID,"")
+					x.AppendEvent("message_queue_yield",x.Status,next.CallID,"priority owner message")
+					// The existing outer finalization commits history and the
+					// acknowledged provider run before releasing the turn lease.
+					return agentchat.ResponsesResult{},true,nil
+				}
+			}
+		}
 		// A verified stall requires the real receipt to be durably committed
 		// before considering recovery. Ordinary reads still use the existing
 		// single observation+PREPARED CAS, with no extra journal transaction.
