@@ -803,6 +803,8 @@ const agentSample={
  ]
 };
 let agentProviders=[],agentSessions=[],agentActive=null,agentBusy=false,agentAbort=null;
+let agentQueueSnapshot=null;
+const agentQueueComposerWrites=new Set(),agentQueueDispatches=new Set(),agentQueueDraftRequests=new Map();
 // Tracks which session owns the in-flight UI request so another session can
 // still be opened/read while one provider turn is pending.
 const agentBusySessions=new Set();
@@ -3534,6 +3536,7 @@ function closeAgentTab(id){
   agentAttachmentDrafts.set(id,agentAttachments.map(a=>({...a})));
   agentSaveComposerDraft(id);
   agentActive=null;
+  agentQueueSnapshot=null;agentRenderMessageQueue(null);
   ++agentSelectGeneration;
   agentAttachments=[];setAgentPromptValue('');renderAgentAttachments();
   if(agentTabs.length)selectAgentSession(agentTabs[agentTabs.length-1]).catch(showAgentError);
@@ -3568,6 +3571,7 @@ async function selectAgentSession(id){
  sess.collection_progress=data.collection_progress||null;
  sess.collection_auto_recovery=data.collection_auto_recovery||'';
  sess.auto_continue_monitor=data.auto_continue_monitor===true;
+ sess.message_queue_ready=data.message_queue_ready!==false;
  renderAgentProviderEgressReview(sess,data.provider_review||null,
   data.provider_attempts||null,data.provider_attempts_integrity_error===true);
  if(switched||agentToolNoticeKey!==data.patch_tool_status+':'+(sess.auto_patch?'auto':'manual')){
@@ -3946,8 +3950,6 @@ async function createSession(){
 }
 // The server owns this queue. Only a current, authenticated conversation
 // snapshot can enable enqueue/dispatch; no cross-user localStorage payload.
-let agentQueueSnapshot=null;
-const agentQueueComposerWrites=new Set(),agentQueueDispatches=new Set(),agentQueueDraftRequests=new Map();
 function agentQueueScope(session){
  return session?JSON.stringify([session.id,session.owner||'',session.project_id||'',session.workspace||'',agentApp.currentUser?.user_id||'',agentApp.currentUser?.project_id||'']):'';
 }
@@ -4017,13 +4019,21 @@ async function agentChangeMessageQueue(session,action){
 async function agentChangeQueueMode(mode){
  const session=agentCurrentSession;
  if(!session||!agentQueueFor(session.id))return;
+ const scope=agentQueueScope(session);
+ if(agentQueueComposerWrites.has(scope)){agentRenderMessageQueue(session);return;}
+ agentQueueComposerWrites.add(scope);
+ send.textContent=mode==='queue'?'Queue':'Send';agentUpdateSendAvailability(session);
  try{await agentChangeMessageQueue(session,{action:'mode',mode});}
  catch(error){if(agentActive===session.id)agentRenderMessageQueue(session);throw error;}
+ finally{
+  agentQueueComposerWrites.delete(scope);
+  if(agentActive===session.id&&agentQueueSnapshot?.scope===scope)agentUpdateSendAvailability(agentCurrentSession);
+ }
 }
 function agentQueueCanDispatch(session){
  const q=session?.message_queue;
  return Boolean(q&&!q.paused&&q.entries?.[0]?.state==='queued'&&!q.entries.some(e=>e.state==='dispatching')&&
-  !session.archived&&!session.pending_user_turn&&!session.native_work_wait&&
+  session.message_queue_ready!==false&&!session.archived&&!session.pending_user_turn&&!session.native_work_wait&&
   ['created','ready','completed'].includes(session.status)&&
   (!session.provider_run||session.provider_run.phase==='completed'));
 }
@@ -4044,10 +4054,12 @@ function agentKickMessageQueue(session){
   try{await agentQueuePost(id,{action:'dispatch'});}
   catch(error){if(agentActive===id&&agentQueueSnapshot?.scope===scope&&!agentTurnAdmissionBusy(error)&&Number(error?.httpStatus)!==409)setAgentStatusNotice('Queued message: '+String(error?.message||error));}
   finally{
-   agentQueueDispatches.delete(scope);
+   // Keep the dispatch guard during refresh; a no-op/lease conflict must
+   // not create an immediate recursive request loop.
    if(agentActive===id&&agentQueueSnapshot?.scope===scope){
     try{await selectAgentSession(id);}catch{}
    }
+   agentQueueDispatches.delete(scope);
   }
  })();
 }
@@ -5438,6 +5450,7 @@ async function deleteAgentSession(id){
  for(const key of [...agentOpenReviewDetails])if(key.startsWith(id+':'))agentOpenReviewDetails.delete(key);
  if(agentActive===id){
   agentActive=null;agentCurrentSession=null;
+  agentQueueSnapshot=null;agentRenderMessageQueue(null);
   ++agentSelectGeneration;
   agentExecutionPanel.classList.remove('visible');agentExecutionTarget=null;
   agentResetHistoryWindow();agentRenderedSessionID=null;
