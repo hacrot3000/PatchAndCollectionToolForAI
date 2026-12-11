@@ -14,7 +14,7 @@ import (
 // Active entries are process-local cancellation handles only, not execution
 // authority. Durable Begin plus the cross-daemon turn lease remain authoritative.
 type cerActiveKey struct{ Namespace,Owner,Session,Call,Block,Digest string }
-type cerActive struct{ ctx context.Context; cancel context.CancelFunc }
+type cerActive struct{ ctx context.Context; cancel context.CancelFunc; console *commandrequest.Console }
 var cerActiveExecutions=struct{
  sync.Mutex
  entries map[cerActiveKey]*cerActive
@@ -29,9 +29,9 @@ func(s *Server) cerRegister(parent context.Context,e commandrequest.Entry)(conte
  defer cerActiveExecutions.Unlock()
  if e.Status!=commandrequest.Running||e.ApprovalDigest==""||cerActiveExecutions.entries[k]!=nil{return nil,nil,errors.New("active command registration refused")}
  ctx,cancel:=context.WithCancel(parent)
- a:=&cerActive{ctx:ctx,cancel:cancel}
+ a:=&cerActive{ctx:ctx,cancel:cancel,console:&commandrequest.Console{}}
  cerActiveExecutions.entries[k]=a
- return ctx,func()bool{
+ return commandrequest.WithLiveConsole(ctx,a.console),func()bool{
   cerActiveExecutions.Lock()
   stopped:=ctx.Err()!=nil
   if cerActiveExecutions.entries[k]==a{delete(cerActiveExecutions.entries,k)}
@@ -90,4 +90,12 @@ func(s *Server) agentCommandRequestCancelAPI(w http.ResponseWriter,r *http.Reque
   http.Error(w,"exact active execution unavailable; refresh or reconcile",409);return
  }
  writeJSON(w,200,map[string]any{"cancel_requested":true,"note":"Cancellation signal requested. Wait for receipt; remote/detached process termination is not guaranteed."})
+}
+
+func(s *Server) cerLocalLiveTail(e commandrequest.Entry)(commandrequest.LiveConsoleTail,bool){
+ cerActiveExecutions.Lock()
+ a:=cerActiveExecutions.entries[s.cerKey(e)]
+ cerActiveExecutions.Unlock()
+ if a==nil||e.Status!=commandrequest.Running||a.console==nil{return commandrequest.LiveConsoleTail{},false}
+ return a.console.LiveTail(),true
 }
