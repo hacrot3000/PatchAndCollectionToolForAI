@@ -4,8 +4,6 @@ package agentchat
 // provider input nor part of tool authorization, receipt identity or retry
 // decisions. All fields are comparable; old journals decode as empty.
 type RequestDisplay struct {
- // Transient exact-wire evidence; never persisted or supplied by the model.
- CommandRequestAdvertised bool `json:"-"`
  ProviderID string `json:"provider_id,omitempty"`
  ModelID string `json:"model_id,omitempty"`
  RequestEffort string `json:"request_effort,omitempty"`
