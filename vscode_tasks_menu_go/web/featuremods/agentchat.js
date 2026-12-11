@@ -507,7 +507,7 @@ attachPopup.addEventListener('click',event=>{
 let agentAttachments=[];
 const agentPendingAttachments=[];
 const agentMaxAttachmentBytes=32*1024,agentMaxAttachmentTotal=64*1024,agentMaxAttachmentCount=4;
-const agentPasteAttachmentThreshold=8*1024,agentMessageTextLimit=16*1024;
+const agentPasteAttachmentThreshold=8*1024,agentMultilinePasteAttachmentThreshold=2*1024,agentMessageTextLimit=16*1024;
 prompt.setAttribute('placeholder','Type an AI request for this TaskDeck project…');
 prompt.setAttribute('rows','1');
 function resizeAgentPrompt(){
@@ -3768,6 +3768,10 @@ async function sendAgentMessage(resumeCollectionRunID=""){
  const sessionID=agentActive;
  const pendingSelectionWrite=agentSelectionWrites.get(sessionID);
  if(pendingSelectionWrite)await pendingSelectionWrite;
+ if(agentActive!==sessionID)throw new Error('Conversation changed before the message could be submitted.');
+ // A missed paste event, restored draft or programmatic input must not
+ // bypass lossless conversion. Keep an existing exact retry unchanged.
+ if(!agentRequestIDs.has(sessionID))agentPrepareComposerTextForSend();
  const attachments=(agentAttachments||[]).map(a=>({...a}));
  const msg=agentMessageWithPastedAttachments(prompt.value,attachments);
  if(attachmentByteLength(msg)>agentMessageTextLimit)throw new Error('Message exceeds 16 KiB. Shorten the draft or attach a smaller excerpt; your text is preserved.');
@@ -3961,7 +3965,7 @@ function agentMessageWithPastedAttachments(value,items){
  return '';
 }
 // Split on Unicode code-point boundaries and reserve source envelope space.
-function agentPastedTextItems(text,current){
+function agentPastedTextItems(text,current,contentSource='clipboard_paste'){
  if(!isValidUTF8Text(text))throw new Error('Pasted text is not valid UTF-8.');
  if(attachmentByteLength(text)>agentMaxAttachmentTotal)throw new Error('Pasted text exceeds the 64 KiB combined attachment limit.');
  const chunkLimit=agentMaxAttachmentBytes-1024;
@@ -3977,8 +3981,49 @@ function agentPastedTextItems(text,current){
  while(current.some(item=>item.name==='Pasted text '+serial+'.txt'||item.name.startsWith('Pasted text '+serial+' - part ')))serial++;
  return parts.map((part,i)=>({
   name:'Pasted text '+serial+(parts.length>1?' - part '+(i+1)+' of '+parts.length:'')+'.txt',
-  mime:'text/plain',kind:'pasted_text',text:part,source:{content_source:'clipboard_paste'},
+  mime:'text/plain',kind:'pasted_text',text:part,source:{content_source:contentSource},
  }));
+}
+// Smaller multiline logs/source excerpts are evidence too. Keep short
+// paths, commands and prose inline; use UTF-8 bytes, not UTF-16 length.
+function agentShouldAttachText(text,combined=text){
+ const bytes=attachmentByteLength(text);
+ const threshold=/[\r\n]/.test(text.trimEnd())?agentMultilinePasteAttachmentThreshold:agentPasteAttachmentThreshold;
+ return bytes>=threshold||attachmentByteLength(combined)>agentMessageTextLimit;
+}
+function agentPlanPastedText(text,current,contentSource){
+ const added=agentPastedTextItems(text,current,contentSource);
+ return {added,staged:normalizeStagedAttachments([...current,...added])};
+}
+function agentApplyPastedText(current,plan,remainder,cursor){
+ current.splice(0,current.length,...plan.staged);
+ setAgentPromptValue(remainder);
+ if(agentActive){
+  agentAttachmentDrafts.set(agentActive,plan.staged.map(a=>({...a})));
+  agentDrafts.set(agentActive,remainder);
+  agentRequestIDs.delete(agentActive);
+  agentSaveComposerDraft(agentActive);
+ }
+ prompt.setSelectionRange?.(cursor,cursor);
+ renderAgentAttachments();
+ setAgentStatusNotice('Pasted text attached · '+plan.added.length+' file'+(plan.added.length===1?'':'s')+' · '+plan.added.reduce((n,a)=>n+attachmentByteLength(a.text),0)+' bytes. Review attachments.');
+}
+function agentPrepareComposerTextForSend(){
+ const value=prompt.value||'';
+ if(!value.trim()||!agentShouldAttachText(value))return;
+ const current=currentStagedAttachments();
+ let plan;
+ try{
+  plan=agentPlanPastedText(value,current,'composer_draft');
+ }catch(error){
+  // If the original text is a valid inline message it remains sendable.
+  // Otherwise block locally, preserving the complete draft and attachments.
+  if(attachmentByteLength(value.trim())>agentMessageTextLimit)
+   throw new Error('Cannot attach draft within current limits: '+String(error?.message||error)+' Your complete draft is preserved; remove attachments or send smaller excerpts.');
+  setAgentStatusNotice('Draft kept inline: '+String(error?.message||error));
+  return;
+ }
+ agentApplyPastedText(current,plan,'',0);
 }
 function handleAgentLongPaste(event){
  if(event.defaultPrevented||prompt.disabled||prompt.readOnly)return;
@@ -3988,30 +4033,18 @@ function handleAgentLongPaste(event){
  const start=Number.isInteger(prompt.selectionStart)?prompt.selectionStart:value.length;
  const end=Number.isInteger(prompt.selectionEnd)?prompt.selectionEnd:start;
  const remainder=value.slice(0,start)+value.slice(end);
- const bytes=attachmentByteLength(text);
- if(bytes<agentPasteAttachmentThreshold&&attachmentByteLength(value.slice(0,start)+text+value.slice(end))<=agentMessageTextLimit)return;
+ if(!agentShouldAttachText(text,value.slice(0,start)+text+value.slice(end)))return;
  const current=currentStagedAttachments();
- let staged,added;
+ let plan;
  try{
-  added=agentPastedTextItems(text,current);
-  staged=normalizeStagedAttachments([...current,...added]);
+  plan=agentPlanPastedText(text,current,'clipboard_paste');
  }catch(error){
   // Default browser paste retains the entire clipboard on overflow.
   setAgentStatusNotice('Paste kept in message: '+String(error?.message||error));
   return;
  }
  event.preventDefault();
- current.splice(0,current.length,...staged);
- if(agentActive){
-  agentAttachmentDrafts.set(agentActive,staged.map(a=>({...a})));
-  agentDrafts.set(agentActive,remainder);
-  agentRequestIDs.delete(agentActive);
-  agentSaveComposerDraft(agentActive);
- }
- setAgentPromptValue(remainder);
- prompt.setSelectionRange?.(start,start);
- renderAgentAttachments();
- setAgentStatusNotice('Pasted text attached · '+added.length+' file'+(added.length===1?'':'s')+' · '+bytes+' bytes. Review before sending.');
+ agentApplyPastedText(current,plan,remainder,start);
 }
 let agentAttachmentTooltip=null,agentAttachmentPreviewIndex=0,agentAttachmentViewButtons=[];
 function closeAgentAttachmentsPopup(){
