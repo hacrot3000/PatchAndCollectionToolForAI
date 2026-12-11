@@ -84,6 +84,14 @@ func TestCommandRequestLocalReviewExecuteRejectSend(t *testing.T){
 		if w.Code!=expected{t.Fatalf("action %v: %d %s",a["action"],w.Code,w.Body)}
 	}
 	post(map[string]any{"action":"execute","block_id":"one","review_digest":v.Blocks[0].ReviewDigest},403)
+	// Revocation must win even for a previously reviewed valid digest.
+	store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+	x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+	off:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/automation",map[string]any{"option":"command_request","enabled":false,"expected_revision":x.Revision})
+	if off.Code!=200{t.Fatal("disable failed",off.Body)}
+	post(map[string]any{"action":"execute","block_id":"one","review_digest":v.Blocks[0].ReviewDigest,"confirm_execution":true},409)
+	v=read();if v.Blocks[0].CanExecute||v.Blocks[0].Status!=commandrequest.Pending{t.Fatal("OFF allowed execution")}
+	enableCERFixture(t,s,id);v=read()
 	post(map[string]any{"action":"execute","block_id":"one","review_digest":v.Blocks[0].ReviewDigest,"confirm_execution":true},200)
 	v=read()
 	if v.Blocks[0].Status!=commandrequest.Success||v.Blocks[0].Console==nil||!strings.Contains(v.Blocks[0].Console.Console,"secret=fixture")||calls!=1{t.Fatal("execution did not remain private")}
@@ -110,4 +118,42 @@ func enableCERFixture(t *testing.T,s *Server,id string){
   "option":"command_request","enabled":true,"expected_revision":x.Revision,"confirm_execution":true,
  })
  if w.Code!=200{t.Fatalf("enable CER: %d %s",w.Code,w.Body)}
+}
+
+func TestCommandRequestAutomationPreference(t *testing.T){
+ if runtime.GOOS!="linux"&&runtime.GOOS!="darwin"{t.Skip("local execution platform")}
+ // The retired variable may not enable or disable the conversation.
+ t.Setenv("TASKDECK_COMMAND_REQUEST","1")
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ get:=func()agentchat.Session{x,e:=store.Get(id,"local");if e!=nil{t.Fatal(e)};return x}
+ x:=get()
+ if x.CommandRequestEnabled||s.commandRequestEnabled(x){t.Fatal("old environment variable granted CER")}
+ set:=func(on,confirm bool,want int){
+  x:=get()
+  w:=invokeAI(t,s.agentChatSessionItemAPI,"POST","/api/agent/sessions/"+id+"/automation",map[string]any{"option":"command_request","enabled":on,"expected_revision":x.Revision,"confirm_execution":confirm})
+  if w.Code!=want{t.Fatalf("toggle %v: %d %s",on,w.Code,w.Body)}
+ }
+ set(true,false,403)
+ t.Setenv("TASKDECK_COMMAND_REQUEST","")
+ set(true,true,200)
+ enabled:=get()
+ if !enabled.CommandRequestEnabled||!s.commandRequestEnabled(enabled)||enabled.AutoPatch||enabled.AutoExecuteCollection||enabled.AutoFeedback{t.Fatal("wrong independent preference")}
+ if enabled.Revision!=x.Revision{t.Fatal("preference invalidated active turn revision")}
+ otherID:=createAgentSessionWithSameFixture(t,s)
+ other,err:=store.Get(otherID,"local");if err!=nil||other.CommandRequestEnabled{t.Fatal("preference leaked to another conversation",err)}
+ for _,native:=range []bool{true,false}{
+  c:=agentchat.RequestConfig{}
+  s.commandRequestConfigure(enabled,&c,native)
+  if c.EnableCommandRequestTool!=native||(!native&&!strings.Contains(c.Instructions,commandrequest.TextGuidancePrefix)){t.Fatal("ON not advertised")}
+  set(false,false,200)
+  off:=get()
+  s.commandRequestConfigure(off,&c,native)
+  if c.EnableCommandRequestTool||strings.Contains(c.Instructions,commandrequest.TextGuidancePrefix){t.Fatal("OFF not applied")}
+  // Same-generation or stale provider writes cannot resurrect owner consent.
+  enabled.AutomationRevision=off.AutomationRevision
+  enabled,err=store.Save(enabled,off.Revision)
+  if err!=nil||enabled.CommandRequestEnabled{t.Fatal("stale journal resurrected CER",err)}
+  set(true,true,200);enabled=get()
+ }
 }
