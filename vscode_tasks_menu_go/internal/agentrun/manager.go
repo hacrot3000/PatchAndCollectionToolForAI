@@ -385,6 +385,10 @@ func (m *Manager) continueWithToolResults(runID string, results []agentchat.Hist
  return m.continueWithToolResultsAdmission(runID,results,snapshotID,expectedAttempt,terminalErr,nil,databaseDecision...)
 }
 func (m *Manager) continueWithToolResultsAdmission(runID string, results []agentchat.HistoryItem, snapshotID, expectedAttempt string, terminalErr error, admission any,databaseDecision ...*databasePermissionDecision) (Record,error){
+ return m.continueWithToolResultsCommandAdmission(runID,results,snapshotID,expectedAttempt,terminalErr,admission,nil,databaseDecision...)
+}
+
+func (m *Manager) continueWithToolResultsCommandAdmission(runID string, results []agentchat.HistoryItem, snapshotID, expectedAttempt string, terminalErr error, admission any,commandDecision *commandContinuationDecision,databaseDecision ...*databasePermissionDecision) (Record,error){
  if m.requireAdmission&&expectedAttempt==""&&admission==nil{return Record{},errors.New("fresh authenticated run admission required")}
 	if snapshotID == "" || len(snapshotID) > 256 || len(results) == 0 {
 		return Record{}, errors.New("tool continuation requires result items and a new context snapshot")
@@ -424,6 +428,9 @@ func (m *Manager) continueWithToolResultsAdmission(runID string, results []agent
 		if item.Type == "function_call_output" {
 			delete(pending, item.CallID)
 		}
+	}
+	if err:=m.guardRunCommandContinuationLocked(record,results,commandDecision,expectedAttempt);err!=nil{
+		m.mu.Unlock();return Record{},err
 	}
 	var decision *databasePermissionDecision
 	if len(databaseDecision)==1{decision=databaseDecision[0]}else if len(databaseDecision)>1{m.mu.Unlock();return Record{},errors.New("multiple database decisions")}
@@ -557,6 +564,7 @@ func (m *Manager) retryWithAdmission(runID string, reviewed bool,admission any) 
 		m.mu.Unlock()
 		return Record{}, os.ErrNotExist
 	}
+	if hasPendingCommandRequest(record){m.mu.Unlock();return Record{},ErrCommandReview}
 	if _,pending:=PendingDatabaseWrite(record);pending{m.mu.Unlock();return Record{},ErrDatabaseWriteReview}
 	if _,pending:=PendingDatabasePermission(record);pending{m.mu.Unlock();return Record{},errDatabaseDecision}
 	if err:=m.guardDatabaseWriteRetry(record);err!=nil{
