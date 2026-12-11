@@ -177,16 +177,19 @@ func (o serverAgentRunPromptOptions) ToolSupport(spec agentchat.RunSpec, provide
 		return agentchat.ToolSupport{}, err
 	}
 	support := agentchat.ToolSupport{}
+	cer:=false
+	if store,err:=o.server.agentChatStore();err==nil{
+		if x,err:=store.Get(spec.ConversationID,o.owner);err==nil{cer=o.server.runCommandEnabled(o.owner,x,inputs)}
+	}
 	if !model.ToolCalling || !o.server.agentToolCapabilityVerified(o.owner, provider, model) {
+		support.CommandRequestText=cer
 		return support, nil
 	}
 	// Advertise read-only Collection only with pinned and current permission.
 	// The run worker resolves it through the existing native COLLECT backend.
 	support.CollectionTool = o.server.agentRunCollectionAllowed(o.owner, spec, inputs)
 	support.CompactCollection = support.CollectionTool && agentUCPCompactCollectEnabled()
-	if store,err:=o.server.agentChatStore();err==nil{
-		if x,err:=store.Get(spec.ConversationID,o.owner);err==nil{support.CommandRequestTool=o.server.runCommandEnabled(o.owner,x,inputs)}
-	}
+	support.CommandRequestTool=cer
 	if o.databaseEnabled && support.CollectionTool {
 		if store, err := o.server.agentChatStore(); err == nil {
 			if x, err := store.Get(spec.ConversationID, o.owner); err == nil {
@@ -291,6 +294,11 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	}
 	if support.CommandRequestTool{
 		instructions+=" CURRENT RUN COMMAND CAPABILITY: use taskdeck_request_command_execution only for a necessary script outside the permitted native execution lane, one reviewed request at a time. The owner must approve each exact script and separately Send the result. No automatic execution or inferred grant."
+	}
+	if support.CommandRequestText{
+		var targets []commandrequest.TargetDescription
+		if o.server.Config.SharedServerEnabled{targets=o.server.sharedCERCatalog(session,inputs.ExecutionWorkspacePath)}else{targets=o.server.commandRequestCatalog()}
+		instructions+="\n"+commandrequest.TextGuidance(commandrequest.TextProject{Key:identity.Key,ID:identity.ID},targets)+"\n"
 	}
 	if runAutoContinueMode(session,policy.Automation)!=""{
 		instructions+=agentchat.AutoContinueCompletionPolicy
