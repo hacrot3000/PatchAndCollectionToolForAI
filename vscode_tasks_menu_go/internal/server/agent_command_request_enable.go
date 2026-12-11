@@ -34,15 +34,7 @@ func(s *Server) commandRequestConfigure(x agentchat.Session,c *agentchat.Request
 	if !s.commandRequestEnabled(x)||agentchat.StandaloneStatusCheckTurn(x){return}
 	for _,it:=range c.Next{if it.Type=="user"&&agentchat.IsStandaloneStatusCheckMessage(it.Content){return}}
 	c.EnableCommandRequestTool=tools
-	if store,err:=s.sshProfileStore();err==nil{
-		if profiles,err:=store.Load();err==nil{
-			sort.Slice(profiles,func(i,j int)bool{return profiles[i].ID<profiles[j].ID})
-			for _,p:=range profiles{
-				if len(c.CommandRequestTargets)>=32{break}
-				c.CommandRequestTargets=append(c.CommandRequestTargets,commandrequest.TargetDescription{ProfileID:p.ID,Name:p.Name})
-			}
-		}
-	}
+	c.CommandRequestTargets=s.commandRequestCatalog()
 	if !tools{
 		if project,err:=patchtool.ReadProjectIdentity(x.Workspace);err==nil&&project.ID==x.ProjectID{
 			c.Instructions+="\n"+commandrequest.TextGuidance(commandrequest.TextProject{Key:project.Key,ID:project.ID},c.CommandRequestTargets)+"\n"
@@ -81,4 +73,18 @@ func commandRequestTextAdvertised(payload []byte)bool{
  count:=0
  for _,line:=range strings.Split(wire.Instructions,"\n"){if strings.HasPrefix(line,commandrequest.TextGuidancePrefix){count++}}
  return count==1
+}
+
+func(s *Server) commandRequestCatalog()[]commandrequest.TargetDescription{
+ var targets []commandrequest.TargetDescription
+	if store,err:=s.sshProfileStore();err==nil{
+		if profiles,err:=store.Load();err==nil{
+			sort.Slice(profiles,func(i,j int)bool{return profiles[i].ID<profiles[j].ID})
+			for _,p:=range profiles{
+				if len(targets)>=32{break}
+				targets=append(targets,commandrequest.TargetDescription{ProfileID:p.ID,Name:p.Name})
+			}
+		}
+	}
+ return targets
 }
