@@ -41,7 +41,7 @@ func TextGuidance(project TextProject,targets []TargetDescription)string{
  // Reuse the catalog sanitization in the function schema. Encode project
  // values so they cannot inject a second guidance line.
  p,_:=json.Marshal(project)
- return TextGuidancePrefix+"When manual shell review is necessary, emit ONLY one JSON object with keys type (\""+TextProposalType+"\"), project ("+string(p)+"), request (object with title, reason, blocks). Blocks require id,title,target{type:local or ssh,profile_id for ssh},shell (bash or sh),script,timeout_seconds,capture{mode:full/head/tail/head_tail,lines or head_lines/tail_lines as applicable}. "+strings.Replace(ToolSchemaForTargets(targets)["description"].(string),"Use "+ToolName+" for shell scripts","Use this standalone JSON proposal for shell scripts",1)+" Do not emit a function call in this text-only mode."
+ return TextGuidancePrefix+"When manual shell review is necessary, emit ONLY one JSON object with keys type (\""+TextProposalType+"\"), project ("+string(p)+"), request (object with title, reason, blocks). Blocks require id,title,target{type:local or ssh,profile_id for ssh},shell (bash or sh),script (readable multiline source),stop_on_error (boolean),timeout_seconds,capture{mode:full/head/tail/head_tail,lines or head_lines/tail_lines as applicable}. "+strings.Replace(ToolSchemaForTargets(targets)["description"].(string),"Use "+ToolName+" for shell scripts","Use this standalone JSON proposal for shell scripts",1)+" Do not emit a function call in this text-only mode."
 }
 
 func TextReceipt(output string)string{
