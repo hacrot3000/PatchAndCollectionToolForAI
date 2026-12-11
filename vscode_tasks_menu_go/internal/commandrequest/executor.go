@@ -125,6 +125,7 @@ func runProcess(parent context.Context,b Block,remote bool,makeCommand func(cont
 	defer cancel()
 	var console Console
 	cmd:=makeCommand(ctx)
+	configureProcessGroup(cmd)
 	cmd.Stdin=strings.NewReader(b.Script)
 	cmd.Stdout=&console
 	cmd.Stderr=&console
