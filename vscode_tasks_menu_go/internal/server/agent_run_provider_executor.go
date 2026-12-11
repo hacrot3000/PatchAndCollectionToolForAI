@@ -289,6 +289,9 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	if support.DatabaseTools {
 		instructions += " " + agentdb.Instructions
 	}
+	if support.CommandRequestTool{
+		instructions+=" CURRENT RUN COMMAND CAPABILITY: use taskdeck_request_command_execution only for a necessary script outside the permitted native execution lane, one reviewed request at a time. The owner must approve each exact script and separately Send the result. No automatic execution or inferred grant."
+	}
 	if runAutoContinueMode(session,policy.Automation)!=""{
 		instructions+=agentchat.AutoContinueCompletionPolicy
 	}
