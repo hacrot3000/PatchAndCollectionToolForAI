@@ -173,9 +173,14 @@ func(m *Manager) InitRunCommandRequest(b CommandReviewBinding,scopes []commandre
   return j,nil
  }
  if !errors.Is(err,os.ErrNotExist){return CommandRequestJournal{},err}
- entries,err:=os.ReadDir(filepath.Dir(path));if err!=nil{return CommandRequestJournal{},err}
- // Fail closed until admitted result cleanup; never evict unknown evidence.
- if len(entries)>=12{return CommandRequestJournal{},errors.New("run command journal quota reached")}
+ // Serialize new journals across manager processes. Never remove the
+ // durable run fence inode. Reclamation is limited to exact admitted
+ // evidence, not age or an unverified terminal status.
+ quota,err:=AcquireRunFence(filepath.Dir(path),"cer-journal-capacity")
+ if err!=nil{return CommandRequestJournal{},err};defer quota()
+ count,err:=m.reclaimRunCommandJournalsLocked(filepath.Dir(path))
+ if err!=nil{return CommandRequestJournal{},err}
+ if count>=12{return CommandRequestJournal{},errors.New("run command journal quota reached")}
  c,_:=PendingCommandRequest(r)
  req,err:=commandrequest.Parse(c.Arguments);if err!=nil{return CommandRequestJournal{},err}
  l,err:=commandrequest.NewLedger(req,scopes);if err!=nil{return CommandRequestJournal{},err}
@@ -239,7 +244,12 @@ func(m *Manager) ContinueWithCommandRequestResult(b CommandReviewBinding,digest,
  m.mu.Unlock()
  if err!=nil{return Record{},err}
  next,err:=m.continueWithToolResultsCommandAdmission(b.RunID,[]agentchat.HistoryItem{result},snapshotID,"",nil,admission,&commandContinuationDecision{b,digest})
- if err!=nil{return next,err}
+ // Even a queue-full error can follow a durable canonical admission.
+ // Verify disk before removing the private journal; never launch again.
+ if err!=nil{
+  if next.Spec.RunID==b.RunID{_ = m.reclaimRunCommandJournal(b)}
+  return next,err
+ }
  // Exact result now belongs to the durable run record. Raw unsubmitted
  // console and masks need not remain in the private sidecar.
  if path,e:=m.commandJournalPath(b);e==nil{
@@ -332,4 +342,68 @@ func(m *Manager) ReadRunCommandRequest(b CommandReviewBinding)(CommandRequestJou
  j,err:=readCommandJournal(path);if err!=nil{return j,err}
  if !commandJournalValid(j,r){return CommandRequestJournal{},ErrCommandReview}
  return j,nil
+}
+
+
+// Verify the historical proposal and exact sealed result against the durable
+// successor history. The old attempt and snapshot remain in the journal and
+// are cross-checked against the matching continuation event.
+func admittedRunCommandJournal(j CommandRequestJournal,r Record)bool{
+ b:=j.Binding
+ if r.Spec.RunID!=b.RunID||r.Spec.ConversationID!=b.ConversationID||
+  r.Spec.AttemptID==b.AttemptID||r.Spec.ContextSnapshotID==b.SnapshotID||
+  j.Ledger.SubmissionDigest==""||agentchat.BodyDigest(j.SealedResult)!=j.Ledger.SubmissionDigest{return false}
+ call,output:=-1,-1
+ for i,h:=range r.History{
+  if h.CallID!=b.CallID{continue}
+  if h.OriginRunID!=b.RunID||h.ProviderID!=r.Spec.ProviderID||h.ModelID!=r.Spec.ModelID||h.ParentTurnID!=r.Spec.ParentTurnID{return false}
+  switch h.Type{
+  case "function_call":
+   if call>=0||h.Name!=commandrequest.ToolName||agentchat.BodyDigest([]byte(h.Arguments))!=b.ArgumentsSHA256{return false}
+   call=i
+  case "function_call_output":
+   if output>=0||h.Content!=string(j.SealedResult){return false}
+   output=i
+  default:return false
+  }
+ }
+ if call<0||output!=call+1{return false}
+ count:=0
+ for _,e:=range r.Events{
+  if e.Type!=agentchat.RunEventToolResult||e.RunID!=b.RunID||e.AttemptID!=b.AttemptID||e.ProviderID!=r.Spec.ProviderID{continue}
+  var p struct{CallID string `json:"call_id"`;Status string `json:"status"`}
+  if json.Unmarshal(e.Payload,&p)==nil&&p.CallID==b.CallID&&p.Status=="reconciled"{count++}
+ }
+ if count!=1{return false}
+ before:=r
+ before.Spec.AttemptID=b.AttemptID;before.Spec.ContextSnapshotID=b.SnapshotID
+ before.Status=WaitingTool;before.History=r.History[:output]
+ return commandJournalValid(j,before)
+}
+func(m *Manager) reclaimRunCommandJournal(b CommandReviewBinding)bool{
+ path,err:=m.commandJournalPath(b);if err!=nil{return false}
+ j,err:=readCommandJournal(path);if err!=nil||j.Binding!=b{return false}
+ if len(b.RunID)>64||b.RunID==""||b.RunID=="."||b.RunID==".."||strings.Trim(b.RunID,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")!=""{return false}
+ disk,err:=readRunRecord(m.file(b.RunID));if err!=nil||!admittedRunCommandJournal(j,disk){return false}
+ if syncRunDir(m.dir)!=nil{return false}
+ if os.Remove(path)!=nil{return false}
+ _=syncRunDir(filepath.Dir(path))
+ return true
+}
+// Called with manager mutex and quota lease. Other run fences are nonblocking
+// to avoid lock inversions. A busy or corrupt journal is retained, never evicted.
+func(m *Manager) reclaimRunCommandJournalsLocked(dir string)(int,error){
+ entries,err:=os.ReadDir(dir);if err!=nil{return 0,err}
+ count:=0
+ for _,entry:=range entries{
+  if !strings.HasSuffix(entry.Name(),".json"){continue}
+  count++
+  j,err:=readCommandJournal(filepath.Join(dir,entry.Name()));if err!=nil{continue}
+  b:=j.Binding
+  expected,err:=m.commandJournalPath(b);if err!=nil||filepath.Base(expected)!=entry.Name()||j.Ledger.SubmissionDigest==""{continue}
+  release,err:=AcquireRunFence(m.dir,b.RunID);if err!=nil{continue}
+  if m.reclaimRunCommandJournal(b){count--}
+  release()
+ }
+ return count,nil
 }
