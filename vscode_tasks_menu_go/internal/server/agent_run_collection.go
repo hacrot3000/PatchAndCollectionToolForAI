@@ -148,6 +148,11 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		}
 		seen[item.CallID] = true
 	}
+	if agentrun.RunCommandRequestAdvertised(run){
+		// A final advertised CER call waits for explicit owner review. No
+		// resolver path executes or fabricates the owner decision.
+		return nil,"",nil
+	}
 	if e.databaseEnabled {
 		if handled, results, snapshot, err := e.resolveRunDatabaseTool(ctx, run, e.databaseEnabled); handled {
 			return results, snapshot, err
