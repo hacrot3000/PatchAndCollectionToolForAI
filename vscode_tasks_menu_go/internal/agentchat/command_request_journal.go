@@ -25,6 +25,10 @@ type CommandRequestJournal struct {
 	SealedResult json.RawMessage `json:"sealed_result,omitempty"`
 }
 
+func (s *Store) legacyCommandRequestPath(id,callID string)string{
+	return filepath.Join(s.dir,"command-request-"+BodyDigest([]byte(id+"\x00"+callID))+".json")
+}
+
 func (s *Store) commandRequestPath(id,callID string) string {
 	return filepath.Join(s.dir,id+".cer."+BodyDigest([]byte(id+"\x00"+callID))+".json")
 }
@@ -143,6 +147,17 @@ func(s *Store) InitCommandRequest(id,owner,callID string,scopes []commandrequest
 			return nil
 		}
 		if !errors.Is(err,os.ErrNotExist){return err}
+		// A previous build may have created an owner-approved journal using
+		// the old hash-only path. Never initialize a second execution ledger.
+		legacy:=s.legacyCommandRequestPath(id,callID)
+		if _,legacyErr:=os.Lstat(legacy);legacyErr==nil{
+			if err=os.Rename(legacy,s.commandRequestPath(id,callID));err!=nil{return err}
+			if err=s.syncDirectory();err!=nil{return ErrJournalDurabilityUnknown}
+			j,err=s.readCommandRequestLocked(id,callID)
+			if err!=nil{return err}
+			if !commandRequestJournalValid(j,x,req,digest,callID){return ErrInvalidSession}
+			out=j;return nil
+		}else if !errors.Is(legacyErr,os.ErrNotExist){return legacyErr}
 		if err=s.commandRequestCapacityLocked();err!=nil{return err}
 		l,err:=commandrequest.NewLedger(req,scopes)
 		if err!=nil{return err}
