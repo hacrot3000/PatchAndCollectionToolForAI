@@ -7,7 +7,9 @@ import (
 )
 
 const (
-	MaxConsoleBytes = 1 << 20
+	// Two bounded windows per block; allows all eight receipts to fit the
+	// private request journal even after JSON escaping.
+	MaxConsoleBytes = 128 << 10
 	MaxConsoleLineBytes = 16 << 10
 )
 
