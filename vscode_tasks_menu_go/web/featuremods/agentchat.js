@@ -470,7 +470,7 @@ function renderAgentStatusDetails(session){
 let agentComposerSelectionSession=null;
 const agentEffortPreferences=new Map();
 const agentRunUI=globalThis.TaskMenuAgentRunsUI?.create({selectorMount:agentRunSelectorMount,runsMount:agentRunListMount,jsonFetch:(...args)=>agentApp.jsonFetch(...args),
- onSelectionChange:agentSyncComposerSelection});
+ onSelectionChange:agentSyncComposerSelection,renderCommandReview:(session,run,call,box)=>renderAgentCommandRequest(session,call,{status:'pending'},box,run)});
 agentRunSelectorMount.append(agentConfigMenu);
 window.addEventListener('resize',()=>{if(agentConfigMenu.classList.contains('open'))positionAgentComposerOptions();});
 const autoFeedback=agentButton('Auto-send results: OFF',()=>toggleAutoFeedback().catch(showAgentError));
@@ -1396,7 +1396,7 @@ function renderAgentQuestionnaire(session,item,record,box){
  try{questions=JSON.parse(item.arguments).questions;}catch{}
  if(!Array.isArray(questions)||!questions.length||questions.length>8){box.append(agentEl('p','','Invalid questionnaire.'));return box;}
  const output=record?.result||(session.history||[]).find(x=>x.type==='function_call_output'&&x.call_id===item.call_id)?.content;
- const active=record?.status==='pending'&&session.status==='waiting_tool'&&!session.archived&&!record.feedback_sent&&!agentHasRecordedToolOutput(session,item.call_id);
+ const active=run?['waiting_tool','interrupted'].includes(run.status)&&!session.archived:record?.status==='pending'&&session.status==='waiting_tool'&&!session.archived&&!record.feedback_sent&&!agentHasRecordedToolOutput(session,item.call_id);
  if(!active){
   agentQuestionDrafts.delete(key);
   const summary=agentEl('div','agentchat-question-summary');
@@ -1790,9 +1790,9 @@ function renderAgentAutomationPermission(session,item,record,box){
 // CER is a distinct owner-review tool. Never interpret arbitrary Markdown
 // as a command and never use native PATCH controls for these blocks.
 const agentCommandRequestDrafts=new Map();
-function renderAgentCommandRequest(session,item,record,box){
- const key=session.id+':'+item.call_id;
- const endpoint='/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/command-request';
+function renderAgentCommandRequest(session,item,record,box,run=null){
+ const key=run?JSON.stringify([session.id,run.spec.run_id,run.spec.attempt_id,run.spec.context_snapshot_id,item.call_id]):session.id+':'+item.call_id;
+ const endpoint=(run?'/api/agent/runs/'+encodeURIComponent(run.spec.run_id):'/api/agent/sessions/'+encodeURIComponent(session.id))+'/tools/'+encodeURIComponent(item.call_id)+'/command-request';
  box.append(agentEl('strong','','Command Execution Request'));
  if(record?.status==='rejected'){
   box.append(agentEl('p','agentchat-tool-summary',String(record.result||'Request rejected')));
@@ -1855,7 +1855,7 @@ function renderAgentCommandRequest(session,item,record,box){
   catch(e){notice.textContent=String(e?.message||e);body.replaceChildren(agentButton('Refresh request',()=>load()));}
  }
  async function action(a){
-  if(busy||!state||agentActive!==session.id||agentSessionBusy(session.id))return;
+  if(busy||!state||agentActive!==session.id||(!run&&agentSessionBusy(session.id)))return;
   busy=true;preview=null;loadGeneration++;
   executionPending=a.action==='execute'||a.action==='execute_all';
   if(executionPending)schedulePoll();
@@ -1865,7 +1865,7 @@ function renderAgentCommandRequest(session,item,record,box){
    const result=await request(a);
    if(a.action==='send'){
     agentCommandRequestDrafts.delete(key);
-    if(agentActive===session.id)await selectAgentSession(session.id);
+    if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
     return;
    }
    if(a.action==='preview'){preview=result;}else{state=result;if(a.action==='edit')draft.scripts.delete(a.block_id);}
