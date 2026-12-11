@@ -168,6 +168,9 @@ type Scope struct {
 	CallID string
 	TargetRevision string
 	TargetLabel string `json:",omitempty"` // private immutable human-reviewed executor label
+	RunID string `json:",omitempty"`
+	AttemptID string `json:",omitempty"`
+	SnapshotID string `json:",omitempty"`
 }
 
 func (s Scope) Validate() error {
@@ -175,6 +178,9 @@ func (s Scope) Validate() error {
 		if !validText(v, 4096) { return errors.New("incomplete execution scope") }
 	}
 	if s.TargetLabel!=""&&!validText(s.TargetLabel,4096){return errors.New("invalid target label")}
+	if s.RunID!=""||s.AttemptID!=""||s.SnapshotID!=""{
+		for _,v:=range []string{s.RunID,s.AttemptID,s.SnapshotID}{if !validText(v,256){return errors.New("incomplete run execution scope")}}
+	}
 	return nil
 }
 
