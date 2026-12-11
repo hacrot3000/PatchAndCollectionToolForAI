@@ -229,6 +229,7 @@ func sharedRoutePermissions(r *http.Request) []string {
 		}
 		return nil
 	case strings.HasPrefix(path, "/api/agent/runs/"):
+		if strings.Contains(path,"/tools/")&&(strings.HasSuffix(path,"/command-request")||strings.HasSuffix(path,"/command-request-cancel"))&&(r.Method==http.MethodGet||r.Method==http.MethodPost){return []string{identity.PermissionSettingsRead,identity.PermissionFilesRead}}
 		if r.Method == http.MethodPost && strings.Contains(path, "/tools/") && strings.HasSuffix(path, "/decision") {
 			return []string{identity.PermissionSettingsRead, identity.PermissionPatchRun}
 		}
@@ -254,6 +255,7 @@ func sharedRoutePermissions(r *http.Request) []string {
 		}
 		return nil
 	case strings.HasPrefix(path, "/api/agent/sessions/"):
+		if strings.Contains(path,"/tools/")&&(strings.HasSuffix(path,"/command-request")||strings.HasSuffix(path,"/command-request-cancel"))&&(r.Method==http.MethodGet||r.Method==http.MethodPost){return []string{identity.PermissionSettingsRead,identity.PermissionFilesRead}}
         if r.Method==http.MethodGet&&strings.Contains(path,"/tools/")&&strings.HasSuffix(path,"/package"){return []string{identity.PermissionSettingsRead,identity.PermissionPatchView,identity.PermissionFilesRead}}
 		if r.Method == http.MethodGet && (strings.HasSuffix(path, "/pack-preview") || strings.HasSuffix(path, "/execution")) {
 			return []string{identity.PermissionSettingsRead, identity.PermissionPatchView}
