@@ -81,7 +81,7 @@ func TestAgentPreparedResumeRejectsCredentialDrift(t *testing.T) {
  if calls!=0 || got.ProviderRun==nil || got.ProviderRun.Phase!="blocked" {t.Fatalf("credential drift crossed boundary: calls=%d run=%+v",calls,got.ProviderRun)}
 }
 
-func TestAgentSendingRunRestartBecomesAmbiguousWithoutProviderReplay(t *testing.T){
+func TestAgentSendingRunRestartContinuesWithFreshRequestWithoutReplay(t *testing.T){
  s,id:=newAgentConversationFixture(t,"stateless")
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
@@ -93,18 +93,26 @@ func TestAgentSendingRunRestartBecomesAmbiguousWithoutProviderReplay(t *testing.
  x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
  if err=markAgentProviderSending(store,&x);err!=nil{t.Fatal(err)}
  calls:=0
- s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
-  calls++;return agentchat.ResponsesResult{},nil
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,body []byte)(agentchat.ResponsesResult,error){
+  calls++
+  if string(body)==string(payload)||!strings.Contains(string(body),"the original user message")||!strings.Contains(string(body),"ORIGINAL unfinished task"){t.Fatal("old request replayed or original goal lost")}
+  return agentchat.ResponsesResult{ResponseID:"fresh-restart-response",Text:"Recovered original task."},nil
  }
  s.agentReconcilePendingOnStartup(context.Background())
  after,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
  if after.Status!="failed"||after.ProviderRun.Phase!="unknown"{
   t.Fatalf("ambiguous egress was not fenced: %+v",after.ProviderRun)
  }
- s.processAgentAutoFeedbackSession(context.Background(),store,id)
- if calls!=0{t.Fatal("ambiguous provider call was automatically replayed")}
  handoff,_,err:=store.Handoff(id,"local")
  if err!=nil||!strings.Contains(handoff,"failed"){t.Fatal("handoff omitted ambiguous run")}
+ if !agentAutoFeedbackNeedsWork(after){t.Fatal("restart recovery not scheduled")}
+ s.processAgentAutoFeedbackSession(context.Background(),store,id)
+ s.processAgentAutoFeedbackSession(context.Background(),store,id)
+ final,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if calls!=1||final.Status!="completed"||final.ProviderRun.ID==after.ProviderRun.ID{t.Fatalf("expected exactly one fresh continuation: calls=%d run=%+v",calls,final.ProviderRun)}
+ found:=false
+ for _,e:=range final.Events{if e.Kind=="restart_resume_new"&&e.Detail==after.ProviderRun.ID{found=true}}
+ if !found{t.Fatal("missing old run recovery correlation")}
 }
 
 func TestAgentPreparedProviderPayloadCorruptionFailsWithoutSending(t *testing.T){
