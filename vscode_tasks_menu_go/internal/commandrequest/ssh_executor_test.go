@@ -43,6 +43,12 @@ func TestSSHExecutorReviewedProfileAndStdin(t *testing.T){
  if strings.Contains(out,"arg=-F\n"){t.Fatal("local authentication config discarded")}
  for _,want:=range []string{"arg=HostName=127.0.0.1\n","arg=ProxyCommand=none\n","arg=RemoteCommand=none\n"}{if !strings.Contains(out,want){t.Fatal("missing destination/command guard",want)}}
  if strings.Contains(out,"arg="+r.Blocks[0].Script){t.Fatal("script leaked into SSH argv")}
+ // Mode changes require a fresh reviewed block and are applied to the remote interpreter.
+ r.Blocks[0].StopOnError=true
+ l,err=NewLedger(r,[]Scope{s});if err!=nil{t.Fatal(err)}
+ d,_=ApprovalDigest(s,r.Blocks[0]);if _,err=l.Begin("cmd1",s,l.Revision,d,time.Now());err!=nil{t.Fatal(err)}
+ receipt,err=RunSSH(context.Background(),l.Entries[0],s,p,nil)
+ if err!=nil||!strings.Contains(receipt.Console.Console,"arg=/bin/bash --noprofile --norc -e -s\n")||!strings.Contains(receipt.Console.Console,"STDIN\n"+r.Blocks[0].Script){t.Fatalf("remote mode or stdin incorrect: %+v %v",receipt,err)}
 }
 
 
