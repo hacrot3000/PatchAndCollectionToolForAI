@@ -21,8 +21,8 @@ func TestCommandRequestRunManagerLifecycle(t *testing.T){runCommandRequestLifecy
 func TestCommandRequestRunManagerTextLifecycle(t *testing.T){runCommandRequestLifecycle(t,true)}
 func runCommandRequestLifecycle(t *testing.T,textMode bool){
  if runtime.GOOS!="linux"&&runtime.GOOS!="darwin"{t.Skip("local executor")}
- t.Setenv("TASKDECK_COMMAND_REQUEST","1")
  s,_,_,spec:=providerToolRunFixture(t,"run-cer-native")
+ enableCERFixture(t,s,spec.ConversationID)
  var envelope []byte
  if textMode{
   project,err:=patchtool.ReadProjectIdentity(s.Workspace);if err!=nil{t.Fatal(err)}
