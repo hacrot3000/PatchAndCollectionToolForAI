@@ -19,10 +19,10 @@ import (
 	"bletonfc/vscode_tasks_menu/internal/state"
 )
 
-// This adapter is intentionally local-owner only. A shared principal must
-// use an identity-bound execution broker, never the daemon OS account.
+// Shared principals resolve only through the isolated supervisor. Local
+// owner execution retains its existing workspace generation binding.
 func(s *Server) commandRequestBase(x agentchat.Session,callID string)(commandrequest.Scope,error){
-	if s.Config.SharedServerEnabled||x.Owner!="local"||x.Archived||x.Status!="waiting_tool"||
+	if (!s.Config.SharedServerEnabled&&x.Owner!="local")||(s.Config.SharedServerEnabled&&x.Owner=="local")||x.Archived||x.Status!="waiting_tool"||
 		x.ProviderRun==nil||x.ProviderRun.Phase!="completed"||!agentFeedbackCallIsCurrent(x,callID){
 		return commandrequest.Scope{},errors.New("command review unavailable in this conversation")
 	}
@@ -31,6 +31,7 @@ func(s *Server) commandRequestBase(x agentchat.Session,callID string)(commandreq
 	if err!=nil||root!=x.Workspace||root!=s.Workspace{return commandrequest.Scope{},errors.New("workspace binding changed")}
 	project,err:=patchtool.ReadProjectIdentity(root)
 	if err!=nil||project.ID!=x.ProjectID{return commandrequest.Scope{},errors.New("project binding changed")}
+	if s.Config.SharedServerEnabled{return s.sharedCERBase(commandrequest.Scope{Owner:x.Owner,ProjectID:x.ProjectID,Workspace:root,SessionID:x.ID,CallID:callID})}
 	g,err:=commandRequestWorkspaceGeneration(root,x.ProjectID)
 	if err!=nil{return commandrequest.Scope{},err}
 	return commandrequest.Scope{Owner:x.Owner,ProjectID:x.ProjectID,Workspace:root,Generation:g,SessionID:x.ID,CallID:callID},nil
@@ -44,6 +45,7 @@ type commandRequestTarget struct{
 }
 
 func(s *Server) commandRequestResolve(base commandrequest.Scope,b commandrequest.Block)(t commandRequestTarget){
+	if base.SharedProjectID!=""{return s.sharedCERTarget(base,b)}
 	t=commandRequestTarget{Scope:base,Label:b.Target.Type}
 	defer func(){t.Scope.TargetLabel=t.Label}()
 	if b.Target.Type=="local"{
@@ -162,10 +164,11 @@ func commandRequestEntry(j agentchat.CommandRequestJournal,id string)(commandreq
 // Caller holds the same cross-daemon turn lease used by provider delivery.
 // Begin is durably committed before process launch; the lease remains held
 // throughout execution, independent of the browser HTTP connection.
-func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session,base commandrequest.Scope,j agentchat.CommandRequestJournal,id,digest string)(agentchat.CommandRequestJournal,error){
+func(s *Server) commandRequestExecute(ctx context.Context,store *agentchat.Store,x agentchat.Session,base commandrequest.Scope,j agentchat.CommandRequestJournal,id,digest string)(agentchat.CommandRequestJournal,error){
 	if !s.commandRequestEnabled(x){return j,errors.New("command execution capability disabled")}
 	e,ok:=commandRequestEntry(j,id)
 	if !ok{return j,errors.New("unknown block")}
+	if err:=s.sharedCERAdmission(ctx,x.Owner,e.Block.Target);err!=nil{return j,err}
 	t:=s.commandRequestResolve(base,e.Block)
 	if !t.Available||t.Scope!=e.Scope{return j,errors.New("execution target changed; reject and request a fresh proposal")}
 	var err error
@@ -175,7 +178,7 @@ func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session
 	if err!=nil{return j,err}
 	e,ok=commandRequestEntry(j,id)
 	if !ok{return j,errors.New("admitted block missing")}
-	receipt:=s.commandRequestRunApproved(e,func()(commandrequest.Scope,error){
+	receipt:=s.commandRequestRunApproved(ctx,e,func()(commandrequest.Scope,error){
 		if !s.commandRequestEnabled(x){return commandrequest.Scope{},errors.New("command execution capability disabled")}
 		return s.commandRequestBase(x,base.CallID)
 	})
@@ -186,18 +189,20 @@ func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session
 
 // Common executor adapter; callers must persist Begin and hold their
 // conversation lease until FinishReceipt has been persisted.
-func(s *Server) commandRequestRunApproved(e commandrequest.Entry,resolveLive func()(commandrequest.Scope,error))commandrequest.ExecutionReceipt{
+func(s *Server) commandRequestRunApproved(ctx context.Context,e commandrequest.Entry,resolveLive func()(commandrequest.Scope,error))commandrequest.ExecutionReceipt{
 	receipt:=commandrequest.ExecutionReceipt{Status:commandrequest.NotStarted,EndedAt:time.Now().UTC()}
 	// Resolve again after the durable intent. Use the exact profile snapshot
 	// passed to the executor, not a second mutable hostname from the browser.
-	runCtx,finishActive,runErr:=s.cerRegister(e)
+	runCtx,finishActive,runErr:=s.cerRegister(ctx,e)
 	if runErr==nil{defer finishActive()}
 	live,liveErr:=resolveLive()
 	if runErr==nil{runErr=liveErr}
 	if runErr==nil{
 		target:=s.commandRequestResolve(live,e.Block)
 		if target.Available&&target.Scope==e.Scope{
-			if e.Block.Target.Type=="local"{
+			if live.SharedProjectID!=""||s.Config.SharedServerEnabled{
+				receipt,runErr=s.runSharedCER(runCtx,e,target.Scope)
+			}else if e.Block.Target.Type=="local"{
 				receipt,runErr=commandrequest.RunLocal(runCtx,e,target.Scope)
 			}else{
 				receipt,runErr=s.commandRequestRunSSH(runCtx,e,target)
@@ -245,14 +250,15 @@ func(s *Server) commandRequestRunSSH(ctx context.Context,e commandrequest.Entry,
 // The experimental opt-in gates execution, not review/rejection of saved calls.
 func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,callID string){
 	w.Header().Set("Cache-Control","no-store")
-	if aiPlanOwner(r)!="local"||s.Config.SharedServerEnabled{http.Error(w,"reviewed execution requires local owner authority",403);return}
+	owner,authorized:=s.commandReviewOwner(w,r);if !authorized{return}
+	ctx:=s.agentServerContextForRequest(r.Context())
 	if r.Method!=http.MethodGet&&r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
 	// Ordinary refresh is read-only. Do not compete with an Execute POST
 	// for its nonblocking turn lease merely to display an existing journal.
 	// Only initialization or orphan reconciliation needs the lease.
 	if r.Method==http.MethodGet{
 		if store,err:=s.agentChatStore();err==nil{
-			if x,err:=store.Get(id,"local");err==nil{
+			if x,err:=store.Get(id,owner);err==nil{
 				if base,err:=s.commandRequestBase(x,callID);err==nil{
 					if j,err:=store.ReadCommandRequest(id,x.Owner,callID);err==nil{
 						needsRecovery:=false
@@ -268,11 +274,11 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 			}
 		}
 	}
-	release,locked:=s.lockAgentTurn("local",id)
+	release,locked:=s.lockAgentTurn(owner,id)
 	if locked{defer release()}else if r.Method==http.MethodPost{http.Error(w,"conversation busy",409);return}
 	store,err:=s.agentChatStore()
 	if err!=nil{http.Error(w,"command journal unavailable",503);return}
-	x,err:=store.Get(id,"local")
+	x,err:=store.Get(id,owner)
 	if err!=nil{http.Error(w,"conversation unavailable",404);return}
 	base,err:=s.commandRequestBase(x,callID)
 	if err!=nil{http.Error(w,"command review binding unavailable",409);return}
@@ -338,7 +344,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 		})
 	case "execute":
 		if !found||!a.ConfirmExecution{http.Error(w,"explicit execution confirmation required",403);return}
-		j,err=s.commandRequestExecute(store,x,base,j,a.BlockID,a.ReviewDigest)
+		j,err=s.commandRequestExecute(ctx,store,x,base,j,a.BlockID,a.ReviewDigest)
 	case "execute_all","reject_all":
 		pending:=[]commandrequest.Entry{}
 		for _,b:=range j.Ledger.Entries{if b.Status==commandrequest.Pending{pending=append(pending,b)}}
@@ -353,7 +359,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 		}
 		for _,b:=range pending{
 			if a.Action=="execute_all"{
-				j,err=s.commandRequestExecute(store,x,base,j,b.Block.ID,a.ReviewDigests[b.Block.ID])
+				j,err=s.commandRequestExecute(ctx,store,x,base,j,b.Block.ID,a.ReviewDigests[b.Block.ID])
 			}else{
 				mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.Reject(b.Block.ID,b.Scope,l.Revision,a.Note,time.Now())})
 			}
@@ -372,6 +378,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 		writeJSON(w,200,map[string]any{"result":json.RawMessage(raw),"submission_digest":digest});return
 	case "send":
 		if !a.ConfirmExternal||a.SubmissionDigest==""{http.Error(w,"explicit external sharing confirmation required",403);return}
+		if s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"provider permission revoked",403);return}
 		if j.Ledger.SubmissionDigest==""{
 			mutate(func(l *commandrequest.Ledger)([]byte,error){return l.SealSubmission(sealScope,l.Revision,a.Note,a.SubmissionDigest)})
 		}
@@ -381,7 +388,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 			if err==nil{
 				for i,c:=range x.ToolCalls{
 					if c.CallID!=callID{continue}
-					res,e:=s.agentDeliverToolResult(s.agentServerContext(),store,x,i,true)
+					res,e:=s.agentDeliverToolResult(ctx,store,x,i,true)
 					if e!=nil{writeAgentContinueError(w,e);return}
 					writeJSON(w,200,map[string]any{"session_id":id,"revision":res.Session.Revision,"status":res.Session.Status,"answer":res.Result.Text,"tool_calls":res.Result.Calls});return
 				}
