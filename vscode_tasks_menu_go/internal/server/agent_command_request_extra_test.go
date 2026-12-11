@@ -16,8 +16,8 @@ import (
 
 func TestCommandRequestTextAdmissionAndFeedback(t *testing.T){
  if runtime.GOOS!="linux"&&runtime.GOOS!="darwin"{t.Skip("local execution platform")}
- t.Setenv("TASKDECK_COMMAND_REQUEST","1")
  s,id:=newAgentConversationFixture(t,"stateless")
+ enableCERFixture(t,s,id)
  store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
  x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
  project,err:=patchtool.ReadProjectIdentity(x.Workspace);if err!=nil{t.Fatal(err)}
@@ -69,8 +69,8 @@ func TestCommandRequestTextAdmissionAndFeedback(t *testing.T){
 
 func TestCommandRequestCancelExactActiveBlock(t *testing.T){
  if runtime.GOOS!="linux"&&runtime.GOOS!="darwin"{t.Skip("local execution platform")}
- t.Setenv("TASKDECK_COMMAND_REQUEST","1")
  s,id:=newAgentConversationFixture(t,"stateless")
+ enableCERFixture(t,s,id)
  request,err:=commandrequest.Parse(cerFixture);if err!=nil{t.Fatal(err)}
  request.Blocks[0].Script="printf 'started\\n'; sleep 15";request.Blocks[0].TimeoutSeconds=20
  raw,_:=json.Marshal(request)
