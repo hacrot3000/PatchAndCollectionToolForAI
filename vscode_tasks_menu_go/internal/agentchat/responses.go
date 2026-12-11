@@ -497,6 +497,7 @@ type FunctionCall struct {
 
 type ResponsesResult struct {
 	CommandRequestAdvertised bool // set only by local transport wrapper from exact outgoing wire
+	CommandRequestTextAdvertised bool // actual no-tools text guidance, not provider output
 	RequestDisplay RequestDisplay // trusted local request metadata; never parsed from provider output
 	ResponseID     string
 	ConversationID string
