@@ -600,6 +600,7 @@ assert.equal(conversationGroup.open,false,'only one header dropdown opens at a t
 assert.ok(automationGroup.children[1].children.some(node=>node.textContent.startsWith('Auto apply Patch')),
  'Automation dropdown has actual settings');
 assert.ok(automationGroup.children[1].children.some(node=>node.textContent==='Auto execute COLLECT commands: OFF'),'independent command permission must start OFF');
+assert.ok(automationGroup.children[1].children.some(node=>node.textContent==='Command execution request: OFF'),'CER defaults OFF in Automation');
 const automationToggle=automationGroup.children[1].children.find(node=>node.textContent.startsWith('Auto apply Patch'));
 for(const listener of automationGroup.children[1].listeners.click||[])listener({target:automationToggle});
 assert.equal(automationGroup.open,true,'Automation stays open when a toggle is clicked');
@@ -1910,6 +1911,30 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
   assert.equal(context.retrySelection.auto_feedback,true,'stale OFF control must not revoke enabled feedback');
   assert.equal(feedbackControl.getAttribute('aria-pressed'),'true','idempotent enable refreshes actual state');
   assert.equal(feedbackControl.textContent,'Auto-send results: ON');
+
+  // CER uses its own persisted preference; toggling does not grant auto execution.
+  const previousFetch=context.TaskMenuApp.jsonFetch;
+  const cerWrites=[];
+  context.TaskMenuApp.jsonFetch=async(url,opts)=>{
+   if(url==='/api/agent/sessions/retry-progress/automation'){
+    const payload=JSON.parse(opts.body);cerWrites.push(payload);
+    assert.equal(payload.option,'command_request');
+    assert.equal(payload.confirm_execution,payload.enabled);
+    assert.equal(payload.confirm_external,false);
+    context.retrySelection={...context.retrySelection,command_request_enabled:payload.enabled,automation_revision:Number(context.retrySelection.automation_revision||0)+1};
+    return {session:context.retrySelection};
+   }
+   return previousFetch(url,opts);
+  };
+  const cerControl=automationGroup.children[1].children.find(n=>n.textContent.startsWith('Command execution request:'));
+  assert.equal(cerControl.textContent,'Command execution request: OFF');
+  await cerControl.onclick();
+  assert.equal(cerControl.textContent,'Command execution request: ON');
+  assert.equal(cerWrites.length,1);
+  await cerControl.onclick();
+  assert.equal(cerControl.textContent,'Command execution request: OFF');
+  assert.equal(cerWrites.length,2);
+  context.TaskMenuApp.jsonFetch=previousFetch;
 
   // Historical no-work/admission pauses must not hide the unlimited grant.
   for(const continuation of [
