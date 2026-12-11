@@ -1396,7 +1396,7 @@ function renderAgentQuestionnaire(session,item,record,box){
  try{questions=JSON.parse(item.arguments).questions;}catch{}
  if(!Array.isArray(questions)||!questions.length||questions.length>8){box.append(agentEl('p','','Invalid questionnaire.'));return box;}
  const output=record?.result||(session.history||[]).find(x=>x.type==='function_call_output'&&x.call_id===item.call_id)?.content;
- const active=run?['waiting_tool','interrupted'].includes(run.status)&&!session.archived:record?.status==='pending'&&session.status==='waiting_tool'&&!session.archived&&!record.feedback_sent&&!agentHasRecordedToolOutput(session,item.call_id);
+ const active=record?.status==='pending'&&session.status==='waiting_tool'&&!session.archived&&!record.feedback_sent&&!agentHasRecordedToolOutput(session,item.call_id);
  if(!active){
   agentQuestionDrafts.delete(key);
   const summary=agentEl('div','agentchat-question-summary');
@@ -1799,7 +1799,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(!record.feedback_sent&&!record.feedback_status)box.append(agentButton('Send rejection to AI',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
   return box;
  }
- const active=record?.status==='pending'&&session.status==='waiting_tool'&&!session.archived&&!record.feedback_sent&&!agentHasRecordedToolOutput(session,item.call_id);
+ const active=run?['waiting_tool','interrupted'].includes(run.status)&&!session.archived:record?.status==='pending'&&session.status==='waiting_tool'&&!session.archived&&!record.feedback_sent&&!agentHasRecordedToolOutput(session,item.call_id);
  if(!active){
   const output=record?.result||(session.history||[]).find(x=>x.type==='function_call_output'&&x.call_id===item.call_id)?.content;
   if(output)box.append(agentToolIO('Reviewed command results · view contents',String(output)));
