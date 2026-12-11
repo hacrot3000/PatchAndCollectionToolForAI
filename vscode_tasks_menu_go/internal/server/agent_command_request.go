@@ -170,7 +170,9 @@ func commandRequestEntry(j agentchat.CommandRequestJournal,id string)(commandreq
 // Begin is durably committed before process launch; the lease remains held
 // throughout execution, independent of the browser HTTP connection.
 func(s *Server) commandRequestExecute(ctx context.Context,store *agentchat.Store,x agentchat.Session,base commandrequest.Scope,j agentchat.CommandRequestJournal,id,digest string)(agentchat.CommandRequestJournal,error){
-	if !s.commandRequestEnabled(x){return j,errors.New("command execution capability disabled")}
+	latest,err:=store.Get(x.ID,x.Owner)
+	if err!=nil||!s.commandRequestEnabled(latest){return j,errors.New("command execution capability disabled")}
+	x=latest
 	e,ok:=commandRequestEntry(j,id)
 	if !ok{return j,errors.New("unknown block")}
 	if err:=s.sharedCERAdmission(ctx,x.Owner,e.Block.Target);err!=nil{return j,err}
@@ -184,8 +186,9 @@ func(s *Server) commandRequestExecute(ctx context.Context,store *agentchat.Store
 	e,ok=commandRequestEntry(j,id)
 	if !ok{return j,errors.New("admitted block missing")}
 	receipt:=s.commandRequestRunApproved(ctx,e,func()(commandrequest.Scope,error){
-		if !s.commandRequestEnabled(x){return commandrequest.Scope{},errors.New("command execution capability disabled")}
-		return s.commandRequestBase(x,base.CallID)
+		latest,err:=store.Get(x.ID,x.Owner)
+		if err!=nil||!s.commandRequestEnabled(latest){return commandrequest.Scope{},errors.New("command execution capability disabled")}
+		return s.commandRequestBase(latest,base.CallID)
 	})
 	return store.MutateCommandRequest(x.ID,x.Owner,base.CallID,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
 		return nil,l.FinishReceipt(id,e.Scope,l.Revision,receipt)
