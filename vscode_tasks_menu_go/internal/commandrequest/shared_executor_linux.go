@@ -76,6 +76,9 @@ func(c SharedExecutorConfig) Validate()error{
    profiles[p.ID]=true
   }
  }
+ for _,a:=range c.Accounts{for _,z:=range c.Accounts{
+  if pathWithin(a.Home,z.Binding.Workspace)||pathWithin(z.Binding.Workspace,a.Home){return errors.New("workload home must not overlap any execution workspace")}
+ }}
  return nil
 }
 func(p SharedSSHProfile)profile()sshprofile.Profile{return sshprofile.Profile{ID:p.ID,Name:p.Name,Host:p.Host,Port:p.Port,Username:p.Username,AuthMethod:sshprofile.AuthPrivateKey,IdentityFile:p.IdentityFile}}
@@ -118,6 +121,7 @@ func(c SharedExecutorConfig) resolve(b SharedBinding)(SharedAccount,SharedResolu
  if b.Validate()!=nil{return empty,r,errors.New("invalid binding")}
  for _,a:=range c.Accounts{
   if a.Binding!=b{continue}
+  if err:=trustedParents(b.Workspace);err!=nil{return empty,r,err}
   root,err:=filepath.EvalSymlinks(b.Workspace);if err!=nil||root!=b.Workspace{return empty,r,errors.New("workspace changed")}
   st,err:=os.Stat(root);if err!=nil||!st.IsDir(){return empty,r,errors.New("workspace unavailable")}
   id,err:=statIdentity(st);if err!=nil{return empty,r,err}
