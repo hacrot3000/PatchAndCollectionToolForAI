@@ -49,6 +49,7 @@ func (s *Server) agentBuildCachedContextRequest(store *agentchat.Store, x agentc
 	// Ask User is an interactive local legacy tool, not a Run Manager worker.
 	c.EnableAskUserTool = (c.EnablePatchTool || c.EnableEditTool) && x.Owner == "local" && !s.Config.SharedServerEnabled
 	c.EnableDatabaseTools=c.EnableCollectionTool&&s.agentDatabaseToolsAvailable(x)
+	s.commandRequestConfigure(x,&c,c.EnableAskUserTool||c.EnableCollectionTool)
 	if c.EnableDatabaseTools{c.Instructions+=" "+agentdb.Instructions}
 	if x.Owner == "local" {
 		c.Instructions += s.agentNimGatewayInstructions(x.ProjectID)
