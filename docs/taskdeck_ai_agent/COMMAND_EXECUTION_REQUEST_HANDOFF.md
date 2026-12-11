@@ -2,26 +2,26 @@
 
 Date: 2026-12-11. Branch: main. Requested by owner: manually reviewed shell scripts, multiple local/SSH blocks, console full/head/tail, notes and a separate explicit Send after all blocks resolve.
 
-## Current status — PARTIAL SOURCE IMPLEMENTATION; NOT RELEASED
+## Current status — LOCAL NATIVE PATH WIRED; EXPERIMENTAL OPT-IN; NOT RELEASED
 
-Native tool registration and public route are intentionally NOT enabled yet. Local review handler and browser card now exist; they are not reachable from ordinary AI chat until the remaining wiring and gates are complete. No existing COLLECT/PATCH/DB/automation/cache policy was changed. Do not mark the feature complete or infer execution permissions from the new package.
+Local legacy Agent Chat now has native tool advertisement, actual-wire admission, the authenticated review route, executor and explicit result feedback wiring. Set TASKDECK_COMMAND_REQUEST=1 in the TaskDeck server process environment to opt in on Linux/macOS. Default is off pending verification. Shared Server and Run Manager execution remain denied. No existing COLLECT/PATCH/DB/automation/cache policy was changed. Do not mark the feature complete or infer execution permissions from the new package.
 
 | ID | State | Evidence / remaining |
 |---|---|---|
-| CER-01 | SOURCE_CORE | internal/commandrequest/request.go, schema.go: parser, function metadata, digest; provider registration and fallback pending |
-| CER-02 | PARTIAL | SSHProfileRevision and exact profile ID; owner-scoped target catalog and workspace generation resolver pending |
-| CER-03 | SOURCE_CORE | Private sidecar, CAS, atomic rename/fsync; validated archive and exact sealed result admission into canonical Agent Store added; cleanup/aggregate quota and regression pending |
-| CER-04 | HANDLER_AUTHORED | agent_command_request.go local review/edit/reject/execute/preview/send and batch handler; route registration and tests pending |
-| CER-05 | HANDLER_AUTHORED | Local adapter integrated into local owner handler using turn lease and filesystem generation; not routed or verified |
-| CER-06 | HANDLER_AUTHORED | Saved profile revalidation and existing askpass ticket bridge implemented; route, host enrollment/actual SSH regression and shared broker pending |
-| CER-07 | SOURCE_AUTHORED | Private bounded archive persisted with receipt; head/tail reprojection, literal masking and omission, UI review authored; aggregate journal limits and tests pending |
-| CER-08 | UI_AUTHORED | renderAgentCommandRequest in agentchat.js, edit/execute/reject/refresh and batch controls; route activation, integration and UI tests pending |
-| CER-09 | SOURCE_AUTHORED | Preview and explicit Send with exact reviewed digest, canonical result admission, result view and notes; provider and UI end-to-end verification pending |
-| CER-10 | SOURCE_AUTHORED | 1–8 blocks, serialized execution and digest-bound Execute all/Reject all; unknown stops batch; testing pending |
-| CER-11 | PARTIAL | Turn lease covers execution, orphan recovery under lease, Auto Feedback fence for CER; remaining continuation/recovery/cancel/delete/activity gates and tests pending |
+| CER-01 | NATIVE_WIRED | Schema and actual outgoing wire proof; local opt-in native path; structured text fallback pending |
+| CER-02 | LOCAL_WIRED | Bounded credential-free local SSH ID/name catalog, immutable reviewed target label and workspace inode/host/uid generation; shared broker catalog pending |
+| CER-03 | LOCAL_WIRED | Private CAS journal, old path migration, aggregate 12-slot/48 MiB per-request budget, cleanup with resolved conversation delete; retention improvement and tests pending |
+| CER-04 | LOCAL_WIRED | Routed local review/edit/reject/execute/preview/send and batch handler; full verification pending |
+| CER-05 | LOCAL_WIRED | Local adapter integrated under turn lease and generation; process-group timeout cleanup; integration fixture pending CI |
+| CER-06 | LOCAL_WIRED | Profile revalidation/askpass/strict host key; actual SSH fixture and shared broker pending |
+| CER-07 | LOCAL_WIRED | 128 KiB per prefix/suffix window; post-run selection, persistent literal masking, omission, notes and UI preview; tests pending |
+| CER-08 | LOCAL_WIRED | Review/edit/execute/reject/refresh and batch controls; draft preservation/dirty guard; targeted browser regression pending |
+| CER-09 | LOCAL_WIRED | Explicit Send and exact outbound preview, canonical feedback; integration fixture authored, pending CI |
+| CER-10 | LOCAL_WIRED | 1–8 blocks, serialized execution, digest-bound batch actions and unknown fence; tests pending |
+| CER-11 | PARTIAL | Auto Feedback fence, input activity, stranded-tool recovery, archive/delete/Stop guards, process-group timeout; explicit running cancellation, UI poll and recovery regressions pending |
 | CER-12 | PARTIAL | server scope and profile binding; shared-server authorization and broker isolation pending; do not expose direct OS-user executor to shared mode |
-| CER-13 | PARTIAL | Canonical record/result validation and once-only feedback path wired; schema advertisement, actual advertisement proof at registration, status-only/recovery/archive/cache and fallback integration pending |
-| CER-14 | TEST_AUTHORED | request_test.go, executor_test.go, console_review_test.go; no tests executed; full repository unavailable in container |
+| CER-13 | PARTIAL | Native schema, actual-wire proof, provider hot switch, once-only canonical feedback and archive label; structured fallback, shared Run Manager and full cache/recovery verification pending |
+| CER-14 | CI_RUNNING | Core + native local route integration regression authored and existing CI targeted step added; no final CER PASS yet |
 
 ## Commit references
 
@@ -73,3 +73,34 @@ New source commits (all main; no activation):
 3. Add server/store tests for review/execute/reject/preview/send, wrong owner/profile, stale digest, duplicate Execute, orphan recovery and explicit-only egress. Add browser regression, including changed script not silently executed in batch. Verify provider mock canonical function_call_output and no automatic continuation while awaiting owner; no replay after delivery ambiguity.
 4. Implement shared-mode broker path using actual principal/project/workspace permission checks and isolated execution. Do NOT relax local-only guard, impersonate the daemon user, or use the existing private local SSH catalog for shared owners. Then complete text fallback and cross-platform policy as appropriate.
 5. Build/test before declaring complete. Git ls-remote rechecked in this turn: container DNS still fails for github.com; connector writes verified but no Go compile, JS parse or runtime test performed. Native tool remains unadvertised and route unregistered. Do not claim a working released feature or PASS.
+
+## Source checkpoint — native local path wired (2026-12-11)
+
+Current local experimental invocation:
+- Enable `TASKDECK_COMMAND_REQUEST=1` in TaskDeck daemon environment and restart only in a test environment after CI passes. Ordinary local native Agent Chat tool-capable sessions get the function; status-only/no-tool requests do not. Shared and run-managed conversations are not advertised. Removing opt-in denies new execution but preserves the ability to review/reject/send existing owner decisions.
+- UI route `/api/agent/sessions/{id}/tools/{callID}/command-request` now registered. Exact local/SSH target snapshot and script digest required before durable Begin. No automatic Send; user must preview and confirm external egress. Unknown remote outcome never replayed.
+- Archive: max 128 KiB each prefix/suffix window, 16 KiB retained line, 10k lines/window; projected result capped at canonical 512 KiB serialized bytes across request. UI exposes clipping. 12 private journal slots per store, 48 MiB each; resolved conversation delete removes scoped journals. Quota policy is an interim bound; improve resolved archive retention/cleanup without deleting unresolved evidence.
+- Redaction literals remain private and persist on selection change. Explicit checkbox clears them; provider receives only selected/redacted console and review notes. UI keeps unsaved script drafts and blocks batch execution with dirty editors.
+- Process group cancellation on local timeout includes shell/SSH client group; detached/remote process termination is not guaranteed, outcome UNKNOWN. Generic provider Stop does not claim to stop a shell. Explicit active-command Cancel remains to implement if desired.
+
+Commit groups (all main):
+- 846ca7f4, 06659dbe, 526340e3: schema/catalog/capability.
+- e946c9c6, 46c25aca, 80e7002f, bf6fcdff, c27d61a3, 5a993914: composition/hot-switch/response/route/input/recovery.
+- 60519cb3, 1235f6f1, 49a92315: transient exact-wire proof; RequestDisplay remains unchanged.
+- 7303ee8e, 1bb67a10, b93caaf8: immutable target, diagnostic/capture persistence, live opt-in.
+- 7c14cfa7, 3a921557, 07c6ae5a, a7296d9f: bounded archive and persisted masking.
+- e0f8b419, 0797d0e8, da0dacd5: unresolved evidence deletion/archive/Stop fences.
+- a930667e: UI draft and masking persistence.
+- 65e4db76, fe1b4478: native integration fixture and targeted CI.
+- 61569c98, 5d54a3eb, 292bea84: backward-compatible digest, migration fence, historical receipt label.
+- 66583139, 96cd5374, aa33d409: platform-specific process group cancellation.
+
+Verification: container git ls-remote still fails DNS. GitHub Actions push workflow 48712053357 (aa33d409) is in progress at checkpoint; earlier 48711928465 (fe1b4478) also in progress. No CER PASS claimed. Check exact latest push CI and targeted step first, fix actual failures. Do not run real scripts against production.
+
+Remaining source work, in priority order:
+1. Inspect targeted CI failures, fix compiler/test regressions and verify local integration from mock provider to real harmless fixture shell to explicit Send. Add focused UI and journal migration/quota/recovery tests. Verify SSH via controlled fixture (no production host).
+2. Finish shared-server and Run Manager capability via actual owner-scoped, identity-bound executor and credential authorization. Existing shared terminal metadata ownership alone is not proof of OS isolation; do not bypass local-only gate. Do not leak local SSH profile catalog or raw unsubmitted console. Use actual permission/lease/ACL/broker architecture; no generic unrestricted shared shell.
+3. Structured text fallback: explicit project identity and dedicated schema, no free-form Markdown inference. Keep status-only tool-free, tool-unavailable proposals reject safely, same manual approval and exact egress. No Python PATCH fallback.
+4. Finish active Cancel/progress, privacy retention/cleanup and explicit scope drift reconciliation. Final regression and release default enable only after evidence; no changes to UCE/UCC/UCR/cache/compaction policy.
+
+Continue code implementation, not planning. Do not count authored tests as verified; stop when requested feature code is complete.
