@@ -5,6 +5,7 @@ import (
  "errors"
  "sync"
  "regexp"
+ "time"
 
  "bletonfc/vscode_tasks_menu/internal/commandrequest"
 )
@@ -18,10 +19,12 @@ type cerAutoBatch struct{
  cancelled,sending,finished bool
 }
 type cerAutoContextKey struct{}
+type cerAutoEarlyCancel struct{key cerAutoKey;id,digest string}
 var cerAutoBatches=struct{
  sync.Mutex
  entries map[cerAutoKey]*cerAutoBatch
-}{entries:map[cerAutoKey]*cerAutoBatch{}}
+ early map[cerAutoEarlyCancel]time.Time
+}{entries:map[cerAutoKey]*cerAutoBatch{},early:map[cerAutoEarlyCancel]time.Time{}}
 var cerAutoID=regexp.MustCompile("^[A-Za-z0-9_-]{16,128}$")
 var errCERAutoCancelled=errors.New("automatic command batch cancelled")
 func(s *Server) cerAutoKey(owner,lane,id,call string)cerAutoKey{
@@ -36,6 +39,9 @@ func(s *Server) cerAutoStart(ctx context.Context,key cerAutoKey,id,digest string
  cerAutoBatches.Lock();defer cerAutoBatches.Unlock()
  if cerAutoBatches.entries[key]!=nil{return ctx,nil,nil,errors.New("batch already active")}
  b:=&cerAutoBatch{id:id,digest:digest}
+ // A Cancel arriving before registration must also prevent dispatch.
+ early:=cerAutoEarlyCancel{key,id,digest}
+ if expiry,ok:=cerAutoBatches.early[early];ok{b.cancelled=time.Now().Before(expiry);delete(cerAutoBatches.early,early)}
  cerAutoBatches.entries[key]=b
  return context.WithValue(ctx,cerAutoContextKey{},b),b,func(){
   b.mu.Lock();b.finished=true;b.mu.Unlock()
@@ -48,7 +54,16 @@ func(s *Server) cerAutoLookup(key cerAutoKey)*cerAutoBatch{
  return cerAutoBatches.entries[key]
 }
 func(s *Server) cerAutoCancel(key cerAutoKey,id,digest string)string{
- b:=s.cerAutoLookup(key)
+ cerAutoBatches.Lock()
+ b:=cerAutoBatches.entries[key]
+ if b==nil&&cerAutoID.MatchString(id)&&len(digest)==64{
+  // Bounded, short-lived cancellation intent. It grants nothing and
+  // cannot change another batch, an existing receipt or a completed Send.
+  now:=time.Now()
+  for k,expiry:=range cerAutoBatches.early{if !now.Before(expiry){delete(cerAutoBatches.early,k)}}
+  if len(cerAutoBatches.early)<256{cerAutoBatches.early[cerAutoEarlyCancel{key,id,digest}]=now.Add(2*time.Minute)}
+ }
+ cerAutoBatches.Unlock()
  if b==nil||b.id!=id||b.digest!=digest{return "not_active"}
  b.mu.Lock();defer b.mu.Unlock()
  if b.sending||b.finished{return "too_late"}
