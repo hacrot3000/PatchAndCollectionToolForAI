@@ -56,6 +56,16 @@ func shellArgs(shell string)(string,[]string,error){
 	}
 }
 
+// One interpreter per block. Use an interpreter flag, never textual
+// rewriting/splitting of user-reviewed source (quotes, heredocs, control flow).
+// POSIX errexit intentionally respects conditional/handled failures.
+func shellArgsForBlock(b Block)(string,[]string,error){
+ shell,args,err:=shellArgs(b.Shell)
+ if err!=nil{return shell,nil,err}
+ if b.StopOnError{args=append(args[:len(args)-1],"-e","-s")}
+ return shell,args,nil
+}
+
 // Local execution is intended for an explicitly authorized local OS owner.
 // Shared-server callers MUST use an identity-bound broker instead; this
 // runner does not implement impersonation, workspace sandboxing or ACLs.
@@ -68,7 +78,7 @@ func RunLocal(ctx context.Context,e Entry,live Scope)(ExecutionReceipt,error){
 	if err!=nil||!filepath.IsAbs(root)||filepath.Clean(root)!=filepath.Clean(live.Workspace){return ExecutionReceipt{},errors.New("workspace path changed")}
 	info,err:=os.Stat(root)
 	if err!=nil||!info.IsDir(){return ExecutionReceipt{},errors.New("workspace unavailable")}
-	shell,args,err:=shellArgs(e.Block.Shell)
+	shell,args,err:=shellArgsForBlock(e.Block)
 	if err!=nil{return ExecutionReceipt{},err}
 	return runProcess(ctx,e.Block,false,func(ctx context.Context)*exec.Cmd{
 		cmd:=exec.CommandContext(ctx,shell,args...)
@@ -93,7 +103,7 @@ func RunSSH(ctx context.Context,e Entry,live Scope,p sshprofile.Profile,askpassE
 	if err!=nil||rev!=live.TargetRevision||p.ID!=e.Block.Target.ProfileID{return ExecutionReceipt{},errors.New("SSH profile changed")}
 	executable,err:=sshclient.FindOpenSSH()
 	if err!=nil{return ExecutionReceipt{},err}
-	shell,args,err:=shellArgs(e.Block.Shell)
+	shell,args,err:=shellArgsForBlock(e.Block)
 	if err!=nil{return ExecutionReceipt{},err}
 	command,err:=sshclient.BuildRemoteCommand(executable,p,shell+" "+strings.Join(args," "))
 	if err!=nil{return ExecutionReceipt{},err}
