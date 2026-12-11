@@ -915,7 +915,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		session.PreviousResponseID = ""
 		session.ConversationID = ""
 	}
-	appendAgentTextPatchProposal(&session, result, identity)
+	if !s.appendCommandRequestText(&session,result,identity){appendAgentTextPatchProposal(&session, result, identity)}
 	markAgentProviderOutcome(&session, "completed")
 	agentClearActiveTurnBinding(&session)
 	session.AppendEvent("turn_finished", session.Status, "", "")
