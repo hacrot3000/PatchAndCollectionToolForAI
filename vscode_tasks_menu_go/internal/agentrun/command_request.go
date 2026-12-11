@@ -293,3 +293,23 @@ func(m *Manager) hasRunCommandJournal(r Record)bool{
  _,err=os.Lstat(path)
  return !errors.Is(err,os.ErrNotExist)
 }
+
+
+// RunCommandRequestAdvertised is durable evidence generated only by the
+// configured provider adapter after a successful complete response. A
+// streamed fragment or bare function_call history is not sufficient.
+func RunCommandRequestAdvertised(run Record)bool{
+ c,ok:=PendingCommandRequest(run);if !ok{return false}
+ count:=0
+ for _,event:=range run.Events{
+  if event.Type!=agentchat.RunEventToolCall||event.RunID!=run.Spec.RunID||event.AttemptID!=run.Spec.AttemptID||event.ProviderID!=run.Spec.ProviderID{continue}
+  var proof struct{
+   agentchat.FunctionCall
+   Advertised bool `json:"command_request_advertised"`
+  }
+  if json.Unmarshal(event.Payload,&proof)!=nil||proof.CallID!=c.CallID{continue}
+  if !proof.Advertised||proof.Name!=c.Name||proof.Arguments!=c.Arguments{return false}
+  count++
+ }
+ return count==1
+}
