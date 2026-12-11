@@ -215,6 +215,7 @@ type Result struct {
 	Status Status `json:"status"`
 	ExecutedScript string `json:"executed_script,omitempty"`
 	ReviewedScript string `json:"reviewed_script,omitempty"`
+	StopOnError bool `json:"stop_on_error,omitempty"`
 	ExitCode *int `json:"exit_code,omitempty"`
 	DurationMS int64 `json:"duration_ms,omitempty"`
 	Console *ConsoleResult `json:"capture,omitempty"`
@@ -243,7 +244,7 @@ func(l *Ledger) Preview(note string)(Submission,error){
 			if !e.UnknownAcknowledged{return p,errors.New("unknown execution must be reconciled or acknowledged")}
 		default:return p,errors.New("request has unresolved blocks")
 		}
-		r:=Result{ID:e.Block.ID,Target:e.Block.Target,Status:e.Status,Note:e.Note,Diagnostic:e.Diagnostic}
+		r:=Result{ID:e.Block.ID,Target:e.Block.Target,Status:e.Status,Note:e.Note,Diagnostic:e.Diagnostic,StopOnError:e.Block.StopOnError}
 		if e.Status!=Rejected{
 			if e.Status==Success||e.Status==Failed{r.ExecutedScript=e.Block.Script}else{r.ReviewedScript=e.Block.Script}
 			if e.ExitCode!=nil{v:=*e.ExitCode;r.ExitCode=&v}
