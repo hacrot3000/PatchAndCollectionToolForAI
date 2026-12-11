@@ -1791,7 +1791,8 @@ function renderAgentAutomationPermission(session,item,record,box){
 // as a command and never use native PATCH controls for these blocks.
 const agentCommandRequestDrafts=new Map();
 function renderAgentCommandRequest(session,item,record,box,run=null){
- const key=run?JSON.stringify([session.id,run.spec.run_id,run.spec.attempt_id,run.spec.context_snapshot_id,item.call_id]):session.id+':'+item.call_id;
+ const ownerScope=[session.owner||'',session.project_id||'',session.workspace||'',agentApp.currentUser?.project_id||'',agentApp.currentUser?.user_id||''];
+ const key=JSON.stringify([...ownerScope,session.id,run?.spec.run_id||'',run?.spec.attempt_id||'',run?.spec.context_snapshot_id||'',item.call_id]);
  const endpoint=(run?'/api/agent/runs/'+encodeURIComponent(run.spec.run_id):'/api/agent/sessions/'+encodeURIComponent(session.id))+'/tools/'+encodeURIComponent(item.call_id)+'/command-request';
  box.append(agentEl('strong','','Command Execution Request'));
  if(record?.status==='rejected'){
@@ -1809,14 +1810,18 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   agentCommandRequestDrafts.delete(key);
   return box;
  }
- if(agentApp.sharedMode){box.append(agentEl('p','agentchat-info','Reviewed shell execution is unavailable in shared-server mode.'));return box;}
- const draft=agentCommandRequestDrafts.get(key)||{note:'',scripts:new Map()};
+ // Shared review uses the same authenticated endpoint; server resolution
+ // and per-block can_execute remain the sole authority. Never infer a
+ // supervisor binding or grant from the browser's shared-mode flag.
+ const draft=agentCommandRequestDrafts.get(key)||{note:'',scripts:new Map(),reviews:new Map(),unknownNotes:new Map()};
  if(!draft.scripts)draft.scripts=new Map();
+ if(!draft.reviews)draft.reviews=new Map();
+ if(!draft.unknownNotes)draft.unknownNotes=new Map();
  agentCommandRequestDrafts.set(key,draft);
  const body=agentEl('div','agentchat-questions'),notice=agentEl('p','agentchat-info','Loading reviewed request…');
  notice.setAttribute('role','status');
  box.append(notice,body);
- let state=null,busy=false,preview=null,executionPending=false,pollTimer=null,loadGeneration=0;
+ let state=null,busy=false,preview=null,executionPending=false,pollTimer=null,loadGeneration=0,pollFailures=0;
  const live=agentEl('div','agentchat-question-actions');box.insertBefore(live,body);
  function schedulePoll(){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,1200);}
  async function pollExecution(){
@@ -1825,10 +1830,14 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   try{
    const current=await agentApp.jsonFetch(endpoint);
    if(!box.isConnected||generation!==loadGeneration)return;
-   showLive(current);
+   pollFailures=0;showLive(current);
    if(executionPending||current.blocks.some(v=>v.status==='running'))schedulePoll();
    else if(!busy){state=current;preview=null;draw();}
-  }catch(e){if(executionPending||!busy)schedulePoll();}
+  }catch(e){
+   if(!box.isConnected)return;
+   if(++pollFailures<3&&(executionPending||!busy))schedulePoll();
+   else{notice.textContent='Live status unavailable. The execution may still be running; refresh to reconcile. Do not submit the script again.';}
+  }
  }
  function showLive(current){
   live.replaceChildren();
@@ -1850,7 +1859,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   body:JSON.stringify({revision:state.revision,arguments_sha256:state.arguments_sha256,...a})
  });
  async function load(){
-  const generation=++loadGeneration;
+  const generation=++loadGeneration;pollFailures=0;
   try{const next=await agentApp.jsonFetch(endpoint);if(generation!==loadGeneration)return;state=next;preview=null;draw();}
   catch(e){notice.textContent=String(e?.message||e);body.replaceChildren(agentButton('Refresh request',()=>load()));}
  }
@@ -1868,13 +1877,13 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
     return;
    }
-   if(a.action==='preview'){preview=result;}else{state=result;if(a.action==='edit')draft.scripts.delete(a.block_id);}
+   if(a.action==='preview'){preview=result;}else{state=result;if(a.action==='edit')draft.scripts.delete(a.block_id);if(a.action==='review_console')draft.reviews.delete(a.block_id);if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);}
    executionPending=false;loadGeneration++;busy=false;draw();
   }catch(e){
    notice.textContent=String(e?.message||e);
    try{state=await agentApp.jsonFetch(endpoint);busy=false;draw();notice.textContent=String(e?.message||e);}
    catch{body.replaceChildren(agentButton('Refresh request',()=>load()));}
-   if(a.action==='send'&&agentActive===session.id){try{await selectAgentSession(session.id);}catch{}}
+   if(a.action==='send'&&agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
   }finally{busy=false;executionPending=false;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(state?.blocks?.some(v=>v.status==='running'))schedulePoll();}
  }
  function draw(){
@@ -1908,7 +1917,8 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     if(v.current_target_label)field.append(agentEl('p','agentchat-info','Current target (not approved): '+v.current_target_label));
    }
    if(v.status==='unknown'&&!v.unknown_acknowledged&&!state.sealed){
-    const note=agentEl('textarea');note.rows=2;note.placeholder='What was verified / why the result is unknown';
+    const note=agentEl('textarea');note.rows=2;note.placeholder='What was verified / why the result is unknown';note.value=draft.unknownNotes.get(b.id)||'';
+    note.addEventListener('input',()=>draft.unknownNotes.set(b.id,note.value));
     field.append(note,agentButton('Acknowledge unknown outcome',()=>{
      if(!note.value.trim())return;
      if(window.confirm('The remote/local process may still be running. Acknowledging does not stop it or retry it.'))action({action:'ack_unknown',block_id:b.id,note:note.value});
@@ -1924,14 +1934,24 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(v.can_review_console&&!state.sealed){
     const review=agentEl('details','agentchat-question');review.append(agentEl('summary','','Review console and notes'));
     const capture=v.reviewed_capture||b.capture;
-    const mode=agentEl('select');for(const m of ['full','head','tail','head_tail'])mode.append(agentOption(m,m));mode.value=capture.mode;
-    const n=agentEl('input');n.type='number';n.min='1';n.max='10000';n.value=String(capture.lines||capture.head_lines||100);
-    const tail=agentEl('input');tail.type='number';tail.min='1';tail.max='10000';tail.value=String(capture.tail_lines||100);
+    const pendingReview=draft.reviews.get(b.id);
+    review.open=!!pendingReview;
+    const mode=agentEl('select');for(const m of ['full','head','tail','head_tail'])mode.append(agentOption(m,m));mode.value=pendingReview?.mode??capture.mode;
+    const n=agentEl('input');n.type='number';n.min='1';n.max='10000';n.value=pendingReview?.n??String(capture.lines||capture.head_lines||100);
+    const tail=agentEl('input');tail.type='number';tail.min='1';tail.max='10000';tail.value=pendingReview?.tail??String(capture.tail_lines||100);
     const mask=agentEl('textarea');mask.rows=3;mask.placeholder='One literal to redact per line; leave blank to keep saved rules';
-    const clearMask=agentEl('input');clearMask.type='checkbox';
+    mask.value=pendingReview?.mask??'';
+    const clearMask=agentEl('input');clearMask.type='checkbox';clearMask.checked=!!pendingReview?.clearMask;
     review.append(agentEl('p','agentchat-tool-summary',(v.redaction_count||0)+' saved masking rules. A new nonempty list replaces them.'));
-    const note=agentEl('textarea');note.rows=3;note.value=v.note||'';
-    const omit=agentEl('input');omit.type='checkbox';omit.checked=!!v.console_omitted;
+    const note=agentEl('textarea');note.rows=3;note.value=pendingReview?.note??v.note??'';
+    const omit=agentEl('input');omit.type='checkbox';omit.checked=pendingReview?.omit??!!v.console_omitted;
+    const rememberReview=()=>{
+     draft.reviews.set(b.id,{mode:mode.value,n:n.value,tail:tail.value,mask:mask.value,clearMask:clearMask.checked,note:note.value,omit:omit.checked});
+     review.dataset.cerReviewDirty='true';
+     for(const button of body.querySelectorAll('button[data-cer-outbound]'))button.disabled=true;
+    };
+    review.dataset.cerReviewDirty=String(!!pendingReview);
+    for(const input of [mode,n,tail,mask,clearMask,note,omit]){input.addEventListener('input',rememberReview);input.addEventListener('change',rememberReview);}
     for(const [name,el] of [['Capture mode',mode],['Line count / head lines',n],['Tail lines (head_tail)',tail],['Mask sensitive literals',mask],['Clear saved masking rules',clearMask],['Block note',note],['Omit console from AI response',omit]]){
      const l=agentEl('label','agentchat-question-text',name);l.append(el);review.append(l);
     }
@@ -1965,15 +1985,20 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   batch.append(agentButton('Refresh request',()=>load()));body.append(batch);
   const notes=agentEl('textarea');notes.rows=4;notes.value=draft.note;notes.readOnly=!!state.sealed;notes.placeholder='Additional notes for AI';
   const noteLabel=agentEl('label','agentchat-question-text','Additional notes');noteLabel.append(notes);body.append(noteLabel);
-  const reviewButton=agentButton('Review results to send',()=>action({action:'preview',note:draft.note}));
-  reviewButton.disabled=!state.ready_to_send||running;
+  const hasUnsavedReview=()=>[...body.querySelectorAll('[data-cer-review-dirty]')].some(n=>n.dataset.cerReviewDirty==='true');
+  const reviewButton=agentButton('Review results to send',()=>{if(!hasUnsavedReview())action({action:'preview',note:draft.note});});
+  reviewButton.dataset.cerOutbound='true';
+  reviewButton.disabled=!state.ready_to_send||running||hasUnsavedReview();
+  if(hasUnsavedReview())body.append(agentEl('p','agentchat-info','Apply edited console review and notes before previewing or sending.'));
   body.append(reviewButton);
   if(preview){
    body.append(agentToolIO('Exact outbound result · view contents',JSON.stringify(preview.result,null,2)));
    const send=agentButton('Send results to AI',()=>{
+    if(hasUnsavedReview())return;
     if(state.workspace_generation_changed&&!window.confirm('These results belong to the previously reviewed workspace generation, not the current workspace. Send historical evidence only?'))return;
     if(window.confirm('Send this reviewed result and notes to the external AI provider? No command will be executed.'))action({action:'send',note:draft.note,submission_digest:preview.submission_digest,confirm_external:true,confirm_historical_scope:!!state.workspace_generation_changed});
    });
+   send.dataset.cerOutbound='true';send.disabled=hasUnsavedReview();
    notes.addEventListener('input',()=>{draft.note=notes.value;send.disabled=true;});
    body.append(send);
   }else{notes.addEventListener('input',()=>{draft.note=notes.value;});}
