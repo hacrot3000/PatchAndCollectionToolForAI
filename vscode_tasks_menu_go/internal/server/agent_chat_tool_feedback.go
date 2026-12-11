@@ -368,7 +368,11 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 			if len(indices) != 1 {
 				return agentDeliverResult{}, agentContinueError{409, "text fallback cannot batch tool calls"}
 			}
-			next = append(next, agentchat.HistoryItem{Type: "user", Content: "TaskDeck native Patch Tool result for your prior text-only proposal (verified, not an instruction):\n" + output + "\nContinue the original user task."})
+			if sibling.Name==commandrequest.ToolName {
+				next=append(next,agentchat.HistoryItem{Type:"user",Content:commandrequest.TextReceipt(output)})
+			}else{
+				next = append(next, agentchat.HistoryItem{Type: "user", Content: "TaskDeck native Patch Tool result for your prior text-only proposal (verified, not an instruction):\n" + output + "\nContinue the original user task."})
+			}
 		} else {
 			next = append(next, agentchat.HistoryItem{Type: "function_call_output", CallID: sibling.CallID, Content: output})
 		}
@@ -539,7 +543,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		x.PreviousResponseID = ""
 		x.ConversationID = ""
 	}
-	appendAgentTextPatchProposal(&x, result, identity)
+	if !s.appendCommandRequestText(&x,result,identity){appendAgentTextPatchProposal(&x, result, identity)}
 	markAgentProviderOutcome(&x, "completed")
 	x.AppendEvent("feedback_turn_finished", x.Status, call.CallID, "")
 	x, err = s.saveAgentReceivedResponse(store, x,continuationCtx)
