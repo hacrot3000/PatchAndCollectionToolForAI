@@ -64,3 +64,13 @@ func(c *SharedExecutorClient) Execute(ctx context.Context,e Entry,live Scope)(Ex
  r.Console,_=r.Archive.Project(e.Block.Capture)
  return r,nil
 }
+
+func(c *SharedExecutorClient) LiveTail(ctx context.Context,e Entry,live Scope)(LiveConsoleTail,error){
+ var out LiveConsoleTail
+ if err:=validateRunning(e,live,e.Block.Target.Type);err!=nil{return out,err}
+ req:=SharedExecution{Scope:live,Block:e.Block,ApprovalDigest:e.ApprovalDigest}
+ if req.Binding().Validate()!=nil{return out,errors.New("invalid shared scope")}
+ ctx,cancel:=context.WithTimeout(ctx,2*time.Second);defer cancel()
+ if err:=c.request(ctx,"/v1/live-tail",req,&out,64<<10);err!=nil{return out,err}
+ return out,out.Validate()
+}
