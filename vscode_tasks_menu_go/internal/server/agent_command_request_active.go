@@ -68,10 +68,15 @@ func(s *Server) agentCommandRequestCancelAPI(w http.ResponseWriter,r *http.Reque
   BlockID string `json:"block_id"`
   ApprovalDigest string `json:"approval_digest"`
   ConfirmCancel bool `json:"confirm_cancel"`
+  BatchID string `json:"batch_id,omitempty"`
  }
  d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));d.DisallowUnknownFields()
  var extra any
  if d.Decode(&a)!=nil||d.Decode(&extra)!=io.EOF||!a.ConfirmCancel{http.Error(w,"explicit cancellation confirmation required",400);return}
+ if a.BatchID!=""{
+  if !cerAutoID.MatchString(a.BatchID)||a.BlockID!=""||a.ApprovalDigest!=""{http.Error(w,"invalid batch cancellation",400);return}
+  writeJSON(w,200,map[string]any{"auto_batch_phase":s.cerAutoCancel(s.cerAutoKey(owner,"session",id,callID),a.BatchID,a.ArgumentsSHA256)});return
+ }
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"journal unavailable",503);return}
  x,err:=store.Get(id,owner);if err!=nil{http.Error(w,"conversation unavailable",404);return}
  _,err=s.commandRequestBase(x,callID);if err!=nil{http.Error(w,"command scope unavailable",409);return}
