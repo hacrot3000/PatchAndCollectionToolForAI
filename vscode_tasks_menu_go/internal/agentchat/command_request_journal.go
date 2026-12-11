@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/commandrequest"
 )
@@ -13,7 +14,10 @@ import (
 // Private sidecar under the canonical Agent Store lock. Raw console and
 // unsubmitted notes must never be copied into Session/History, exported in
 // shared conversations, or used in automatic provider feedback.
-const maxCommandRequestJournalBytes = 32 << 20
+const maxCommandRequestJournalBytes = 48 << 20
+// Reserve a full bounded request slot before the first execution. Do not
+// evict unresolved receipts to make room for a new request.
+const maxCommandRequestJournals = 12
 
 type CommandRequestJournal struct {
 	ArgumentsSHA256 string `json:"arguments_sha256"`
@@ -22,7 +26,7 @@ type CommandRequestJournal struct {
 }
 
 func (s *Store) commandRequestPath(id,callID string) string {
-	return filepath.Join(s.dir,"command-request-"+BodyDigest([]byte(id+"\x00"+callID))+".json")
+	return filepath.Join(s.dir,id+".cer."+BodyDigest([]byte(id+"\x00"+callID))+".json")
 }
 
 // Verify the unique current pending call against the canonical transcript,
@@ -81,6 +85,16 @@ func commandRequestJournalValid(j CommandRequestJournal,x Session,req commandreq
 	return err==nil&&string(b)==string(j.SealedResult)
 }
 
+func(s *Store) commandRequestCapacityLocked()error{
+	entries,err:=os.ReadDir(s.dir);if err!=nil{return err}
+	count:=0
+	for _,e:=range entries{
+		if strings.Contains(e.Name(),".cer.")&&strings.HasSuffix(e.Name(),".json"){count++}
+	}
+	if count>=maxCommandRequestJournals{return errors.New("private command request quota reached; delete resolved conversations before new requests")}
+	return nil
+}
+
 func(s *Store) readCommandRequestLocked(id,callID string)(CommandRequestJournal,error){
 	var j CommandRequestJournal
 	p:=s.commandRequestPath(id,callID)
@@ -129,6 +143,7 @@ func(s *Store) InitCommandRequest(id,owner,callID string,scopes []commandrequest
 			return nil
 		}
 		if !errors.Is(err,os.ErrNotExist){return err}
+		if err=s.commandRequestCapacityLocked();err!=nil{return err}
 		l,err:=commandrequest.NewLedger(req,scopes)
 		if err!=nil{return err}
 		j=CommandRequestJournal{ArgumentsSHA256:digest,Ledger:*l}
