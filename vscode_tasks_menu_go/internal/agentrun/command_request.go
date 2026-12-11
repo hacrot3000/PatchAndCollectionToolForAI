@@ -203,3 +203,84 @@ func(m *Manager) MutateRunCommandRequest(b CommandReviewBinding,revision uint64,
  if err=writeCommandJournal(path,j);err!=nil{return CommandRequestJournal{},err}
  return j,nil
 }
+
+
+type commandContinuationDecision struct{
+ Binding CommandReviewBinding
+ Digest string
+}
+
+// ReadRunCommandResult returns only the exact sealed output. The server
+// must independently authorize owner egress, create a successor snapshot
+// with this item and call the dedicated continuation method.
+func(m *Manager) ReadRunCommandResult(b CommandReviewBinding,digest string)(agentchat.HistoryItem,error){
+ release,err:=AcquireRunFence(m.dir,b.RunID);if err!=nil{return agentchat.HistoryItem{},err};defer release()
+ m.mu.Lock();defer m.mu.Unlock()
+ r,err:=m.commandRunLocked(b);if err!=nil{return agentchat.HistoryItem{},err}
+ return m.commandResultLocked(r,b,digest)
+}
+func(m *Manager) commandResultLocked(r Record,b CommandReviewBinding,digest string)(agentchat.HistoryItem,error){
+ path,err:=m.commandJournalPath(b);if err!=nil{return agentchat.HistoryItem{},err}
+ j,err:=readCommandJournal(path)
+ if err!=nil||!commandJournalValid(j,r)||digest==""||j.Ledger.SubmissionDigest!=digest{return agentchat.HistoryItem{},ErrCommandReview}
+ return agentchat.HistoryItem{Type:"function_call_output",CallID:b.CallID,Content:string(j.SealedResult),OriginRunID:b.RunID,ProviderID:r.Spec.ProviderID,ModelID:r.Spec.ModelID,ParentTurnID:r.Spec.ParentTurnID},nil
+}
+
+// Only the dedicated owner route may invoke this admission. An authenticated
+// admission object is still required by a shared manager, independently of
+// the result digest. Neither this method nor a retry launches a command.
+func(m *Manager) ContinueWithCommandRequestResult(b CommandReviewBinding,digest,snapshotID string,admission any)(Record,error){
+ release,err:=AcquireRunFence(m.dir,b.RunID);if err!=nil{return Record{},err};defer release()
+ m.mu.Lock()
+ r,err:=m.commandRunLocked(b)
+ var result agentchat.HistoryItem
+ if err==nil{result,err=m.commandResultLocked(r,b,digest)}
+ m.mu.Unlock()
+ if err!=nil{return Record{},err}
+ next,err:=m.continueWithToolResultsCommandAdmission(b.RunID,[]agentchat.HistoryItem{result},snapshotID,"",nil,admission,&commandContinuationDecision{b,digest})
+ if err!=nil{return next,err}
+ // Exact result now belongs to the durable run record. Raw unsubmitted
+ // console and masks need not remain in the private sidecar.
+ if path,e:=m.commandJournalPath(b);e==nil{
+  if os.Remove(path)==nil{_ = syncRunDir(filepath.Dir(path))}
+ }
+ return next,nil
+}
+
+func(m *Manager) guardRunCommandContinuationLocked(r Record,results []agentchat.HistoryItem,decision *commandContinuationDecision,expectedAttempt string)error{
+ if decision!=nil{
+  live,err:=m.commandRunLocked(decision.Binding)
+  if err!=nil||live.Spec.RunID!=r.Spec.RunID||len(results)!=1{return ErrCommandReview}
+  expected,err:=m.commandResultLocked(live,decision.Binding,decision.Digest)
+  if err!=nil||expected!=results[0]{return ErrCommandReview}
+  return nil
+ }
+ if !hasPendingCommandRequest(r){return nil}
+ // Only the existing live unsupported-tool resolver can report a refusal
+ // for an unadvertised/mixed call, and only before a review ledger exists.
+ if expectedAttempt==""||expectedAttempt!=r.Spec.AttemptID{return ErrCommandReview}
+ if b,err:=CommandRequestBinding(r);err==nil{
+  p,err:=m.commandJournalPath(b);if err!=nil{return err}
+  if _,err=os.Lstat(p);!errors.Is(err,os.ErrNotExist){return ErrCommandReview}
+ }
+ pending:=map[string]bool{}
+ for _,h:=range r.History{
+  if h.Type=="function_call"&&h.Name==commandrequest.ToolName{pending[h.CallID]=true}
+  if h.Type=="function_call_output"{delete(pending,h.CallID)}
+ }
+ for _,result:=range results{
+  if !pending[result.CallID]{continue}
+  var refusal struct{
+   Status string `json:"status"`
+   Reason string `json:"reason_code"`
+   Queued *bool `json:"patch_queued"`
+   Executed *bool `json:"patch_executed"`
+  }
+  if json.Unmarshal([]byte(result.Content),&refusal)!=nil||refusal.Status!="REJECTED"||
+   (refusal.Reason!="UNSUPPORTED_TOOL"&&refusal.Reason!="MULTIPLE_TOOL_CALLS")||
+   refusal.Queued==nil||*refusal.Queued||refusal.Executed==nil||*refusal.Executed{return ErrCommandReview}
+  delete(pending,result.CallID)
+ }
+ if len(pending)!=0{return ErrCommandReview}
+ return nil
+}
