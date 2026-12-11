@@ -143,6 +143,15 @@ func TestAgentLostCompactUCEFeedbackResponseResume(t *testing.T){
  }
  x.Events[1]=agentchat.SessionEvent{Seq:21,Kind:"feedback_unknown",Status:"failed",CallID:"patch",Detail:"provider_acknowledgement_unconfirmed: REQUEST_TIMEOUT"}
  if !agentPatchFeedbackAutoResumeReady(x){t.Fatal("timeout stranded")}
+ // Failure of the recovery message must not strand the same receipt.
+ x.ProviderRun.Kind="message";x.ProviderRun.CallID="";x.ProviderRun.FeedbackAutoResume=true
+ x.History=append(x.History,agentchat.HistoryItem{Type:"user",Content:agentPatchFeedbackResumeInstruction})
+ for _,phase:=range []string{"unknown","rejected","acknowledged"}{
+  x.ProviderRun.Phase=phase
+  if !agentPatchFeedbackAutoResumeReady(x){t.Fatal("recovery failed again and stopped",phase)}
+  h,n,ok:=agentPatchFeedbackResumeProjection(x,x.History,agentchat.HistoryItem{Type:"user",Content:agentPatchFeedbackResumeInstruction})
+  if !ok||len(h)!=1||len(n)!=3||n[0]!=call||n[1]!=out{t.Fatal("retry lost receipt or duplicated synthetic prompts")}
+ }
  x.ToolCalls[0].ArgumentsSHA256=strings.Repeat("c",64)
  if agentPatchFeedbackAutoResumeReady(x){t.Fatal("wrong native binding admitted")}
 }

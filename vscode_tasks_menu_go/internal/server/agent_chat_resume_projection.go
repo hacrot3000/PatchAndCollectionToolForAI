@@ -55,7 +55,7 @@ func agentMandatoryRetrySuffix(items []agentchat.HistoryItem)int{
   return cut
  }
  if agentchat.CollectionTextObservation(items,cut)&&strings.HasPrefix(items[cut].Content,agentchat.NativeCollectionTextObservationPrefix){return cut-1}
- if items[cut].Type=="user"&&items[cut].Content==agentPatchFeedbackResumeInstruction&&cut>=2&&
+ if items[cut].Type=="user"&&agentIsPatchFeedbackResumeInstruction(items[cut].Content)&&cut>=2&&
   items[cut-1].Type=="function_call_output"&&items[cut-2].Type=="function_call"&&(items[cut-2].Name=="taskdeck_submit_patch"||items[cut-2].Name=="taskdeck_edit")&&
   items[cut-2].CallID==items[cut-1].CallID{return cut-2}
  if items[cut].Type=="user"&&items[cut].Content==rejectedMessageResumeInstruction&&cut>=2&&
@@ -85,8 +85,17 @@ func agentPatchFeedbackResumeReceipt(x agentchat.Session)(int,bool){
  if x.Owner!="local"||x.Archived||x.Status!="failed"||x.PendingUserTurn!=nil||agentDBUnconfirmedSinceOwnerMessage(x)||
   !agentchat.StandaloneContinuationGranted(x)||x.TaskPlan!=nil||!x.AutoFeedback||!x.AutoFeedbackPersistent||
   x.RetryMode!=agentchat.RetryUnlimited||agentchat.HasUnresolvedWork(x)||
-  r==nil||r.Kind!="feedback"||r.Phase!="unknown"||r.UsageRecorded||r.CallID==""||
-  len(r.PayloadSHA256)!=64||r.ProviderFingerprint==""||len(x.History)<2{return -1,false}
+  r==nil||len(r.PayloadSHA256)!=64||r.ProviderFingerprint==""||len(x.History)<2{return -1,false}
+ // An already admitted fresh recovery may itself fail before its next
+ // response is committed. Preserve the original receipt on every retry,
+ // not only when the current provider run is still kind=feedback.
+ if r.Kind=="message"&&r.FeedbackAutoResume{
+  switch r.Phase{case "unknown","rejected","acknowledged":default:return -1,false}
+  last:=agentPatchFeedbackReceiptIndex(x)
+  if last<0||last==len(x.History)-1||r.CallID!=""{return -1,false}
+  return agentExactPatchFeedbackPair(x,last,x.History[last].CallID)
+ }
+ if r.Kind!="feedback"||r.Phase!="unknown"||r.UsageRecorded||r.CallID==""{return -1,false}
  _,seqText,ok:=strings.Cut(r.ID,"-e")
  if !ok{return -1,false}
  seq,err:=strconv.ParseUint(seqText,10,64)
@@ -103,9 +112,23 @@ func agentPatchFeedbackResumeReceipt(x agentchat.Session)(int,bool){
   }
  }
  if !egress||!failed{return -1,false}
+ return agentExactPatchFeedbackPair(x,len(x.History)-1,r.CallID)
+}
+
+// Older installations used a slightly different synthetic continuation
+// sentence. Recognize both exact markers without changing saved history.
+func agentIsPatchFeedbackResumeInstruction(text string)bool{
+ return text==agentPatchFeedbackResumeInstruction||text==strings.Replace(agentPatchFeedbackResumeInstruction,"after a provider or local response-processing failure during verified native PATCH feedback.","after the provider returned an unusable response to verified native PATCH feedback.",1)
+}
+func agentPatchFeedbackReceiptIndex(x agentchat.Session)int{
  last:=len(x.History)-1
+ for last>=0&&x.History[last].Type=="user"&&x.History[last].OriginRunID==""&&agentIsPatchFeedbackResumeInstruction(x.History[last].Content){last--}
+ return last
+}
+func agentExactPatchFeedbackPair(x agentchat.Session,last int,callID string)(int,bool){
+ if last<0||last>=len(x.History)||callID==""{return -1,false}
  out:=x.History[last]
- if out.Type!="function_call_output"||out.CallID!=r.CallID||out.OriginRunID!=""||out.Content==""{return -1,false}
+ if out.Type!="function_call_output"||out.CallID!=callID||out.OriginRunID!=""||out.Content==""{return -1,false}
  var receipt struct{Status string `json:"status"`;CompactStatus string `json:"s"`;RC *int `json:"rc"`}
  if json.Unmarshal([]byte(out.Content),&receipt)!=nil{return -1,false}
  if receipt.Status!=""&&receipt.CompactStatus!=""{return -1,false}
@@ -115,7 +138,7 @@ func agentPatchFeedbackResumeReceipt(x agentchat.Session)(int,bool){
  var exact *agentchat.ToolCallRecord
  for i:=range x.ToolCalls{
   call:=&x.ToolCalls[i]
-  if call.CallID==r.CallID{
+  if call.CallID==callID{
    if exact!=nil||call.Name!="taskdeck_submit_patch"||call.AgentRunID!=""||call.TextFallback||
     call.Status!="done"||!call.FeedbackSent||call.FeedbackStatus!="unknown"||
     call.RunID==""||call.PatchSessionID==""||call.PromptID==""||call.SelectedIndex<1||
@@ -126,7 +149,7 @@ func agentPatchFeedbackResumeReceipt(x agentchat.Session)(int,bool){
  if exact==nil{return -1,false}
  source:=-1
  for i,item:=range x.History[:last]{
-  if item.CallID!=r.CallID{continue}
+  if item.CallID!=callID{continue}
   if source>=0||item.Type!="function_call"||item.OriginRunID!=""||len(exact.ArgumentsSHA256)!=64{return -1,false}
   args:=[]byte(item.Arguments)
   if item.Name=="taskdeck_edit"&&exact.Name=="taskdeck_submit_patch"{
@@ -154,9 +177,14 @@ func agentPatchFeedbackResumeProjection(x agentchat.Session,history []agentchat.
  source,ok:=agentPatchFeedbackResumeReceipt(x)
  if !ok||len(history)<len(x.History){return nil,nil,false}
  for i,item:=range x.History{if history[i]!=item{return nil,nil,false}}
- last:=len(x.History)-1
+ last:=agentPatchFeedbackReceiptIndex(x)
+ if last<0{return nil,nil,false}
  visible:=make([]agentchat.HistoryItem,0,len(history)-2)
- for i,item:=range history{if i!=source&&i!=last{visible=append(visible,item)}}
+ for i,item:=range history{
+  // Earlier synthetic recovery requests are redundant on the wire; the
+  // canonical journal retains all of them. Keep exact receipt mandatory.
+  if i!=source&&i!=last&&!(i>last&&i<len(x.History)){visible=append(visible,item)}
+ }
  return visible,[]agentchat.HistoryItem{history[source],history[last],next},true
 }
 
