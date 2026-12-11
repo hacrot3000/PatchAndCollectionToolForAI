@@ -113,6 +113,7 @@ func(s *Server) agentChatMessageQueueAPI(w http.ResponseWriter,r *http.Request,i
   case "promote","remove":
    for i,v:=range q.Entries{if v.ID==a.ID{
     if v.State=="dispatching"&&recoveryLease==nil{return false,errors.New("message is being admitted")}
+    if a.Action=="promote"&&v.Priority&&v.State=="queued"{if q.Paused{q.Paused=false;return true,nil};return false,nil}
     q.Entries=append(q.Entries[:i],q.Entries[i+1:]...)
     if a.Action=="promote"{v.Priority=true;v.State="queued";q.Insert(v);q.Paused=false}
     return true,nil
@@ -128,9 +129,9 @@ func(s *Server) agentChatMessageQueueAPI(w http.ResponseWriter,r *http.Request,i
 // Dispatch uses the same authenticated message admission and provider lease.
 // The queue is never a second provider execution lane.
 func(s *Server) agentDispatchMessageQueue(w http.ResponseWriter,ctx context.Context,store *agentchat.Store,x agentchat.Session){
- if !agentQueueReady(x)||s.agentConversationRequiresRunContinuation(x.Owner,x.ID){w.WriteHeader(204);return}
+ if !agentQueueReady(x)||s.agentConversationRequiresRunContinuation(x.Owner,x.ID){writeJSON(w,200,map[string]any{"dispatched":false});return}
  q,err:=store.GetMessageQueue(x.ID,x.Owner);if err!=nil{http.Error(w,"message queue unavailable",409);return}
- e,ok:=q.Next();if !ok{w.WriteHeader(204);return}
+ e,ok:=q.Next();if !ok{writeJSON(w,200,map[string]any{"dispatched":false});return}
  raw,err:=json.Marshal(map[string]any{"message":e.Message,"attachments":agentQueueAttachmentWire(e.Attachments),"confirm_external":true,"expected_revision":x.Revision,"request_id":e.ID,"provider_id":e.ProviderID,"model_id":e.ModelID,"reasoning_effort":e.ReasoningEffort})
  if err!=nil{http.Error(w,"cannot encode queued message",400);return}
  req:=httptest.NewRequest(http.MethodPost,"/api/agent/sessions/"+x.ID+"/messages",bytes.NewReader(raw)).WithContext(context.WithValue(ctx,agentMessageQueueContextKey{},e.ID))
