@@ -15,7 +15,7 @@ import (
 // Shared CER is separately opt-in. The daemon never starts a privileged
 // supervisor, discovers arbitrary sockets, or falls back to local execution.
 func(s *Server) sharedCERClient()(*commandrequest.SharedExecutorClient,error){
- if !s.Config.SharedServerEnabled||os.Getenv("TASKDECK_COMMAND_REQUEST")!="1"||os.Getenv("TASKDECK_SHARED_COMMAND_REQUEST")!="1"{return nil,errors.New("shared CER disabled")}
+ if !s.Config.SharedServerEnabled||os.Getenv("TASKDECK_SHARED_COMMAND_REQUEST")!="1"{return nil,errors.New("shared CER disabled")}
  return commandrequest.NewSharedExecutorClient(os.Getenv("TASKDECK_SHARED_CER_SOCKET"))
 }
 func(s *Server) sharedCERPermissions(target commandrequest.Target)[]string{
