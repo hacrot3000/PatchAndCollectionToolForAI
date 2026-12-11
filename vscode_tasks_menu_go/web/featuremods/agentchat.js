@@ -198,6 +198,9 @@ agentCSS.textContent=[
 'html[data-taskmenu-theme="light"] .agentchat-attachments-trigger{background:#e8f0fa;color:#21456a}',
 'html[data-taskmenu-theme="light"] .agentchat-attachments-popup{background:#fff;color:#17283a;border-color:#bac8d8}',
 'html[data-taskmenu-theme="light"] .agentchat-attachment-preview-full{background:#f5f8fc;border-color:#bac8d8}',
+'.agentchat-cer-target{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;padding:7px 9px;border:1px solid #71839b;border-radius:5px;background:#182638;min-width:0}.agentchat-cer-target[data-target-type="local"]{border-color:#328d79;background:#143c36;color:#b8f4e1}.agentchat-cer-target[data-target-type="ssh"]{border-color:#bc8d48;background:#3e3020;color:#ffe0a8}.agentchat-cer-target-badge{font-size:11px;font-weight:800;letter-spacing:.05em;border:1px solid currentColor;border-radius:4px;padding:2px 5px;flex:none}.agentchat-cer-target-name{font-size:13px;font-weight:700;min-width:0;overflow-wrap:anywhere}.agentchat-cer-target-meta{font-size:11px;opacity:.85;margin-left:auto;white-space:nowrap}',
+'.agentchat-cer-policy{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:2px 8px;min-width:0;cursor:pointer}.agentchat-window .agentchat-cer-policy input[type="checkbox"]{appearance:auto;box-sizing:border-box;width:16px;min-width:16px;max-width:16px;height:16px;padding:0;margin:1px 0 0;justify-self:start;align-self:start;accent-color:#438ae0}.agentchat-cer-policy-title{font-size:12px;font-weight:600;line-height:17px}.agentchat-cer-policy-help{grid-column:2;font-size:11px;line-height:1.4;opacity:.82;overflow-wrap:anywhere}',
+'html[data-taskmenu-theme="light"] .agentchat-cer-target{background:#edf3fa;color:#223650;border-color:#9aacc0}html[data-taskmenu-theme="light"] .agentchat-cer-target[data-target-type="local"]{background:#e7f7ef;color:#155c47;border-color:#66a994}html[data-taskmenu-theme="light"] .agentchat-cer-target[data-target-type="ssh"]{background:#fff2dd;color:#804b12;border-color:#c99a55}',
 '.agentchat-questions{display:flex;flex-direction:column;gap:10px;margin:8px 0}.agentchat-question{min-width:0;border:1px solid #65758a;border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px}.agentchat-question legend{font-weight:650;max-width:100%;white-space:normal;overflow-wrap:anywhere}.agentchat-question-choice{display:flex;align-items:flex-start;gap:8px;cursor:pointer}.agentchat-question-choice input{flex:none;margin-top:3px}.agentchat-question-text{display:flex;flex-direction:column;gap:4px}.agentchat-question-text textarea{box-sizing:border-box;width:100%;resize:vertical;font:inherit;min-height:64px;color:inherit;background:transparent;border:1px solid #65758a;border-radius:4px;padding:6px}.agentchat-question-actions{display:flex;flex-wrap:wrap;gap:8px}.agentchat-question-summary{display:flex;flex-direction:column;gap:4px;white-space:pre-wrap;overflow-wrap:anywhere}',
 '.agentchat-attachment-card{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 8px;padding:6px 8px;border:1px solid #465365;border-radius:6px;font-size:11px}',
 '.agentchat-attachment-title{display:flex;gap:6px;min-width:0;font-weight:650}',
@@ -1953,6 +1956,9 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(a.action==='review_console')draft.reviews.delete(a.block_id);
    if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);
    executionPending=false;loadGeneration++;busy=false;draw();
+   // Only an explicitly executed batch requests a jump. Background polls,
+   // editing and refreshing must continue preserving the reading position.
+   if(a.action==='execute_all'&&agentActive===session.id&&!state.blocks?.some(v=>v.status==='running'))agentScrollToLatest(session.id);
   }catch(e){
    if(auto){localBatch=null;cancelWanted=false;cancelPhase='';}
    notice.textContent=String(e?.message||e);
@@ -1971,13 +1977,22 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   showLive(state);
   for(const v of blocks){
    const b=v.block,field=agentEl('fieldset','agentchat-question');
-   field.append(agentEl('legend','',b.title+' · '+v.status),agentEl('p','agentchat-tool-summary',v.target_label+' · '+b.shell+' · '+b.timeout_seconds+'s'));
+   // Use the structured reviewed target type and the exact server-provided
+   // label; color is supplementary and never implies execution permission.
+   const targetType=b.target?.type==='local'?'local':b.target?.type==='ssh'?'ssh':'unknown';
+   const target=agentEl('div','agentchat-cer-target');target.dataset.targetType=targetType;
+   target.append(agentEl('span','agentchat-cer-target-badge',targetType==='unknown'?'TARGET':targetType.toUpperCase()),
+    agentEl('span','agentchat-cer-target-name',String(v.target_label||'Target unavailable')),
+    agentEl('span','agentchat-cer-target-meta',b.shell+' · '+b.timeout_seconds+'s'));
+   field.append(agentEl('legend','',b.title+' · '+v.status),target);
    const script=agentEl('textarea');script.rows=Math.min(24,Math.max(5,String(b.script).split('\n').length+1));script.spellcheck=false;script.style.fontFamily='monospace';script.style.whiteSpace='pre';script.wrap='off';script.dataset.cerScript=b.id;
    script.value=v.status==='pending'?(draft.scripts.get(b.id)?.value??b.script):b.script;
    const stopOnError=agentEl('input');stopOnError.type='checkbox';stopOnError.checked=v.status==='pending'?(draft.scripts.get(b.id)?.stopOnError??!!b.stop_on_error):!!b.stop_on_error;
    stopOnError.disabled=v.status!=='pending'||state.sealed||state.workspace_generation_changed||running;
-   const policyLabel=agentEl('label','agentchat-question-text','');policyLabel.append(stopOnError,agentEl('span','',' Stop on error (dependent commands)'));
-   field.append(policyLabel,agentEl('p','agentchat-tool-summary','Unchecked: run sequentially in one shell session, retaining variables, exports and working directory. Checked: shell -e stops on unhandled command errors.'));
+   const policyLabel=agentEl('label','agentchat-cer-policy');
+   policyLabel.append(stopOnError,agentEl('span','agentchat-cer-policy-title','Stop on error (dependent commands)'),
+    agentEl('span','agentchat-cer-policy-help','Unchecked: continue in one shell, preserving variables, exports and working directory. Checked: shell -e stops on unhandled errors.'));
+   field.append(policyLabel);
    const dirty=()=>script.value!==b.script||stopOnError.checked!==!!b.stop_on_error;
    script.dataset.cerDirty=String(dirty());
    script.readOnly=v.status!=='pending'||state.sealed||state.workspace_generation_changed;
@@ -2056,7 +2071,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     if([...body.querySelectorAll('textarea')].some(t=>t.dataset.cerDirty==='true'))return;
     const desc=pending.map(v=>v.block.title+' → '+v.target_label+' · '+(v.block.stop_on_error?'Stop on error':'Sequential')).join('\n');
     if(window.confirm('Execute all '+pending.length+' reviewed blocks sequentially?\n'+desc)){
-     action({action:'execute_all',confirm_execution:true,review_digests:Object.fromEntries(pending.map(v=>[v.block.id,v.review_digest]))});
+     return action({action:'execute_all',confirm_execution:true,review_digests:Object.fromEntries(pending.map(v=>[v.block.id,v.review_digest]))});
     }
    });
    all.disabled=running||pending.some(v=>!v.can_execute)||[...body.querySelectorAll('textarea[data-cer-script]')].some(t=>t.dataset.cerDirty==='true');
