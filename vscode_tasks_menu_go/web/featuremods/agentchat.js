@@ -1823,7 +1823,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  const body=agentEl('div','agentchat-questions'),notice=agentEl('p','agentchat-info','Loading reviewed request…');
  notice.setAttribute('role','status');
  box.append(notice,body);
- let state=null,busy=false,preview=null,executionPending=false,pollTimer=null,loadGeneration=0,pollFailures=0;
+ let state=null,busy=false,sent=false,executionPending=false,pollTimer=null,loadGeneration=0,pollFailures=0;
  const live=agentEl('div','agentchat-question-actions');box.insertBefore(live,body);
  function schedulePoll(){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,1200);}
  async function pollExecution(){
@@ -1834,7 +1834,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(!box.isConnected||generation!==loadGeneration)return;
    pollFailures=0;showLive(current);
    if(executionPending||current.blocks.some(v=>v.status==='running'))schedulePoll();
-   else if(!busy){state=current;preview=null;draw();}
+   else if(!busy){state=current;draw();}
   }catch(e){
    if(!box.isConnected)return;
    if(++pollFailures<3&&(executionPending||!busy))schedulePoll();
@@ -1862,30 +1862,45 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  });
  async function load(){
   const generation=++loadGeneration;pollFailures=0;
-  try{const next=await agentApp.jsonFetch(endpoint);if(generation!==loadGeneration)return;state=next;preview=null;draw();}
+  try{const next=await agentApp.jsonFetch(endpoint);if(generation!==loadGeneration)return;state=next;draw();}
   catch(e){notice.textContent=String(e?.message||e);body.replaceChildren(agentButton('Refresh request',()=>load()));}
  }
  async function action(a){
-  if(busy||!state||agentActive!==session.id||(!run&&agentSessionBusy(session.id)))return;
-  busy=true;preview=null;loadGeneration++;
+  if(busy||sent||!state||agentActive!==session.id||(!run&&agentSessionBusy(session.id)))return;
+  busy=true;loadGeneration++;
   executionPending=a.action==='execute'||a.action==='execute_all';
   if(executionPending)schedulePoll();
   for(const b of body.querySelectorAll('button'))b.disabled=true;
   notice.textContent=a.action.startsWith('execute')?'Executing approved script(s). The server retains execution if this tab closes.':'Saving review…';
   try{
-   const result=await request(a);
    if(a.action==='send'){
+    // One explicit Send click, one immutable outbound note. The preview
+    // endpoint is an internal preparation step, not a second UI action.
+    if(a.finalize){
+     for(const v of state.blocks){
+      const note=draft.unknownNotes.get(v.block.id)?.trim();
+      if(v.status==='unknown'&&!v.unknown_acknowledged&&note){
+       state=await request({action:'ack_unknown',block_id:v.block.id,note});
+       draft.unknownNotes.delete(v.block.id);
+      }
+     }
+     if(!state.ready_to_send)state=await request({action:'finalize_review',confirm_finalize:true});
+     draft.unknownNotes.clear();
+    }
+    const prepared=await request({action:'preview',note:a.note});
+    if(!prepared?.submission_digest)throw Error('Unable to prepare the exact result. No results were sent.');
+    if(!box.isConnected||agentActive!==session.id)throw Error('Conversation changed before Send. Open it again to send the prepared results.');
+    await request({action:'send',note:a.note,submission_digest:prepared.submission_digest,confirm_external:true,confirm_historical_scope:a.confirm_historical_scope});
+    sent=true;
+    notice.textContent='Results submitted.';
     agentCommandRequestDrafts.delete(key);
     if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
     return;
    }
-   if(a.action==='preview'){preview=result;}else{state=result;
-    if(a.action==='finalize_review'){
-     // The explicit owner decision changes statuses, then preview the
-     // resulting exact receipt. Never execute or send automatically.
-     draft.unknownNotes.clear();
-     preview=await request({action:'preview',note:draft.note});
-    }if(a.action==='edit')draft.scripts.delete(a.block_id);if(a.action==='review_console')draft.reviews.delete(a.block_id);if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);}
+   state=await request(a);
+   if(a.action==='edit')draft.scripts.delete(a.block_id);
+   if(a.action==='review_console')draft.reviews.delete(a.block_id);
+   if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);
    executionPending=false;loadGeneration++;busy=false;draw();
   }catch(e){
    notice.textContent=String(e?.message||e);
@@ -1895,7 +1910,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   }finally{busy=false;executionPending=false;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(state?.blocks?.some(v=>v.status==='running'))schedulePoll();}
  }
  function draw(){
-  if(!state)return;
+  if(!state||sent)return;
   body.replaceChildren();
   notice.textContent=state.sealed?'Results already reviewed; execution cannot be repeated.':'Review each exact script and target. Execute and Send are independent.';
   body.append(agentEl('strong','',state.title),agentEl('p','agentchat-tool-summary',state.reason));
@@ -1968,7 +1983,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
      if(mode.value==='head'||mode.value==='tail')capture.lines=Number(n.value);
      if(mode.value==='head_tail'){capture.head_lines=Number(n.value);capture.tail_lines=Number(tail.value);}
      const literals=mask.value.split(/\r?\n/).filter(Boolean);
-     if(clearMask.checked&&!window.confirm('Remove the saved console masking rules? Review the new outbound preview before sending.'))return;
+     if(clearMask.checked&&!window.confirm('Remove the saved console masking rules? Check the updated console before sending.'))return;
      action({action:'review_console',block_id:b.id,capture,...(clearMask.checked?{redact:[]}:(literals.length?{redact:literals}:{})),omit_console:omit.checked,note:note.value});
     }));
     field.append(review);
@@ -1995,30 +2010,24 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   const noteLabel=agentEl('label','agentchat-question-text','Additional notes');noteLabel.append(notes);body.append(noteLabel);
   const hasUnsavedReview=()=>[...body.querySelectorAll('[data-cer-review-dirty]')].some(n=>n.dataset.cerReviewDirty==='true');
   const unknown=blocks.filter(v=>v.status==='unknown'&&!v.unknown_acknowledged);
-  const canFinalize=!state.sealed&&!running&&(pending.length+unknown.length)>0;
-  const reviewButton=agentButton('Review results to send',()=>{
-   if(hasUnsavedReview()||running)return;
-   if(state.ready_to_send){action({action:'preview',note:draft.note});return;}
-   if(!canFinalize)return;
-   const explanation=[pending.length?pending.length+' pending block(s) will be rejected without execution.':'',unknown.length?unknown.length+' unknown outcome(s) will be acknowledged as UNKNOWN, not success or proof of termination.':''].filter(Boolean).join('\n');
-   if(window.confirm(explanation+'\nReview the result without executing or retrying any command?'))action({action:'finalize_review',confirm_finalize:true});
+  const hasResult=blocks.some(v=>!['pending','running'].includes(v.status));
+  const canFinalize=!state.sealed&&!running&&hasResult&&(pending.length+unknown.length)>0;
+  const send=agentButton('Send results to AI',()=>{
+   if(busy||sent||hasUnsavedReview()||running||(!state.ready_to_send&&!canFinalize))return;
+   const explanation=[
+    state.workspace_generation_changed?'These results belong to a previously reviewed workspace. Send historical evidence only.':'',
+    pending.length?pending.length+' pending block(s) will be rejected without execution.':'',
+    unknown.length?unknown.length+' unknown outcome(s) will remain UNKNOWN, not success or proof of termination.':'',
+    'Send the current console results and notes to the external AI provider? No command will be executed or retried.'
+   ].filter(Boolean).join('\n');
+   if(window.confirm(explanation))return action({action:'send',note:draft.note,finalize:!state.ready_to_send&&canFinalize,confirm_historical_scope:!!state.workspace_generation_changed});
   });
-  reviewButton.dataset.cerOutbound='true';
-  reviewButton.disabled=(!state.ready_to_send&&!canFinalize)||running||hasUnsavedReview();
-  if(canFinalize)body.append(agentEl('p','agentchat-info','You can review and send a failure or unknown outcome without running the remaining commands. Review will ask you to confirm skipping or acknowledging unresolved blocks.'));
-  if(hasUnsavedReview())body.append(agentEl('p','agentchat-info','Apply edited console review and notes before previewing or sending.'));
-  body.append(reviewButton);
-  if(preview){
-   body.append(agentToolIO('Exact outbound result · view contents',JSON.stringify(preview.result,null,2)));
-   const send=agentButton('Send results to AI',()=>{
-    if(hasUnsavedReview())return;
-    if(state.workspace_generation_changed&&!window.confirm('These results belong to the previously reviewed workspace generation, not the current workspace. Send historical evidence only?'))return;
-    if(window.confirm('Send this reviewed result and notes to the external AI provider? No command will be executed.'))action({action:'send',note:draft.note,submission_digest:preview.submission_digest,confirm_external:true,confirm_historical_scope:!!state.workspace_generation_changed});
-   });
-   send.dataset.cerOutbound='true';send.disabled=hasUnsavedReview();
-   notes.addEventListener('input',()=>{draft.note=notes.value;send.disabled=true;});
-   body.append(send);
-  }else{notes.addEventListener('input',()=>{draft.note=notes.value;});}
+  send.dataset.cerOutbound='true';
+  send.disabled=(!state.ready_to_send&&!canFinalize)||running||hasUnsavedReview();
+  if(canFinalize)body.append(agentEl('p','agentchat-info','Send can report the available results, skip remaining commands and acknowledge unknown outcomes without retrying.'));
+  if(hasUnsavedReview())body.append(agentEl('p','agentchat-info','Apply edited console review and notes before sending.'));
+  notes.addEventListener('input',()=>{draft.note=notes.value;});
+  body.append(send);
   if(running&&!busy)schedulePoll();
  }
  load();
