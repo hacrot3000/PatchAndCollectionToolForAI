@@ -77,6 +77,7 @@ func commandRequestTextAdvertised(payload []byte)bool{
 }
 
 func(s *Server) commandRequestCatalog()[]commandrequest.TargetDescription{
+ if s.Config.SharedServerEnabled{return nil}
  var targets []commandrequest.TargetDescription
 	if store,err:=s.sshProfileStore();err==nil{
 		if profiles,err:=store.Load();err==nil{
