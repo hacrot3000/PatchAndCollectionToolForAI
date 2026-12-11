@@ -1382,7 +1382,7 @@ function agentQuestionResultBytes(answers){
 }
 
 function agentPendingQuestions(session){
- return session?.status==='waiting_tool'&&(session.tool_calls||[]).some(c=>(c.name==='taskdeck_ask_user'||c.name==='taskdeck_database_permission'||c.name==='taskdeck_automation_permission')&&!c.feedback_sent&&['pending','done'].includes(c.status));
+ return session?.status==='waiting_tool'&&(session.tool_calls||[]).some(c=>(c.name==='taskdeck_ask_user'||c.name==='taskdeck_database_permission'||c.name==='taskdeck_automation_permission'||c.name==='taskdeck_request_command_execution')&&!c.feedback_sent&&['pending','done'].includes(c.status));
 }
 function renderAgentQuestionnaire(session,item,record,box){
  const key=session.id+':'+item.call_id;
@@ -1786,9 +1786,163 @@ function renderAgentAutomationPermission(session,item,record,box){
  updateAutomationPermission();return box;
 }
 
+
+// CER is a distinct owner-review tool. Never interpret arbitrary Markdown
+// as a command and never use native PATCH controls for these blocks.
+const agentCommandRequestDrafts=new Map();
+function renderAgentCommandRequest(session,item,record,box){
+ const key=session.id+':'+item.call_id;
+ const endpoint='/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/command-request';
+ box.append(agentEl('strong','','Command Execution Request'));
+ if(record?.status==='rejected'){
+  box.append(agentEl('p','agentchat-tool-summary',String(record.result||'Request rejected')));
+  if(!record.feedback_sent&&!record.feedback_status)box.append(agentButton('Send rejection to AI',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
+  return box;
+ }
+ const active=record?.status==='pending'&&session.status==='waiting_tool'&&!session.archived&&!record.feedback_sent&&!agentHasRecordedToolOutput(session,item.call_id);
+ if(!active){
+  const output=record?.result||(session.history||[]).find(x=>x.type==='function_call_output'&&x.call_id===item.call_id)?.content;
+  if(output)box.append(agentToolIO('Reviewed command results · view contents',String(output)));
+  if(record?.status==='done'&&!record.feedback_sent&&!record.feedback_status&&session.status==='waiting_tool'){
+   box.append(agentButton('Send previously reviewed results',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
+  }
+  agentCommandRequestDrafts.delete(key);
+  return box;
+ }
+ if(agentApp.sharedMode){box.append(agentEl('p','agentchat-info','Reviewed shell execution is unavailable in shared-server mode.'));return box;}
+ const draft=agentCommandRequestDrafts.get(key)||{note:''};
+ agentCommandRequestDrafts.set(key,draft);
+ const body=agentEl('div','agentchat-questions'),notice=agentEl('p','agentchat-info','Loading reviewed request…');
+ notice.setAttribute('role','status');
+ box.append(notice,body);
+ let state=null,busy=false,preview=null;
+ const request=async a=>agentApp.jsonFetch(endpoint,{
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({revision:state.revision,arguments_sha256:state.arguments_sha256,...a})
+ });
+ async function load(){
+  try{state=await agentApp.jsonFetch(endpoint);preview=null;draw();}
+  catch(e){notice.textContent=String(e?.message||e);body.replaceChildren(agentButton('Refresh request',()=>load()));}
+ }
+ async function action(a){
+  if(busy||!state||agentActive!==session.id||agentSessionBusy(session.id))return;
+  busy=true;preview=null;
+  for(const b of body.querySelectorAll('button'))b.disabled=true;
+  notice.textContent=a.action.startsWith('execute')?'Executing approved script(s). The server retains execution if this tab closes.':'Saving review…';
+  try{
+   const result=await request(a);
+   if(a.action==='send'){
+    agentCommandRequestDrafts.delete(key);
+    if(agentActive===session.id)await selectAgentSession(session.id);
+    return;
+   }
+   if(a.action==='preview'){preview=result;}else{state=result;}
+   busy=false;draw();
+  }catch(e){
+   notice.textContent=String(e?.message||e);
+   try{state=await agentApp.jsonFetch(endpoint);busy=false;draw();notice.textContent=String(e?.message||e);}
+   catch{body.replaceChildren(agentButton('Refresh request',()=>load()));}
+   if(a.action==='send'&&agentActive===session.id){try{await selectAgentSession(session.id);}catch{}}
+  }finally{busy=false;}
+ }
+ function draw(){
+  if(!state)return;
+  body.replaceChildren();
+  notice.textContent=state.sealed?'Results already reviewed; execution cannot be repeated.':'Review each exact script and target. Execute and Send are independent.';
+  body.append(agentEl('strong','',state.title),agentEl('p','agentchat-tool-summary',state.reason));
+  const blocks=state.blocks||[],pending=blocks.filter(v=>v.status==='pending'),running=blocks.some(v=>v.status==='running');
+  for(const v of blocks){
+   const b=v.block,field=agentEl('fieldset','agentchat-question');
+   field.append(agentEl('legend','',b.title+' · '+v.status),agentEl('p','agentchat-tool-summary',v.target_label+' · '+b.shell+' · '+b.timeout_seconds+'s'));
+   const script=agentEl('textarea');script.rows=Math.min(18,Math.max(4,String(b.script).split('\n').length));script.value=b.script;
+   script.readOnly=v.status!=='pending'||state.sealed;
+   const label=agentEl('label','agentchat-question-text','Reviewed shell script');label.append(script);field.append(label);
+   const controls=agentEl('div','agentchat-question-actions');
+   if(v.status==='pending'&&!state.sealed){
+    const save=agentButton('Save edited script',()=>action({action:'edit',block_id:b.id,edited_block:{...b,script:script.value}}));
+    const execute=agentButton('Execute',()=>{
+     if(script.value!==b.script)return;
+     if(window.confirm('Execute this exact reviewed script once on '+v.target_label+'?'))action({action:'execute',block_id:b.id,review_digest:v.review_digest,confirm_execution:true});
+    });
+    save.disabled=script.value===b.script||running;
+    execute.disabled=!v.can_execute||running;
+    script.addEventListener('input',()=>{save.disabled=script.value===b.script||running;execute.disabled=script.value!==b.script||!v.can_execute||running;});
+    controls.append(save,execute,agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:''})));
+    if(!v.can_execute)field.append(agentEl('p','agentchat-info','Target unavailable or changed. Reject and request a fresh proposal.'));
+   }
+   if(v.status==='unknown'&&!v.unknown_acknowledged&&!state.sealed){
+    const note=agentEl('textarea');note.rows=2;note.placeholder='What was verified / why the result is unknown';
+    field.append(note,agentButton('Acknowledge unknown outcome',()=>{
+     if(!note.value.trim())return;
+     if(window.confirm('The remote/local process may still be running. Acknowledging does not stop it or retry it.'))action({action:'ack_unknown',block_id:b.id,note:note.value});
+    }));
+   }
+   if(v.exit_code!==undefined&&v.exit_code!==null)field.append(agentEl('p','agentchat-tool-summary','Exit code: '+v.exit_code));
+   if(v.console){
+    const c=v.console;
+    field.append(agentEl('p','agentchat-tool-summary',c.capture_mode+' · '+c.returned_lines+'/'+c.total_lines+' lines'+(c.truncated?' · partial output':'')+(v.console_omitted?' · omitted from submission':'')+(v.console_redacted?' · redacted':'')));
+    field.append(agentToolIO('Console · view contents',String(c.console||'')));
+   }
+   if(v.can_review_console&&!state.sealed){
+    const review=agentEl('details','agentchat-question');review.append(agentEl('summary','','Review console and notes'));
+    const mode=agentEl('select');for(const m of ['full','head','tail','head_tail'])mode.append(agentOption(m,m));mode.value=v.console?.capture_mode||b.capture.mode;
+    const n=agentEl('input');n.type='number';n.min='1';n.max='10000';n.value=String(b.capture.lines||b.capture.head_lines||100);
+    const tail=agentEl('input');tail.type='number';tail.min='1';tail.max='10000';tail.value=String(b.capture.tail_lines||100);
+    const mask=agentEl('textarea');mask.rows=3;mask.placeholder='One literal to redact per line';
+    const note=agentEl('textarea');note.rows=3;note.value=v.note||'';
+    const omit=agentEl('input');omit.type='checkbox';omit.checked=!!v.console_omitted;
+    for(const [name,el] of [['Capture mode',mode],['Line count / head lines',n],['Tail lines (head_tail)',tail],['Mask sensitive literals',mask],['Block note',note],['Omit console from AI response',omit]]){
+     const l=agentEl('label','agentchat-question-text',name);l.append(el);review.append(l);
+    }
+    review.append(agentButton('Apply console review',()=>{
+     const capture={mode:mode.value};
+     if(mode.value==='head'||mode.value==='tail')capture.lines=Number(n.value);
+     if(mode.value==='head_tail'){capture.head_lines=Number(n.value);capture.tail_lines=Number(tail.value);}
+     action({action:'review_console',block_id:b.id,capture,redact:mask.value.split(/\r?\n/).filter(Boolean),omit_console:omit.checked,note:note.value});
+    }));
+    field.append(review);
+   }
+   field.append(controls);body.append(field);
+  }
+  const batch=agentEl('div','agentchat-question-actions');
+  if(pending.length&&!state.sealed){
+   const all=agentButton('Execute all pending',()=>{
+    if([...body.querySelectorAll('textarea')].some(t=>t.dataset.cerDirty==='true'))return;
+    const desc=pending.map(v=>v.block.title+' → '+v.target_label).join('\n');
+    if(window.confirm('Execute all '+pending.length+' reviewed blocks sequentially?\n'+desc)){
+     action({action:'execute_all',confirm_execution:true,review_digests:Object.fromEntries(pending.map(v=>[v.block.id,v.review_digest]))});
+    }
+   });
+   all.disabled=running||pending.some(v=>!v.can_execute);
+   // Do not allow Execute all while an editor contains unsaved script changes.
+   const scripts=[...body.querySelectorAll('textarea')].filter(t=>t.parentElement?.firstChild?.textContent==='Reviewed shell script');
+   scripts.forEach((t,i)=>{const original=t.value;t.addEventListener('input',()=>{t.dataset.cerDirty=String(t.value!==original);all.disabled=running||pending.some(v=>!v.can_execute)||scripts.some(s=>s.dataset.cerDirty==='true');});});
+   batch.append(all,agentButton('Reject all pending',()=>{if(window.confirm('Reject every remaining pending block?'))action({action:'reject_all',note:''});}));
+  }
+  batch.append(agentButton('Refresh request',()=>load()));body.append(batch);
+  const notes=agentEl('textarea');notes.rows=4;notes.value=draft.note;notes.readOnly=!!state.sealed;notes.placeholder='Additional notes for AI';
+  const noteLabel=agentEl('label','agentchat-question-text','Additional notes');noteLabel.append(notes);body.append(noteLabel);
+  const reviewButton=agentButton('Review results to send',()=>action({action:'preview',note:draft.note}));
+  reviewButton.disabled=!state.ready_to_send||running;
+  body.append(reviewButton);
+  if(preview){
+   body.append(agentToolIO('Exact outbound result · view contents',JSON.stringify(preview.result,null,2)));
+   const send=agentButton('Send results to AI',()=>{
+    if(window.confirm('Send this reviewed result and notes to the external AI provider? No command will be executed.'))action({action:'send',note:draft.note,submission_digest:preview.submission_digest,confirm_external:true});
+   });
+   notes.addEventListener('input',()=>{draft.note=notes.value;send.disabled=true;});
+   body.append(send);
+  }else{notes.addEventListener('input',()=>{draft.note=notes.value;});}
+  if(running&&!busy)setTimeout(()=>{if(box.isConnected&&!busy)load();},2000);
+ }
+ load();
+ return box;
+}
+
 function renderAgentTool(session,item){
  const box=agentEl('div','agentchat-bubble tool');
  const record=(session.tool_calls||[]).find(c=>c.call_id===item.call_id);
+ if(item.name==='taskdeck_request_command_execution')return renderAgentCommandRequest(session,item,record,box);
  if(item.name==='taskdeck_ask_user')return renderAgentQuestionnaire(session,item,record,box);
  if(item.name==='taskdeck_automation_permission')return renderAgentAutomationPermission(session,item,record,box);
  if(item.name==='taskdeck_database_permission')return renderAgentDatabasePermission(session,item,record,box);
@@ -2168,7 +2322,7 @@ function agentHistoryRow(session,item,callNames){
    return agentToolIO(label,String(item.content||''));
   }
   const isCollection=toolName==='taskdeck_collect_workspace';
-  return agentReceiptOutput(session,item,callNames.get(item.call_id)==='taskdeck_ask_user'?'User answers sent to AI · view contents':isCollection?'Collection result sent to AI · view contents':'Native Patch result sent to AI · view contents');
+  return agentReceiptOutput(session,item,callNames.get(item.call_id)==='taskdeck_request_command_execution'?'Reviewed command results sent to AI · view contents':callNames.get(item.call_id)==='taskdeck_ask_user'?'User answers sent to AI · view contents':isCollection?'Collection result sent to AI · view contents':'Native Patch result sent to AI · view contents');
  }
  return null;
 }
