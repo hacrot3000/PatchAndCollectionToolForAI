@@ -3917,7 +3917,7 @@ function scheduleAgentMonitor(sess,delay=sess?.live_preview?.streaming?1200:2800
   let nextDelay=sess?.live_preview?.streaming?1200:2800;
   try{
    const current=agentCurrentSession?.id===id?agentCurrentSession:sess;
-   if(agentQueueCanDispatch(current)||current.native_work_wait||current.auto_continue_monitor===true||agentSessionBusy(id)||['requesting_ai','tool_queuing'].includes(current.status)||
+   if(agentQueueCanDispatch(current)||current.message_queue?.entries?.some(e=>e.state==='dispatching')||current.native_work_wait||current.auto_continue_monitor===true||agentSessionBusy(id)||['requesting_ai','tool_queuing'].includes(current.status)||
       (current.tool_calls||[]).some(call=>call.status==='queuing')){
     // QUEUING is a durable intermediate state. Use GET while approval may
     // still own the turn lock, then reconcile an unchanged marker via /sync.
@@ -3954,7 +3954,7 @@ function agentQueueScope(session){
  return session?JSON.stringify([session.id,session.owner||'',session.project_id||'',session.workspace||'',agentApp.currentUser?.user_id||'',agentApp.currentUser?.project_id||'']):'';
 }
 function agentQueueFor(id){
- return id&&agentQueueSnapshot?.id===id?agentQueueSnapshot.view:null;
+ return id&&agentQueueSnapshot?.id===id&&agentCurrentSession?.id===id&&agentQueueSnapshot.scope===agentQueueScope(agentCurrentSession)?agentQueueSnapshot.view:null;
 }
 function agentQueueEndpoint(id){return '/api/agent/sessions/'+encodeURIComponent(id)+'/message-queue';}
 function agentQueuePost(id,body){
@@ -4045,7 +4045,7 @@ function agentQueueNeedsMonitor(session){
 }
 function agentKickMessageQueue(session){
  if(!agentQueueCanDispatch(session)||agentActive!==session.id||!root.classList.contains('visible')||agentSessionBusy(session.id))return;
- const id=session.id,scope=agentQueueScope(session);
+ const id=session.id,scope=agentQueueScope(session),selectionGeneration=agentSelectGeneration;
  if(agentQueueDispatches.has(scope))return;
  agentQueueDispatches.add(scope);
  // The backend's lease and queue claim arbitrate other tabs and the local
@@ -4056,7 +4056,7 @@ function agentKickMessageQueue(session){
   finally{
    // Keep the dispatch guard during refresh; a no-op/lease conflict must
    // not create an immediate recursive request loop.
-   if(agentActive===id&&agentQueueSnapshot?.scope===scope){
+   if(agentActive===id&&agentQueueSnapshot?.scope===scope&&selectionGeneration===agentSelectGeneration){
     try{await selectAgentSession(id);}catch{}
    }
    agentQueueDispatches.delete(scope);
@@ -4067,7 +4067,7 @@ async function agentSubmitComposerMode(){
  const session=agentCurrentSession,id=agentActive;
  const q=agentQueueFor(id);
  if(!q||!session||session.id!==id)return sendAgentMessage();
- if(q.mode!=='queue'&&!q.entries.length&&!agentSessionBusy(id)&&!agentServerTurnBusy(session)&&
+ if(q.mode!=='queue'&&(!q.entries.length||q.paused)&&!agentQueueDraftRequests.has(agentQueueScope(session))&&!agentSessionBusy(id)&&!agentServerTurnBusy(session)&&
     !session.native_work_wait&&!agentPendingQuestions(session)&&['created','ready','completed','failed','cancelled','tool_rejected'].includes(session.status)){
   try{return await sendAgentMessage();}
   catch(error){
@@ -4077,7 +4077,8 @@ async function agentSubmitComposerMode(){
    if(!agentMessageWithPastedAttachments(prompt.value,agentAttachments))throw error;
   }
  }
- return agentEnqueueComposer(q.mode!=='queue');
+ const previous=agentQueueDraftRequests.get(agentQueueScope(session));
+ return agentEnqueueComposer(previous?.priority??(q.mode!=='queue'));
 }
 async function agentEnqueueComposer(priority){
  const session=agentCurrentSession,id=agentActive,scope=agentQueueScope(session);
@@ -4099,7 +4100,7 @@ async function agentEnqueueComposer(priority){
   const fingerprint=JSON.stringify(body);
   let request=agentQueueDraftRequests.get(scope);
   if(!request||request.fingerprint!==fingerprint){
-   request={fingerprint,id:'mq-'+id+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)};
+   request={fingerprint,priority,id:'mq-'+id+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)};
    agentQueueDraftRequests.set(scope,request);
   }
   const view=await agentQueuePost(id,{...body,id:request.id});
