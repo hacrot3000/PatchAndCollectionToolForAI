@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -16,8 +15,9 @@ import (
 // execution broker have been verified. The review endpoint still resolves
 // persisted calls when the opt-in is removed, but no new execution is allowed.
 func(s *Server) commandRequestEnabled(x agentchat.Session)bool{
+	if !x.CommandRequestEnabled{return false}
 	if s.Config.SharedServerEnabled{return x.Workspace==s.Workspace&&x.Workspace==s.agentOwnerWorkspace()&&!s.agentConversationRequiresRunContinuation(x.Owner,x.ID)&&s.sharedCEREnabled(x,x.Workspace)}
-	return os.Getenv("TASKDECK_COMMAND_REQUEST")=="1"&&(runtime.GOOS=="linux"||runtime.GOOS=="darwin")&&
+	return (runtime.GOOS=="linux"||runtime.GOOS=="darwin")&&
 		x.Owner=="local"&&!s.Config.SharedServerEnabled&&!x.Archived&&
 		x.Workspace==s.Workspace&&x.Workspace==s.agentOwnerWorkspace()&&
 		!s.agentConversationRequiresRunContinuation(x.Owner,x.ID)
