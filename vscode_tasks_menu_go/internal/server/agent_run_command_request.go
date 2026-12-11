@@ -8,6 +8,7 @@ import (
  "net/http"
  "os"
  "runtime"
+ "strings"
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
@@ -51,6 +52,14 @@ func(s *Server) resolveRunCER(ctx context.Context,owner,runID,callID string)(run
  if err!=nil||c.session.Archived||c.session.ProjectID!=c.inputs.ProjectID||c.session.Workspace!=c.inputs.OwnerWorkspacePath{return c,agentrun.ErrCommandReview}
  root,err:=agentrun.WorkspacePath(c.inputs.ExecutionWorkspacePath);if err!=nil||root!=c.inputs.ExecutionWorkspacePath{return c,agentrun.ErrCommandReview}
  project,err:=patchtool.ReadProjectIdentity(root);if err!=nil||project.ID!=c.inputs.ProjectID{return c,agentrun.ErrCommandReview}
+ if strings.HasPrefix(callID,agentchat.RunCommandTextPrefix){
+  matched:=false
+  for i,h:=range c.run.History{if h.Type=="function_call"&&h.CallID==callID&&i>0{
+   p,_,e:=commandrequest.ParseText(c.run.History[i-1].Content)
+   matched=e==nil&&p.ID==project.ID&&p.Key==project.Key
+  }}
+  if !matched{return c,agentrun.ErrCommandReview}
+ }
  c.base=commandrequest.Scope{Owner:owner,ProjectID:project.ID,Workspace:root,SessionID:c.session.ID,CallID:callID,RunID:runID,AttemptID:c.binding.AttemptID,SnapshotID:c.binding.SnapshotID}
  if s.Config.SharedServerEnabled{c.base,err=s.sharedCERBase(c.base)}else{c.base.Generation,err=commandRequestWorkspaceGeneration(root,project.ID)}
  if err!=nil{return c,err}
