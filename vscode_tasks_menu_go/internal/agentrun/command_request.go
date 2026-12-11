@@ -7,6 +7,7 @@ import (
  "os"
  "path/filepath"
  "reflect"
+ "strings"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/commandrequest"
@@ -306,9 +307,17 @@ func RunCommandRequestAdvertised(run Record)bool{
   var proof struct{
    agentchat.FunctionCall
    Advertised bool `json:"command_request_advertised"`
+   TextEnvelope string `json:"command_request_text_envelope"`
   }
   if json.Unmarshal(event.Payload,&proof)!=nil||proof.CallID!=c.CallID{continue}
   if !proof.Advertised||proof.Name!=c.Name||proof.Arguments!=c.Arguments{return false}
+  if strings.HasPrefix(c.CallID,agentchat.RunCommandTextPrefix){
+   p:=agentchat.RunCommandTextProposal{FunctionCall:proof.FunctionCall,CommandRequestAdvertised:proof.Advertised,TextEnvelope:proof.TextEnvelope}
+   if !p.Valid(run.Spec){return false}
+   matched:=false
+   for i,h:=range run.History{if h==c&&i>0{before:=run.History[i-1];matched=before.Type=="assistant"&&before.Content==p.TextEnvelope&&before.OriginRunID==c.OriginRunID&&before.ProviderID==c.ProviderID&&before.ModelID==c.ModelID&&before.ParentTurnID==c.ParentTurnID}}
+   if !matched{return false}
+  }else if proof.TextEnvelope!=""{return false}
   count++
  }
  return count==1
