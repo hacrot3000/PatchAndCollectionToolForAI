@@ -193,9 +193,9 @@ func(s *sharedSupervisor) reserve(e SharedExecution)error{
  s.mu.Lock();defer s.mu.Unlock()
  entries,err:=os.ReadDir(s.config.StateDir);if err!=nil{return err}
  if len(entries)>=10000{return errors.New("supervisor intent quota exhausted")}
- // Scope/ID, not script digest: edits cannot create a second execution of
- // the same block by simply changing the proposed script.
- key:=hashShared([]string{e.Scope.SharedProjectID,e.Scope.Owner,e.Scope.ProjectID,e.Scope.SessionID,e.Scope.RunID,e.Scope.AttemptID,e.Scope.SnapshotID,e.Scope.CallID,e.Block.ID})
+ // Stable logical call/block identity, not script, attempt or snapshot.
+ // A provider retry or edit cannot dispatch the same block again.
+ key:=hashShared([]string{e.Scope.SharedProjectID,e.Scope.Owner,e.Scope.ProjectID,e.Scope.SessionID,e.Scope.RunID,e.Scope.CallID,e.Block.ID})
  f,err:=os.OpenFile(filepath.Join(s.config.StateDir,key+".intent"),os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600);if err!=nil{return err}
  _,err=f.WriteString(e.ApprovalDigest+"\n")
  if err==nil{err=f.Sync()}
