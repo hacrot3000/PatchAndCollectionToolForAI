@@ -10,6 +10,7 @@ import (
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/agentdb"
+	"bletonfc/vscode_tasks_menu/internal/commandrequest"
 )
 
 // ContextMode defines how the provider retains previous turns. A provider
@@ -79,6 +80,8 @@ type RequestConfig struct {
 	EnableEditTool              bool   // gated, compact UCE native data-only edit
 	EnableCollectionTool        bool   // bounded, read-only project inspection
 	EnableCompactCollectionTool bool   // UCC compact schema; metadata omitted from wire
+	EnableCommandRequestTool    bool
+	CommandRequestTargets       []commandrequest.TargetDescription
 	EnableAskUserTool           bool   // explicitly interactive legacy conversation tool
 	EnableDatabaseTools        bool   // local native Agent Chat only
 	NativeCollectionContract    string // current installed native schema document, advisory only
@@ -456,6 +459,11 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		}
 		req["tools"] = append(tools, ask, permission)
 		req["parallel_tool_calls"] = false
+	}
+	if c.EnableCommandRequestTool {
+		tools,_:=req["tools"].([]any)
+		req["tools"]=append(tools,commandrequest.ToolSchemaForTargets(c.CommandRequestTargets))
+		req["parallel_tool_calls"]=false
 	}
 	if c.EnableDatabaseTools {
 		tools,_:=req["tools"].([]any)
