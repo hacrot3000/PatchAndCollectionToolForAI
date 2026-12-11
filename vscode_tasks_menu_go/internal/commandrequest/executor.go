@@ -97,12 +97,20 @@ func RunSSH(ctx context.Context,e Entry,live Scope,p sshprofile.Profile,askpassE
 	if err!=nil{return ExecutionReceipt{},err}
 	command,err:=sshclient.BuildRemoteCommand(executable,p,shell+" "+strings.Join(args," "))
 	if err!=nil{return ExecutionReceipt{},err}
-	// OpenSSH takes the first configured value. Place noninteractive safety
-	// options before the profile builder's options. No agent forwarding,
-	// port forwarding, ControlMaster reuse or local config commands.
-	prefix:=[]string{"-F",os.DevNull,"-o","StrictHostKeyChecking=yes","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ControlMaster=no","-o","ControlPath=none","-o","PermitLocalCommand=no","-o","RequestTTY=no"}
+	// Local-owner CER uses the same trusted OS-account OpenSSH config as
+	// the existing SSH profile terminal/probe. In particular IdentityAgent,
+	// IdentityFile and distribution authentication policy must not disappear
+	// just because the reviewed script uses stdin. Shared CER never enters
+	// this path and continues to use its provisioned isolated configuration.
+	// Explicit options take precedence: no forwarding, connection reuse,
+	// LocalCommand or configured RemoteCommand, strict host-key checking.
+	// Do not import an implicit proxy; only the saved profile's jump is used.
+	prefix:=[]string{"-o","StrictHostKeyChecking=yes","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ControlMaster=no","-o","ControlPath=none","-o","PermitLocalCommand=no","-o","RemoteCommand=none","-o","RequestTTY=no","-o","CanonicalizeHostname=no","-o","HostName="+p.Host}
+	if p.ProxyJump==""{prefix=append(prefix,"-o","ProxyCommand=none","-o","ProxyJump=none")}
+	// The local OS owner is trusted to manage their SSH config (including
+	// Match rules). No model or browser-supplied config/env is accepted.
 	env:=[]string{"PATH=/usr/local/bin:/usr/bin:/bin","HOME="+os.Getenv("HOME"),"LANG=C.UTF-8"}
-	if p.AuthMethod==sshprofile.AuthAgent{env=append(env,"SSH_AUTH_SOCK="+os.Getenv("SSH_AUTH_SOCK"))}
+	if sock:=os.Getenv("SSH_AUTH_SOCK");sock!=""&&p.AuthMethod!=sshprofile.AuthPassword{env=append(env,"SSH_AUTH_SOCK="+sock)}
 	if p.SecretRef!=""{
 		allowed:=map[string]bool{"DISPLAY":true,"SSH_ASKPASS":true,"SSH_ASKPASS_REQUIRE":true,"TASKDECK_SSH_ASKPASS":true,"TASKDECK_SSH_ASKPASS_SOCKET":true,"TASKDECK_SSH_ASKPASS_TOKEN":true}
 		seen:=map[string]bool{}
@@ -117,6 +125,7 @@ func RunSSH(ctx context.Context,e Entry,live Scope,p sshprofile.Profile,askpassE
 	return runProcess(ctx,e.Block,true,func(ctx context.Context)*exec.Cmd{
 		cmd:=exec.CommandContext(ctx,command.Executable,append(prefix,command.Args...)...)
 		cmd.Env=env
+		cmd.Dir=live.Workspace
 		return cmd
 	}),nil
 }
@@ -150,6 +159,7 @@ func runProcess(parent context.Context,b Block,remote bool,makeCommand func(cont
 				code:=exit.ExitCode();r.ExitCode=&code;r.Status=Failed
 			}else{
 				r.Status=Unknown;r.Diagnostic="execution_outcome_unknown"
+				if remote&&exit!=nil&&exit.ExitCode()==255{r.Diagnostic="ssh_exit_255_outcome_unknown"}
 			}
 		}
 	}
