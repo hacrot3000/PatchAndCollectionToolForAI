@@ -42,6 +42,7 @@ func archivedPatchSummary(call ToolCallRecord,history []HistoryItem)string {
   return fmt.Sprintf("Historical UCE denial | delivery unknown | no native execution | call=%s",call.CallID)
  }
  if call.Name==AutomationPermissionToolName&&call.Status=="done"{return fmt.Sprintf("Owner automation permission decision | call=%s",call.CallID)}
+ if call.Name=="taskdeck_request_command_execution"&&call.Status=="done"{return fmt.Sprintf("Owner-reviewed command execution result | call=%s",call.CallID)}
  if call.Name==AskUserToolName&&call.Status=="done"{
   return fmt.Sprintf("User questionnaire answered or cancelled | call=%s",call.CallID)
  }
