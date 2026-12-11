@@ -705,14 +705,16 @@ function updateAgentFooterSession(session,last){
   (agentFeedbackEnabled(session)?' · auto-send ON':'');
  // A revision-only poll must not restart the four-second rotation or erase
  // a useful transient notice. A real state change clears stale notices.
- const key=[session.id,session.status,last?.status,last?.feedback_sent,agentFeedbackEnabled(session),session.auto_feedback_diagnostic?.reason].join(':');
+ const cerPhase=agentCERLivePhase(session);
+ const key=[session.id,session.status,last?.status,last?.feedback_sent,agentFeedbackEnabled(session),session.auto_feedback_diagnostic?.reason,cerPhase?.message].join(':');
  if(key!==agentFooterSessionKey){
   agentFooterSessionKey=key;
   let notice='';
   if(session.status==='requesting_ai'){
    notice='AI request is running on the server · new responses will appear automatically. Use Cancel only to stop the request.';
   }else if(session.status==='waiting_tool'){
-   if(last?.status==='done')notice='Patch PASS · '+(last.feedback_sent?'result sent to AI':(agentFeedbackEnabled(session)?agentFeedbackWaitMessage(session):'Auto-send results is OFF · result ready to send to AI'));
+   if(cerPhase)notice=cerPhase.message;
+   else if(last?.status==='done')notice='Patch PASS · '+(last.feedback_sent?'result sent to AI':(agentFeedbackEnabled(session)?agentFeedbackWaitMessage(session):'Auto-send results is OFF · result ready to send to AI'));
    else if(last?.status==='error')notice='Patch failed · inspect verified result';
    else if(last?.status==='running')notice='Patch Tool running · monitoring native status';
    else if(last?.status==='unknown')notice='Native Patch result unknown · inspect History';
@@ -1816,6 +1818,26 @@ function renderAgentAutomationPermission(session,item,record,box){
 // CER is a distinct owner-review tool. Never interpret arbitrary Markdown
 // as a command and never use native PATCH controls for these blocks.
 const agentCommandRequestDrafts=new Map();
+// Presentation-only snapshots from the exact CER card; never grant execution
+// or provider authority. Canonical session status wins after admission.
+const agentCERLivePhases=new Map();
+function agentCERLivePhase(session){
+ if(session?.status!=='waiting_tool')return null;
+ const call=(session.tool_calls||[]).find(c=>c.name==='taskdeck_request_command_execution'&&!c.agent_run_id&&!c.feedback_sent&&['pending','done'].includes(c.status));
+ if(!call)return null;
+ const phase=agentCERLivePhases.get(agentCommandReviewKey(session,call));
+ return phase||{message:call.status==='done'?'Command results ready to send to AI.':'Waiting for command execution review.'};
+}
+function agentSetCERLivePhase(session,key,phase){
+ const previous=agentCERLivePhases.get(key);
+ if(phase)agentCERLivePhases.set(key,phase);else agentCERLivePhases.delete(key);
+ if(agentCERLivePhases.size>256)agentCERLivePhases.delete(agentCERLivePhases.keys().next().value);
+ if(previous?.message===phase?.message&&previous?.error===phase?.error)return;
+ if(typeof agentCurrentSession!=='undefined'&&agentActive===session.id&&agentCurrentSession?.id===session.id){
+  agentUpdateLiveRow(agentCurrentSession);
+  updateAgentFooterSession(agentCurrentSession,(agentCurrentSession.tool_calls||[]).slice(-1)[0]);
+ }
+}
 // Focus each newly actionable review once, after the asynchronous card
 // has actually rendered. Polling must not repeatedly steal the scroll.
 const agentCommandReviewSeen=new Set();
@@ -1851,6 +1873,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    box.append(agentButton('Send previously reviewed results',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
   }
   agentCommandRequestDrafts.delete(key);
+  agentCERLivePhases.delete(key);
   return box;
  }
  // Shared review uses the same authenticated endpoint; server resolution
@@ -1868,6 +1891,8 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  let autoControl=null,localBatch=null,cancelWanted=false,cancelBusy=false,cancelPhase='',cancelTarget='';
  const live=agentEl('div','agentchat-cer-progress');
  let liveConsoleID='',pollInFlight=false,pollAgain=false;
+ let lastLive=null;
+ function setCERPhase(message,error=false){if(!run)agentSetCERLivePhase(session,key,message?{message,error}:null);}
  function schedulePoll(delay=1200){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,delay);}
  async function pollExecution(){
   pollTimer=null;if(sent||!box.isConnected)return;
@@ -1881,9 +1906,20 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(executionPending||current.auto_batch_id||current.blocks.some(v=>v.status==='running')){if(!busy){state=current;draw();}schedulePoll();}
    else if(!busy){state=current;draw();}
   }catch(e){
-   if(!box.isConnected)return;
-   if(++pollFailures<3&&(executionPending||!busy))schedulePoll();
-   else{notice.textContent='Live status unavailable. The execution may still be running; refresh to reconcile. Do not submit the script again.';}
+   if(sent||!box.isConnected||generation!==loadGeneration)return;
+   const phase=lastLive?.auto_batch_phase;
+   if(phase==='sending'){
+    // Canonical admission may consume the CER journal before the long POST
+    // finishes. A missing review endpoint is not a failed execution.
+    notice.textContent='Sending command results to AI… awaiting confirmation.';
+    setCERPhase(notice.textContent);
+    if(agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
+    if(!sent&&box.isConnected&&(executionPending||busy))schedulePoll();
+   }else if(++pollFailures<3&&(executionPending||!busy))schedulePoll();
+   else{
+    notice.textContent='Live status unavailable. The execution may still be running; refresh to reconcile. Do not submit the script again.';
+    if(executionPending||lastLive?.auto_batch_id||lastLive?.blocks?.some(v=>v.status==='running'))setCERPhase(notice.textContent,true);
+   }
   }finally{pollInFlight=false;if(pollAgain){pollAgain=false;if(!sent&&box.isConnected&&generation===loadGeneration)schedulePoll(0);}}
  }
  function autoIdentity(current=state){return current?.auto_batch_id||localBatch?.id||'';}
@@ -1907,18 +1943,20 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   autoControl.disabled=(cancelTarget===autoIdentity(current)&&(cancelBusy||cancelWanted))||phase!=='running';
  }
  function showLive(current){
+  lastLive=current;
   syncAutoControl(current);
   if(cancelWanted&&!cancelBusy&&!cancelPhase&&current.auto_batch_id&&current.auto_batch_id===cancelTarget)void cancelAuto(current);
   live.replaceChildren();
   const blocks=current.blocks||[];
   const v=blocks.find(v=>v.status==='running');
   if(liveConsoleID&&!blocks.some(b=>b.block.id===liveConsoleID&&b.status==='running'))liveConsoleID='';
-  if(!executionPending&&!autoIdentity(current)&&!v)return;
+  if(!executionPending&&!autoIdentity(current)&&!v){setCERPhase(current.ready_to_send?'Command results ready to send to AI.':'Waiting for command execution review.');return;}
   // This snapshot is read from the server while the execute POST is still
   // outstanding. Never infer that a pending block has already started.
   const phase=autoIdentity(current)?autoPhase(current):'running';
   const resolved=blocks.filter(b=>!['pending','running'].includes(b.status)).length;
   const heading=phase==='sending'||phase==='too_late'?'Sending results…':phase==='cancelled'?'Auto-send cancelled':'Executing commands';
+  setCERPhase(phase==='sending'||phase==='too_late'?'Sending command results to AI…':phase==='cancelled'?'Auto-send cancelled · current command finishing.':'Executing reviewed commands · '+resolved+'/'+blocks.length);
   live.append(agentEl('strong','agentchat-cer-progress-heading',heading+' · '+resolved+'/'+blocks.length));
   const labels={pending:'Pending',running:'Running',success:'Completed',failed:'Failed',unknown:'Unknown',rejected:'Rejected',cancelled:'Cancelled',not_started:'Not started'};
   for(let index=0;index<blocks.length;index++){
@@ -1990,8 +2028,10 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     const prepared=await request({action:'preview',note:a.note});
     if(!prepared?.submission_digest)throw Error('Unable to prepare the exact result. No results were sent.');
     if(!box.isConnected||agentActive!==session.id)throw Error('Conversation changed before Send. Open it again to send the prepared results.');
+    setCERPhase('Sending command results to AI…');
     await request({action:'send',note:a.note,submission_digest:prepared.submission_digest,confirm_external:true,confirm_historical_scope:a.confirm_historical_scope});
     sent=true;
+    setCERPhase('Command results submitted · refreshing AI response…');
     notice.textContent='Results submitted.';
     agentCommandRequestDrafts.delete(key);
     if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
@@ -2003,7 +2043,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(executionPending){if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}void pollExecution();}
    const result=await resultPromise;
    if(auto&&!Array.isArray(result?.blocks)){
-    sent=true;loadGeneration++;live.replaceChildren();notice.textContent='Results submitted.';agentCommandRequestDrafts.delete(key);
+    sent=true;loadGeneration++;live.replaceChildren();setCERPhase('Command results submitted · refreshing AI response…');notice.textContent='Results submitted.';agentCommandRequestDrafts.delete(key);
     if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
     return;
    }
@@ -2021,6 +2061,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   }catch(e){
    if(auto){localBatch=null;cancelWanted=false;cancelPhase='';}
    notice.textContent=String(e?.message||e);
+   if(a.action==='send'||auto)setCERPhase('Command request status unresolved · refresh to reconcile.',true);
    try{state=await agentApp.jsonFetch(endpoint);busy=false;draw();notice.textContent=String(e?.message||e);}
    catch{body.replaceChildren(agentButton('Refresh request',()=>load()));}
    if((a.action==='send'||auto)&&agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
@@ -2665,6 +2706,8 @@ function agentFeedbackWaitMessage(session){
 }
 function agentLivePhase(session){
  if(!session)return null;
+ const cer=agentCERLivePhase(session);
+ if(cer)return cer;
  if(agentPendingQuestions(session))return {message:'Waiting for your answers or database permission decision.'};
  if(session.native_work_wait){
   const resource={waiting_for_patch:'PATCH',waiting_for_collect:'COLLECT',waiting_for_workspace:'workspace'}[session.native_work_wait]||'native resource';
@@ -2704,8 +2747,7 @@ function agentLivePhase(session){
   }
   if(preview?.streaming===false)return {message:'Thinking… · waiting for provider (non-streaming)',thinking:true};
   if(lastEvent?.kind==='collect_observed')return {message:'Sending Collection result to AI…'};
-  if(lastEvent?.kind==='feedback_prepared')return {message:'Sending native Patch result to AI…'};
-  if(lastCall?.feedback_status==='sending'||lastCall?.feedback_status==='prepared')return {message:'Sending native Patch result to AI…'};
+  if(lastEvent?.kind==='feedback_prepared'||lastCall?.feedback_status==='sending'||lastCall?.feedback_status==='prepared')return {message:lastCall?.name==='taskdeck_request_command_execution'?'Sending command results to AI…':'Sending native Patch result to AI…'};
   return {message:'Thinking…',thinking:true};
  }
  if(session.status==='tool_queuing'||lastCall?.status==='queuing')return {message:'Submitting approved Patch to native queue…'};
