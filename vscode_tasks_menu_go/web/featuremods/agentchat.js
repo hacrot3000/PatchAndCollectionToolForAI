@@ -1979,7 +1979,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     row.type='button';row.dataset.cerLiveToggle='true';row.setAttribute('aria-expanded',String(expanded));row.title=expanded?'Hide live console':'Show last 4 console lines';
     row.onclick=()=>{liveConsoleID=expanded?'':block.block.id;showLive(current);if(liveConsoleID)schedulePoll(0);};
    }
-   const label=agentEl('span','agentchat-cer-progress-name','Block '+(index+1)+' · '+block.block.title);
+   const label=agentEl('span','agentchat-cer-progress-name',blocks.length===1?block.block.title:'Block '+(index+1)+' · '+block.block.title);
    const detail=block.status==='running'?' · '+Math.floor((block.elapsed_ms||0)/1000)+'s':block.exit_code!==undefined&&block.exit_code!==null?' · exit '+block.exit_code:'';
    const status=agentEl('span','agentchat-cer-progress-state',(labels[block.status]||String(block.status))+detail);
    if(expandable)label.textContent=(expanded?'▾ ':'▸ ')+label.textContent;
@@ -2085,6 +2085,8 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   body.append(agentEl('strong','',state.title),agentEl('p','agentchat-tool-summary',state.reason));
   if(state.workspace_generation_changed)body.append(agentEl('p','agentchat-info','Workspace changed since review. Execution and editing are disabled. Reject pending blocks and review only the historical results.'));
   const blocks=state.blocks||[],pending=blocks.filter(v=>v.status==='pending'),running=blocks.some(v=>v.status==='running');
+  const single=blocks.length===1;
+  let singleField=null,singleControls=null,singleReject=null;
   showLive(state);
   for(const v of blocks){
    const b=v.block,field=agentEl('fieldset','agentchat-question');
@@ -2107,7 +2109,8 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    script.dataset.cerDirty=String(dirty());
    script.readOnly=v.status!=='pending'||state.sealed||state.workspace_generation_changed;
    const label=agentEl('label','agentchat-question-text','Reviewed shell script');label.append(script);field.append(label);
-   const controls=agentEl('div','agentchat-question-actions');
+   const controls=agentEl('div',single?'agentchat-question-actions agentchat-cer-batch-actions':'agentchat-question-actions');
+   if(single){singleField=field;singleControls=controls;}
    if(v.status==='pending'&&!state.sealed){
     const save=agentButton('Save edited script',()=>action({action:'edit',block_id:b.id,edited_block:{...b,script:script.value,stop_on_error:stopOnError.checked}}));
     const execute=agentButton('Execute',()=>{
@@ -2119,7 +2122,9 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     const changed=()=>{draft.scripts.set(b.id,{value:script.value,stopOnError:stopOnError.checked});script.dataset.cerDirty=String(dirty());save.disabled=!dirty()||running||state.workspace_generation_changed;execute.disabled=dirty()||!v.can_execute||running;};
     script.addEventListener('input',changed);stopOnError.addEventListener('input',changed);stopOnError.addEventListener('change',changed);
     stopOnError.dataset.cerPolicy=b.id;
-    controls.append(save,execute,agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:''})));
+    const reject=agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:''}));
+    controls.append(save,execute);
+    if(single)singleReject=reject;else controls.append(reject);
     if(!v.can_execute)field.append(agentEl('p','agentchat-info','Execution disabled, target unavailable or changed. Reject and request a fresh proposal.'));
     if(v.current_target_label)field.append(agentEl('p','agentchat-info','Current target (not approved): '+v.current_target_label));
    }
@@ -2172,12 +2177,14 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     }));
     field.append(review);
    }
+   if(single)field.append(live);
    field.append(controls);body.append(field);
   }
-  const batch=agentEl('div','agentchat-question-actions agentchat-cer-batch-actions');
+  const batch=single?singleControls:agentEl('div','agentchat-question-actions agentchat-cer-batch-actions');
+  const reviewContainer=single?singleField:body;
   let rejectAll=null;
   autoControl=null;
-  if(pending.length&&!state.sealed){
+  if(!single&&pending.length&&!state.sealed){
    const all=agentButton('Execute all pending',()=>{
     if([...body.querySelectorAll('textarea')].some(t=>t.dataset.cerDirty==='true'))return;
     const desc=pending.map(v=>v.block.title+' → '+v.target_label+' · '+(v.block.stop_on_error?'Stop on error':'Sequential')).join('\n');
@@ -2194,25 +2201,26 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    batch.append(all);
    rejectAll=agentButton('Reject all pending',()=>{if(window.confirm('Reject every remaining pending block?'))action({action:'reject_all',note:''});});
   }
-  body.append(live,batch);
+  if(!single)body.append(live,batch);
   const notes=agentEl('textarea');notes.rows=4;notes.value=draft.note;notes.readOnly=!!state.sealed;notes.placeholder='Additional notes for AI';
-  const noteLabel=agentEl('label','agentchat-question-text','Additional notes');noteLabel.append(notes);body.append(noteLabel);
+  const noteLabel=agentEl('label','agentchat-question-text','Additional notes');noteLabel.append(notes);reviewContainer.append(noteLabel);
   const hasUnsavedReview=()=>[...body.querySelectorAll('[data-cer-review-dirty]')].some(n=>n.dataset.cerReviewDirty==='true');
   if(pending.length&&!state.sealed||state.auto_batch_id){
    const canAuto=()=>!running&&!state.sealed&&pending.length>0&&pending.every(v=>v.can_execute)&&![...body.querySelectorAll('textarea[data-cer-script]')].some(t=>t.dataset.cerDirty==='true')&&!hasUnsavedReview();
-   autoControl=agentButton('Execute all & send after finish',()=>{
+   autoControl=agentButton(single?'Execute & auto send':'Execute all & send after finish',()=>{
     if(autoIdentity())return cancelAuto();
     if(busy||sent||!canAuto())return;
     const id=globalThis.crypto?.randomUUID?.()||('batch-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'0000000000000000');
     return action({action:'execute_all_send',batch_id:id,confirm_execution:true,confirm_external:true,review_digests:Object.fromEntries(pending.map(v=>[v.block.id,v.review_digest])),note:draft.note});
    });
    autoControl.dataset.cerOutbound='true';
-   autoControl.title='Execute all approved pending blocks, then send captured results and notes to the AI without another confirmation. Cancel stops unstarted blocks and auto-send, not the current command.';
+   autoControl.title=single?'Execute this approved script, then send captured results and notes to the AI without another confirmation. Cancel stops auto-send, not the current command.':'Execute all approved pending blocks, then send captured results and notes to the AI without another confirmation. Cancel stops unstarted blocks and auto-send, not the current command.';
    autoControl.disabled=!canAuto();
    const updateAuto=()=>{if(!autoIdentity())autoControl.disabled=!canAuto();};
    for(const el of body.querySelectorAll('input,textarea,select')){el.addEventListener('input',updateAuto);el.addEventListener('change',updateAuto);}
    batch.append(autoControl);
   }
+  if(singleReject)batch.append(singleReject);
   if(rejectAll)batch.append(rejectAll);
   batch.append(agentButton('Refresh request',()=>load()));
   const unknown=blocks.filter(v=>v.status==='unknown'&&!v.unknown_acknowledged);
@@ -2230,10 +2238,10 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   });
   send.dataset.cerOutbound='true';
   send.disabled=(!state.ready_to_send&&!canFinalize)||running||hasUnsavedReview();
-  if(canFinalize)body.append(agentEl('p','agentchat-info','Send can report the available results, skip remaining commands and acknowledge unknown outcomes without retrying.'));
-  if(hasUnsavedReview())body.append(agentEl('p','agentchat-info','Apply edited console review and notes before sending.'));
+  if(canFinalize)reviewContainer.append(agentEl('p','agentchat-info','Send can report the available results, skip remaining commands and acknowledge unknown outcomes without retrying.'));
+  if(hasUnsavedReview())reviewContainer.append(agentEl('p','agentchat-info','Apply edited console review and notes before sending.'));
   notes.addEventListener('input',()=>{draft.note=notes.value;});
-  body.append(send);
+  reviewContainer.append(send);
   if(state.auto_batch_id){for(const b of body.querySelectorAll('button'))if(b.dataset.cerLiveToggle!=='true')b.disabled=true;for(const el of body.querySelectorAll('input,textarea,select'))el.disabled=true;syncAutoControl();}
   if((running||state.auto_batch_id)&&!busy)schedulePoll();
  }
