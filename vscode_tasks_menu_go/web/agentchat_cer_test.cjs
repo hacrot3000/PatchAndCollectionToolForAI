@@ -153,7 +153,7 @@ for(const failure of [false,true])test(failure?'SSH unknown result sends directl
 for(const cancel of [false,true])test(cancel?'combined execute/send cancels future blocks without interrupting current':'combined execute/send uses one approval and no extra confirmation',async()=>{
  const b={id:'one',title:'First',target:{type:'local'},shell:'sh',script:'printf one',timeout_seconds:10,capture:{mode:'full'}};
  const state={title:'Batch',reason:'Fixture',revision:1,arguments_sha256:'args',ready_to_send:false,sealed:false,blocks:[{block:b,status:'pending',target_label:'Local',can_execute:true,review_digest:'one'},{block:{...b,id:'two'},status:'pending',target_label:'Local',can_execute:true,review_digest:'two'}]};
- let finish,nextPoll=null;
+ let finish,nextPoll=null,nextDelay=0,failedReads=0;
  const posts=[],gets=[];let confirms=0,refreshes=0;let consoleLines=['line2','line3','line4','line5'];
  const session={id:'batch-session',status:'waiting_tool'};
  const endpoint='/api/agent/sessions/batch-session/tools/batch-call/command-request';
@@ -161,9 +161,9 @@ for(const cancel of [false,true])test(cancel?'combined execute/send cancels futu
   agentActive:session.id,agentSessionBusy:()=>false,agentHasRecordedToolOutput:()=>false,
   agentEl:(...a)=>new Element(...a),agentButton:(label,fn)=>{const n=new Element('button','',label);n.onclick=fn;return n;},
   agentOption:(v,l)=>{const n=new Element('option','',l);n.value=v;return n;},agentToolIO:(l,v)=>new Element('pre','',l+' '+v),
-  window:{confirm:()=>{confirms++;return true;}},setTimeout:fn=>{nextPoll=fn;return 1;},clearTimeout:()=>{nextPoll=null;},
+  window:{confirm:()=>{confirms++;return true;}},setTimeout:(fn,delay)=>{nextPoll=fn;nextDelay=delay;return 1;},clearTimeout:()=>{nextPoll=null;},
   selectAgentSession:async()=>{refreshes++;},agentApp:{jsonFetch:async(url,opts)=>{
-   if(!opts){gets.push(url);const result=clone(state);if(url===endpoint+'?live_console=one'){result.live_console_block='one';result.live_console={lines:consoleLines};}return result;}
+   if(!opts){gets.push(url);if(failedReads>0){failedReads--;throw Error('synthetic temporary disconnect');}const result=clone(state);if(url===endpoint+'?live_console=one'){result.live_console_block='one';result.live_console={lines:consoleLines};}return result;}
    const a=JSON.parse(opts.body);posts.push(a);
    if(url===endpoint+'-cancel'){
     assert.equal(a.batch_id,state.auto_batch_id);assert.equal(a.confirm_cancel,true);
@@ -196,8 +196,22 @@ for(const cancel of [false,true])test(cancel?'combined execute/send cancels futu
  toggle().onclick();assert.ok(panel());assert.ok(nextPoll);await nextPoll();await tick();
  assert.equal(gets.at(-1),endpoint+'?live_console=one');
  assert.equal(panel().textContent,'line2\nline3\nline4\nline5');
+ const notice=()=>walk(card).find(n=>n.className.split(' ').includes('agentchat-cer-notice')).textContent;
+ failedReads=6;
+ for(let i=0;i<6;i++){
+  assert.ok(nextPoll,'temporary disconnect must never stop active polling');
+  await nextPoll();await tick();
+  assert.deepEqual(progress(),[['running','Running · 0s'],['pending','Pending']]);
+  assert.equal(panel().textContent,'line2\nline3\nline4\nline5','last confirmed console remains visible');
+  assert.equal(posts.length,1,'status retries must never replay execution');
+  assert.equal(nextDelay,Math.min(15000,1200*2**Math.min(i,4)));
+  assert.doesNotMatch(notice(),/Live status unavailable|refresh to reconcile/i);
+  if(i>=2)assert.match(notice(),/Reconnecting/);
+ }
+ assert.ok(nextPoll,'polling continues even after six failed reads');
  consoleLines=['line3','line4','line5','line6'];
  await nextPoll();await tick();assert.equal(panel().textContent,'line3\nline4\nline5\nline6');
+ assert.equal(nextDelay,1200,'normal cadence restored after reconnect');assert.doesNotMatch(notice(),/Reconnecting/);
  toggle().onclick();assert.equal(panel(),undefined);
  await nextPoll();await tick();assert.equal(gets.at(-1),endpoint);
  toggle().onclick();await nextPoll();await tick();assert.ok(panel(),'can reopen live log');
