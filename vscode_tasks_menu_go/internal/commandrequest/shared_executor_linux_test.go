@@ -52,6 +52,8 @@ func TestSharedSupervisorDurableOneShot(t *testing.T){
  restarted:=&sharedSupervisor{config:c,active:map[string]bool{}}
  e.Block.Script="printf 'different script'";e.ApprovalDigest="different"
  if err:=restarted.reserve(e);err==nil{t.Fatal("edited intent replayed after restart")}
+ e.Scope.AttemptID="retry-attempt";e.Scope.SnapshotID="new-snapshot"
+ if err:=restarted.reserve(e);err==nil{t.Fatal("new provider attempt replayed logical block")}
  e.Scope.Owner=c.Accounts[1].Binding.Owner
  if err:=restarted.reserve(e);err!=nil{t.Fatal("distinct owner incorrectly blocked",err)}
  files,err:=os.ReadDir(c.StateDir);if err!=nil||len(files)!=2{t.Fatal("wrong intent count",err)}
