@@ -2532,7 +2532,7 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  const end=source.indexOf('function agentFormatTokenCount(',begin);
  assert.ok(begin>=0&&end>begin);
  const turns=new Map();
- const ctx={agentLiveTurns:turns,agentPendingQuestions:()=>null};
+ const ctx={agentLiveTurns:turns,agentPendingQuestions:()=>null,agentCERLivePhase:()=>null};
  const live=vm.runInNewContext(source.slice(begin,end)+'\nagentLivePhase;',ctx);
  const sess={id:'orphan',status:'requesting_ai',events:[],tool_calls:[]};
  turns.set(sess.id,{baseEventSeq:0,error:'Provider responded; local response save failed (invalid_session_projection). Recovery will inspect the saved checkpoint; do not resend this request.'});
@@ -2544,6 +2544,25 @@ console.log('PASS: active Agent Rename persists once and updates tab and History
  assert.equal(live(closed),null,'durable interruption replaces ephemeral error row');
  assert.ok(source.includes("'turn_interrupted','collect_failed'"),'interrupted event appears in transcript activity rows');
  console.log('PASS: response-storage failure is not Thinking; durable interruption replaces transient error');
+ // Evaluate the exact production status projection and pending-call scope.
+ const start=source.indexOf('const agentCommandRequestDrafts=new Map();');
+ const stop=source.indexOf('function agentFocusCommandReview(',start);
+ const local={agentApp:{currentUser:{user_id:'alice',project_id:'p'}},agentLiveTurns:new Map(),agentPendingQuestions:s=>s.status==='waiting_tool'};
+ const phase=vm.runInNewContext(source.slice(start,stop)+'\n'+source.slice(begin,end)+'\nthis.setPhase=(s,c,p)=>agentSetCERLivePhase(s,agentCommandReviewKey(s,c),p);agentLivePhase;',local);
+ const call={name:'taskdeck_request_command_execution',call_id:'cer-1',status:'pending'};
+ const cer={id:'cer-status',owner:'user:alice',project_id:'p',workspace:'/project',status:'waiting_tool',tool_calls:[call],events:[]};
+ assert.equal(phase(cer).message,'Waiting for command execution review.');
+ local.setPhase(cer,call,{message:'Executing reviewed commands · 1/2'});
+ assert.match(phase(cer).message,/Executing reviewed commands/);
+ local.setPhase(cer,call,{message:'Sending command results to AI…'});
+ assert.equal(phase(cer).message,'Sending command results to AI…');
+ assert.equal(phase({...cer,id:'other-session'}).message,'Waiting for command execution review.');
+ assert.equal(phase({...cer,tool_calls:[{...call,call_id:'new-cer'}]}).message,'Waiting for command execution review.');
+ assert.equal(phase({...cer,tool_calls:[{name:'taskdeck_ask_user',call_id:'question',status:'pending'}]}).message,'Waiting for your answers or database permission decision.');
+ assert.equal(phase({...cer,status:'requesting_ai',tool_calls:[{...call,status:'done',feedback_status:'sending'}]}).message,'Sending command results to AI…');
+ assert.equal(phase({...cer,status:'failed'}),null);
+ console.log('PASS: CER review, execution, send and canonical provider phase are distinct; no stale status across calls or conversations');
+
 }
 
 // The resend action is attached only to the exact eligible canonical row.
