@@ -162,3 +162,9 @@ func(s *Server) agentMessageQueueWorker(ctx context.Context,store *agentchat.Sto
  s.agentDispatchMessageQueue(httptest.NewRecorder(),ctx,store,x)
  return true
 }
+
+func agentMessageQueueNeedsWork(store *agentchat.Store,x agentchat.Session)bool{
+ if !agentQueueReady(x){return false}
+ q,e:=store.GetMessageQueue(x.ID,x.Owner);if e!=nil{return false}
+ _,ok:=q.Next();return ok
+}
