@@ -228,7 +228,7 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
  if auto!=nil&&errors.Is(err,errCERAutoCancelled){err=nil}
  if auto!=nil&&err==nil&&!auto.stopped()&&!stoppedByCommand{
   live,e:=s.resolveRunCER(ctx,owner,runID,callID)
-  if e!=nil||!live.enabled||live.binding!=c.binding||live.base.Generation!=c.base.Generation{view();return}
+  if e!=nil||!live.enabled||live.binding!=c.binding||live.base.Generation!=c.base.Generation{finishAuto();view();return}
   if s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"provider permission revoked; results retained",403);return}
   if auto.commitSend(){
    // UNKNOWN stops the existing batch for safety. The original combined
