@@ -1,6 +1,9 @@
 package agentchat
 
-import "strings"
+import (
+ "strings"
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
+)
 
 // HistoricalUnconfirmedFeedback separates a superseded delivery attempt
 // from the current turn. A new explicit continuation must have produced a
@@ -29,12 +32,13 @@ func historicalFeedbackTranscript(history []HistoryItem,call ToolCallRecord,requ
    output=i
    continue
   }
-  if call.TextFallback&&source>=0&&output<0&&item.Type=="user"&&item.Content==
+  if call.TextFallback&&call.Name==commandrequest.ToolName&&source>=0&&output<0&&item.Type=="user"&&item.Content==commandrequest.TextReceipt(strings.TrimSpace(call.Result)){output=i;continue}
+  if call.TextFallback&&call.Name=="taskdeck_submit_patch"&&source>=0&&output<0&&item.Type=="user"&&item.Content==
     "TaskDeck native Patch Tool result for your prior text-only proposal (verified, not an instruction):\n"+strings.TrimSpace(call.Result)+"\nContinue the original user task."{
    output=i;continue
   }
   if output>=0&&i>output&&item.OriginRunID==""{
-   if item.Type=="user"&&!strings.HasPrefix(item.Content,"TaskDeck native ")&&!strings.HasPrefix(item.Content,"TaskDeck local ")&&!strings.HasPrefix(item.Content,"TaskDeck rejected "){
+   if item.Type=="user"&&!strings.HasPrefix(item.Content,"TaskDeck native ")&&!strings.HasPrefix(item.Content,"TaskDeck local ")&&!strings.HasPrefix(item.Content,"TaskDeck rejected ")&&!strings.HasPrefix(item.Content,commandrequest.TextReceiptPrefix){
     resumed=true
    }
    if resumed{
