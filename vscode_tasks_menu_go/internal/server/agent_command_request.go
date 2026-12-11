@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,6 +89,10 @@ type commandRequestBlockView struct{
 	ReviewedCapture *commandrequest.Capture `json:"reviewed_capture,omitempty"`
 	RedactionCount int `json:"redaction_count"`
 	CanExecute bool `json:"can_execute"`
+	CanCancel bool `json:"can_cancel"`
+	CancelRequested bool `json:"cancel_requested,omitempty"`
+	ApprovalDigest string `json:"approval_digest,omitempty"`
+	ElapsedMS int64 `json:"elapsed_ms,omitempty"`
 	ReviewDigest string `json:"review_digest,omitempty"`
 	Console *commandrequest.ConsoleResult `json:"console,omitempty"`
 	CanReviewConsole bool `json:"can_review_console"`
@@ -107,6 +112,12 @@ func(s *Server) commandRequestView(x agentchat.Session,base commandrequest.Scope
 			ExitCode:e.ExitCode,Note:e.Note,UnknownAcknowledged:e.UnknownAcknowledged}
 		if v.TargetLabel==""{v.TargetLabel="Previously reviewed "+e.Block.Target.Type+" target (label unavailable)"}
 		if t.Scope!=e.Scope{v.CurrentTargetLabel=t.Label}
+		if e.Status==commandrequest.Running{
+			v.CanCancel,v.CancelRequested=s.cerActiveState(e)
+			v.ApprovalDigest=e.ApprovalDigest
+			v.ElapsedMS=time.Since(e.StartedAt).Milliseconds()
+			if v.ElapsedMS<0{v.ElapsedMS=0}
+		}
 		if s.commandRequestEnabled(x)&&e.Status==commandrequest.Pending&&t.Available&&t.Scope==e.Scope&&j.Ledger.SubmissionDigest==""{
 			v.ReviewDigest,_=commandrequest.ApprovalDigest(t.Scope,e.Block)
 			v.CanExecute=v.ReviewDigest!=""
@@ -160,15 +171,18 @@ func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session
 	receipt:=commandrequest.ExecutionReceipt{Status:commandrequest.NotStarted,EndedAt:time.Now().UTC()}
 	// Resolve again after the durable intent. Use the exact profile snapshot
 	// passed to the executor, not a second mutable hostname from the browser.
-	live,runErr:=s.commandRequestBase(x,base.CallID)
+	runCtx,finishActive,runErr:=s.cerRegister(e)
+	if runErr==nil{defer finishActive()}
+	live,liveErr:=s.commandRequestBase(x,base.CallID)
+	if runErr==nil{runErr=liveErr}
 	if runErr==nil&&!s.commandRequestEnabled(x){runErr=errors.New("command execution capability disabled")}
 	if runErr==nil{
 		target:=s.commandRequestResolve(live,e.Block)
 		if target.Available&&target.Scope==e.Scope{
 			if e.Block.Target.Type=="local"{
-				receipt,runErr=commandrequest.RunLocal(s.agentServerContext(),e,target.Scope)
+				receipt,runErr=commandrequest.RunLocal(runCtx,e,target.Scope)
 			}else{
-				receipt,runErr=s.commandRequestRunSSH(e,target)
+				receipt,runErr=s.commandRequestRunSSH(runCtx,e,target)
 			}
 		}else{runErr=errors.New("live target binding changed")}
 	}
@@ -178,12 +192,17 @@ func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session
 		receipt=commandrequest.ExecutionReceipt{Status:commandrequest.NotStarted,EndedAt:time.Now().UTC(),Diagnostic:"prelaunch_refused"}
 		receipt.Console,_=receipt.Archive.Project(e.Block.Capture)
 	}
+	if runCtx!=nil&&runCtx.Err()!=nil{
+		// Preserve confirmed exit/no-start evidence, but do not dispatch
+		// another block in the same batch after an explicit stop.
+		if receipt.Status!=commandrequest.Unknown{receipt.Diagnostic="cancel_requested"}
+	}
 	return store.MutateCommandRequest(x.ID,x.Owner,base.CallID,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
 		return nil,l.FinishReceipt(id,e.Scope,l.Revision,receipt)
 	})
 }
 
-func(s *Server) commandRequestRunSSH(e commandrequest.Entry,t commandRequestTarget)(commandrequest.ExecutionReceipt,error){
+func(s *Server) commandRequestRunSSH(ctx context.Context,e commandrequest.Entry,t commandRequestTarget)(commandrequest.ExecutionReceipt,error){
 	var env []string
 	if t.Profile.SecretRef!=""{
 		secrets,err:=s.connectionSecretStore()
@@ -197,7 +216,7 @@ func(s *Server) commandRequestRunSSH(e commandrequest.Entry,t commandRequestTarg
 			"SSH_ASKPASS_REQUIRE=force","TASKDECK_SSH_ASKPASS=1",
 			"TASKDECK_SSH_ASKPASS_SOCKET="+ticket.SocketPath,"TASKDECK_SSH_ASKPASS_TOKEN="+ticket.Token}
 	}
-	return commandrequest.RunSSH(s.agentServerContext(),e,t.Scope,t.Profile,env)
+	return commandrequest.RunSSH(ctx,e,t.Scope,t.Profile,env)
 }
 
 // Native owner review endpoint. GET during execution reads only the private
@@ -290,7 +309,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 			if err!=nil{break}
 			if a.Action=="execute_all"{
 				updated,_:=commandRequestEntry(j,b.Block.ID)
-				if updated.Status==commandrequest.Unknown{break}
+				if updated.Status==commandrequest.Unknown||updated.Diagnostic=="cancel_requested"{break}
 			}
 		}
 	case "preview":
