@@ -224,6 +224,9 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 	if !s.agentSharedChatPrincipalAllowed(w,r) { return }
 	path := strings.TrimPrefix(r.URL.Path, "/api/agent/sessions/")
 	segments := strings.Split(path, "/")
+	if len(segments)==2&&segments[0]!=""&&segments[1]=="message-queue"{
+		s.agentChatMessageQueueAPI(w,r,segments[0]);return
+	}
 	if len(segments) == 2 && segments[0] != "" && segments[1] == "messages" {
 		s.agentChatMessageAPI(w, r, segments[0])
 		return
@@ -388,8 +391,12 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 			!s.agentConversationRequiresRunContinuation(item.Owner,id)
 	}
 	// The API currently exposes a transcript only to its authenticated owner.
+	queue,queueErr:=store.GetMessageQueue(id,item.Owner)
+	var queueView any
+	if queueErr==nil{queueView=agentQueueView(queue)}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"session": item, "execution_enabled": false,
+		"message_queue":queueView,"message_queue_error":queueErr!=nil,
 		"retry_runtime": agentRetrySnapshot(s.agentRuntimeNamespace(s.Workspace),aiPlanOwner(r),id),
 		"live_preview": agentLivePreviewForSessionInScope(s.Workspace,s.agentRuntimeNamespace(s.Workspace),item),
 		"native_work_wait":agentNativeWaitSnapshot(s.agentRuntimeNamespace(s.Workspace),item.Owner,id),
@@ -563,6 +570,15 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 	if x.Workspace != s.Workspace {
 		http.Error(w, "workspace mismatch", 403)
 		return
+	}
+	// Stop also parks unsent messages without discarding their content.
+	if !x.Archived{
+		if _,e:=store.EditMessageQueue(id,owner,func(q *agentchat.MessageQueue,_ agentchat.Session)(bool,error){
+			if q.Paused||len(q.Entries)==0{return false,nil};q.Paused=true;return true,nil
+		});e!=nil{
+			// A broken queue must never prevent the existing Stop safety action.
+			s.recordAgentDebugEvent(owner,id,"","queue","message_queue.pause_failed","QUEUE_STORAGE_FAILURE","Cannot persist queue pause")
+		}
 	}
 	if agentchat.CommandRequestAwaitingOwner(x){
 		writeJSON(w,200,map[string]any{"session_id":id,"cancelled":false,"status":x.Status,"note":"A command request is awaiting review or execution. Use its review card; provider Stop does not prove the shell process stopped."});return
