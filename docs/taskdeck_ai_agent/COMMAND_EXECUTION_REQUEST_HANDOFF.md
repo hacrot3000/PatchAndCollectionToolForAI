@@ -8,7 +8,7 @@ Local legacy Agent Chat now has native tool advertisement, actual-wire admission
 
 | ID | State | Evidence / remaining |
 |---|---|---|
-| CER-01 | NATIVE_WIRED | Schema and actual outgoing wire proof; local opt-in native path; structured text fallback pending |
+| CER-01 | LOCAL_WIRED | Native schema and actual-wire proof; project-bound standalone text fallback wired, text integration fixture passed on 033a291b |
 | CER-02 | LOCAL_WIRED | Bounded credential-free local SSH ID/name catalog, immutable reviewed target label and workspace inode/host/uid generation; shared broker catalog pending |
 | CER-03 | LOCAL_WIRED | Private CAS journal, old path migration, aggregate 12-slot/48 MiB per-request budget, cleanup with resolved conversation delete; retention improvement and tests pending |
 | CER-04 | LOCAL_WIRED | Routed local review/edit/reject/execute/preview/send and batch handler; full verification pending |
@@ -18,10 +18,10 @@ Local legacy Agent Chat now has native tool advertisement, actual-wire admission
 | CER-08 | LOCAL_WIRED | Review/edit/execute/reject/refresh and batch controls; draft preservation/dirty guard; targeted browser regression pending |
 | CER-09 | LOCAL_WIRED | Explicit Send and exact outbound preview, canonical feedback; integration fixture authored, pending CI |
 | CER-10 | LOCAL_WIRED | 1–8 blocks, serialized execution, digest-bound batch actions and unknown fence; tests pending |
-| CER-11 | PARTIAL | Auto Feedback fence, input activity, stranded-tool recovery, archive/delete/Stop guards, process-group timeout; explicit running cancellation, UI poll and recovery regressions pending |
+| CER-11 | LOCAL_WIRED | Active cancel route bound to exact durable running block, process-local cancellation handle, batch fence and live UI polling; revised cancellation test pending CI; shared/restart tests pending |
 | CER-12 | PARTIAL | server scope and profile binding; shared-server authorization and broker isolation pending; do not expose direct OS-user executor to shared mode |
-| CER-13 | PARTIAL | Native schema, actual-wire proof, provider hot switch, once-only canonical feedback and archive label; structured fallback, shared Run Manager and full cache/recovery verification pending |
-| CER-14 | TARGETED_PASS | Dedicated CER core, local integration fixture and JS syntax step passed on aa33d409; full CI still in progress; actual SSH/shared/browser regression pending |
+| CER-13 | LOCAL_WIRED | Native and synthetic text receipt routes, actual wire proof, provider hot switch, canonical feedback; shared Run Manager and full cache/recovery verification pending |
+| CER-14 | PARTIAL_PASS | aa33d409 targeted step PASS; 033a291b core/native/text PASS, cancellation test failed to observe active handle; revised fixture and GET lease fix pending CI. Full Agent core failed three continuation tests; real SSH/shared/browser verification pending |
 
 ## Commit references
 
@@ -108,3 +108,25 @@ Continue code implementation, not planning. Do not count authored tests as verif
 ### Verified CI receipt
 
 Push workflow [48712053357](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/48712053357) at source SHA `aa33d409361f10648ad1ff6e4f99d57f864843ba`: step **Verify reviewed command execution (local fixture only)** completed with conclusion **success**. Commands in that step: `go test -v -race -count=1 ./internal/commandrequest`, `go test -v -race -count=1 ./internal/server -run '^TestCommandRequest'`, and `node --check web/featuremods/agentchat.js`. Earlier push workflow 48711928465 at fe1b4478 also reported the same targeted step success. Full jobs still in progress when inspected. This supersedes earlier statements about unexecuted CER tests, but does not establish full release, browser behavior or actual SSH/shared execution PASS. Subsequent changes are documentation only.
+
+## Source checkpoint — cancel and structured text fallback (2026-12-11)
+
+Source changes committed on main:
+- 2e45a87a, 221fb75b, b5ff2f254, 6aef4a51, 7e44f1ba, 790c8fe7: owner-bound active cancellation handles, separate authenticated cancel route, exact ledger revision/digest, process-group signal, serialized handle closure, stop subsequent batch dispatch, UI polling/cancel. A cancellation signal is NOT proof that remote/detached processes stopped. Unknown outcome must be explicitly acknowledged.
+- 69773fd5, bc4d4ad6, 26bd1d91, a9f78287, f259779e, 5cdf49b9, a4c1d8f5, 5708ff1e, 9a93e2ad, e3cb5d85, ea95afe9, 7698fe0a, 3ed1e31e, 4899dbde: structured text proposal/receipt. Local opt-in only, only when the outgoing no-tool payload contains generated CER guidance and is not a status check. Envelope is a strict standalone JSON object with type taskdeck_command_request, exact project key/id and request object. No Markdown/prose shell recognition. Synthetic call binds adjacent assistant envelope; synthetic call excluded from provider wire, explicit reviewed result travels as text receipt. Shared and run-managed paths remain disabled. No change to compaction thresholds, UCE/UCC/UCR or automatic execution grants.
+- 033a291b: cancellation and text fallback integration fixtures.
+- be902250: offline SSH client stand-in test checks actual argv flags, profile drift rejection and script on stdin; not a real SSH login.
+- e7cf67c0: revised cancellation fixture observes active registration without racing initial GET for nonblocking turn lease and reports early execution response.
+- 9a22655a: routine GET now reads existing private journal without competing for turn lease; only initialization or orphan recovery acquires it.
+
+### Verification
+
+- Workflow 48713256797 at 033a291b: core commandrequest package PASS, TestCommandRequestTextAdmissionAndFeedback PASS, TestCommandRequestActualWireAdmission PASS, TestCommandRequestLocalReviewExecuteRejectSend PASS. TestCommandRequestCancelExactActiveBlock FAIL ("active handle missing"). Revised fixture and read-only GET fix have NOT yet been confirmed by a successful run.
+- Full Agent Chat workflow 48712053357 at aa33d409: dedicated CER step PASS, agent-failed-queue PASS, agentchat-core FAIL at broad server tests: TestAgentUnknownCollectionAutoResumeAfterRestart (recovered checkpoint dispatched twice), TestAgentUnknownCollectionAutoResumeLargeFullHistory (recovery repeated), TestAgentRunAmbiguousBlockerClarification (both subcases, expected 2 requests got 3). Same failures also observed at 49a92315 and fe1b4478. No evidence yet that they predate CER or that CER caused them. Do not change continuation/cache policy to make tests pass without root-cause evidence.
+- No real SSH server or interactive browser was tested. Local opt-in remains default off.
+
+### Next source work
+
+1. Check latest targeted workflow for e7cf67c0/9a22655a and resolve actual cancellation/SSH fixture failures before declaring local complete. Add focused browser behavioral coverage and bounded poll failure/reload handling. Preserve exact signed scope and no replay. Verify full CI failures against pre-CER baseline and fix only proven regressions.
+2. Shared Server / Run Manager: inspection of broker/external_linux.go and session/service.go confirms current external executor attests project socket/peer UID, not per-user OS isolation; OwnershipCapability also implemented by local Manager, so metadata ownership is not an isolation boundary. Shared SSH profiles are project-wide, with PermissionSSHUse. Do NOT expose unrestricted daemon-local shell or silently assume profile/credential owner isolation. Need actual per-user scoped trusted execution broker and authenticated SSH authority, then route CER through existing Run Manager journal/lease. This is still the primary unfinished feature, not a completed or released path.
+3. Finish private retention/quota cleanup, scope drift reconciliation, actual SSH fixture and browser acceptance. Do not expand beyond requested CER. Keep TASKDECK_COMMAND_REQUEST default off until the targeted and full verification evidence supports activation.
