@@ -15,7 +15,7 @@ type cerAutoKey struct{ Namespace,Owner,Lane,ID,Call string }
 type cerAutoBatch struct{
  mu sync.Mutex
  id,digest string
- cancelled,sending bool
+ cancelled,sending,finished bool
 }
 type cerAutoContextKey struct{}
 var cerAutoBatches=struct{
@@ -38,6 +38,7 @@ func(s *Server) cerAutoStart(ctx context.Context,key cerAutoKey,id,digest string
  b:=&cerAutoBatch{id:id,digest:digest}
  cerAutoBatches.entries[key]=b
  return context.WithValue(ctx,cerAutoContextKey{},b),b,func(){
+  b.mu.Lock();b.finished=true;b.mu.Unlock()
   cerAutoBatches.Lock();defer cerAutoBatches.Unlock()
   if cerAutoBatches.entries[key]==b{delete(cerAutoBatches.entries,key)}
  },nil
@@ -50,7 +51,7 @@ func(s *Server) cerAutoCancel(key cerAutoKey,id,digest string)string{
  b:=s.cerAutoLookup(key)
  if b==nil||b.id!=id||b.digest!=digest{return "not_active"}
  b.mu.Lock();defer b.mu.Unlock()
- if b.sending{return "too_late"}
+ if b.sending||b.finished{return "too_late"}
  b.cancelled=true
  return "cancelled"
 }
@@ -81,6 +82,7 @@ func(s *Server) cerAutoView(base commandrequest.Scope,v map[string]any){
  b:=s.cerAutoLookup(s.cerAutoScopeKey(base))
  if b==nil{return}
  b.mu.Lock();defer b.mu.Unlock()
+ if b.finished{return}
  v["auto_batch_id"]=b.id
  phase:="running"
  if b.cancelled{phase="cancelled"}else if b.sending{phase="sending"}
