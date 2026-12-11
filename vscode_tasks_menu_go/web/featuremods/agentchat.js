@@ -199,7 +199,7 @@ agentCSS.textContent=[
 'html[data-taskmenu-theme="light"] .agentchat-attachments-popup{background:#fff;color:#17283a;border-color:#bac8d8}',
 'html[data-taskmenu-theme="light"] .agentchat-attachment-preview-full{background:#f5f8fc;border-color:#bac8d8}',
 '.agentchat-cer-target{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;padding:7px 9px;border:1px solid #71839b;border-radius:5px;background:#182638;min-width:0}.agentchat-cer-target[data-target-type="local"]{border-color:#328d79;background:#143c36;color:#b8f4e1}.agentchat-cer-target[data-target-type="ssh"]{border-color:#bc8d48;background:#3e3020;color:#ffe0a8}.agentchat-cer-target-badge{font-size:11px;font-weight:800;letter-spacing:.05em;border:1px solid currentColor;border-radius:4px;padding:2px 5px;flex:none}.agentchat-cer-target-name{font-size:13px;font-weight:700;min-width:0;overflow-wrap:anywhere}.agentchat-cer-target-meta{font-size:11px;opacity:.85;margin-left:auto;white-space:nowrap}',
-'.agentchat-cer-policy{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:2px 8px;min-width:0;cursor:pointer}.agentchat-window .agentchat-cer-policy input[type="checkbox"]{appearance:auto;box-sizing:border-box;width:16px;min-width:16px;max-width:16px;height:16px;padding:0;margin:1px 0 0;justify-self:start;align-self:start;accent-color:#438ae0}.agentchat-cer-policy-title{font-size:12px;font-weight:600;line-height:17px}.agentchat-cer-notice:empty{display:none}.agentchat-cer-progress:empty{display:none}.agentchat-cer-progress{display:flex;flex-direction:column;gap:4px;border:1px solid #65758a;border-radius:6px;padding:8px;min-width:0}.agentchat-cer-progress-heading{font-size:12px}.agentchat-cer-progress-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12px}.agentchat-cer-progress-name{min-width:0;overflow-wrap:anywhere}.agentchat-cer-progress-state{flex:none;font-weight:600}.agentchat-cer-progress-row[data-status=running] .agentchat-cer-progress-state{color:#438ae0}.agentchat-cer-progress-row[data-status=success] .agentchat-cer-progress-state{color:#22865b}.agentchat-cer-progress-row[data-status=failed] .agentchat-cer-progress-state{color:#d9534f}.agentchat-question-actions.agentchat-cer-batch-actions{flex-wrap:nowrap;align-items:center;min-width:0;max-width:100%;overflow-x:auto}.agentchat-cer-batch-actions>button{flex:0 0 auto;white-space:nowrap}',
+'.agentchat-cer-policy{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:2px 8px;min-width:0;cursor:pointer}.agentchat-window .agentchat-cer-policy input[type="checkbox"]{appearance:auto;box-sizing:border-box;width:16px;min-width:16px;max-width:16px;height:16px;padding:0;margin:1px 0 0;justify-self:start;align-self:start;accent-color:#438ae0}.agentchat-cer-policy-title{font-size:12px;font-weight:600;line-height:17px}.agentchat-cer-notice:empty{display:none}.agentchat-cer-progress:empty{display:none}.agentchat-cer-progress{display:flex;flex-direction:column;gap:4px;border:1px solid #65758a;border-radius:6px;padding:8px;min-width:0}.agentchat-cer-progress-heading{font-size:12px}.agentchat-cer-progress-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12px}.agentchat-cer-progress-name{min-width:0;overflow-wrap:anywhere}.agentchat-window button.agentchat-cer-progress-row{width:100%;color:inherit;background:transparent;border:0;border-radius:4px;text-align:left;padding:2px 4px;cursor:pointer}.agentchat-window button.agentchat-cer-progress-row:hover{background:rgba(127,127,127,.12)}.agentchat-cer-live-console{box-sizing:border-box;min-width:0;max-width:100%;margin:0 0 3px 12px;padding:5px 7px;border:1px solid #65758a;border-radius:4px;background:rgba(127,127,127,.08);font:11px/1.4 monospace;white-space:pre;overflow-x:auto;overflow-y:hidden;max-height:calc(4 * 1.4em + 12px);color:inherit}.agentchat-cer-progress-state{flex:none;font-weight:600}.agentchat-cer-progress-row[data-status=running] .agentchat-cer-progress-state{color:#438ae0}.agentchat-cer-progress-row[data-status=success] .agentchat-cer-progress-state{color:#22865b}.agentchat-cer-progress-row[data-status=failed] .agentchat-cer-progress-state{color:#d9534f}.agentchat-question-actions.agentchat-cer-batch-actions{flex-wrap:nowrap;align-items:center;min-width:0;max-width:100%;overflow-x:auto}.agentchat-cer-batch-actions>button{flex:0 0 auto;white-space:nowrap}',
 'html[data-taskmenu-theme="light"] .agentchat-cer-target{background:#edf3fa;color:#223650;border-color:#9aacc0}html[data-taskmenu-theme="light"] .agentchat-cer-target[data-target-type="local"]{background:#e7f7ef;color:#155c47;border-color:#66a994}html[data-taskmenu-theme="light"] .agentchat-cer-target[data-target-type="ssh"]{background:#fff2dd;color:#804b12;border-color:#c99a55}',
 '.agentchat-questions{display:flex;flex-direction:column;gap:10px;margin:8px 0}.agentchat-question{min-width:0;border:1px solid #65758a;border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px}.agentchat-question legend{font-weight:650;max-width:100%;white-space:normal;overflow-wrap:anywhere}.agentchat-question-choice{display:flex;align-items:flex-start;gap:8px;cursor:pointer}.agentchat-question-choice input{flex:none;margin-top:3px}.agentchat-question-text{display:flex;flex-direction:column;gap:4px}.agentchat-question-text textarea{box-sizing:border-box;width:100%;resize:vertical;font:inherit;min-height:64px;color:inherit;background:transparent;border:1px solid #65758a;border-radius:4px;padding:6px}.agentchat-question-actions{display:flex;flex-wrap:wrap;gap:8px}.agentchat-question-summary{display:flex;flex-direction:column;gap:4px;white-space:pre-wrap;overflow-wrap:anywhere}',
 '.agentchat-attachment-card{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 8px;padding:6px 8px;border:1px solid #465365;border-radius:6px;font-size:11px}',
@@ -1846,12 +1846,15 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  let state=null,busy=false,sent=false,executionPending=false,pollTimer=null,loadGeneration=0,pollFailures=0;
  let autoControl=null,localBatch=null,cancelWanted=false,cancelBusy=false,cancelPhase='',cancelTarget='';
  const live=agentEl('div','agentchat-cer-progress');
- function schedulePoll(){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,1200);}
+ let liveConsoleID='',pollInFlight=false,pollAgain=false;
+ function schedulePoll(delay=1200){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,delay);}
  async function pollExecution(){
   pollTimer=null;if(sent||!box.isConnected)return;
+  if(pollInFlight){pollAgain=true;return;}
+  pollInFlight=true;
   const generation=loadGeneration;
   try{
-   const current=await agentApp.jsonFetch(endpoint);
+   const current=await agentApp.jsonFetch(endpoint+(liveConsoleID?'?live_console='+encodeURIComponent(liveConsoleID):''));
    if(sent||!box.isConnected||generation!==loadGeneration)return;
    pollFailures=0;showLive(current);
    if(executionPending||current.auto_batch_id||current.blocks.some(v=>v.status==='running')){if(!busy){state=current;draw();}schedulePoll();}
@@ -1860,7 +1863,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(!box.isConnected)return;
    if(++pollFailures<3&&(executionPending||!busy))schedulePoll();
    else{notice.textContent='Live status unavailable. The execution may still be running; refresh to reconcile. Do not submit the script again.';}
-  }
+  }finally{pollInFlight=false;if(pollAgain){pollAgain=false;if(!sent&&box.isConnected&&generation===loadGeneration)schedulePoll(0);}}
  }
  function autoIdentity(current=state){return current?.auto_batch_id||localBatch?.id||'';}
  function autoPhase(current=state){return (cancelTarget===autoIdentity(current)?cancelPhase:'')||current?.auto_batch_phase||'running';}
@@ -1888,6 +1891,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   live.replaceChildren();
   const blocks=current.blocks||[];
   const v=blocks.find(v=>v.status==='running');
+  if(liveConsoleID&&!blocks.some(b=>b.block.id===liveConsoleID&&b.status==='running'))liveConsoleID='';
   if(!executionPending&&!autoIdentity(current)&&!v)return;
   // This snapshot is read from the server while the execute POST is still
   // outstanding. Never infer that a pending block has already started.
@@ -1898,11 +1902,23 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   const labels={pending:'Pending',running:'Running',success:'Completed',failed:'Failed',unknown:'Unknown',rejected:'Rejected',cancelled:'Cancelled',not_started:'Not started'};
   for(let index=0;index<blocks.length;index++){
    const block=blocks[index];
-   const row=agentEl('div','agentchat-cer-progress-row');row.dataset.status=block.status;
+   const expandable=block.status==='running';
+   const expanded=expandable&&liveConsoleID===block.block.id;
+   const row=agentEl(expandable?'button':'div','agentchat-cer-progress-row');row.dataset.status=block.status;
+   if(expandable){
+    row.type='button';row.dataset.cerLiveToggle='true';row.setAttribute('aria-expanded',String(expanded));row.title=expanded?'Hide live console':'Show last 4 console lines';
+    row.onclick=()=>{liveConsoleID=expanded?'':block.block.id;showLive(current);if(liveConsoleID)schedulePoll(0);};
+   }
    const label=agentEl('span','agentchat-cer-progress-name','Block '+(index+1)+' · '+block.block.title);
    const detail=block.status==='running'?' · '+Math.floor((block.elapsed_ms||0)/1000)+'s':block.exit_code!==undefined&&block.exit_code!==null?' · exit '+block.exit_code:'';
    const status=agentEl('span','agentchat-cer-progress-state',(labels[block.status]||String(block.status))+detail);
+   if(expandable)label.textContent=(expanded?'▾ ':'▸ ')+label.textContent;
    row.append(label,status);live.append(row);
+   if(expanded){
+    const lines=current.live_console_block===block.block.id&&Array.isArray(current.live_console?.lines)?current.live_console.lines.slice(-4):null;
+    const panel=agentEl('pre','agentchat-cer-live-console',lines===null?'Waiting for live console…':lines.length?lines.join('\n'):'Waiting for output…');
+    live.append(panel);
+   }
   }
   if(!v)return;
   if(v.can_cancel&&!v.cancel_requested&&!autoIdentity(current)){
@@ -2145,7 +2161,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(hasUnsavedReview())body.append(agentEl('p','agentchat-info','Apply edited console review and notes before sending.'));
   notes.addEventListener('input',()=>{draft.note=notes.value;});
   body.append(send);
-  if(state.auto_batch_id){for(const b of body.querySelectorAll('button'))b.disabled=true;for(const el of body.querySelectorAll('input,textarea,select'))el.disabled=true;syncAutoControl();}
+  if(state.auto_batch_id){for(const b of body.querySelectorAll('button'))if(b.dataset.cerLiveToggle!=='true')b.disabled=true;for(const el of body.querySelectorAll('input,textarea,select'))el.disabled=true;syncAutoControl();}
   if((running||state.auto_batch_id)&&!busy)schedulePoll();
  }
  load();
