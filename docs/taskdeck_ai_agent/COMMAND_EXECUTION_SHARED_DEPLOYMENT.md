@@ -63,12 +63,11 @@ This capability is separate from the ordinary TaskDeck daemon and existing proje
 
 5. In the **non-root TaskDeck daemon** environment, explicitly set:
    ```ini
-   TASKDECK_COMMAND_REQUEST=1
    TASKDECK_SHARED_COMMAND_REQUEST=1
    TASKDECK_SHARED_CER_SOCKET=/run/taskdeck-cer/supervisor.sock
    ```
 
-   Both opt-ins are off by default. The client refuses root daemon UID, unsafe path/ownership, incorrect peer UID and missing binding. There is no local fallback. Shared owner reviews require a current authenticated browser binding and settings.read/files.read. Execution additionally needs terminal.create and terminal.control_own; SSH also needs ssh.use. Existing COLLECT/PATCH automatic grants do not confer CER approval. Send requires separate live provider admission and explicit confirmation.
+   The Shared supervisor deployment opt-in stays off by default. In Agent Chat, select the conversation and enable **Automation → Command execution request: ON**. The setting is saved per conversation and defaults OFF; the retired TASKDECK_COMMAND_REQUEST variable has no effect. Every Execute and Send still requires explicit approval. The client refuses root daemon UID, unsafe path/ownership, incorrect peer UID and missing binding. There is no local fallback. Shared owner reviews require a current authenticated browser binding and settings.read/files.read. Execution additionally needs terminal.create and terminal.control_own; SSH also needs ssh.use. Existing COLLECT/PATCH automatic grants do not confer CER approval. Send requires separate live provider admission and explicit confirmation.
 
 ## Lifecycle and limitations
 
