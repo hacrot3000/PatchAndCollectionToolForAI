@@ -80,10 +80,10 @@ func TestSharedExecutorPrivilegedFixture(t *testing.T){
  }
  run(22103,a.Binding.Owner,"printf 'must not execute\\n'","peer-denied")
  script:=func(own,other string)string{
-  return fmt.Sprintf("id -u; id -g; id -G; grep '^NoNewPrivs:' /proc/self/status; cat %q; for p in %q %q %q; do if cat \"$p\" >/dev/null 2>&1; then echo LEAK; exit 91; else echo DENIED; fi; done",own,other,rootSecret,daemonSecret)
+  return fmt.Sprintf("id -u; id -g; id -G; grep -E '^(NoNewPrivs|CapEff|CapAmb):' /proc/self/status; cat %q; for p in %q %q %q; do if cat \"$p\" >/dev/null 2>&1; then echo LEAK; exit 91; else echo DENIED; fi; done",own,other,rootSecret,daemonSecret)
  }
  out:=run(22100,a.Binding.Owner,script(aliceSecret,bobSecret),"success")
- for _,s:=range []string{"22101\\n22101\\n22101\\n","NoNewPrivs:","alice-fixture","DENIED\\nDENIED\\nDENIED"}{if !strings.Contains(out,s){t.Fatalf("wrong Alice receipt: %s",out)}}
+ for _,s:=range []string{"22101\\n22101\\n22101\\n","NoNewPrivs:\\t1","CapEff:\\t0000000000000000","CapAmb:\\t0000000000000000","alice-fixture","DENIED\\nDENIED\\nDENIED"}{if !strings.Contains(out,s){t.Fatalf("wrong Alice receipt: %s",out)}}
  if strings.Contains(out,"LEAK")||strings.Contains(out,"bob-fixture"){t.Fatal("cross-owner secret exposed")}
  out=run(22100,b.Binding.Owner,script(bobSecret,aliceSecret),"success")
  for _,s:=range []string{"22102\\n22102\\n22102\\n","bob-fixture","DENIED\\nDENIED\\nDENIED"}{if !strings.Contains(out,s){t.Fatalf("wrong Bob receipt: %s",out)}}
