@@ -627,7 +627,7 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	if statusCheck {
 		currentInstructions += " STATUS-ONLY CHECK: No function tool, text fallback, queue retirement, command, database operation, or proposal is allowed in this turn. Tools are deliberately omitted ONLY for this advisory question; this is NOT evidence that normal COLLECT is unavailable. If the next feasible step requires COLLECT in a normal turn, return NEEDS_CONTINUATION with that concrete read. Do not report BLOCKED merely because this question has no tools. Return only a single JSON object with status and next_action; a taskdeck-progress fence, json fence, plain fence or raw JSON is accepted. No other content."
 	}
-	if !statusCheck && !manualReceiptResend {
+	if !statusCheck && !manualReceiptResend && !autoResumeRejectedMessage {
 		currentInstructions += s.agentRetireKnownFailedPatches(r.Context(), &session, identity, "",
 			!resumeCollection && !autoResumeCollection && !autoRecoveredCollection && !autoResumePatchFeedback && len(runRecords)==0)
 		// Only fresh authorized requests may reconcile an exact archived
@@ -668,6 +668,11 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	requestNext := []agentchat.HistoryItem{next}
 	if manualReceiptResend {
 		requestNext[0].Content = resendWireText
+	}
+	if autoResumeRejectedMessage&&session.ProviderRun.Kind=="collection"{
+		var ok bool
+		failureProjection.History,requestNext,ok=agentCollectionResumeProjection(session,failureProjection.History,next)
+		if !ok{http.Error(w,"cannot project exact saved restart Collection receipt",409);return}
 	}
 	if autoResumeRejectedMessage&&session.ProviderRun.Kind=="ai_manifest"{
 		var ok bool
@@ -752,7 +757,10 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 	if manualReceiptResend {
 		session.AppendEvent("tool_receipt_resend", session.Status, req.ResendReceipt.CallID, req.ResendReceipt.SHA256)
 	}
-	if autoResumeRejectedMessage{session.AppendEvent("message_retry_new",session.Status,"",rejectedResumeID)}
+	if autoResumeRejectedMessage{
+		if agentRestartInterruptedInference(session){session.AppendEvent("restart_resume_new",session.Status,session.ProviderRun.CallID,rejectedResumeID)}
+		session.AppendEvent("message_retry_new",session.Status,"",rejectedResumeID)
+	}
 	session.Status = "requesting_ai"
 	session.AppendEvent("turn_started", "requesting_ai", "", "")
 	// Write the EXACT future request to private disk before publishing
