@@ -150,3 +150,22 @@ func(q MessageQueue) Next() (QueuedMessage,bool){
  for _,e:=range q.Entries{if e.State=="dispatching"{return QueuedMessage{},false}}
  return q.Entries[0],true
 }
+
+// AdmitMessageQueueTurn closes the race between Stop/promotion and PREPARED.
+// The existing canonical journal is the admission receipt; queue retirement
+// can be recovered without replay if a process dies between the two files.
+func(s *Store) AdmitMessageQueueTurn(x Session,owner string,expectedRevision uint64,queueID string,automatic bool)(Session,error){
+ var saved Session
+ err:=s.withLock(func()error{
+  current,e:=s.readLocked(x.ID);if e!=nil{return e}
+  if current.Owner!=owner||!s.matchesProject(current)||current.Revision!=expectedRevision{return ErrStaleRevision}
+  q,e:=s.readMessageQueueLocked(current);if e!=nil{return e}
+  reconcileMessageQueue(&q,current)
+  if queueID!=""{
+   if q.Paused||len(q.Entries)==0||q.Entries[0].ID!=queueID||q.Entries[0].State!="dispatching"||x.LastRequestKey!=queueID{return ErrStaleRevision}
+  }else if automatic&&!q.Paused&&len(q.Entries)>0{return ErrStaleRevision}
+  saved,e=s.saveSessionWithAdmissionLocked(x,expectedRevision,"",nil,owner)
+  return e
+ })
+ return saved,err
+}
