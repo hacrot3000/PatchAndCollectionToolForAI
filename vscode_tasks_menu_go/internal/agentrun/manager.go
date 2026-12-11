@@ -299,6 +299,7 @@ func (m *Manager) Stop(ctx context.Context, runID string) error {
 		m.mu.Unlock()
 		return os.ErrNotExist
 	}
+	if m.hasRunCommandJournal(record){m.mu.Unlock();return ErrCommandReview}
 	if record.Status == Completed || record.Status == Failed || record.Status == Stopped || record.Status == Interrupted {
 		m.mu.Unlock()
 		return errors.New("run is already terminal")
