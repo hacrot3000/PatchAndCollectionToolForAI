@@ -379,7 +379,7 @@ func (s *Server) runAgentAutoFeedback(ctx context.Context) {
 	}
 	for _, sess := range sessions {
 		if ctx.Err() != nil { return }
-		if sess.Owner != "local" || sess.Archived || !agentAutoFeedbackNeedsWork(sess) { continue }
+		if sess.Owner != "local" || sess.Archived || (!agentAutoFeedbackNeedsWork(sess)&&!agentMessageQueueNeedsWork(store,sess)) { continue }
 		s.processAgentAutoFeedbackSession(ctx, store, sess.ID)
 	}
 }
@@ -428,6 +428,8 @@ func (s *Server) processAgentAutoFeedbackSession(ctx context.Context, store *age
 	// Check exact user-authorized Native Patch/Collection receipt rules
 	// before advancing to the next unfinished milestone.
 	s.autoCheckTaskPlanOne(ctx,store,id)
+	// Explicit queued user messages take precedence over automatic continuation.
+	if s.agentMessageQueueWorker(ctx,store,id){return}
 	// A finished model turn is not an accepted whole plan. Continue only
 	// when the LOCAL user explicitly enabled automatic plan continuation.
 	s.autoContinueTaskPlanOne(ctx,store,id)
@@ -898,7 +900,7 @@ func (s *Server) scheduleAgentAutoFeedback(ctx context.Context) {
    // No provider worker is needed while this proposal is pending.
    continue
   }
-  if agentAutoFeedbackNeedsWork(sess){eligible=append(eligible,sess.ID)}
+  if agentAutoFeedbackNeedsWork(sess)||agentMessageQueueNeedsWork(store,sess){eligible=append(eligible,sess.ID)}
  }
  scope:=aiWorkspaceHash(s.Workspace)+":local"
  for _,id:=range agentAutoPatchWorkers.acquireFairBatch(scope,patchEligible){
