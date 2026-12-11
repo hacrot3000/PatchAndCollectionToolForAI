@@ -91,5 +91,5 @@ func ValidDatabasePermissionRecord(call ToolCallRecord,history []HistoryItem)boo
 // Only user-decision tools, never arbitrary non-Patch model output, may use
 // the normal once-only provider feedback delivery path.
 func ValidUserDecisionRecord(call ToolCallRecord,history []HistoryItem)bool{
- return call.Status=="done"&&(ValidAskUserRecord(call,history)||ValidDatabasePermissionRecord(call,history)||ValidAutomationPermissionRecord(call,history))
+ return call.Status=="done"&&(ValidAskUserRecord(call,history)||ValidDatabasePermissionRecord(call,history)||ValidAutomationPermissionRecord(call,history)||ValidCommandRequestRecord(call,history))
 }
