@@ -63,7 +63,7 @@ func testCERAutoBatch(t *testing.T,runMode,cancel bool){
  handler:=s.agentChatSessionItemAPI
  if runMode{
   handler=s.agentRunItemAPI
-  history:=[]agentchat.HistoryItem{{Type:"user",Content:"Propose reviewed checks",ParentTurnID:spec.ParentTurnID}}
+  history:=[]agentchat.HistoryItem{{Type:"user",Content:"propose the reviewed patch",ParentTurnID:spec.ParentTurnID}}
   if _,err=manager.Submit(spec,history);err!=nil{t.Fatal(err)}
   waitForAgentRunStatus(t,manager,spec.RunID,agentrun.WaitingTool)
  }else{
