@@ -192,7 +192,10 @@ func(s *Server) commandRequestExecute(store *agentchat.Store,x agentchat.Session
 		receipt=commandrequest.ExecutionReceipt{Status:commandrequest.NotStarted,EndedAt:time.Now().UTC(),Diagnostic:"prelaunch_refused"}
 		receipt.Console,_=receipt.Archive.Project(e.Block.Capture)
 	}
-	if runCtx!=nil&&runCtx.Err()!=nil{
+	// Atomically close the cancellation handle before checking the final
+	// stop state. A late cancel can no longer report success then race the
+	// next block's dispatch.
+	if finishActive!=nil&&finishActive(){
 		// Preserve confirmed exit/no-start evidence, but do not dispatch
 		// another block in the same batch after an explicit stop.
 		if receipt.Status!=commandrequest.Unknown{receipt.Diagnostic="cancel_requested"}
