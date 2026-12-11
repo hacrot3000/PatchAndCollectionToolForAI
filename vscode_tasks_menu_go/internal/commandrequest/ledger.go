@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"unicode/utf8"
+	"strings"
 	"time"
 )
 
@@ -32,6 +34,9 @@ type Entry struct {
 	EndedAt time.Time `json:"ended_at"`
 	ExitCode *int `json:"exit_code,omitempty"`
 	Console *ConsoleResult `json:"console,omitempty"`
+	Archive *ConsoleArchive `json:"archive,omitempty"`
+	ResultRedacted bool `json:"result_redacted,omitempty"`
+	ResultOmitted bool `json:"result_omitted,omitempty"`
 	Note string `json:"note,omitempty"`
 	UnknownAcknowledged bool `json:"unknown_acknowledged,omitempty"`
 }
@@ -129,6 +134,48 @@ func(l *Ledger) Finish(id string,live Scope,rev uint64,status Status,exit *int,c
 	e.Status=status;e.EndedAt=now.UTC();l.Revision++;return nil
 }
 
+// FinishReceipt persists the private capture windows alongside the initial
+// projection. Changing the outbound console later never grants execution.
+func(l *Ledger) FinishReceipt(id string,live Scope,rev uint64,r ExecutionReceipt)error{
+	e,err:=l.entry(id,live,rev);if err!=nil{return err}
+	if err=r.Archive.Validate();err!=nil{return err}
+	projection,err:=r.Archive.Project(e.Block.Capture);if err!=nil{return err}
+	if projection!=r.Console{return errors.New("receipt projection mismatch")}
+	if err=l.Finish(id,live,rev,r.Status,r.ExitCode,&projection,r.EndedAt);err!=nil{return err}
+	a:=r.Archive
+	a.Head=append([]ConsoleLine(nil),a.Head...)
+	a.Tail=append([]ConsoleLine(nil),a.Tail...)
+	e.Archive=&a
+	return nil
+}
+
+// ReviewConsole derives output from the retained archive. Redaction is
+// omission-only: selected literal strings are replaced by a fixed marker.
+// No arbitrary synthetic output can be represented as executor evidence.
+// A nil archive cannot be used to invent a new result.
+func(l *Ledger) ReviewConsole(id string,live Scope,rev uint64,spec Capture,redact []string,omit bool,note string)error{
+	e,err:=l.entry(id,live,rev);if err!=nil{return err}
+	switch e.Status{
+	case Success,Failed,Cancelled,NotStarted,Unknown:
+	default:return errors.New("block has no completed console")
+	}
+	if e.Archive==nil{return errors.New("console archive unavailable")}
+	if note!=""&&!validText(note,MaxNoteBytes){return errors.New("invalid note")}
+	if len(redact)>64{return errors.New("too many redactions")}
+	p,err:=e.Archive.Project(spec);if err!=nil{return err}
+	redacted:=false
+	for _,literal:=range redact{
+		if literal==""||len(literal)>4096||!utf8.ValidString(literal)||strings.ContainsAny(literal,"\x00\r\n"){return errors.New("invalid redaction")}
+		if strings.Contains(p.Console,literal){
+			p.Console=strings.ReplaceAll(p.Console,literal,"[REDACTED]")
+			redacted=true
+		}
+		if len(p.Console)>2*MaxConsoleBytes{return errors.New("redacted console exceeds limit")}
+	}
+	e.Console=&p;e.ResultRedacted=redacted;e.ResultOmitted=omit;e.Note=note
+	l.Revision++;return nil
+}
+
 // Recover is for restart reconciliation only, not a retry path. Without an
 // authoritative receipt a previously RUNNING process has unknown outcome.
 func(l *Ledger) Recover(now time.Time)bool{
@@ -156,6 +203,8 @@ type Result struct {
 	ExitCode *int `json:"exit_code,omitempty"`
 	DurationMS int64 `json:"duration_ms,omitempty"`
 	Console *ConsoleResult `json:"capture,omitempty"`
+	ConsoleRedacted bool `json:"console_redacted,omitempty"`
+	ConsoleOmitted bool `json:"console_omitted,omitempty"`
 	Note string `json:"note,omitempty"`
 }
 
@@ -183,7 +232,9 @@ func(l *Ledger) Preview(note string)(Submission,error){
 			r.ReviewedScript=e.Block.Script
 			if e.Status==Success||e.Status==Failed{r.ExecutedScript=e.Block.Script}
 			if e.ExitCode!=nil{v:=*e.ExitCode;r.ExitCode=&v}
-			if e.Console!=nil{v:=*e.Console;r.Console=&v}
+			if e.Console!=nil&&!e.ResultOmitted{v:=*e.Console;r.Console=&v}
+			r.ConsoleRedacted=e.ResultRedacted
+			r.ConsoleOmitted=e.ResultOmitted
 			if !e.StartedAt.IsZero()&&!e.EndedAt.Before(e.StartedAt){r.DurationMS=e.EndedAt.Sub(e.StartedAt).Milliseconds()}
 		}
 		p.Results=append(p.Results,r)
