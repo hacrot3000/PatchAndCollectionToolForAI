@@ -197,7 +197,9 @@ func (s *Server) agentBuildSelectionPayload(x agentchat.Session, p agentchat.Pro
 		EnableAskUserTool:        tools && x.Owner == "local" && !s.Config.SharedServerEnabled,
 		EnableDatabaseTools:      tools && s.agentDatabaseToolsAvailable(x),
 		NativeCollectionContract: agentInstalledCollectionContract(s.Workspace)}
-	s.commandRequestConfigure(x,&c,tools)
+	cerNative:=tools
+	if s.Config.SharedServerEnabled{cerNative=m.ToolCalling&&s.agentToolCapabilityVerified(x.Owner,p,m)}
+	s.commandRequestConfigure(x,&c,cerNative)
 	if c.EnableAskUserTool&&!strings.Contains(c.Instructions,agentchat.AutomationPermissionInstructions){c.Instructions+=" "+agentchat.AutomationPermissionInstructions}
 	if c.EnableDatabaseTools&&!strings.Contains(c.Instructions,agentdb.Instructions){c.Instructions+=" "+agentdb.Instructions}
 	body, e := agentBuildContextRequest(projection, m, p, c)
