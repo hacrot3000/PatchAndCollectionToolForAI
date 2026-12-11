@@ -42,6 +42,8 @@ type Entry struct {
 	ResultOmitted bool `json:"result_omitted,omitempty"`
 	Note string `json:"note,omitempty"`
 	UnknownAcknowledged bool `json:"unknown_acknowledged,omitempty"`
+	Diagnostic string `json:"diagnostic,omitempty"`
+	ReviewedCapture *Capture `json:"reviewed_capture,omitempty"`
 }
 
 type Ledger struct {
@@ -55,6 +57,8 @@ type Ledger struct {
 func sameRequest(a,b Scope) bool {
 	a.TargetRevision=""
 	b.TargetRevision=""
+	a.TargetLabel=""
+	b.TargetLabel=""
 	return a==b
 }
 
@@ -149,6 +153,7 @@ func(l *Ledger) FinishReceipt(id string,live Scope,rev uint64,r ExecutionReceipt
 	a.Head=append([]ConsoleLine(nil),a.Head...)
 	a.Tail=append([]ConsoleLine(nil),a.Tail...)
 	e.Archive=&a
+	e.Diagnostic=r.Diagnostic
 	return nil
 }
 
@@ -176,6 +181,7 @@ func(l *Ledger) ReviewConsole(id string,live Scope,rev uint64,spec Capture,redac
 		if len(p.Console)>2*MaxConsoleBytes{return errors.New("redacted console exceeds limit")}
 	}
 	e.Console=&p;e.ResultRedacted=redacted;e.ResultOmitted=omit;e.Note=note
+	e.ReviewedCapture=&spec
 	l.Revision++;return nil
 }
 
@@ -185,7 +191,7 @@ func(l *Ledger) Recover(now time.Time)bool{
 	changed:=false
 	for i:=range l.Entries{
 		e:=&l.Entries[i]
-		if e.Status==Running{e.Status=Unknown;e.EndedAt=now.UTC();changed=true}
+		if e.Status==Running{e.Status=Unknown;e.Diagnostic="orphaned_execution";e.EndedAt=now.UTC();changed=true}
 	}
 	if changed{l.Revision++}
 	return changed
