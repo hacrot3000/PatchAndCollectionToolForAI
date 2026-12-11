@@ -1848,11 +1848,11 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  const live=agentEl('div','agentchat-cer-progress');
  function schedulePoll(){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,1200);}
  async function pollExecution(){
-  pollTimer=null;if(!box.isConnected)return;
+  pollTimer=null;if(sent||!box.isConnected)return;
   const generation=loadGeneration;
   try{
    const current=await agentApp.jsonFetch(endpoint);
-   if(!box.isConnected||generation!==loadGeneration)return;
+   if(sent||!box.isConnected||generation!==loadGeneration)return;
    pollFailures=0;showLive(current);
    if(executionPending||current.auto_batch_id||current.blocks.some(v=>v.status==='running')){if(!busy){state=current;draw();}schedulePoll();}
    else if(!busy){state=current;draw();}
@@ -1966,7 +1966,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(executionPending){if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}void pollExecution();}
    const result=await resultPromise;
    if(auto&&!Array.isArray(result?.blocks)){
-    sent=true;live.replaceChildren();notice.textContent='Results submitted.';agentCommandRequestDrafts.delete(key);
+    sent=true;loadGeneration++;live.replaceChildren();notice.textContent='Results submitted.';agentCommandRequestDrafts.delete(key);
     if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
     return;
    }
