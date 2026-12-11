@@ -1067,6 +1067,7 @@ func (s *Store) Rename(id, owner, title string, observedRevision uint64) (Sessio
 // journal if deleted. Finished Patch calls may still have feedback pending:
 // deleting that completed work is allowed, without re-running or delivering.
 func HasUnresolvedWork(x Session) bool {
+	if CommandRequestAwaitingOwner(x){return true}
 	if x.Status == "requesting_ai" || x.Status == "tool_queuing" {
 		return true
 	}
@@ -1095,7 +1096,7 @@ func (s *Store) Delete(id, owner string, expectedRevision uint64) error {
 			return ErrStaleRevision
 		}
 		if HasUnresolvedWork(x) {
-			return errors.New("conversation contains an active or unresolved Patch operation")
+			return errors.New("conversation contains an active or unresolved tool operation")
 		}
 		if err := os.Remove(s.file(id)); err != nil {
 			return err
@@ -1105,6 +1106,12 @@ func (s *Store) Delete(id, owner string, expectedRevision uint64) error {
 		}
 		if err := os.Remove(s.providerRunFile(id)); err != nil && !os.IsNotExist(err) {
 			return err
+		}
+		// Remove only this resolved conversation's private CER journals.
+		commandJournals, err := filepath.Glob(filepath.Join(s.dir, id+".cer.*.json"))
+		if err != nil { return err }
+		for _, path := range commandJournals {
+			if err = os.Remove(path); err != nil && !os.IsNotExist(err) { return err }
 		}
 		// Response checkpoints are private conversation evidence. Explicit
 		// owner deletion must remove failed as well as committed run files.
