@@ -70,7 +70,9 @@ func runCERView(j agentrun.CommandRequestJournal)agentchat.CommandRequestJournal
  return agentchat.CommandRequestJournal{ArgumentsSHA256:j.Binding.ArgumentsSHA256,Ledger:j.Ledger,SealedResult:j.SealedResult}
 }
 func(s *Server) runCERExecute(ctx context.Context,c runCERContext,j agentrun.CommandRequestJournal,id,digest string)(agentrun.CommandRequestJournal,error){
- if !c.enabled{return j,agentrun.ErrCommandReview}
+ live,err:=s.resolveRunCER(ctx,c.base.Owner,c.binding.RunID,c.binding.CallID)
+ if err!=nil||!live.enabled||live.binding!=c.binding{return j,agentrun.ErrCommandReview}
+ c=live
  e,ok:=commandRequestEntry(runCERView(j),id);if !ok{return j,agentrun.ErrCommandReview}
  if err:=s.sharedCERAdmission(ctx,c.base.Owner,e.Block.Target);err!=nil{return j,err}
  t:=s.commandRequestResolve(c.base,e.Block)
