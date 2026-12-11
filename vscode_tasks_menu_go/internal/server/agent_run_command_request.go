@@ -102,8 +102,6 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
  if actual!=owner{http.Error(w,"owner mismatch",403);return}
  ctx:=s.agentServerContextForRequest(r.Context())
  if r.Method!=http.MethodGet&&r.Method!=http.MethodPost||cancel&&r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
- c,err:=s.resolveRunCER(r.Context(),owner,runID,callID)
- if err!=nil{http.Error(w,"run command review unavailable",409);return}
  if cancel{
   var a struct{
    Revision uint64 `json:"revision"`
@@ -111,16 +109,25 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
    BlockID string `json:"block_id"`
    ApprovalDigest string `json:"approval_digest"`
    ConfirmCancel bool `json:"confirm_cancel"`
+   BatchID string `json:"batch_id,omitempty"`
   }
   d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));d.DisallowUnknownFields()
   var extra any
   if d.Decode(&a)!=nil||d.Decode(&extra)!=io.EOF||!a.ConfirmCancel{http.Error(w,"explicit cancel required",400);return}
+  if a.BatchID!=""{
+   if !cerAutoID.MatchString(a.BatchID)||a.BlockID!=""||a.ApprovalDigest!=""{http.Error(w,"invalid batch cancellation",400);return}
+   writeJSON(w,200,map[string]any{"auto_batch_phase":s.cerAutoCancel(s.cerAutoKey(owner,"run",runID,callID),a.BatchID,a.ArgumentsSHA256)});return
+  }
+  c,err:=s.resolveRunCER(r.Context(),owner,runID,callID)
+  if err!=nil{http.Error(w,"run command review unavailable",409);return}
   j,err:=c.manager.ReadRunCommandRequest(c.binding)
   if err!=nil||j.Ledger.Revision!=a.Revision||j.Binding.ArgumentsSHA256!=a.ArgumentsSHA256{http.Error(w,"review changed",409);return}
   e,ok:=commandRequestEntry(runCERView(j),a.BlockID)
   if !ok||e.Status!=commandrequest.Running||e.ApprovalDigest!=a.ApprovalDigest||!s.cerCancel(e){http.Error(w,"exact active command unavailable",409);return}
   writeJSON(w,200,map[string]any{"cancel_requested":true});return
  }
+ c,err:=s.resolveRunCER(r.Context(),owner,runID,callID)
+ if err!=nil{http.Error(w,"run command review unavailable",409);return}
  if r.Method==http.MethodGet{
   if j,err:=c.manager.ReadRunCommandRequest(c.binding);err==nil{
    recover:=false
@@ -161,6 +168,7 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
  if drift{sealScope.Generation=j.Ledger.Entries[0].Scope.Generation}
  e,found:=commandRequestEntry(runCERView(j),a.BlockID)
  var auto *cerAutoBatch
+ var finishAuto func()
  var stoppedByCommand bool
  switch a.Action{
  case "edit","reject","review_console","ack_unknown":
@@ -194,9 +202,8 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
   if a.Action=="execute_all_send"{
    if !a.ConfirmExternal||s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"explicit execution and provider consent required",403);return}
    if _,e:=s.agentRunRequestAdmission(r.Context(),owner);e!=nil{http.Error(w,"provider admission unavailable",403);return}
-   var finish func()
-   ctx,auto,finish,err=s.cerAutoStart(ctx,s.cerAutoKey(owner,"run",runID,callID),a.BatchID,a.ArgumentsSHA256)
-   if err!=nil{http.Error(w,"auto batch unavailable",409);return};defer finish()
+   ctx,auto,finishAuto,err=s.cerAutoStart(ctx,s.cerAutoKey(owner,"run",runID,callID),a.BatchID,a.ArgumentsSHA256)
+   if err!=nil{http.Error(w,"auto batch unavailable",409);return};defer finishAuto()
   }
   for _,e:=range pending{
    if auto.stopped(){break}
@@ -262,5 +269,6 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
  
  }
  if err!=nil{http.Error(w,"run review refused or persistence uncertain; refresh",409);return}
+ if finishAuto!=nil{finishAuto()}
  view()
 }
