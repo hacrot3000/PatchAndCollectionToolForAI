@@ -1842,6 +1842,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  notice.setAttribute('role','status');
  box.append(notice,body);
  let state=null,busy=false,sent=false,executionPending=false,pollTimer=null,loadGeneration=0,pollFailures=0;
+ let autoControl=null,localBatch=null,cancelWanted=false,cancelBusy=false,cancelPhase='';
  const live=agentEl('div','agentchat-question-actions');box.insertBefore(live,body);
  function schedulePoll(){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(pollExecution,1200);}
  async function pollExecution(){
@@ -1851,7 +1852,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    const current=await agentApp.jsonFetch(endpoint);
    if(!box.isConnected||generation!==loadGeneration)return;
    pollFailures=0;showLive(current);
-   if(executionPending||current.blocks.some(v=>v.status==='running'))schedulePoll();
+   if(executionPending||current.auto_batch_id||current.blocks.some(v=>v.status==='running')){if(!busy){state=current;draw();}schedulePoll();}
    else if(!busy){state=current;draw();}
   }catch(e){
    if(!box.isConnected)return;
@@ -1859,12 +1860,34 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    else{notice.textContent='Live status unavailable. The execution may still be running; refresh to reconcile. Do not submit the script again.';}
   }
  }
+ function autoIdentity(current=state){return current?.auto_batch_id||localBatch?.id||'';}
+ function autoPhase(current=state){return cancelPhase||current?.auto_batch_phase||'running';}
+ async function cancelAuto(current=state){
+  const id=autoIdentity(current);if(!id||cancelBusy||['cancelled','sending','too_late'].includes(autoPhase(current)))return;
+  cancelWanted=true;cancelBusy=true;
+  if(autoControl){autoControl.textContent='Cancelling auto-send…';autoControl.disabled=true;}
+  try{
+   const result=await agentApp.jsonFetch(endpoint+'-cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch_id:id,arguments_sha256:current?.arguments_sha256||localBatch?.digest,confirm_cancel:true})});
+   if(result.auto_batch_phase==='cancelled'){cancelPhase='cancelled';notice.textContent='Auto-send cancelled. The current command will finish; remaining blocks will not execute.';}
+   else if(result.auto_batch_phase==='too_late'){cancelPhase='too_late';notice.textContent='Results are already being sent; cancellation is too late.';}
+   else if(result.auto_batch_phase==='not_active'&&!localBatch){cancelPhase='too_late';notice.textContent='Batch already finished; cancellation had no effect.';}
+  }catch(e){notice.textContent='Cancel request failed: '+String(e?.message||e);cancelWanted=false;}
+  finally{cancelBusy=false;syncAutoControl(current);if(localBatch||current?.auto_batch_id)schedulePoll();}
+ }
+ function syncAutoControl(current=state){
+  if(!autoControl||!autoIdentity(current))return;
+  const phase=autoPhase(current);
+  autoControl.textContent=phase==='cancelled'?'Auto-send cancelled — finishing current block':phase==='sending'||phase==='too_late'?'Sending results…':cancelBusy||cancelWanted?'Cancelling auto-send…':'Cancel auto-send';
+  autoControl.disabled=cancelBusy||cancelWanted||phase!=='running';
+ }
  function showLive(current){
+  syncAutoControl(current);
+  if(cancelWanted&&!cancelBusy&&!cancelPhase&&current.auto_batch_id&&current.auto_batch_id===autoIdentity(current))void cancelAuto(current);
   live.replaceChildren();
   const v=current.blocks.find(v=>v.status==='running');
   if(!v)return;
   live.append(agentEl('span','agentchat-tool-summary',v.block.title+' · '+Math.floor((v.elapsed_ms||0)/1000)+'s'+(v.cancel_requested?' · cancellation requested':'')));
-  if(v.can_cancel&&!v.cancel_requested){
+  if(v.can_cancel&&!v.cancel_requested&&!autoIdentity(current)){
    const stop=agentButton('Cancel running command',async()=>{
     if(!window.confirm('Request cancellation of this command? Remote or detached processes may continue. Remaining batch blocks will not be launched after cancellation is observed.'))return;
     stop.disabled=true;
@@ -1884,11 +1907,14 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   catch(e){notice.textContent=String(e?.message||e);body.replaceChildren(agentButton('Refresh request',()=>load()));}
  }
  async function action(a){
-  if(busy||sent||!state||agentActive!==session.id||(!run&&agentSessionBusy(session.id)))return;
+  if(busy||sent||!state||state.auto_batch_id||agentActive!==session.id||(!run&&agentSessionBusy(session.id)))return;
   busy=true;loadGeneration++;
-  executionPending=a.action==='execute'||a.action==='execute_all';
+  const auto=a.action==='execute_all_send';
+  if(auto){localBatch={id:a.batch_id,digest:state.arguments_sha256};cancelWanted=false;cancelPhase='';}
+  executionPending=a.action==='execute'||a.action==='execute_all'||auto;
   if(executionPending)schedulePoll();
   for(const b of body.querySelectorAll('button'))b.disabled=true;
+  if(auto){for(const el of body.querySelectorAll('input,textarea,select'))el.disabled=true;syncAutoControl();}
   notice.textContent=a.action.startsWith('execute')?'Executing approved script(s). The server retains execution if this tab closes.':'Saving review…';
   try{
    if(a.action==='send'){
@@ -1915,17 +1941,25 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
     return;
    }
-   state=await request(a);
+   const result=await request(a);
+   if(auto&&!Array.isArray(result?.blocks)){
+    sent=true;notice.textContent='Results submitted.';agentCommandRequestDrafts.delete(key);
+    if(agentActive===session.id){if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}
+    return;
+   }
+   state=result;
+   if(auto){localBatch=null;cancelWanted=false;cancelPhase='';}
    if(a.action==='edit')draft.scripts.delete(a.block_id);
    if(a.action==='review_console')draft.reviews.delete(a.block_id);
    if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);
    executionPending=false;loadGeneration++;busy=false;draw();
   }catch(e){
+   if(auto){localBatch=null;cancelWanted=false;cancelPhase='';}
    notice.textContent=String(e?.message||e);
    try{state=await agentApp.jsonFetch(endpoint);busy=false;draw();notice.textContent=String(e?.message||e);}
    catch{body.replaceChildren(agentButton('Refresh request',()=>load()));}
-   if(a.action==='send'&&agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
-  }finally{busy=false;executionPending=false;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(state?.blocks?.some(v=>v.status==='running'))schedulePoll();}
+   if((a.action==='send'||auto)&&agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
+  }finally{busy=false;executionPending=false;localBatch=null;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(!sent&&(state?.auto_batch_id||state?.blocks?.some(v=>v.status==='running')))schedulePoll();}
  }
  function draw(){
   if(!state||sent)return;
@@ -2016,6 +2050,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    field.append(controls);body.append(field);
   }
   const batch=agentEl('div','agentchat-question-actions');
+  autoControl=null;
   if(pending.length&&!state.sealed){
    const all=agentButton('Execute all pending',()=>{
     if([...body.querySelectorAll('textarea')].some(t=>t.dataset.cerDirty==='true'))return;
@@ -2036,6 +2071,21 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   const notes=agentEl('textarea');notes.rows=4;notes.value=draft.note;notes.readOnly=!!state.sealed;notes.placeholder='Additional notes for AI';
   const noteLabel=agentEl('label','agentchat-question-text','Additional notes');noteLabel.append(notes);body.append(noteLabel);
   const hasUnsavedReview=()=>[...body.querySelectorAll('[data-cer-review-dirty]')].some(n=>n.dataset.cerReviewDirty==='true');
+  if(pending.length&&!state.sealed||state.auto_batch_id){
+   const canAuto=()=>!running&&!state.sealed&&pending.length>0&&pending.every(v=>v.can_execute)&&![...body.querySelectorAll('textarea[data-cer-script]')].some(t=>t.dataset.cerDirty==='true')&&!hasUnsavedReview();
+   autoControl=agentButton('Execute all & send after finish',()=>{
+    if(autoIdentity())return cancelAuto();
+    if(busy||sent||!canAuto())return;
+    const id=globalThis.crypto?.randomUUID?.()||('batch-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'0000000000000000');
+    return action({action:'execute_all_send',batch_id:id,confirm_execution:true,confirm_external:true,review_digests:Object.fromEntries(pending.map(v=>[v.block.id,v.review_digest])),note:draft.note});
+   });
+   autoControl.dataset.cerOutbound='true';
+   autoControl.title='Execute all approved pending blocks, then send captured results and notes to the AI without another confirmation. Cancel stops unstarted blocks and auto-send, not the current command.';
+   autoControl.disabled=!canAuto();
+   const updateAuto=()=>{if(!autoIdentity())autoControl.disabled=!canAuto();};
+   for(const el of body.querySelectorAll('input,textarea,select')){el.addEventListener('input',updateAuto);el.addEventListener('change',updateAuto);}
+   batch.append(autoControl);
+  }
   const unknown=blocks.filter(v=>v.status==='unknown'&&!v.unknown_acknowledged);
   const hasResult=blocks.some(v=>!['pending','running'].includes(v.status));
   const canFinalize=!state.sealed&&!running&&hasResult&&(pending.length+unknown.length)>0;
@@ -2055,7 +2105,8 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(hasUnsavedReview())body.append(agentEl('p','agentchat-info','Apply edited console review and notes before sending.'));
   notes.addEventListener('input',()=>{draft.note=notes.value;});
   body.append(send);
-  if(running&&!busy)schedulePoll();
+  if(state.auto_batch_id){for(const b of body.querySelectorAll('button'))b.disabled=true;for(const el of body.querySelectorAll('input,textarea,select'))el.disabled=true;syncAutoControl();}
+  if((running||state.auto_batch_id)&&!busy)schedulePoll();
  }
  load();
  return box;
