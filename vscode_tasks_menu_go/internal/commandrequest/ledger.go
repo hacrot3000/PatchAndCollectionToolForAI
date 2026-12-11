@@ -18,6 +18,7 @@ const (
 	Failed Status = "failed"
 	Rejected Status = "rejected"
 	Cancelled Status = "cancelled"
+	NotStarted Status = "not_started"
 	Unknown Status = "unknown"
 )
 
@@ -116,7 +117,7 @@ func(l *Ledger) Finish(id string,live Scope,rev uint64,status Status,exit *int,c
 		if exit==nil||*exit!=0{return errors.New("success requires exit zero")}
 	case Failed:
 		if exit==nil||*exit==0{return errors.New("failure requires nonzero exit")}
-	case Cancelled,Unknown:
+	case Cancelled,Unknown,NotStarted:
 		if exit!=nil{return errors.New("uncertain or cancelled execution cannot claim an exit status")}
 	default:return errors.New("invalid terminal status")
 	}
@@ -151,6 +152,7 @@ type Result struct {
 	Target Target `json:"target"`
 	Status Status `json:"status"`
 	ExecutedScript string `json:"executed_script,omitempty"`
+	ReviewedScript string `json:"reviewed_script,omitempty"`
 	ExitCode *int `json:"exit_code,omitempty"`
 	DurationMS int64 `json:"duration_ms,omitempty"`
 	Console *ConsoleResult `json:"capture,omitempty"`
@@ -171,14 +173,15 @@ func(l *Ledger) Preview(note string)(Submission,error){
 	if note!=""&&!validText(note,MaxNoteBytes){return p,errors.New("invalid note")}
 	for _,e:=range l.Entries {
 		switch e.Status {
-		case Success,Failed,Rejected,Cancelled:
+		case Success,Failed,Rejected,Cancelled,NotStarted:
 		case Unknown:
 			if !e.UnknownAcknowledged{return p,errors.New("unknown execution must be reconciled or acknowledged")}
 		default:return p,errors.New("request has unresolved blocks")
 		}
 		r:=Result{ID:e.Block.ID,Target:e.Block.Target,Status:e.Status,Note:e.Note}
 		if e.Status!=Rejected{
-			r.ExecutedScript=e.Block.Script
+			r.ReviewedScript=e.Block.Script
+			if e.Status==Success||e.Status==Failed{r.ExecutedScript=e.Block.Script}
 			if e.ExitCode!=nil{v:=*e.ExitCode;r.ExitCode=&v}
 			if e.Console!=nil{v:=*e.Console;r.Console=&v}
 			if !e.StartedAt.IsZero()&&!e.EndedAt.Before(e.StartedAt){r.DurationMS=e.EndedAt.Sub(e.StartedAt).Milliseconds()}
