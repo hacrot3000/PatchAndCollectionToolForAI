@@ -1792,9 +1792,27 @@ function renderAgentAutomationPermission(session,item,record,box){
 // CER is a distinct owner-review tool. Never interpret arbitrary Markdown
 // as a command and never use native PATCH controls for these blocks.
 const agentCommandRequestDrafts=new Map();
-function renderAgentCommandRequest(session,item,record,box,run=null){
+// Focus each newly actionable review once, after the asynchronous card
+// has actually rendered. Polling must not repeatedly steal the scroll.
+const agentCommandReviewSeen=new Set();
+function agentCommandReviewKey(session,item,run=null){
  const ownerScope=[session.owner||'',session.project_id||'',session.workspace||'',agentApp.currentUser?.project_id||'',agentApp.currentUser?.user_id||''];
- const key=JSON.stringify([...ownerScope,session.id,run?.spec.run_id||'',run?.spec.attempt_id||'',run?.spec.context_snapshot_id||'',item.call_id]);
+ return JSON.stringify([...ownerScope,session.id,run?.spec.run_id||'',run?.spec.attempt_id||'',run?.spec.context_snapshot_id||'',item.call_id]);
+}
+function agentFocusCommandReview(session,key,box,run){
+ if(agentCommandReviewSeen.has(key))return;
+ const focus=()=>{
+  if(agentActive!==session.id||!box.isConnected||agentCommandReviewSeen.has(key))return;
+  if(run&&typeof agentStatusDetails!=='undefined')agentStatusDetails.open=true;
+  if(typeof box.scrollIntoView!=='function')return;
+  box.scrollIntoView({block:'start',inline:'nearest',behavior:'auto'});
+  agentCommandReviewSeen.add(key);
+  if(agentCommandReviewSeen.size>256)agentCommandReviewSeen.delete(agentCommandReviewSeen.values().next().value);
+ };
+ if(typeof requestAnimationFrame==='function')requestAnimationFrame(focus);else focus();
+}
+function renderAgentCommandRequest(session,item,record,box,run=null){
+ const key=agentCommandReviewKey(session,item,run);
  const endpoint=(run?'/api/agent/runs/'+encodeURIComponent(run.spec.run_id):'/api/agent/sessions/'+encodeURIComponent(session.id))+'/tools/'+encodeURIComponent(item.call_id)+'/command-request';
  box.append(agentEl('strong','','Command Execution Request'));
  if(record?.status==='rejected'){
@@ -1862,7 +1880,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  });
  async function load(){
   const generation=++loadGeneration;pollFailures=0;
-  try{const next=await agentApp.jsonFetch(endpoint);if(generation!==loadGeneration)return;state=next;draw();}
+  try{const next=await agentApp.jsonFetch(endpoint);if(generation!==loadGeneration)return;state=next;draw();agentFocusCommandReview(session,key,box,run);}
   catch(e){notice.textContent=String(e?.message||e);body.replaceChildren(agentButton('Refresh request',()=>load()));}
  }
  async function action(a){
@@ -1920,21 +1938,28 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   for(const v of blocks){
    const b=v.block,field=agentEl('fieldset','agentchat-question');
    field.append(agentEl('legend','',b.title+' · '+v.status),agentEl('p','agentchat-tool-summary',v.target_label+' · '+b.shell+' · '+b.timeout_seconds+'s'));
-   const script=agentEl('textarea');script.rows=Math.min(18,Math.max(4,String(b.script).split('\n').length));script.dataset.cerScript=b.id;
+   const script=agentEl('textarea');script.rows=Math.min(24,Math.max(5,String(b.script).split('\n').length+1));script.spellcheck=false;script.style.fontFamily='monospace';script.style.whiteSpace='pre';script.wrap='off';script.dataset.cerScript=b.id;
    script.value=v.status==='pending'?(draft.scripts.get(b.id)?.value??b.script):b.script;
-   script.dataset.cerDirty=String(script.value!==b.script);
+   const stopOnError=agentEl('input');stopOnError.type='checkbox';stopOnError.checked=v.status==='pending'?(draft.scripts.get(b.id)?.stopOnError??!!b.stop_on_error):!!b.stop_on_error;
+   stopOnError.disabled=v.status!=='pending'||state.sealed||state.workspace_generation_changed||running;
+   const policyLabel=agentEl('label','agentchat-question-text','');policyLabel.append(stopOnError,agentEl('span','',' Stop on error (dependent commands)'));
+   field.append(policyLabel,agentEl('p','agentchat-tool-summary','Unchecked: run sequentially in one shell session, retaining variables, exports and working directory. Checked: shell -e stops on unhandled command errors.'));
+   const dirty=()=>script.value!==b.script||stopOnError.checked!==!!b.stop_on_error;
+   script.dataset.cerDirty=String(dirty());
    script.readOnly=v.status!=='pending'||state.sealed||state.workspace_generation_changed;
    const label=agentEl('label','agentchat-question-text','Reviewed shell script');label.append(script);field.append(label);
    const controls=agentEl('div','agentchat-question-actions');
    if(v.status==='pending'&&!state.sealed){
-    const save=agentButton('Save edited script',()=>action({action:'edit',block_id:b.id,edited_block:{...b,script:script.value}}));
+    const save=agentButton('Save edited script',()=>action({action:'edit',block_id:b.id,edited_block:{...b,script:script.value,stop_on_error:stopOnError.checked}}));
     const execute=agentButton('Execute',()=>{
-     if(script.value!==b.script)return;
-     if(window.confirm('Execute this exact reviewed script once on '+v.target_label+'?'))action({action:'execute',block_id:b.id,review_digest:v.review_digest,confirm_execution:true});
+     if(dirty())return;
+     if(window.confirm('Execute this exact reviewed script once on '+v.target_label+'? Mode: '+(b.stop_on_error?'Stop on error':'Sequential, continue on ordinary errors')))action({action:'execute',block_id:b.id,review_digest:v.review_digest,confirm_execution:true});
     });
-    save.disabled=script.value===b.script||running||state.workspace_generation_changed;
-    execute.disabled=script.value!==b.script||!v.can_execute||running;
-    script.addEventListener('input',()=>{draft.scripts.set(b.id,{value:script.value});script.dataset.cerDirty=String(script.value!==b.script);save.disabled=script.value===b.script||running||state.workspace_generation_changed;execute.disabled=script.value!==b.script||!v.can_execute||running;});
+    save.disabled=!dirty()||running||state.workspace_generation_changed;
+    execute.disabled=dirty()||!v.can_execute||running;
+    const changed=()=>{draft.scripts.set(b.id,{value:script.value,stopOnError:stopOnError.checked});script.dataset.cerDirty=String(dirty());save.disabled=!dirty()||running||state.workspace_generation_changed;execute.disabled=dirty()||!v.can_execute||running;};
+    script.addEventListener('input',changed);stopOnError.addEventListener('input',changed);stopOnError.addEventListener('change',changed);
+    stopOnError.dataset.cerPolicy=b.id;
     controls.append(save,execute,agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:''})));
     if(!v.can_execute)field.append(agentEl('p','agentchat-info','Execution disabled, target unavailable or changed. Reject and request a fresh proposal.'));
     if(v.current_target_label)field.append(agentEl('p','agentchat-info','Current target (not approved): '+v.current_target_label));
@@ -1994,7 +2019,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(pending.length&&!state.sealed){
    const all=agentButton('Execute all pending',()=>{
     if([...body.querySelectorAll('textarea')].some(t=>t.dataset.cerDirty==='true'))return;
-    const desc=pending.map(v=>v.block.title+' → '+v.target_label).join('\n');
+    const desc=pending.map(v=>v.block.title+' → '+v.target_label+' · '+(v.block.stop_on_error?'Stop on error':'Sequential')).join('\n');
     if(window.confirm('Execute all '+pending.length+' reviewed blocks sequentially?\n'+desc)){
      action({action:'execute_all',confirm_execution:true,review_digests:Object.fromEntries(pending.map(v=>[v.block.id,v.review_digest]))});
     }
@@ -2002,7 +2027,9 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    all.disabled=running||pending.some(v=>!v.can_execute)||[...body.querySelectorAll('textarea[data-cer-script]')].some(t=>t.dataset.cerDirty==='true');
    // Do not allow Execute all while an editor contains unsaved script changes.
    const scripts=[...body.querySelectorAll('textarea[data-cer-script]')];
-   scripts.forEach(t=>t.addEventListener('input',()=>{all.disabled=running||pending.some(v=>!v.can_execute)||scripts.some(s=>s.dataset.cerDirty==='true');}));
+   const updateBatch=()=>{all.disabled=running||pending.some(v=>!v.can_execute)||scripts.some(s=>s.dataset.cerDirty==='true');};
+   scripts.forEach(t=>t.addEventListener('input',updateBatch));
+   for(const policy of body.querySelectorAll('[data-cer-policy]')){policy.addEventListener('input',updateBatch);policy.addEventListener('change',updateBatch);}
    batch.append(all,agentButton('Reject all pending',()=>{if(window.confirm('Reject every remaining pending block?'))action({action:'reject_all',note:''});}));
   }
   batch.append(agentButton('Refresh request',()=>load()));body.append(batch);
@@ -3045,7 +3072,9 @@ function displayAgentSession(session){
  }
  const switched=agentRenderedSessionID!==session.id;
  if(switched){closeAgentAttachmentsPopup();closeAgentHistoryAttachmentsPopup();}
- const followLatest=switched||agentAtLatest();
+ const newCER=!session.archived&&session.status==='waiting_tool'&&(session.tool_calls||[]).some(c=>c.name==='taskdeck_request_command_execution'&&c.status==='pending'&&!c.feedback_sent&&!c.agent_run_id&&!agentCommandReviewSeen.has(agentCommandReviewKey(session,c)));
+ // A new owner input must be visible even when the reading window was on older messages.
+ const followLatest=switched||newCER||agentAtLatest();
  const anchor=followLatest?null:agentCaptureHistoryAnchor();
  if(switched){
   if(agentLiveRow.parentElement)agentLiveRow.remove();
