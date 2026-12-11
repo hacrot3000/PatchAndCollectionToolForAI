@@ -261,7 +261,7 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 		} else {
 			x.History = append(x.History, result.RequestDisplay.WithHistoryItem(agentchat.HistoryItem{Type: "function_call", CallID: rawCall.CallID, Name: rawCall.Name, Arguments: rawCall.Arguments}))
 		}
-		if toolAvailable && result.RequestDisplay.CommandRequestAdvertised && x.Owner=="local" && i==0 && len(result.Calls)==1 && call.Name==commandrequest.ToolName {
+		if toolAvailable && result.CommandRequestAdvertised && x.Owner=="local" && i==0 && len(result.Calls)==1 && call.Name==commandrequest.ToolName {
 			if _,err:=commandrequest.Parse(call.Arguments);err==nil&&call.CallID!=""&&len(call.CallID)<=256{
 				x.ToolCalls=append(x.ToolCalls,agentchat.ToolCallRecord{CallID:call.CallID,Name:call.Name,Status:"pending",ModelTurnID:result.ResponseID,ArgumentsSHA256:agentPatchPayloadSHA256(call.Arguments)})
 				x.AppendEvent("command_review_pending","waiting_tool",call.CallID,"")
