@@ -1810,7 +1810,8 @@ function renderAgentCommandRequest(session,item,record,box){
   return box;
  }
  if(agentApp.sharedMode){box.append(agentEl('p','agentchat-info','Reviewed shell execution is unavailable in shared-server mode.'));return box;}
- const draft=agentCommandRequestDrafts.get(key)||{note:''};
+ const draft=agentCommandRequestDrafts.get(key)||{note:'',scripts:new Map()};
+ if(!draft.scripts)draft.scripts=new Map();
  agentCommandRequestDrafts.set(key,draft);
  const body=agentEl('div','agentchat-questions'),notice=agentEl('p','agentchat-info','Loading reviewed request…');
  notice.setAttribute('role','status');
@@ -1836,7 +1837,7 @@ function renderAgentCommandRequest(session,item,record,box){
     if(agentActive===session.id)await selectAgentSession(session.id);
     return;
    }
-   if(a.action==='preview'){preview=result;}else{state=result;}
+   if(a.action==='preview'){preview=result;}else{state=result;if(a.action==='edit')draft.scripts.delete(a.block_id);}
    busy=false;draw();
   }catch(e){
    notice.textContent=String(e?.message||e);
@@ -1854,7 +1855,9 @@ function renderAgentCommandRequest(session,item,record,box){
   for(const v of blocks){
    const b=v.block,field=agentEl('fieldset','agentchat-question');
    field.append(agentEl('legend','',b.title+' · '+v.status),agentEl('p','agentchat-tool-summary',v.target_label+' · '+b.shell+' · '+b.timeout_seconds+'s'));
-   const script=agentEl('textarea');script.rows=Math.min(18,Math.max(4,String(b.script).split('\n').length));script.value=b.script;
+   const script=agentEl('textarea');script.rows=Math.min(18,Math.max(4,String(b.script).split('\n').length));script.dataset.cerScript=b.id;
+   script.value=v.status==='pending'?(draft.scripts.get(b.id)?.value??b.script):b.script;
+   script.dataset.cerDirty=String(script.value!==b.script);
    script.readOnly=v.status!=='pending'||state.sealed;
    const label=agentEl('label','agentchat-question-text','Reviewed shell script');label.append(script);field.append(label);
    const controls=agentEl('div','agentchat-question-actions');
@@ -1865,10 +1868,11 @@ function renderAgentCommandRequest(session,item,record,box){
      if(window.confirm('Execute this exact reviewed script once on '+v.target_label+'?'))action({action:'execute',block_id:b.id,review_digest:v.review_digest,confirm_execution:true});
     });
     save.disabled=script.value===b.script||running;
-    execute.disabled=!v.can_execute||running;
-    script.addEventListener('input',()=>{save.disabled=script.value===b.script||running;execute.disabled=script.value!==b.script||!v.can_execute||running;});
+    execute.disabled=script.value!==b.script||!v.can_execute||running;
+    script.addEventListener('input',()=>{draft.scripts.set(b.id,{value:script.value});script.dataset.cerDirty=String(script.value!==b.script);save.disabled=script.value===b.script||running;execute.disabled=script.value!==b.script||!v.can_execute||running;});
     controls.append(save,execute,agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:''})));
-    if(!v.can_execute)field.append(agentEl('p','agentchat-info','Target unavailable or changed. Reject and request a fresh proposal.'));
+    if(!v.can_execute)field.append(agentEl('p','agentchat-info','Execution disabled, target unavailable or changed. Reject and request a fresh proposal.'));
+    if(v.current_target_label)field.append(agentEl('p','agentchat-info','Current target (not approved): '+v.current_target_label));
    }
    if(v.status==='unknown'&&!v.unknown_acknowledged&&!state.sealed){
     const note=agentEl('textarea');note.rows=2;note.placeholder='What was verified / why the result is unknown';
@@ -1877,6 +1881,7 @@ function renderAgentCommandRequest(session,item,record,box){
      if(window.confirm('The remote/local process may still be running. Acknowledging does not stop it or retry it.'))action({action:'ack_unknown',block_id:b.id,note:note.value});
     }));
    }
+   if(v.diagnostic)field.append(agentEl('p','agentchat-tool-summary','Execution detail: '+v.diagnostic));
    if(v.exit_code!==undefined&&v.exit_code!==null)field.append(agentEl('p','agentchat-tool-summary','Exit code: '+v.exit_code));
    if(v.console){
     const c=v.console;
@@ -1885,20 +1890,25 @@ function renderAgentCommandRequest(session,item,record,box){
    }
    if(v.can_review_console&&!state.sealed){
     const review=agentEl('details','agentchat-question');review.append(agentEl('summary','','Review console and notes'));
-    const mode=agentEl('select');for(const m of ['full','head','tail','head_tail'])mode.append(agentOption(m,m));mode.value=v.console?.capture_mode||b.capture.mode;
-    const n=agentEl('input');n.type='number';n.min='1';n.max='10000';n.value=String(b.capture.lines||b.capture.head_lines||100);
-    const tail=agentEl('input');tail.type='number';tail.min='1';tail.max='10000';tail.value=String(b.capture.tail_lines||100);
-    const mask=agentEl('textarea');mask.rows=3;mask.placeholder='One literal to redact per line';
+    const capture=v.reviewed_capture||b.capture;
+    const mode=agentEl('select');for(const m of ['full','head','tail','head_tail'])mode.append(agentOption(m,m));mode.value=capture.mode;
+    const n=agentEl('input');n.type='number';n.min='1';n.max='10000';n.value=String(capture.lines||capture.head_lines||100);
+    const tail=agentEl('input');tail.type='number';tail.min='1';tail.max='10000';tail.value=String(capture.tail_lines||100);
+    const mask=agentEl('textarea');mask.rows=3;mask.placeholder='One literal to redact per line; leave blank to keep saved rules';
+    const clearMask=agentEl('input');clearMask.type='checkbox';
+    review.append(agentEl('p','agentchat-tool-summary',(v.redaction_count||0)+' saved masking rules. A new nonempty list replaces them.'));
     const note=agentEl('textarea');note.rows=3;note.value=v.note||'';
     const omit=agentEl('input');omit.type='checkbox';omit.checked=!!v.console_omitted;
-    for(const [name,el] of [['Capture mode',mode],['Line count / head lines',n],['Tail lines (head_tail)',tail],['Mask sensitive literals',mask],['Block note',note],['Omit console from AI response',omit]]){
+    for(const [name,el] of [['Capture mode',mode],['Line count / head lines',n],['Tail lines (head_tail)',tail],['Mask sensitive literals',mask],['Clear saved masking rules',clearMask],['Block note',note],['Omit console from AI response',omit]]){
      const l=agentEl('label','agentchat-question-text',name);l.append(el);review.append(l);
     }
     review.append(agentButton('Apply console review',()=>{
      const capture={mode:mode.value};
      if(mode.value==='head'||mode.value==='tail')capture.lines=Number(n.value);
      if(mode.value==='head_tail'){capture.head_lines=Number(n.value);capture.tail_lines=Number(tail.value);}
-     action({action:'review_console',block_id:b.id,capture,redact:mask.value.split(/\r?\n/).filter(Boolean),omit_console:omit.checked,note:note.value});
+     const literals=mask.value.split(/\r?\n/).filter(Boolean);
+     if(clearMask.checked&&!window.confirm('Remove the saved console masking rules? Review the new outbound preview before sending.'))return;
+     action({action:'review_console',block_id:b.id,capture,...(clearMask.checked?{redact:[]}:(literals.length?{redact:literals}:{})),omit_console:omit.checked,note:note.value});
     }));
     field.append(review);
    }
@@ -1913,10 +1923,10 @@ function renderAgentCommandRequest(session,item,record,box){
      action({action:'execute_all',confirm_execution:true,review_digests:Object.fromEntries(pending.map(v=>[v.block.id,v.review_digest]))});
     }
    });
-   all.disabled=running||pending.some(v=>!v.can_execute);
+   all.disabled=running||pending.some(v=>!v.can_execute)||[...body.querySelectorAll('textarea[data-cer-script]')].some(t=>t.dataset.cerDirty==='true');
    // Do not allow Execute all while an editor contains unsaved script changes.
-   const scripts=[...body.querySelectorAll('textarea')].filter(t=>t.parentElement?.firstChild?.textContent==='Reviewed shell script');
-   scripts.forEach((t,i)=>{const original=t.value;t.addEventListener('input',()=>{t.dataset.cerDirty=String(t.value!==original);all.disabled=running||pending.some(v=>!v.can_execute)||scripts.some(s=>s.dataset.cerDirty==='true');});});
+   const scripts=[...body.querySelectorAll('textarea[data-cer-script]')];
+   scripts.forEach(t=>t.addEventListener('input',()=>{all.disabled=running||pending.some(v=>!v.can_execute)||scripts.some(s=>s.dataset.cerDirty==='true');}));
    batch.append(all,agentButton('Reject all pending',()=>{if(window.confirm('Reject every remaining pending block?'))action({action:'reject_all',note:''});}));
   }
   batch.append(agentButton('Refresh request',()=>load()));body.append(batch);
