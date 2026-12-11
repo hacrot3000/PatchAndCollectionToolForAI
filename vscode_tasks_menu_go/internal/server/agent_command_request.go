@@ -231,6 +231,27 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 	w.Header().Set("Cache-Control","no-store")
 	if aiPlanOwner(r)!="local"||s.Config.SharedServerEnabled{http.Error(w,"reviewed execution requires local owner authority",403);return}
 	if r.Method!=http.MethodGet&&r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
+	// Ordinary refresh is read-only. Do not compete with an Execute POST
+	// for its nonblocking turn lease merely to display an existing journal.
+	// Only initialization or orphan reconciliation needs the lease.
+	if r.Method==http.MethodGet{
+		if store,err:=s.agentChatStore();err==nil{
+			if x,err:=store.Get(id,"local");err==nil{
+				if base,err:=s.commandRequestBase(x,callID);err==nil{
+					if j,err:=store.ReadCommandRequest(id,x.Owner,callID);err==nil{
+						needsRecovery:=false
+						for _,e:=range j.Ledger.Entries{
+							if e.Status==commandrequest.Running{
+								active,_:=s.cerActiveState(e)
+								if !active{needsRecovery=true;break}
+							}
+						}
+						if !needsRecovery{writeJSON(w,200,s.commandRequestView(x,base,j));return}
+					}
+				}
+			}
+		}
+	}
 	release,locked:=s.lockAgentTurn("local",id)
 	if locked{defer release()}else if r.Method==http.MethodPost{http.Error(w,"conversation busy",409);return}
 	store,err:=s.agentChatStore()
