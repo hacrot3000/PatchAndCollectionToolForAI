@@ -151,3 +151,27 @@ Source changes committed on main:
 3. Finish run journal cleanup after interrupted admission/queue-full, controlled SSH server fixture, scope drift and browser behavioral regressions. Investigate the three broad continuation failures with baseline evidence before changing unrelated logic. No speculative cache/compaction changes. Stop when requested code is complete.
 
 Status: Legacy native/text local path is wired and targeted tests pass. Run Manager core review persistence/continuation is implemented and targeted tests pass, but provider/API/UI execution integration is incomplete. Shared execution is not implemented. Do not mark CER as released or complete.
+
+## Source checkpoint — local Run Manager CER integration (2026-12-11)
+
+All source changes are committed directly to main.
+
+- 9120a92d, 4781a8b1, 89214c96, 9a33dccd: run provider schema flag, actual successful outgoing wire proof persisted in the canonical final call event, no streamed-fragment-only admission, exact attempt/call provenance.
+- f8d4cad6, c38d2cca: reuse common approved executor, cancellation and review view; local owner SSH catalog.
+- ef45fce9, 347bd4a3: independent command.execute.review_required workspace permission. Owner workspace gets the explicit manual-only scope; detached worktrees require that scope in their binding. Existing COLLECT/PATCH rights do not confer CER. No change to public Unified run creation suspension.
+- 949e37b8, 1827de34, f6d989c9, adc1bd18, 038b6775, beab58dc: run-specific authenticated owner API, live execution-worktree validation, exact durable Begin/Finish, individual and batch execution/rejection, cancel, console review, explicit Send via canonical successor snapshot, waiting-tool resolver and input notification.
+- 7bfefd6b, 6233d6fe, 4756108e, 9e5908c3: reuse existing browser CER card with run/attempt/snapshot endpoint/draft isolation, preserve review DOM node during run polling, keep legacy questionnaires unchanged, suppress generic Stop/Retry controls during CER.
+- f7cd39d1: end-to-end Run Manager fixture with actual harmless local script, provider mock, wrong digest denial, console masking, second block rejected, explicit provider consent and exactly one continuation.
+- f44bcd0e, e7ecddb3, ad4c47a6: status-only CER advertisement fence, explicit manual run instructions and final-event proof regression.
+
+### Verified CI
+
+[48717087114](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/48717087114), source f7cd39d1: dedicated CER step **PASS**, including TestCommandRequestRunManagerLifecycle and prior CER tests. Full agentchat-core still in progress at check. Newer UI polling/status-only changes are in [48717269419](https://github.com/hacrot3000/PatchAndCollectionToolForAI/actions/runs/48717269419), not yet verified. Previous full workflow 48715246805 failed broad Agent Chat step; no full CI pass claimed. No actual remote SSH login or interactive browser acceptance test.
+
+### Remaining source work
+
+1. Shared Server execution remains disabled. Implement an explicitly provisioned trusted per-principal executor boundary and owner-authorized SSH profile/credential resolution; do not treat existing project-wide metadata ownership as per-user OS isolation or run arbitrary shared scripts with the daemon UID. Integrate with the same scoped CER journal and review/egress flow. Verify owner, project, workspace, profile, approval, cancellation and receipt bindings.
+2. Run Manager native local path is wired and integration fixture passed at f7cd39d1. Verify latest CI, remaining restart/cross-daemon behavior, detached worktree binding and browser acceptance. Run Manager no-function-calling fallback is not yet implemented (Legacy structured text fallback remains supported). Keep public Unified creation suspended.
+3. Verify controlled real SSH login/timeout/cancel, privacy retention including run admission crash leftovers, full CI regression and release default only after evidence. Keep TASKDECK_COMMAND_REQUEST opt-in. Do not change unrelated Auto Continue, UCE/UCC/UCR or cache/compaction policy without evidence.
+
+This checkpoint supersedes previous "Run Manager API/UI not wired" statements. It is not a completed/released CER feature.
