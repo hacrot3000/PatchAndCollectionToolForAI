@@ -514,9 +514,10 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 		// Collection flow already marks actual provider errors UNKNOWN.
 		agentCloseInterruptedCollection(&x)
 		x.AppendEvent("collect_failed", x.Status, "", stage)
-		if _, saveErr := store.Save(x, x.Revision); saveErr != nil {
-			s.recordAgentDebugEvent(owner, x.ID, call.CallID, "collection", "collection.checkpoint_save_failed", "COLLECTION_JOURNAL_WRITE_FAILED", "Collection terminal checkpoint could not be persisted; use Cancel to reconcile the acknowledged local checkpoint")
-			return agentDeliverResult{}, agentContinueError{409, "Collection terminal checkpoint could not be saved; inspect journal and cancel the interrupted local Collection"}
+		if _, saveErr := s.saveAgentCollectionCheckpoint(continuationCtx,store,x); saveErr != nil {
+			s.recordAgentResponseSaveDiagnostic(x,"collection.terminal_checkpoint_failed",saveErr)
+			s.recordAgentDebugEvent(owner, x.ID, call.CallID, "collection", "collection.checkpoint_save_failed", "COLLECTION_JOURNAL_WRITE_FAILED", "Collection terminal checkpoint could not be persisted; scheduler will inspect the current run and retained native receipts")
+			return agentDeliverResult{}, agentContinueError{409, "Collection terminal checkpoint could not be saved; automatic recovery will inspect the journal"}
 		}
 		if stage=="database_write_unconfirmed"{return agentDeliverResult{},agentContinueError{409,"Database write outcome unconfirmed; receipt saved, write grants cleared. Continue with read-only verification of the exact rows; do not repeat the uncertain write."}}
 		var local *agentCollectionLocalError

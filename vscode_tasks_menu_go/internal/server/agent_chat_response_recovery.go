@@ -175,3 +175,27 @@ func agentResponseRecoveryCandidate(x agentchat.Session)bool{
   (x.ProviderRun.Phase=="sending"||x.ProviderRun.Phase=="acknowledged")&&
   time.Since(x.ProviderRun.UpdatedAt)>=30*time.Second
 }
+
+
+// saveAgentCollectionCheckpoint keeps a failed transient journal write in
+// the current turn. The serialized candidate is immutable across retries,
+// including archive compaction. No network or native invocation is repeated.
+func(s *Server) saveAgentCollectionCheckpoint(ctx context.Context,store *agentchat.Store,candidate agentchat.Session)(agentchat.Session,error){
+ raw,err:=json.Marshal(candidate)
+ if err!=nil{return agentchat.Session{},err}
+ for {
+  var fresh agentchat.Session
+  if err=json.Unmarshal(raw,&fresh);err!=nil{return agentchat.Session{},err}
+  saved,e:=store.Save(fresh,fresh.Revision)
+  if e==nil{return saved,nil}
+  s.recordAgentResponseSaveDiagnostic(candidate,"collection.checkpoint_save_retry",e)
+  // Do not reapply a candidate over a different revision or a changed
+  // immutable binding; the scheduler will re-read and rebase safely.
+  if errors.Is(e,agentchat.ErrStaleRevision)||errors.Is(e,agentchat.ErrInvalidSession)||errors.Is(e,agentchat.ErrSessionSizeLimit)||errors.Is(e,agentchat.ErrJournalDurabilityUnknown){return agentchat.Session{},e}
+  current,readErr:=store.Get(candidate.ID,candidate.Owner)
+  if readErr==nil&&(current.Revision!=candidate.Revision||current.RetryMode!=agentchat.RetryUnlimited||current.Status=="cancelled"||current.Archived){return agentchat.Session{},e}
+  if candidate.RetryMode!=agentchat.RetryUnlimited{return agentchat.Session{},e}
+  timer:=time.NewTimer(10*time.Second)
+  select{case <-ctx.Done():timer.Stop();return agentchat.Session{},ctx.Err();case <-timer.C:}
+ }
+}

@@ -224,7 +224,7 @@ func (s *Server) agentChatRunCollection(
 			if manifest{checkpoint="manifest_response_checkpoint"}
 			if dbWrite{checkpoint="database_write_checkpoint"}
 			x.AppendEvent(checkpoint, x.Status, callID, x.ProviderRun.ID)
-			saved, err := store.Save(*x, x.Revision)
+			saved, err := s.saveAgentCollectionCheckpoint(ctx,store,*x)
 			if err != nil {
 				return result, clearProviderRefs, &agentCollectionLocalError{Stage: "persist_acknowledgement", Round: round + 1, Cause: err}
 			}

@@ -101,7 +101,7 @@ func agentRecoveredCollectionResumeCandidate(x agentchat.Session)bool{
   if e.Kind=="provider_ack_recovered"&&e.CallID==x.ProviderRun.CallID&&strings.HasPrefix(e.Detail,x.ProviderRun.ID+": "){
    // Local admission retries are independent of transport retry mode:
    // bounded three tries, without burning the one admitted recovery.
-   return deferred<3&&(lastDeferred.IsZero()||!time.Now().UTC().Before(lastDeferred.Add(30*time.Second)))
+   return (x.RetryMode==agentchat.RetryUnlimited||deferred<3)&&(lastDeferred.IsZero()||!time.Now().UTC().Before(lastDeferred.Add(30*time.Second)))
   }
  }
  return false

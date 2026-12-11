@@ -59,8 +59,6 @@ func TestAgentLegacyEmptyPatchFeedbackRecoveryKeepsExactReceipt(t *testing.T){
   func(y *agentchat.Session){y.ProviderRun.Phase="sending"},
   func(y *agentchat.Session){y.History[2].Content=`{"status":"PASS","rc":1}`},
   func(y *agentchat.Session){y.ToolCalls[0].Status="running"},
-  func(y *agentchat.Session){y.Events[1].Detail="provider_acknowledgement_unconfirmed: REQUEST_TIMEOUT"},
-  func(y *agentchat.Session){y.Events=append(y.Events,agentchat.SessionEvent{Kind:"patch_feedback_resume_refused",Detail:y.ProviderRun.ID})},
  }{
   y:=x;r:=*x.ProviderRun;y.ProviderRun=&r
   y.History=append([]agentchat.HistoryItem(nil),x.History...)
@@ -124,4 +122,27 @@ func TestAgentAutoFeedbackResumeRevokedDuringTransportRetry(t *testing.T) {
  if len(again.ToolCalls)!=1||again.ToolCalls[0].Result!=receipt||again.ToolCalls[0].FeedbackStatus!="unknown"{t.Fatal("later recovery altered original feedback receipt")}
  afterAudit,err:=store.ProviderAttempts(id,"local");if err!=nil{t.Fatal(err)}
  if afterAudit==nil||afterAudit.RunID!=audit.RunID||afterAudit.Total!=audit.Total||len(afterAudit.Attempts)!=1||afterAudit.Attempts[0].Outcome!=agentchat.AttemptHeaderTimeout||afterAudit.Attempts[0].PayloadSHA256!=got.ProviderRun.PayloadSHA256{t.Fatal("revoked sweep changed provider attempt audit")}
+}
+
+func TestAgentLostCompactUCEFeedbackResponseResume(t *testing.T){
+ args:=`{"e":"@F7\ns 124 \"old\" \"new\""}`
+ _,normalized,err:=agentchat.NormalizeUCEApprovalArguments(args)
+ if err!=nil{t.Fatal(err)}
+ call:=agentchat.HistoryItem{Type:"function_call",Name:"taskdeck_edit",CallID:"patch",Arguments:args}
+ out:=agentchat.HistoryItem{Type:"function_call_output",CallID:"patch",Content:`{"s":"PASS","m":"APPLIED","x":true}`}
+ x:=agentchat.Session{Owner:"local",Status:"failed",AutoContinueText:true,AutoFeedback:true,AutoFeedbackPersistent:true,RetryMode:agentchat.RetryUnlimited,
+  ProviderRun:&agentchat.ProviderRun{ID:"r11-e20",Kind:"feedback",Phase:"unknown",CallID:"patch",PayloadSHA256:strings.Repeat("a",64),ProviderFingerprint:"p"},
+  History:[]agentchat.HistoryItem{{Type:"user",Content:"Original review"},call,out},
+  ToolCalls:[]agentchat.ToolCallRecord{{CallID:"patch",Name:"taskdeck_submit_patch",Status:"done",FeedbackSent:true,FeedbackStatus:"unknown",Result:out.Content,RunID:"native-run",PatchSessionID:"native-session",PromptID:"prompt",SelectedIndex:1,PackageSHA256:strings.Repeat("b",64),PackageSize:100,ArgumentsSHA256:agentchat.ProviderPayloadDigest(normalized)}},
+  Events:[]agentchat.SessionEvent{{Seq:20,Kind:"provider_egress",CallID:"patch",Detail:"feedback"},{Seq:21,Kind:"turn_interrupted",Status:"failed",Detail:"provider_response_not_saved"}}}
+ for _,detail:=range []string{"provider_response_not_saved","provider_response_save_failed","orphaned_provider_run"}{
+  x.Events[1].Detail=detail
+  if !agentPatchFeedbackAutoResumeReady(x){t.Fatal("lost response stranded",detail)}
+  h,n,ok:=agentPatchFeedbackResumeProjection(x,x.History,agentchat.HistoryItem{Type:"user",Content:agentPatchFeedbackResumeInstruction})
+  if !ok||len(n)!=3||n[0]!=call||n[1]!=out||agentMandatoryRetrySuffix(append(h,n...))!=1{t.Fatal("exact compact receipt lost")}
+ }
+ x.Events[1]=agentchat.SessionEvent{Seq:21,Kind:"feedback_unknown",Status:"failed",CallID:"patch",Detail:"provider_acknowledgement_unconfirmed: REQUEST_TIMEOUT"}
+ if !agentPatchFeedbackAutoResumeReady(x){t.Fatal("timeout stranded")}
+ x.ToolCalls[0].ArgumentsSHA256=strings.Repeat("c",64)
+ if agentPatchFeedbackAutoResumeReady(x){t.Fatal("wrong native binding admitted")}
 }

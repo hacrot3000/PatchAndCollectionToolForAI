@@ -56,7 +56,7 @@ func agentMandatoryRetrySuffix(items []agentchat.HistoryItem)int{
  }
  if agentchat.CollectionTextObservation(items,cut)&&strings.HasPrefix(items[cut].Content,agentchat.NativeCollectionTextObservationPrefix){return cut-1}
  if items[cut].Type=="user"&&items[cut].Content==agentPatchFeedbackResumeInstruction&&cut>=2&&
-  items[cut-1].Type=="function_call_output"&&items[cut-2].Type=="function_call"&&items[cut-2].Name=="taskdeck_submit_patch"&&
+  items[cut-1].Type=="function_call_output"&&items[cut-2].Type=="function_call"&&(items[cut-2].Name=="taskdeck_submit_patch"||items[cut-2].Name=="taskdeck_edit")&&
   items[cut-2].CallID==items[cut-1].CallID{return cut-2}
  if items[cut].Type=="user"&&items[cut].Content==agentCollectionResumeInstruction&&cut>0{
   prior:=cut-1
@@ -69,17 +69,17 @@ func agentMandatoryRetrySuffix(items []agentchat.HistoryItem)int{
  return cut
 }
 
-const agentPatchFeedbackResumeInstruction="TaskDeck user-authorized NEW continuation of the original unfinished task after the provider returned an unusable response to verified native PATCH feedback. The exact completed Patch receipt immediately preceding this message is historical local evidence. The previous provider acknowledgement remains UNKNOWN. Do not execute or propose that same Patch again, do not claim provider acknowledgement, and do not resend the old feedback request. Review the original user goal and continue the next feasible remaining step, using fresh read-only Collection only when necessary. Keep all existing approval and project boundaries."
+const agentPatchFeedbackResumeInstruction="TaskDeck user-authorized NEW continuation of the original unfinished task after a provider or local response-processing failure during verified native PATCH feedback. The exact completed Patch receipt immediately preceding this message is historical local evidence. The previous provider acknowledgement remains UNKNOWN. Do not execute or propose that same Patch again, do not claim provider acknowledgement, and do not resend the old feedback request. Review the original user goal and continue the next feasible remaining step, using fresh read-only Collection only when necessary. Keep all existing approval and project boundaries."
 
 type patchFeedbackAutoResumeKey struct{}
 
 // Narrow legacy recovery: only a journal-proven single completed PATCH with
-// exact canonical call/output, current UNKNOWN parse-failure egress and
-// explicit persistent automation consent. Never recover a generic transport
-// ambiguity, cancelled turn, unresolved mutation or a Unified run.
+// exact canonical call/output, current UNKNOWN provider egress and
+// explicit persistent automation consent. Rebase inference only; never
+// replay the ambiguous request or native execution.
 func agentPatchFeedbackResumeReceipt(x agentchat.Session)(int,bool){
  r:=x.ProviderRun
- if x.Owner!="local"||x.Archived||x.Status!="failed"||x.PendingUserTurn!=nil||
+ if x.Owner!="local"||x.Archived||x.Status!="failed"||x.PendingUserTurn!=nil||agentDBUnconfirmedSinceOwnerMessage(x)||
   !agentchat.StandaloneContinuationGranted(x)||x.TaskPlan!=nil||!x.AutoFeedback||!x.AutoFeedbackPersistent||
   x.RetryMode!=agentchat.RetryUnlimited||agentchat.HasUnresolvedWork(x)||
   r==nil||r.Kind!="feedback"||r.Phase!="unknown"||r.UsageRecorded||r.CallID==""||
@@ -90,17 +90,25 @@ func agentPatchFeedbackResumeReceipt(x agentchat.Session)(int,bool){
  if err!=nil||seq==0||seq==^uint64(0){return -1,false}
  egress,failed:=false,false
  for _,e:=range x.Events{
-  if e.Kind=="patch_feedback_resume_refused"&&e.Detail==r.ID{return -1,false}
   if e.Seq==seq&&e.Kind=="provider_egress"&&e.CallID==r.CallID&&e.Detail=="feedback"{egress=true}
-  if e.Seq==seq+1&&e.Kind=="feedback_unknown"&&e.CallID==r.CallID&&e.Status=="failed"&&
-   (e.Detail=="provider_acknowledgement_unconfirmed: JSON_PARSE_FAILED"||e.Detail=="provider_acknowledgement_unconfirmed: RESPONSE_EMPTY"){failed=true}
+  if e.Seq==seq+1&&e.Status=="failed"{
+   // Any transport/parse error, or an abandoned local response-storage
+   // failure, may be followed by NEW inference using the retained receipt.
+   // Never infer provider acknowledgement from these events.
+   if e.Kind=="feedback_unknown"&&e.CallID==r.CallID&&strings.HasPrefix(e.Detail,"provider_acknowledgement_unconfirmed: "){failed=true}
+   if e.Kind=="turn_interrupted"&&e.CallID==""&&(e.Detail=="provider_response_not_saved"||e.Detail=="provider_response_save_failed"||e.Detail=="orphaned_provider_run"){failed=true}
+  }
  }
  if !egress||!failed{return -1,false}
  last:=len(x.History)-1
  out:=x.History[last]
  if out.Type!="function_call_output"||out.CallID!=r.CallID||out.OriginRunID!=""||out.Content==""{return -1,false}
- var receipt struct{Status string `json:"status"`;RC *int `json:"rc"`}
- if json.Unmarshal([]byte(out.Content),&receipt)!=nil||receipt.Status!="PASS"||receipt.RC==nil||*receipt.RC!=0{return -1,false}
+ var receipt struct{Status string `json:"status"`;CompactStatus string `json:"s"`;RC *int `json:"rc"`}
+ if json.Unmarshal([]byte(out.Content),&receipt)!=nil{return -1,false}
+ if receipt.Status!=""&&receipt.CompactStatus!=""{return -1,false}
+ if receipt.Status!=""{
+  if receipt.Status!="PASS"||receipt.RC==nil||*receipt.RC!=0{return -1,false}
+ }else if receipt.CompactStatus!="PASS"||receipt.RC!=nil&&*receipt.RC!=0{return -1,false}
  var exact *agentchat.ToolCallRecord
  for i:=range x.ToolCalls{
   call:=&x.ToolCalls[i]
@@ -116,8 +124,14 @@ func agentPatchFeedbackResumeReceipt(x agentchat.Session)(int,bool){
  source:=-1
  for i,item:=range x.History[:last]{
   if item.CallID!=r.CallID{continue}
-  if source>=0||item.Type!="function_call"||item.Name!=exact.Name||item.OriginRunID!=""||
-   len(exact.ArgumentsSHA256)!=64||agentPatchPayloadSHA256(item.Arguments)!=exact.ArgumentsSHA256{return -1,false}
+  if source>=0||item.Type!="function_call"||item.OriginRunID!=""||len(exact.ArgumentsSHA256)!=64{return -1,false}
+  args:=[]byte(item.Arguments)
+  if item.Name=="taskdeck_edit"&&exact.Name=="taskdeck_submit_patch"{
+   _,canonical,e:=agentchat.NormalizeUCEApprovalArguments(item.Arguments)
+   if e!=nil{return -1,false}
+   args=canonical
+  }else if item.Name!=exact.Name||receipt.CompactStatus!=""{return -1,false}
+  if agentchat.ProviderPayloadDigest(args)!=exact.ArgumentsSHA256{return -1,false}
   source=i
  }
  return source,source>=0
@@ -126,7 +140,7 @@ func agentPatchFeedbackAutoResumeReady(x agentchat.Session)bool{
  if _,ok:=agentPatchFeedbackResumeReceipt(x);!ok{return false}
  for i:=len(x.Events)-1;i>=0;i--{
   e:=x.Events[i]
-  if e.Kind=="patch_feedback_resume_deferred"&&e.Detail==x.ProviderRun.ID{
+  if (e.Kind=="patch_feedback_resume_deferred"||e.Kind=="patch_feedback_resume_refused")&&e.Detail==x.ProviderRun.ID{
    return !time.Now().UTC().Before(e.At.Add(30*time.Second))
   }
  }
@@ -164,8 +178,9 @@ func(s *Server)autoResumePatchFeedbackOne(ctx context.Context,store *agentchat.S
    // Only annotate the same unchanged pre-admission revision. Once the
    // new turn is admitted, its own retry/receipt journal owns recovery.
    if e==nil&&current.Revision==x.Revision&&current.ProviderRun!=nil&&current.ProviderRun.ID==run.ID{
-    kind:="patch_feedback_resume_refused"
-    if w.Code==429||w.Code==503||w.Code==500{kind="patch_feedback_resume_deferred"}
+    // Admission errors are not completion. Retry a fresh admission after
+    // cooldown; it must pass the same live owner and provider fences.
+    kind:="patch_feedback_resume_deferred"
     current.AppendEvent(kind,current.Status,run.CallID,run.ID)
     if _,e=store.Save(current,current.Revision);e==nil{
      s.recordAgentDebugEvent(x.Owner,id,run.CallID,"feedback",kind,"HTTP_"+strconv.Itoa(w.Code),"New continuation admission did not succeed; original PATCH receipt and UNKNOWN delivery retained.")
