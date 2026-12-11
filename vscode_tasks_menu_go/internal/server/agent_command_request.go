@@ -105,7 +105,9 @@ type commandRequestBlockView struct{
 
 func(s *Server) commandRequestView(x agentchat.Session,base commandrequest.Scope,j agentchat.CommandRequestJournal)map[string]any{
 	blocks:=make([]commandRequestBlockView,0,len(j.Ledger.Entries))
+	drift:=false
 	for _,e:=range j.Ledger.Entries{
+		if e.Scope.Generation!=base.Generation{drift=true}
 		t:=s.commandRequestResolve(base,e.Block)
 		v:=commandRequestBlockView{Block:e.Block,Original:e.Original,Status:e.Status,TargetLabel:e.Scope.TargetLabel,Diagnostic:e.Diagnostic,ReviewedCapture:e.ReviewedCapture,RedactionCount:len(e.Redactions),
 			Console:e.Console,CanReviewConsole:e.Archive!=nil,ConsoleOmitted:e.ResultOmitted,ConsoleRedacted:e.ResultRedacted,
@@ -127,7 +129,7 @@ func(s *Server) commandRequestView(x agentchat.Session,base commandrequest.Scope
 	_,readyErr:=j.Ledger.Preview("")
 	return map[string]any{"title":j.Ledger.Title,"reason":j.Ledger.Reason,"revision":j.Ledger.Revision,
 		"arguments_sha256":j.ArgumentsSHA256,"blocks":blocks,"ready_to_send":readyErr==nil,
-		"sealed":j.Ledger.SubmissionDigest!="","submission_digest":j.Ledger.SubmissionDigest}
+		"sealed":j.Ledger.SubmissionDigest!="","submission_digest":j.Ledger.SubmissionDigest,"workspace_generation_changed":drift}
 }
 
 type commandRequestAction struct{
@@ -144,6 +146,7 @@ type commandRequestAction struct{
 	Note string `json:"note,omitempty"`
 	ConfirmExecution bool `json:"confirm_execution,omitempty"`
 	ConfirmExternal bool `json:"confirm_external,omitempty"`
+	ConfirmHistoricalScope bool `json:"confirm_historical_scope,omitempty"`
 	SubmissionDigest string `json:"submission_digest,omitempty"`
 }
 
@@ -287,9 +290,20 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 	var extra any
 	if dec.Decode(&a)!=nil||dec.Decode(&extra)!=io.EOF{http.Error(w,"invalid command review action",400);return}
 	if a.Revision!=j.Ledger.Revision||a.ArgumentsSHA256!=j.ArgumentsSHA256{http.Error(w,"command review changed; refresh",409);return}
-	// Changes to project/workspace identity revoke old execution and egress
-	// review. Changing a profile never silently rebinds a reviewed block.
-	for _,e:=range j.Ledger.Entries{if e.Scope.Generation!=base.Generation{http.Error(w,"workspace generation changed",409);return}}
+	// Workspace inode/host generation drift invalidates all execution.
+	// The authenticated owner may still reject pending blocks and review
+	// historical evidence from the same canonical project/conversation.
+	// Never silently rebind a pending script to the new workspace.
+	drift:=false
+	for _,e:=range j.Ledger.Entries{if e.Scope.Generation!=base.Generation{drift=true}}
+	if drift&&(a.Action=="execute"||a.Action=="execute_all"||a.Action=="edit"){http.Error(w,"workspace generation changed; reject pending blocks",409);return}
+	if drift&&a.Action=="send"&&!a.ConfirmHistoricalScope{http.Error(w,"explicit confirmation of historical workspace results required",403);return}
+	sealScope:=base
+	if drift{
+		// The Store has already verified immutable owner/project/path/
+		// session/call binding; only the old generation may be retained.
+		sealScope.Generation=j.Ledger.Entries[0].Scope.Generation
+	}
 	e,found:=commandRequestEntry(j,a.BlockID)
 	mutate:=func(fn func(*commandrequest.Ledger)([]byte,error)){
 		j,err=store.MutateCommandRequest(id,x.Owner,callID,j.Ledger.Revision,fn)
@@ -346,7 +360,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 	case "send":
 		if !a.ConfirmExternal||a.SubmissionDigest==""{http.Error(w,"explicit external sharing confirmation required",403);return}
 		if j.Ledger.SubmissionDigest==""{
-			mutate(func(l *commandrequest.Ledger)([]byte,error){return l.SealSubmission(base,l.Revision,a.Note,a.SubmissionDigest)})
+			mutate(func(l *commandrequest.Ledger)([]byte,error){return l.SealSubmission(sealScope,l.Revision,a.Note,a.SubmissionDigest)})
 		}
 		if err==nil&&j.Ledger.SubmissionDigest!=a.SubmissionDigest{err=errors.New("reviewed submission changed")}
 		if err==nil{
