@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/agentdb"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
@@ -315,6 +316,7 @@ func agentAutoFeedbackAdmission(x agentchat.Session)(int,string){
  for _,item:=range x.History{if item.Type=="function_call_output"&&item.CallID!=""{recorded[item.CallID]=true}}
  for i,call:=range x.ToolCalls{
   if call.FeedbackSent||recorded[call.CallID]||!agentFeedbackCallIsCurrent(x,call.CallID){continue}
+  if call.Name==commandrequest.ToolName&&call.Status!="rejected"{return i,"explicit_command_review_and_send_required"}
   switch call.Status{
   case "done","error","rejected":
    if call.FeedbackStatus!=""{return 0,"feedback_already_attempted"}
