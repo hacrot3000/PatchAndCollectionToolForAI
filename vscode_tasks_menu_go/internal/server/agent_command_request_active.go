@@ -74,11 +74,11 @@ func(s *Server) agentCommandRequestCancelAPI(w http.ResponseWriter,r *http.Reque
  if d.Decode(&a)!=nil||d.Decode(&extra)!=io.EOF||!a.ConfirmCancel{http.Error(w,"explicit cancellation confirmation required",400);return}
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"journal unavailable",503);return}
  x,err:=store.Get(id,"local");if err!=nil{http.Error(w,"conversation unavailable",404);return}
- base,err:=s.commandRequestBase(x,callID);if err!=nil{http.Error(w,"command scope unavailable",409);return}
+ _,err=s.commandRequestBase(x,callID);if err!=nil{http.Error(w,"command scope unavailable",409);return}
  j,err:=store.ReadCommandRequest(id,x.Owner,callID)
  if err!=nil||j.Ledger.Revision!=a.Revision||j.ArgumentsSHA256!=a.ArgumentsSHA256{http.Error(w,"execution changed; refresh",409);return}
  e,ok:=commandRequestEntry(j,a.BlockID)
- if !ok||e.Status!=commandrequest.Running||e.Scope.Generation!=base.Generation||e.ApprovalDigest!=a.ApprovalDigest||!s.cerCancel(e){
+ if !ok||e.Status!=commandrequest.Running||e.ApprovalDigest!=a.ApprovalDigest||!s.cerCancel(e){
   http.Error(w,"exact active execution unavailable; refresh or reconcile",409);return
  }
  writeJSON(w,200,map[string]any{"cancel_requested":true,"note":"Cancellation signal requested. Wait for receipt; remote/detached process termination is not guaranteed."})
