@@ -23,6 +23,7 @@ func TestSSHExecutorReviewedProfileAndStdin(t *testing.T){
  p:=sshprofile.Profile{ID:"fixture-ssh",Name:"SSH fixture",Host:"127.0.0.1",Port:2222,Username:"fixture",AuthMethod:sshprofile.AuthAgent}
  revision,err:=SSHProfileRevision(p);if err!=nil{t.Fatal(err)}
  r,s:=fixture()
+ s.Owner="local"
  r.Blocks[0].Target=Target{Type:"ssh",ProfileID:p.ID}
  r.Blocks[0].Script="printf 'not executed by fixture\\n'"
  s.TargetRevision=revision
