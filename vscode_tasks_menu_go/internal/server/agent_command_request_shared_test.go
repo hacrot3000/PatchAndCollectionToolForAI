@@ -40,13 +40,12 @@ func TestCommandRequestSharedLiveOwnerAdmission(t *testing.T){
 }
 
 func TestCommandRequestSharedNoDaemonFallback(t *testing.T){
- t.Setenv("TASKDECK_COMMAND_REQUEST","1")
  t.Setenv("TASKDECK_SHARED_COMMAND_REQUEST","1")
  t.Setenv("TASKDECK_SHARED_CER_SOCKET","")
  s:=sharedLoginTestServer(t)
  p,err:=s.Identity.UserByUsername(context.Background(),"alice");if err!=nil{t.Fatal(err)}
  project,err:=patchtool.EnsureProjectIdentity(s.Workspace);if err!=nil{t.Fatal(err)}
- x:=agentchat.Session{Owner:"user:"+string(p.ID),ProjectID:project.ID,Workspace:s.Workspace}
+ x:=agentchat.Session{CommandRequestEnabled:true,Owner:"user:"+string(p.ID),ProjectID:project.ID,Workspace:s.Workspace}
  if _,err=s.sharedCERClient();err==nil{t.Fatal("missing supervisor admitted")}
  c:=agentchat.RequestConfig{}
  s.commandRequestConfigure(x,&c,true)
