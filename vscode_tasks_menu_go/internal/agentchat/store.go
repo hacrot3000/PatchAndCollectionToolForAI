@@ -240,6 +240,8 @@ type Session struct {
 	AutoPatch              bool `json:"auto_patch,omitempty"`
 	// Explicit independent local command consent. Old sessions default false.
 	AutoExecuteCollection bool `json:"auto_execute_collection,omitempty"`
+	// Owner-only permission to propose manually reviewed commands, never auto-execution.
+	CommandRequestEnabled bool `json:"command_request_enabled,omitempty"`
 	CollectApprovalRevision uint64 `json:"collect_approval_revision,omitempty"`
 	StandingCollectAll bool `json:"standing_collect_all,omitempty"`
 	CollectCommandApprovals []CollectCommandRule `json:"collect_command_approvals,omitempty"`
@@ -838,6 +840,8 @@ func (s *Store) saveSessionWithAdmissionLocked(x Session, expectedRevision uint6
 			x.Sharing = existing.Sharing
 			x.SharedOrigin = existing.SharedOrigin
 			x.RefreshAutomation(existing)
+			// Only UpdateAutomation can change the explicit CER preference.
+			x.CommandRequestEnabled = existing.CommandRequestEnabled
 			if existing.CollectApprovalRevision!=0&&x.CollectApprovalRevision<=existing.CollectApprovalRevision{
     x.CollectApprovalRevision=existing.CollectApprovalRevision
     x.AutoExecuteCollection=existing.AutoExecuteCollection
@@ -1231,6 +1235,7 @@ func (x *Session) RefreshAutomation(latest Session) {
 			x.Continuation.Reason = latest.Continuation.Reason
 		}
 	}
+	x.CommandRequestEnabled = latest.CommandRequestEnabled
 	x.AutoPatch = latest.AutoPatch
 	x.AutoExecuteCollection = latest.AutoExecuteCollection
 	x.CollectApprovalRevision = latest.CollectApprovalRevision
@@ -1290,6 +1295,8 @@ func (s *Store) updateAutomation(id, owner, workspace string, observedRevision u
 			x.AutoPatch = enabled
 		case "collection":
 			x.AutoCollection = &enabled
+		case "command_request":
+			x.CommandRequestEnabled = enabled
 		case "collect_execute":
 			x.AutoExecuteCollection = enabled
 			x.CollectApprovalRevision=x.AutomationRevision
