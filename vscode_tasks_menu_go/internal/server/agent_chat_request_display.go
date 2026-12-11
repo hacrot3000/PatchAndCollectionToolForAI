@@ -17,6 +17,7 @@ func agentRequestDisplay(p agentchat.ProviderConfig,payload []byte,at time.Time)
  mode:=meta.ContextMode
  if p.APIType=="chat_completions"{mode="stateless"}
  d:=agentchat.RequestDisplay{ProviderID:p.ID,ModelID:model,RequestEffort:effort,RequestContext:mode,RequestAt:at.UTC().Format(time.RFC3339Nano)}
+ d.CommandRequestAdvertised=commandRequestAdvertised(payload)
  if measurement,e:=agentchat.MeasureProviderPayload(p.APIType,payload);e==nil{d.RequestInputTokens=measurement.EstimatedInputTokens}
  return d
 }
