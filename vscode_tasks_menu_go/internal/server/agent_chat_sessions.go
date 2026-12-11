@@ -242,6 +242,9 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 		s.agentDatabasePermissionDecisionAPI(w,r,segments[0],segments[2])
 		return
 	}
+	if len(segments)==4&&segments[0]!=""&&segments[1]=="tools"&&segments[2]!=""&&segments[3]=="command-request"{
+		s.agentCommandRequestAPI(w,r,segments[0],segments[2]);return
+	}
 	if len(segments)==4&&segments[0]!=""&&segments[1]=="tools"&&segments[2]!=""&&segments[3]=="answer"{
 		s.agentChatAnswerUserAPI(w,r,segments[0],segments[2])
 		return
