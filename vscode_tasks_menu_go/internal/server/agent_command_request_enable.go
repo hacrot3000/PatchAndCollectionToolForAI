@@ -16,6 +16,7 @@ import (
 // execution broker have been verified. The review endpoint still resolves
 // persisted calls when the opt-in is removed, but no new execution is allowed.
 func(s *Server) commandRequestEnabled(x agentchat.Session)bool{
+	if s.Config.SharedServerEnabled{return x.Workspace==s.Workspace&&x.Workspace==s.agentOwnerWorkspace()&&!s.agentConversationRequiresRunContinuation(x.Owner,x.ID)&&s.sharedCEREnabled(x,x.Workspace)}
 	return os.Getenv("TASKDECK_COMMAND_REQUEST")=="1"&&(runtime.GOOS=="linux"||runtime.GOOS=="darwin")&&
 		x.Owner=="local"&&!s.Config.SharedServerEnabled&&!x.Archived&&
 		x.Workspace==s.Workspace&&x.Workspace==s.agentOwnerWorkspace()&&
@@ -34,7 +35,7 @@ func(s *Server) commandRequestConfigure(x agentchat.Session,c *agentchat.Request
 	if !s.commandRequestEnabled(x)||agentchat.StandaloneStatusCheckTurn(x){return}
 	for _,it:=range c.Next{if it.Type=="user"&&agentchat.IsStandaloneStatusCheckMessage(it.Content){return}}
 	c.EnableCommandRequestTool=tools
-	c.CommandRequestTargets=s.commandRequestCatalog()
+	if s.Config.SharedServerEnabled{c.CommandRequestTargets=s.sharedCERCatalog(x,x.Workspace)}else{c.CommandRequestTargets=s.commandRequestCatalog()}
 	if !tools{
 		if project,err:=patchtool.ReadProjectIdentity(x.Workspace);err==nil&&project.ID==x.ProjectID{
 			c.Instructions+="\n"+commandrequest.TextGuidance(commandrequest.TextProject{Key:project.Key,ID:project.ID},c.CommandRequestTargets)+"\n"
