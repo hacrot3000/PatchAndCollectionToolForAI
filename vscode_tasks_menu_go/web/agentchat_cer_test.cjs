@@ -1,0 +1,110 @@
+'use strict';
+// Exercise the actual production CER renderer in a small DOM fixture.
+// All HTTP responses are synthetic; no command or provider is contacted.
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const fs=require('node:fs');
+const path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'featuremods/agentchat.js'),'utf8');
+const start=source.indexOf('const agentCommandRequestDrafts=new Map();');
+const end=source.indexOf('\nfunction renderAgentTool(',start);
+assert.ok(start>=0&&end>start);
+
+class Element{
+ constructor(tag,cls='',text=''){this.tag=tag;this.className=cls;this.textContent=text;this.children=[];this.dataset={};this.listeners={};this.value='';this.disabled=false;this.checked=false;this.isConnected=true;}
+ append(...nodes){this.children.push(...nodes);}
+ replaceChildren(...nodes){this.children=[...nodes];}
+ insertBefore(node,ref){this.children.splice(this.children.indexOf(ref),0,node);}
+ setAttribute(){}
+ addEventListener(k,fn){(this.listeners[k]??=[]).push(fn);}
+ input(value){this.value=value;for(const f of this.listeners.input||[])f();}
+ querySelectorAll(selector){
+  const matches=n=>{
+   if(selector==='button'||selector==='textarea')return n.tag===selector;
+   if(selector==='textarea[data-cer-script]')return n.tag==='textarea'&&'cerScript' in n.dataset;
+   if(selector==='button[data-cer-outbound]')return n.tag==='button'&&'cerOutbound' in n.dataset;
+   if(selector==='[data-cer-review-dirty]')return 'cerReviewDirty' in n.dataset;
+   throw Error('unsupported selector '+selector);
+  };
+  return walk(this).slice(1).filter(matches);
+ }
+}
+const walk=n=>[n,...n.children.flatMap(walk)];
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const button=(card,label)=>walk(card).find(n=>n.tag==='button'&&n.textContent===label);
+const click=async(card,label)=>{
+ const b=button(card,label);assert.ok(b,label);assert.equal(b.disabled,false,label+' disabled');
+ await b.onclick();await tick();await tick();
+};
+const clone=x=>JSON.parse(JSON.stringify(x));
+
+test('shared CER review uses server authority, preserves edits and sends only the exact applied preview',async()=>{
+ const block={id:'one',title:'Inspect',target:{type:'local'},shell:'sh',script:'printf fixture',timeout_seconds:10,capture:{mode:'full'}};
+ let state={title:'Review',reason:'Fixture',revision:1,arguments_sha256:'args',ready_to_send:false,sealed:false,blocks:[{block,status:'pending',target_label:'Isolated local',can_execute:true,review_digest:'d1'}]};
+ const requests=[];
+ const session={id:'session',owner:'user:alice',project_id:'p',workspace:'/fixture',status:'waiting_tool',history:[]};
+ const item={call_id:'call'};
+ const record={status:'pending'};
+ const endpoint='/api/agent/sessions/session/tools/call/command-request';
+ const local={
+  Map,Set,JSON,Array,Object,String,Boolean,Number,Math,encodeURIComponent,
+  agentActive:session.id,agentSessionBusy:()=>false,agentHasRecordedToolOutput:()=>false,
+  agentEl:(...a)=>new Element(...a),
+  agentButton:(text,fn)=>{const b=new Element('button','',text);b.onclick=fn;return b;},
+  agentOption:(value,label)=>{const n=new Element('option','',label);n.value=value;return n;},
+  agentToolIO:(label,content)=>new Element('pre','',label+' '+content),
+  window:{confirm:()=>true},setTimeout:()=>1,clearTimeout:()=>{},
+  selectAgentSession:async()=>{},agentRunUI:{refresh:async()=>{}},continueAgentTool:async()=>{},showAgentError:e=>{throw e;},
+  agentApp:{sharedMode:true,currentUser:{user_id:'alice',project_id:'rbac'},jsonFetch:async(url,opts)=>{
+   assert.equal(url,endpoint);
+   if(!opts){requests.push({method:'GET'});return clone(state);}
+   const a=JSON.parse(opts.body);requests.push(a);
+   assert.equal(a.revision,state.revision);assert.equal(a.arguments_sha256,state.arguments_sha256);
+   if(a.action==='edit'){
+    state.blocks[0].block=a.edited_block;state.blocks[0].review_digest='d2';
+   }else if(a.action==='execute'){
+    assert.equal(a.review_digest,'d2');assert.equal(a.confirm_execution,true);
+    state.blocks[0]={...state.blocks[0],status:'success',can_execute:false,can_review_console:true,console:{console:'fixture\n',capture_mode:'full',returned_lines:1,total_lines:1},reviewed_capture:{mode:'full'},note:''};
+    state.ready_to_send=true;
+   }else if(a.action==='review_console'){
+    assert.equal(a.note,'operator checked');assert.deepEqual(a.redact,['fixture']);state.blocks[0].note=a.note;
+   }else if(a.action==='preview'){
+    assert.equal(a.note,'final note');return {submission_digest:'sealed-preview',result:{note:a.note}};
+   }else if(a.action==='send'){
+    assert.equal(a.submission_digest,'sealed-preview');assert.equal(a.confirm_external,true);return {status:'accepted'};
+   }else throw Error('unexpected '+a.action);
+   state.revision++;return clone(state);
+  }}
+ };
+ vm.runInNewContext(source.slice(start,end)+'\nthis.render=renderAgentCommandRequest;',local);
+ const card=local.render(session,item,record,new Element('div'));await tick();
+ assert.equal(requests.length,1,'shared renderer must consult the authenticated endpoint');
+ let script=walk(card).find(n=>n.dataset.cerScript==='one');
+ script.input('printf edited');
+ assert.equal(button(card,'Execute').disabled,true);assert.equal(button(card,'Execute all pending').disabled,true);
+ await click(card,'Refresh request');
+ script=walk(card).find(n=>n.dataset.cerScript==='one');assert.equal(script.value,'printf edited');
+ await click(card,'Save edited script');
+ assert.equal(state.blocks[0].block.script,'printf edited');
+ await click(card,'Execute');
+ assert.equal(requests.filter(a=>a.action==='send').length,0);
+ let review=walk(card).find(n=>n.tag==='details');
+ let note=walk(review).find(n=>n.tag==='textarea'&&n.placeholder!=='One literal to redact per line; leave blank to keep saved rules');
+ let mask=walk(review).find(n=>n.tag==='textarea'&&n!==note);
+ note.input('operator checked');mask.input('fixture');
+ assert.equal(button(card,'Review results to send').disabled,true);
+ await click(card,'Refresh request');
+ review=walk(card).find(n=>n.tag==='details');
+ note=walk(review).find(n=>n.tag==='textarea'&&n.placeholder!=='One literal to redact per line; leave blank to keep saved rules');
+ mask=walk(review).find(n=>n.tag==='textarea'&&n!==note);
+ assert.equal(note.value,'operator checked');assert.equal(mask.value,'fixture');
+ assert.equal(button(card,'Review results to send').disabled,true);
+ await click(card,'Apply console review');
+ walk(card).find(n=>n.placeholder==='Additional notes for AI').input('final note');
+ await click(card,'Review results to send');
+ assert.equal(requests.filter(a=>a.action==='send').length,0);
+ await click(card,'Send results to AI');
+ assert.equal(requests.filter(a=>a.action==='execute').length,1);
+ assert.equal(requests.filter(a=>a.action==='send').length,1);
+});
