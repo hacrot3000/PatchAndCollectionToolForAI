@@ -44,6 +44,7 @@ type Entry struct {
 	UnknownAcknowledged bool `json:"unknown_acknowledged,omitempty"`
 	Diagnostic string `json:"diagnostic,omitempty"`
 	ReviewedCapture *Capture `json:"reviewed_capture,omitempty"`
+	Redactions []string `json:"redactions,omitempty"` // private literals; never provider or browser output
 }
 
 type Ledger struct {
@@ -169,7 +170,11 @@ func(l *Ledger) ReviewConsole(id string,live Scope,rev uint64,spec Capture,redac
 	}
 	if e.Archive==nil{return errors.New("console archive unavailable")}
 	if note!=""&&!validText(note,MaxNoteBytes){return errors.New("invalid note")}
+	if redact==nil{redact=e.Redactions}
 	if len(redact)>64{return errors.New("too many redactions")}
+	total:=0
+	for _,v:=range redact{total+=len(v)}
+	if total>16<<10{return errors.New("redaction rules exceed private budget")}
 	p,err:=e.Archive.Project(spec);if err!=nil{return err}
 	redacted:=false
 	for _,literal:=range redact{
@@ -182,6 +187,7 @@ func(l *Ledger) ReviewConsole(id string,live Scope,rev uint64,spec Capture,redac
 	}
 	e.Console=&p;e.ResultRedacted=redacted;e.ResultOmitted=omit;e.Note=note
 	e.ReviewedCapture=&spec
+	e.Redactions=append([]string(nil),redact...)
 	l.Revision++;return nil
 }
 
@@ -215,6 +221,7 @@ type Result struct {
 	ConsoleRedacted bool `json:"console_redacted,omitempty"`
 	ConsoleOmitted bool `json:"console_omitted,omitempty"`
 	Note string `json:"note,omitempty"`
+	Diagnostic string `json:"diagnostic,omitempty"`
 }
 
 type Submission struct {
@@ -236,7 +243,7 @@ func(l *Ledger) Preview(note string)(Submission,error){
 			if !e.UnknownAcknowledged{return p,errors.New("unknown execution must be reconciled or acknowledged")}
 		default:return p,errors.New("request has unresolved blocks")
 		}
-		r:=Result{ID:e.Block.ID,Target:e.Block.Target,Status:e.Status,Note:e.Note}
+		r:=Result{ID:e.Block.ID,Target:e.Block.Target,Status:e.Status,Note:e.Note,Diagnostic:e.Diagnostic}
 		if e.Status!=Rejected{
 			if e.Status==Success||e.Status==Failed{r.ExecutedScript=e.Block.Script}else{r.ReviewedScript=e.Block.Script}
 			if e.ExitCode!=nil{v:=*e.ExitCode;r.ExitCode=&v}
