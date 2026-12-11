@@ -77,8 +77,12 @@ func(s *Server) runCERExecute(ctx context.Context,c runCERContext,j agentrun.Com
  if err:=s.sharedCERAdmission(ctx,c.base.Owner,e.Block.Target);err!=nil{return j,err}
  t:=s.commandRequestResolve(c.base,e.Block)
  if !t.Available||t.Scope!=e.Scope{return j,agentrun.ErrCommandReview}
- next,err:=c.manager.MutateRunCommandRequest(c.binding,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
-  _,err:=l.Begin(id,t.Scope,l.Revision,digest,time.Now());return nil,err
+ var next agentrun.CommandRequestJournal
+ err=cerAutoBegin(ctx,func()error{
+  var e error
+  next,e=c.manager.MutateRunCommandRequest(c.binding,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
+   _,err:=l.Begin(id,t.Scope,l.Revision,digest,time.Now());return nil,err
+  });return e
  })
  if err!=nil{return j,err}
  e,ok=commandRequestEntry(runCERView(next),id);if !ok{return next,agentrun.ErrCommandReview}
@@ -151,11 +155,13 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
  if a.Revision!=j.Ledger.Revision||a.ArgumentsSHA256!=c.binding.ArgumentsSHA256{http.Error(w,"review changed",409);return}
  drift:=false
  for _,e:=range j.Ledger.Entries{if e.Scope.Generation!=c.base.Generation{drift=true}}
- if drift&&(a.Action=="edit"||a.Action=="execute"||a.Action=="execute_all"){http.Error(w,"workspace generation changed; reject pending blocks",409);return}
+ if drift&&(a.Action=="edit"||a.Action=="execute"||a.Action=="execute_all"||a.Action=="execute_all_send"){http.Error(w,"workspace generation changed; reject pending blocks",409);return}
  if drift&&a.Action=="send"&&!a.ConfirmHistoricalScope{http.Error(w,"historical result confirmation required",403);return}
  sealScope:=c.base
  if drift{sealScope.Generation=j.Ledger.Entries[0].Scope.Generation}
  e,found:=commandRequestEntry(runCERView(j),a.BlockID)
+ var auto *cerAutoBatch
+ var stoppedByCommand bool
  switch a.Action{
  case "edit","reject","review_console","ack_unknown":
   if !found{http.Error(w,"unknown block",400);return}
@@ -174,22 +180,31 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
  case "execute":
   if !found||!a.ConfirmExecution{http.Error(w,"explicit execution confirmation required",403);return}
   j,err=s.runCERExecute(ctx,c,j,a.BlockID,a.ReviewDigest)
- case "execute_all","reject_all":
+ case "execute_all","execute_all_send","reject_all":
   pending:=[]commandrequest.Entry{}
   for _,e:=range j.Ledger.Entries{if e.Status==commandrequest.Pending{pending=append(pending,e)}}
   if len(pending)==0{http.Error(w,"no pending blocks",409);return}
-  if a.Action=="execute_all"{
+  if a.Action!="reject_all"{
    if !c.enabled||!a.ConfirmExecution||len(a.ReviewDigests)!=len(pending){http.Error(w,"explicit batch review required",403);return}
    for _,e:=range pending{
     t:=s.commandRequestResolve(c.base,e.Block);digest,_:=commandrequest.ApprovalDigest(t.Scope,e.Block)
     if !t.Available||t.Scope!=e.Scope||digest==""||digest!=a.ReviewDigests[e.Block.ID]{http.Error(w,"batch review changed",409);return}
    }
   }
+  if a.Action=="execute_all_send"{
+   if !a.ConfirmExternal||s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"explicit execution and provider consent required",403);return}
+   if _,e:=s.agentRunRequestAdmission(r.Context(),owner);e!=nil{http.Error(w,"provider admission unavailable",403);return}
+   var finish func()
+   ctx,auto,finish,err=s.cerAutoStart(ctx,s.cerAutoKey(owner,"run",runID,callID),a.BatchID,a.ArgumentsSHA256)
+   if err!=nil{http.Error(w,"auto batch unavailable",409);return};defer finish()
+  }
   for _,e:=range pending{
+   if auto.stopped(){break}
    if a.Action=="reject_all"{mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.Reject(e.Block.ID,e.Scope,l.Revision,a.Note,time.Now())})}else{j,err=s.runCERExecute(ctx,c,j,e.Block.ID,a.ReviewDigests[e.Block.ID])}
    if err!=nil{break}
    updated,_:=commandRequestEntry(runCERView(j),e.Block.ID)
-   if a.Action=="execute_all"&&(updated.Status==commandrequest.Unknown||updated.Diagnostic=="cancel_requested"){break}
+   if a.Action!="reject_all"&&updated.Diagnostic=="cancel_requested"{stoppedByCommand=true;break}
+   if a.Action!="reject_all"&&updated.Status==commandrequest.Unknown{break}
   }
  case "finalize_review":
   if !a.ConfirmFinalize{http.Error(w,"explicit skip/unknown acknowledgment required",403);return}
@@ -200,6 +215,29 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
   raw,digest,err:=commandrequest.SubmissionBytes(p);if err!=nil{http.Error(w,err.Error(),413);return}
   writeJSON(w,200,map[string]any{"result":json.RawMessage(raw),"submission_digest":digest});return
  case "send":
+  // Common send admission below (manual or explicitly authorized batch).
+ default:http.Error(w,"unknown action",400);return
+ }
+ if auto!=nil&&errors.Is(err,errCERAutoCancelled){err=nil}
+ if auto!=nil&&err==nil&&!auto.stopped()&&!stoppedByCommand{
+  live,e:=s.resolveRunCER(ctx,owner,runID,callID)
+  if e!=nil||!live.enabled||live.binding!=c.binding||live.base.Generation!=c.base.Generation{view();return}
+  if s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"provider permission revoked; results retained",403);return}
+  if auto.commitSend(){
+   // UNKNOWN stops the existing batch for safety. The original combined
+   // approval allows reporting UNKNOWN and skipping any unstarted blocks.
+   if _,e:=j.Ledger.Preview(a.Note);e!=nil{
+    mutate(func(l *commandrequest.Ledger)([]byte,error){return nil,l.FinalizeForReview(l.Revision,time.Now())})
+   }
+   if err==nil{
+    var p commandrequest.Submission
+    p,err=j.Ledger.Preview(a.Note)
+    if err==nil{_,a.SubmissionDigest,err=commandrequest.SubmissionBytes(p)}
+   }
+   if err==nil{a.Action="send"}
+  }
+ }
+ if err==nil&&a.Action=="send"{
   if !a.ConfirmExternal||a.SubmissionDigest==""{http.Error(w,"explicit provider consent required",403);return}
   admission,admissionErr:=s.agentRunRequestAdmission(r.Context(),owner)
   if admissionErr!=nil||s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"provider admission revoked",403);return}
@@ -221,7 +259,7 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
     }
    }
   }
- default:http.Error(w,"unknown action",400);return
+ 
  }
  if err!=nil{http.Error(w,"run review refused or persistence uncertain; refresh",409);return}
  view()
