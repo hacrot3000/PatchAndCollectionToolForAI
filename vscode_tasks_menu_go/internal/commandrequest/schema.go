@@ -19,9 +19,9 @@ func ToolSchema() map[string]any {
 		"mode":enum("full","head","tail","head_tail"),
 		"lines":integer(MaxCaptureLines),"head_lines":integer(MaxCaptureLines),"tail_lines":integer(MaxCaptureLines),
 	})
-	block:=object([]string{"id","title","target","shell","script","timeout_seconds","capture"},map[string]any{
+	block:=object([]string{"id","title","target","shell","script","stop_on_error","timeout_seconds","capture"},map[string]any{
 		"id":str(128),"title":str(500),"target":target,"shell":enum("bash","sh"),
-		"script":str(MaxScriptBytes),"timeout_seconds":integer(MaxTimeoutSeconds),"capture":capture,
+		"script":map[string]any{"type":"string","maxLength":MaxScriptBytes,"description":"Readable multiline shell source: actual newlines, one logical command per line; preserve shell syntax and shared session state."},"stop_on_error":map[string]any{"type":"boolean","description":"True: enable shell errexit (-e) for dependent steps; false: ordinary sequential shell execution in one session, including after ordinary command failures. Explicit exit and shell control flow still apply."},"timeout_seconds":integer(MaxTimeoutSeconds),"capture":capture,
 	})
 	params:=object([]string{"title","reason","blocks"},map[string]any{
 		"title":str(500),"reason":str(4000),
