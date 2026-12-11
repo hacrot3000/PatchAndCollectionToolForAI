@@ -7,6 +7,7 @@ import (
  "net/http"
  "net/http/httptest"
  "strconv"
+ "strings"
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
@@ -113,26 +114,57 @@ func(s *Server)autoResumeUnknownCollection(ctx context.Context,store *agentchat.
 type rejectedMessageAutoResumeKey struct{}
 const rejectedMessageResumeInstruction="TaskDeck user-authorized continuation of the ORIGINAL unfinished task after the previous AI request failed or its response could not be committed. Use the retained conversation, source and native receipts. Continue the next feasible step using currently advertised tools. Do not repeat any completed or uncertain native operation, infer new permission or treat the previous provider error as completion."
 
+// Match only the restart reconciliation event of the current exact egress.
+// A generic network failure, a user Stop, or a prior run's marker is not a
+// startup continuation grant. The old UNKNOWN request is never replayed.
+func agentRestartInterruptedInference(x agentchat.Session)bool{
+ r:=x.ProviderRun
+ if x.Status!="failed"||r==nil||r.Phase!="unknown"||r.UsageRecorded{return false}
+ _,seqText,ok:=strings.Cut(r.ID,"-e");if !ok{return false}
+ seq,err:=strconv.ParseUint(seqText,10,64);if err!=nil||seq==0{return false}
+ egress,interrupted:=false,false
+ for _,e:=range x.Events{
+  if e.Seq<seq{continue}
+  if e.Seq==seq&&e.Kind=="provider_egress"&&e.CallID==r.CallID&&e.Detail==r.Kind{egress=true}
+  if e.Seq>seq&&e.Kind=="turn_interrupted"&&e.Status=="failed"&&e.Detail=="provider_egress_after_restart_unknown"&&!e.At.Before(r.CreatedAt){interrupted=true}
+  if e.Seq>seq&&(e.Kind=="turn_cancelled"||e.Kind=="turn_cancel_requested"||e.Kind=="turn_started"||e.Kind=="provider_egress"){return false}
+ }
+ return egress&&interrupted
+}
+
 func agentRejectedMessageResumeState(x agentchat.Session,now time.Time)string{
  r:=x.ProviderRun
- if x.Status!="failed"||r==nil||(r.Kind!="message"&&r.Kind!="ai_manifest"){return "not_recoverable_inference"}
+ if x.Status!="failed"||r==nil{return "not_recoverable_inference"}
+ restart:=agentRestartInterruptedInference(x)
+ if r.Kind!="message"&&r.Kind!="ai_manifest"&&!(restart&&r.Kind=="collection"){return "not_recoverable_inference"}
+ // A failed recovery of a prior feedback/Collection receipt still needs
+ // its original mandatory receipt and the dedicated recovery lane.
+ if restart&&(r.FeedbackAutoResume||r.CollectionAutoResume){return "owner_grant_unavailable"}
  switch r.Phase{
  case "rejected","unknown","acknowledged":
  default:return "not_recoverable_inference"
  }
- if x.Owner!="local"||x.Archived||x.TaskPlan!=nil||!x.AutoContinueText||x.RetryMode!=agentchat.RetryUnlimited{return "owner_grant_unavailable"}
+ if x.Owner!="local"||x.Archived{return "owner_grant_unavailable"}
+ // Restart recovery continues a previously admitted turn once. It is
+ // independent of Retry Off/5/Unlimited and does not enable Auto Continue.
+ // A paused plan is an explicit stop, not permission to restart.
+ if restart{
+  if x.TaskPlan!=nil&&x.TaskPlan.State!="active"{return "owner_grant_unavailable"}
+ }else if x.TaskPlan!=nil||!x.AutoContinueText||x.RetryMode!=agentchat.RetryUnlimited{return "owner_grant_unavailable"}
  if x.PendingUserTurn!=nil||agentchat.HasUnresolvedWork(x)||agentDBUnconfirmedSinceOwnerMessage(x){return "unresolved_work"}
  if len(x.History)==0||r.ProviderFingerprint==""{return "missing_canonical_request"}
  tail:=x.History[len(x.History)-1]
  if tail.OriginRunID!=""{return "missing_canonical_request"}
  if r.Kind=="message"{
   if tail.Type!="user"||r.CallID!=""{return "missing_canonical_request"}
+ }else if r.Kind=="collection"{
+  if _,ok:=agentchat.CollectionResumeReceipt(x);!ok{return "missing_canonical_request"}
  }else if _,ok:=agentFailedManifestPair(x);!ok{return "missing_canonical_request"}
  for _,call:=range x.ToolCalls{
   if (call.Status=="done"||call.Status=="error"||call.Status=="rejected")&&
    (!call.FeedbackSent||call.FeedbackStatus!="acknowledged"){return "unacknowledged_feedback"}
  }
- if now.Before(r.UpdatedAt.Add(10*time.Second)){return "retry_deferred"}
+ if !restart&&now.Before(r.UpdatedAt.Add(10*time.Second)){return "retry_deferred"}
  for i:=len(x.Events)-1;i>=0;i--{
   e:=x.Events[i]
   if e.At.Before(r.CreatedAt){break}
