@@ -572,6 +572,7 @@ const privateStorage=agentButton('Clean private temporary files',()=>cleanAgentP
 privateStorage.hidden=!agentApp.sharedMode;
 privateStorage.disabled=true;
 const autoPatch=agentButton('Auto apply Patch: OFF',()=>toggleAgentAutomation('patch').catch(showAgentError));
+const commandRequestToggle=agentButton('Command execution request: OFF',()=>toggleAgentAutomation('command_request').catch(showAgentError));
 const autoExecuteCollection=agentButton('Auto execute COLLECT commands: OFF',()=>toggleAgentAutomation('collect_execute').catch(showAgentError));
 const autoCollection=agentButton('Auto Collection: ON',()=>toggleAgentAutomation('collection').catch(showAgentError));
 const databasePermissions=agentButton('Database Permissions',()=>showAgentDatabasePermissions().catch(showAgentError));
@@ -598,11 +599,12 @@ for(const [mode,label] of [['off','Off'],['limited','5 times'],['unlimited','Unl
 retryMenu.append(aiRetry,retryOptions);
 autoPatch.title='When enabled, proposed Python Patches run automatically via native validation, workspace drift checks and the Patch Tool. Turning OFF does not cancel work already queued.';
 autoExecuteCollection.title='Independent local COLLECT command consent. Scripts/builds/tests may modify files or external systems. Does not grant automatic PATCH. Turning OFF does not cancel admitted work.';
+commandRequestToggle.title='Allow AI to request shell scripts for manual review. Every execution and Send still requires separate approval. OFF blocks new proposals and subsequent execution, not already running commands.';
 autoCollection.title='Read-only workspace inspection. When disabled, Agent requests that require Collection stop before accessing files.';
 autoFeedback.title='Send verified native Patch results to the selected provider until turned off. Each result is sent at most once.';
 autoContinueText.title='Explicitly allow TaskDeck to request further AI turns for an unfinished conversation without a Task plan. Repeated text-only answers are stopped after a bounded recovery attempt. No extra Patch permission.';
 rename.disabled=true;archive.disabled=true;deleteChat.disabled=true;
-autoPatch.disabled=true;autoExecuteCollection.disabled=true;autoCollection.disabled=true;autoFeedback.disabled=true;autoContinueText.disabled=true;aiRetry.disabled=true;
+autoPatch.disabled=true;commandRequestToggle.disabled=true;autoExecuteCollection.disabled=true;autoCollection.disabled=true;autoFeedback.disabled=true;autoContinueText.disabled=true;aiRetry.disabled=true;
 function makeAgentHeaderGroup(label,items){
  const group=agentEl('details','agentchat-header-group');
  const summary=agentEl('summary','',label+' ▾');
@@ -644,7 +646,7 @@ function makeAgentHeaderGroup(label,items){
  return group;
 }
 const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,rename,archive,deleteChat,privateStorage,refresh]);
-const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,autoExecuteCollection,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
+const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,autoExecuteCollection,commandRequestToggle,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
 const toolsGroup=makeAgentHeaderGroup('Tools',[attachButton,preview,planButton,agentTaskPlanButton,agentHandoffButton]);
 const layoutGroup=makeAgentHeaderGroup('Layout',[dockPositionButton,autoHideButton]);
 const agentHeaderGroups=[conversationGroup,automationGroup,toolsGroup,layoutGroup];
@@ -4442,6 +4444,9 @@ function renderAgentAutomationControls(session){
  rename.disabled=!exists;archive.disabled=!exists;deleteChat.disabled=!exists||agentConversationUnresolved(session);
   privateStorage.hidden=!agentApp.sharedMode;
   privateStorage.disabled=!exists||!agentApp.hasPermission?.('patch.run')||!agentApp.hasPermission?.('patch.view');
+ commandRequestToggle.disabled=!exists||Boolean(session?.archived);
+ commandRequestToggle.textContent='Command execution request: '+(session?.command_request_enabled?'ON':'OFF');
+ commandRequestToggle.setAttribute('aria-pressed',String(Boolean(session?.command_request_enabled)));
  autoPatch.disabled=!exists;autoExecuteCollection.disabled=!exists||Boolean(session?.archived)||agentApp.sharedMode;autoCollection.disabled=!exists;autoFeedback.disabled=!exists;
  databasePermissions.disabled=!exists||Boolean(session?.archived)||agentApp.sharedMode;
  autoContinueText.disabled=!exists||(Boolean(session?.task_plan)&&!session?.auto_continue_text);
@@ -4504,7 +4509,7 @@ function queueAgentAutomationWrite(action){
 function toggleAgentAutomation(option){
  // Capture the user's intended setting from the visible control, not from
  // a later GET which may already reflect an intervening successful write.
- const control={patch:autoPatch,collect_execute:autoExecuteCollection,collection:autoCollection,continue:autoContinueText,feedback:autoFeedback}[option];
+ const control={patch:autoPatch,collect_execute:autoExecuteCollection,command_request:commandRequestToggle,collection:autoCollection,continue:autoContinueText,feedback:autoFeedback}[option];
  const enabled=control.getAttribute('aria-pressed')!=='true';
  return queueAgentAutomationWrite(id=>writeAgentAutomation(id,option,enabled));
 }
@@ -4513,12 +4518,14 @@ async function writeAgentAutomation(id,option,enabled){
  const session=data.session;
  if(!session||session.id!==id)throw new Error('Conversation unavailable.');
  const current=option==='patch'?Boolean(session.auto_patch):
+  option==='command_request'?Boolean(session.command_request_enabled):
   option==='collect_execute'?Boolean(session.auto_execute_collection||session.collect_command_approvals?.length):
   option==='collection'?session.auto_collection!==false:
   option==='continue'?Boolean(session.auto_continue_text):
   agentFeedbackEnabled(session);
  if(typeof enabled!=='boolean')throw new Error('Missing explicit automation preference.');
  if(current===enabled){if(agentActive===id)await selectAgentSession(id);return;}
+ if(option==='command_request'&&enabled&&!window.confirm('Allow AI to propose shell commands for manual review in this conversation? Each script still requires explicit Execute approval, and results require separate Send.'))return;
  if(option==='collect_execute'&&enabled&&!window.confirm('Allow eligible local COLLECT commands in this conversation? Scripts may modify files, databases or other systems. This does not enable automatic PATCH. Continue?'))return;
  if(option==='continue'&&enabled&&session.task_plan)
   throw new Error('This conversation has a Task plan. Enable Auto continue in Tools → Task plan instead.');
@@ -4529,7 +4536,7 @@ async function writeAgentAutomation(id,option,enabled){
  const result=await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(session.id)+'/automation',{
   method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({option,enabled,expected_revision:session.revision,
-   confirm_execution:(option==='patch'||option==='collect_execute')&&enabled,
+   confirm_execution:(option==='patch'||option==='collect_execute'||option==='command_request')&&enabled,
    confirm_external:(option==='feedback'||option==='continue')&&enabled}),
  });
  if(agentActive!==session.id)return;
@@ -4538,7 +4545,7 @@ async function writeAgentAutomation(id,option,enabled){
  if(latest)renderAgentAutomationControls(latest);
  else if(agentCurrentSession?.id===id&&Number(result.session?.automation_revision||0)>=Number(agentCurrentSession.automation_revision||0))renderAgentAutomationControls(result.session);
  setAgentStatusNotice((option==='patch'?'Automatic native Patch approval':option==='collect_execute'?'Automatic COLLECT command execution':
-  option==='collection'?'Read-only Collection':option==='continue'?'Unfinished conversation continuation':'Automatic provider feedback')+
+  option==='command_request'?'Reviewed command requests':option==='collection'?'Read-only Collection':option==='continue'?'Unfinished conversation continuation':'Automatic provider feedback')+
   (enabled?' enabled for this conversation.':' disabled for this conversation.')+
   (option==='feedback'&&enabled?' Enabled until you turn it off.':'')+
   ' Applies to subsequent work; already admitted work is not cancelled.');
