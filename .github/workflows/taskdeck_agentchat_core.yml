@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'vscode_tasks_menu_go/internal/agentchat/**'
+      - 'vscode_tasks_menu_go/internal/commandrequest/**'
       - 'vscode_tasks_menu_go/internal/agentrun/**'
       - 'vscode_tasks_menu_go/internal/server/agent_*.go'
       - 'vscode_tasks_menu_go/web/featuremods/agentchat*.js'
@@ -40,6 +41,7 @@ on:
   pull_request:
     paths:
       - 'vscode_tasks_menu_go/internal/agentchat/**'
+      - 'vscode_tasks_menu_go/internal/commandrequest/**'
       - 'vscode_tasks_menu_go/internal/agentrun/**'
       - 'vscode_tasks_menu_go/internal/server/agent_*.go'
       - 'vscode_tasks_menu_go/web/featuremods/agentchat*.js'
@@ -88,6 +90,12 @@ jobs:
         with:
           go-version: '1.25.x'
           cache-dependency-path: vscode_tasks_menu_go/go.sum
+      - name: Verify reviewed command execution (local fixture only)
+        working-directory: vscode_tasks_menu_go
+        run: |
+          go test -v -race -count=1 ./internal/commandrequest
+          go test -v -race -count=1 ./internal/server -run '^TestCommandRequest'
+          node --check web/featuremods/agentchat.js
       - name: Measure bounded Collection coverage metadata
         working-directory: vscode_tasks_menu_go
         run: |
