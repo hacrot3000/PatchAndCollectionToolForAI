@@ -450,7 +450,12 @@ const agentTaskPlanPageLimit=24;
 const composer=agentEl('div','agentchat-composer'),prompt=agentEl('textarea');
 // Attachments are automatically summarized by the shared contextcompact
 // backend. Binary contents are never sent as model text; EXIF is metadata-only.
-const attachButton=agentButton('+ File',()=>{const sessionID=agentSelectedChatSession();pickAgentAttachment(sessionID).catch(showAgentError);});
+function openAgentFilePicker(){
+ return pickAgentAttachment(agentSelectedChatSession()).catch(showAgentError);
+}
+const attachButton=agentButton('Attach file',openAgentFilePicker);
+const composerAttachButton=agentButton('Attach file',openAgentFilePicker);
+composerAttachButton.title='Attach a file from the project host or your computer';
 const agentHandoffButton=agentButton('Open handoff',()=>{
  if(!agentActive)return;
  const link='/api/agent/sessions/'+encodeURIComponent(agentActive)+'/handoff?format=markdown';
@@ -671,7 +676,7 @@ const agentHeaderGroups=[conversationGroup,automationGroup,toolsGroup,layoutGrou
 for(const group of agentHeaderGroups)toolbarActions.append(group);
 heading.append(title,toolbarActions,moreButton,close,moreMenu);
 const composerButtons=agentEl('div','agentchat-composer-buttons');
-composerButtons.append(cancel,agentSendSplit);
+composerButtons.append(composerAttachButton,cancel,agentSendSplit);
 actionLine.append(agentRunSelectorMount,composerButtons);
 composer.append(attachToggle,agentMessageQueuePanel,prompt,actionLine);
 main.append(tabbar,agentStatusDetails,agentProviderEgressNotice,transcript,agentExecutionPanel,agentTaskPlanPanel,agentTokenUsageLine,composer,attachPopup);layout.append(main);
@@ -4708,7 +4713,6 @@ function openAttachContextMenu(context,event,label='Attach selection to Chat',op
 document.addEventListener('pointerdown',event=>{if(attachContextMenu.classList.contains('open')&&!attachContextMenu.contains(event.target))attachContextMenu.classList.remove('open');},true);
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&attachContextMenu.classList.contains('open'))attachContextMenu.classList.remove('open');});
 const agentAttachmentSnapshotLimit=16*1024*1024;
-const agentAttachmentSampleLimit=256*1024;
 const agentCodeExtensions=new Set('nim nims py pyi go js jsx mjs cjs ts tsx java kt kts swift rs c h cc cpp cxx hpp hh cs php rb lua sh bash zsh sql dart scala sc vue svelte css scss html htm'.split(' '));
 function agentSourceExtension(name){
  const ext=String(name||'').split('.').pop().toLowerCase();
@@ -4721,25 +4725,19 @@ async function agentSummarizeSource(payload){
  if(!result||typeof result.text!=='string'||result.text.length>24*1024)throw new Error('Attachment summary unavailable.');
  return result;
 }
-function agentBinarySampleBase64(bytes){
- // Limit local file reading to its metadata prefix; no whole binary data
- // crosses this route and no raw binary reaches the model.
- const pieces=[];for(let i=0;i<bytes.length;i+=8192){
-  pieces.push(String.fromCharCode(...bytes.subarray(i,i+8192)));
- }
- return btoa(pieces.join(''));
-}
 async function stageProjectFile(pathValue,options={}){
  const targetSessionID=Object.prototype.hasOwnProperty.call(options,'session_id')?(options.session_id||null):agentSelectedChatSession();
  const path=String(pathValue||'').replace(/^\.\//,'');
  if(!path||path.startsWith('/')||path.split('/').some(part=>part==='..'))throw new Error('Project-relative file path required.');
+ options.checkTarget?.();
  const data=await agentApp.jsonFetch('/api/project/attachment-summary?path='+encodeURIComponent(path),{cache:'no-store'});
+ options.checkTarget?.();
  if(!data||typeof data.text!=='string')throw new Error('Could not summarize project file.');
  const result=await stageContext({kind:'file',name:data.name,mime:'text/plain',text:data.text,
    source:{path,content_source:'project_file_summary',dirty:false,compacted:true,
     original_size:data.original_size,language:data.language||'',summary_kind:data.kind,
     partial:Boolean(data.partial),captured_at:new Date().toISOString()}},
-   {open:true,...(targetSessionID?{session_id:targetSessionID}:{})});
+   {open:options.open!==false,focusComposer:options.focusComposer!==false,session_id:targetSessionID});
  if(!result.ok)throw new Error(result.error);return result;
 }
 // Native PATCH/COLLECT artifacts are evidence, not source-code summaries.
@@ -4864,37 +4862,63 @@ function editorSelectionContextFromBrowserSelection(view,selection){
  const quote={start_line:start.number,start_column:range.from-start.from+1,end_line:end.number,end_column:range.to-end.from+1,text};
  return {kind:'file_selection',name:String(view.file.path).split(/[\\/]/).pop(),mime:attachmentMime(view.file.path),text,quotes:[quote],source:{path:view.file.path,start_line:start.number,start_column:range.from-start.from+1,end_line:end.number,end_column:range.to-end.from+1,content_source:'readonly_editor_view',dirty:Boolean(view.dirty),captured_at:new Date().toISOString()}};
 }
-function pickAgentAttachment(targetSessionID=agentSelectedChatSession()){
- const input=document.createElement('input');input.type='file';
- input.onchange=async()=>{
-  const file=input.files&&input.files[0];if(!file)return;
-  try{
-   let data;
-   if(agentSourceExtension(file.name)){
-    let bytes=new Uint8Array(await file.slice(0,Math.min(file.size,agentAttachmentSnapshotLimit)).arrayBuffer());
-    if(file.size>agentAttachmentSnapshotLimit){
-     const lastLine=bytes.lastIndexOf(10);
-     if(lastLine>0)bytes=bytes.slice(0,lastLine+1);
-    }
-    let source;
-    try{source=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
-    catch{throw new Error('Source file is not valid UTF-8.');}
-    data=await agentSummarizeSource({name:file.name,mime:file.type||attachmentMime(file.name),
-      size:file.size,source});
-   }else{
-    const header=new Uint8Array(await file.slice(0,agentAttachmentSampleLimit).arrayBuffer());
-    data=await agentSummarizeSource({name:file.name,mime:file.type||'',size:file.size,
-      sample_base64:agentBinarySampleBase64(header)});
-   }
-   const result=await stageContext({kind:'file',name:file.name,mime:'text/plain',text:data.text,
-    source:{content_source:'local_file_summary',dirty:false,compacted:true,
-      original_size:file.size,language:data.language||'',summary_kind:data.kind,
-      partial:Boolean(data.partial),captured_at:new Date().toISOString()}},
-    {open:false,...(targetSessionID?{session_id:targetSessionID}:{})});
-   if(!result.ok)throw new Error(result.error);
-  }catch(error){showAgentError(error);}
+// A browser upload becomes a normal project file before staging. Both
+// sources go through stageProjectFile -> stageContext and the same limits,
+// draft, queue, journal and provider serialization as Explorer attachments.
+function chooseAgentClientFile(){
+ return new Promise(resolve=>{
+  const input=document.createElement('input');input.type='file';input.hidden=true;
+  document.body.append(input);
+  const done=file=>{input.remove();resolve(file||null);};
+  input.onchange=()=>done(input.files?.[0]);
+  input.addEventListener('cancel',()=>done(null),{once:true});
+  input.click();
+ });
+}
+async function pickAgentAttachment(targetSessionID=agentSelectedChatSession()){
+ const workspace=String(agentApp.taskData?.workspace||'');
+ const checkTarget=()=>{
+  if(String(agentApp.taskData?.workspace||'')!==workspace)throw new Error('Workspace changed; attachment was not staged.');
+  if(!targetSessionID&&agentActive)throw new Error('Conversation changed; reopen Attach file in the intended conversation.');
+  if(targetSessionID&&targetSessionID!==agentActive&&!agentSessions.some(s=>s.id===targetSessionID))throw new Error('The original conversation is no longer available.');
+  if(targetSessionID&&agentSessionBusy(targetSessionID))throw new Error('A local Send is in progress. Try attaching after it finishes.');
+  const items=targetSessionID?(targetSessionID===agentActive?agentAttachments:(agentAttachmentDrafts.get(targetSessionID)||[])):agentPendingAttachments;
+  if(items.length>=agentMaxAttachmentCount)throw new Error('Remove an attachment before adding another.');
  };
- input.click();
+ checkTarget();
+ const browser=globalThis.TaskMenuDatabase;
+ if(!browser?.chooseFileLocation||!browser?.chooseHostProjectFile)throw new Error('Project file chooser is unavailable.');
+ const location=await browser.chooseFileLocation('Attach file',{clientDescription:'Upload to this project. Other users with project file access may read it.'});
+ if(!location)return;
+ checkTarget();
+ let path;
+ if(location==='host'){
+  const selected=await browser.chooseHostProjectFile({title:'Attach file from host project'});
+  if(!selected)return;
+  checkTarget();
+  path=selected.path;
+  if(String(path).startsWith('@root/'))throw new Error('Select a file inside the primary project root.');
+ }else if(location==='client'){
+  const file=await chooseAgentClientFile();
+  if(!file)return;
+  checkTarget();
+  if(file.size>256*1024*1024)throw new Error('File exceeds the existing 256 MiB workspace upload limit.');
+  const form=new FormData();form.append('file',file,file.name);
+  const response=await agentApp.fetchWithLease('/api/files/upload?agent_attachment=1',{method:'POST',body:form,cache:'no-store'});
+  if(!response.ok)throw new Error((await response.text()).trim()||'Attachment upload failed.');
+  const uploaded=await response.json();
+  path=uploaded?.project_path;
+  if(typeof path!=='string'||!path.startsWith('taskdeck-chat-attachments/')||Number(uploaded.size)!==file.size)throw new Error('Upload receipt is invalid; no attachment was staged.');
+ }else return;
+ try{
+  checkTarget();
+  const result=await stageProjectFile(path,{session_id:targetSessionID,open:false,focusComposer:false,checkTarget});
+  if(targetSessionID===agentActive)setAgentStatusNotice('File attached · '+path.split('/').pop()+' · Review and Send when ready.');
+  return result;
+ }catch(error){
+  if(location==='client')throw new Error(String(error?.message||error)+' Uploaded file retained in project: '+path);
+  throw error;
+ }
 }
 function renderAgentAutomationControls(session){
  const exists=Boolean(session);
