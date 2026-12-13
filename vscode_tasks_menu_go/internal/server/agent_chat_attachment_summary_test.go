@@ -4,6 +4,8 @@ import (
  "bytes"
  "encoding/base64"
  "encoding/json"
+ "mime/multipart"
+ "net/url"
  "net/http"
  "net/http/httptest"
  "os"
@@ -78,4 +80,58 @@ func TestAgentAttachmentSummaryLocalBrowserImageMetadataOnly(t *testing.T){
  s.agentAttachmentSummaryAPI(oversize,httptest.NewRequest(http.MethodPost,
    "/api/project/attachment-summary",strings.NewReader("{\"name\":\"a.py\",\"size\":4,\"source\":\"payload-too-large\"}")))
  if oversize.Code!=http.StatusBadRequest{t.Fatalf("inaccurate source length accepted: %d",oversize.Code)}
+}
+
+func TestAgentAttachmentUploadPersistsOriginalAndReusesProjectSummary(t *testing.T) {
+ s:=newAIServerForTest(t)
+ if err:=os.MkdirAll(s.Workspace,0700);err!=nil{t.Fatal(err)}
+ upload:=func(query,dir,name string,raw []byte)*httptest.ResponseRecorder{
+  t.Helper()
+  var body bytes.Buffer
+  writer:=multipart.NewWriter(&body)
+  if dir!=""{if err:=writer.WriteField("dir",dir);err!=nil{t.Fatal(err)}}
+  part,err:=writer.CreateFormFile("file",name)
+  if err!=nil{t.Fatal(err)}
+  if _,err=part.Write(raw);err!=nil{t.Fatal(err)}
+  if err=writer.Close();err!=nil{t.Fatal(err)}
+  req:=httptest.NewRequest(http.MethodPost,"/api/files/upload?agent_attachment=1"+query,&body)
+  req.Header.Set("Content-Type",writer.FormDataContentType())
+  rec:=httptest.NewRecorder()
+  s.fileUpload(rec,req)
+  return rec
+ }
+ readPath:=func(rec *httptest.ResponseRecorder)string{
+  t.Helper()
+  if rec.Code!=http.StatusCreated{t.Fatalf("upload: %d %s",rec.Code,rec.Body.String())}
+  var got struct{Path string `json:"project_path"`; Size int64 `json:"size"`}
+  if err:=json.Unmarshal(rec.Body.Bytes(),&got);err!=nil{t.Fatal(err)}
+  if !strings.HasPrefix(got.Path,agentChatUploadDirectory+"/")||filepath.IsAbs(got.Path)||got.Size!=5{t.Fatalf("invalid upload receipt: %+v",got)}
+  return got.Path
+ }
+ raw:=[]byte{0,1,2,3,255}
+ first:=readPath(upload("","","same.bin",raw))
+ second:=readPath(upload("","","same.bin",[]byte{5,4,3,2,1}))
+ if first==second{t.Fatal("duplicate filename overwrote attachment")}
+ for _,item:=range []struct{path string; data []byte}{{first,raw},{second,[]byte{5,4,3,2,1}}}{
+  resolved,err:=s.resolveProjectPath(item.path,false,false)
+  if err!=nil{t.Fatal(err)}
+  data,err:=os.ReadFile(resolved)
+  if err!=nil||!bytes.Equal(data,item.data){t.Fatalf("original bytes not persisted: %v %v",data,err)}
+  summary:=httptest.NewRecorder()
+  s.agentAttachmentSummaryAPI(summary,httptest.NewRequest(http.MethodGet,"/api/project/attachment-summary?path="+url.QueryEscape(item.path),nil))
+  if summary.Code!=http.StatusOK||!strings.Contains(summary.Body.String(),item.path){t.Fatalf("normal project summary failed: %d %s",summary.Code,summary.Body.String())}
+ }
+ if rec:=upload("","../outside","bad.bin",raw);rec.Code!=http.StatusBadRequest{t.Fatalf("caller-selected upload directory accepted: %d",rec.Code)}
+ if rec:=upload("&overwrite=1","","same.bin",raw);rec.Code!=http.StatusForbidden{t.Fatalf("overwrite accepted: %d",rec.Code)}
+ if data,err:=os.ReadFile(filepath.Join(s.Workspace,agentChatUploadDirectory,".gitignore"));err!=nil||string(data)!="*\n"{t.Fatalf("upload directory missing ignore rule: %q %v",data,err)}
+ outside:=t.TempDir()
+ base:=filepath.Join(s.Workspace,agentChatUploadDirectory)
+ if err:=os.Rename(base,base+"-old");err!=nil{t.Fatal(err)}
+ if err:=os.Symlink(outside,base);err==nil{
+  if rec:=upload("","","escape.bin",raw);rec.Code==http.StatusCreated{t.Fatal("symlink upload directory accepted")}
+  entries,err:=os.ReadDir(outside)
+  if err!=nil||len(entries)!=0{t.Fatalf("wrote outside project: %v %v",entries,err)}
+ }
+ permissions:=sharedRoutePermissions(httptest.NewRequest(http.MethodPost,"/api/files/upload?agent_attachment=1",nil))
+ if len(permissions)!=2||permissions[0]!=identity.PermissionFilesUpload||permissions[1]!=identity.PermissionFilesRead{t.Fatalf("attachment upload permissions: %v",permissions)}
 }
