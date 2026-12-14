@@ -508,3 +508,22 @@ func TestAgentHistoricalRunDoesNotOwnNewLegacyUCE(t *testing.T) {
   })
  }
 }
+
+func TestAgentSourceMaskingManualPreferenceAndAdmission(t *testing.T){
+ s,id:=newAgentConversationFixture(t,"stateless")
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if s.agentSourceMaskDisabled("local",id){t.Fatal("source masking must default ON")}
+ path:="/api/agent/sessions/"+id+"/automation"
+ toggle:=func(enabled,consent bool)int{
+  return invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,path,map[string]any{"option":"mask_sensitive_data","enabled":enabled,"confirm_external":consent,"expected_revision":x.Revision}).Code
+ }
+ if toggle(false,false)!=403||s.agentSourceMaskDisabled("local",id){t.Fatal("unconfirmed opt-out admitted")}
+ if toggle(false,true)!=200||!s.agentSourceMaskDisabled("local",id){t.Fatal("owner opt-out not active")}
+ if s.agentSourceMaskDisabled("other",id)||s.agentSourceMaskDisabled("local",createAgentSessionWithSameFixture(t,s)){t.Fatal("opt-out escaped conversation or owner")}
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if !s.agentSourceMaskDisabled("local",id){t.Fatal("stale journal save lost owner opt-out")}
+ if !agentSourceOnlyCollection([]byte(`{"actions":[{"type":"range","path":"test_example.py","start_line":1,"end_line":2}]}`))||agentSourceOnlyCollection([]byte(`{"actions":[{"type":"range"},{"type":"command"}]}`)){t.Fatal("incorrect source-only classification")}
+ if _,err=agentchat.ParseAutomationPermission(`{"permissions":["mask_sensitive_data"],"reason":"fixture"}`);err==nil{t.Fatal("model can request masking permission")}
+ if toggle(true,false)!=200||s.agentSourceMaskDisabled("local",id){t.Fatal("owner could not restore protection")}
+}
