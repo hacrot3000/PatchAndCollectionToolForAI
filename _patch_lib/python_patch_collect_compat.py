@@ -605,6 +605,8 @@ class ResultBuilder:
         self.zf.writestr(arcname, raw)
         self.report_bytes += len(raw)
         report = {"action": index, "type": kind, "title": title, "archive_path": arcname, "truncated": truncated}
+        if line_proof is not None:
+            report["source_masking"] = "OFF" if unmasked and not self.mask_sensitive_source else "ON"
         if (line_proof and "start_line" in line_proof and not truncated
                 and original == text and len(raw) <= 96 * 1024):
             report["line_proof"] = {**line_proof, "report_sha256": hashlib.sha256(raw).hexdigest()}
@@ -1842,12 +1844,17 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
     if b"\x00" in raw_bytes[:65536]:
         raise ValueError(f"text reader refuses binary/NUL-containing file: {rel}")
     text = raw_bytes.decode("utf-8", errors="replace")
-    # Keep sensitive file types, private keys, and already-masked evidence
-    # protected even under the owner opt-out for ordinary project source.
-    protected = (src.name.lower() in SENSITIVE_BASENAMES
-                 or src.suffix.lower() in SENSITIVE_NAME_SUFFIXES
-                 or ("-----BEGIN " in text and "PRIVATE KEY-----" in text)
-                 or "<REDACTED" in text or "[REDACTED]" in text)
+    # A marker in the actual file bytes is not evidence of a redaction
+    # performed by this collection. Tests often assert literal placeholders
+    # or contain PEM regexes. Keep credential-file types and actual PEM
+    # header lines protected, but do not block ordinary source in OFF mode
+    # merely because it mentions those strings.
+    protected_type = (src.name.lower() in SENSITIVE_BASENAMES
+                      or src.suffix.lower() in SENSITIVE_NAME_SUFFIXES)
+    protected_key = bool(re.search(
+        r"(?mi)^[ \t]*-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[ \t]*\r?$", text
+    ))
+    protected = protected_type or protected_key
     unmasked = not mask_sensitive_source and not protected
     if revision is not None and unmasked:
         revision["_owner_unmasked_source"] = True
@@ -1859,8 +1866,9 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
         try:
             after = src.stat()
             stamp = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-            sensitive = protected or (not unmasked and _redact_text(text) != text)
-            if sensitive:
+            if protected:
+                revision["uce_no_proof_reason"] = "SOURCE_PROTECTED_FILE_TYPE" if protected_type else "SOURCE_PRIVATE_KEY"
+            elif not unmasked and _redact_text(text) != text:
                 revision["uce_no_proof_reason"] = "SOURCE_REDACTED"
             elif stamp(before) != stamp(after) or len(raw_bytes) != before.st_size:
                 revision["uce_no_proof_reason"] = "SOURCE_CHANGED_DURING_READ"
@@ -1890,6 +1898,11 @@ def _uce_physical_rows(text: str) -> list[str]:
 
 def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict | None = None, mask_sensitive_source: bool = True) -> str:
     rel, _src, text = _read_text_file_bounded(root, action["path"], limits, revision=proof, mask_sensitive_source=mask_sensitive_source)
+    # Do not expose arbitrary slices of a protected file in an opt-out
+    # request: a selected range could contain key material without headers.
+    if not mask_sensitive_source and proof is not None and proof.get("uce_no_proof_reason") in {"SOURCE_PROTECTED_FILE_TYPE", "SOURCE_PRIVATE_KEY"}:
+        return ("[UCE SOURCE PROOF UNAVAILABLE] " + proof["uce_no_proof_reason"]
+                + ". Protected credential file; content withheld even with source masking OFF.\n")
     rows = _uce_physical_rows(text)
     kind = action["type"]
     total = len(rows)
@@ -1919,6 +1932,8 @@ def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict |
     elif proof is not None:
         reason = proof.get("uce_no_proof_reason", "SOURCE_EMPTY_OR_NO_ROWS")
         guidance = {
+            "SOURCE_PROTECTED_FILE_TYPE": "Protected credential filename/type; no editable snapshot.",
+            "SOURCE_PRIVATE_KEY": "PEM private-key header detected; no editable snapshot.",
             "SOURCE_SNAPSHOT_TOO_LARGE": "Whole-file backing snapshot exceeds 1 MiB; narrowing rows alone cannot fix this limit.",
             "SOURCE_CHANGED_DURING_READ": "File changed during the read; wait for a stable revision and read once more.",
             "SOURCE_ENCODING_UNSUPPORTED": "Source is not supported lossless UTF-8 text; do not guess its bytes.",
