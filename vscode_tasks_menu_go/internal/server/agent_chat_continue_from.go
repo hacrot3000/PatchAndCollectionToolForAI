@@ -36,6 +36,14 @@ func (s *Server) agentChatContinueFromAPI(w http.ResponseWriter,r *http.Request,
 	source,err:=store.Get(id,owner)
 	if err!=nil{http.Error(w,"conversation not found",404);return}
 	if source.Revision!=req.ExpectedRevision{http.Error(w,"conversation changed; refresh and select the message again",409);return}
+	// The local turn must have actually released its request registration.
+	// UNKNOWN remote inference delivery is not a reason to reuse or replay it.
+	if agentRequestActive(s.agentRuntimeNamespace(s.Workspace),owner,id){
+		http.Error(w,"provider request is still stopping; retry when local cancellation finishes",409);return
+	}
+	if agentDBUnconfirmedSinceOwnerMessage(source){
+		http.Error(w,"database write outcome is unresolved; reconcile it first",409);return
+	}
 	runs,err:=s.completedAgentRuns(owner,id)
 	if err!=nil{http.Error(w,"run ledger unavailable; original retained",409);return}
 	for _,run:=range runs{

@@ -28,8 +28,21 @@ func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int
 		}
 		if source.ProviderRun != nil {
 			switch source.ProviderRun.Phase {
-			case "completed", "acknowledged", "failed", "cancelled":
-			default: return errors.New("provider delivery is unresolved; reconcile it first")
+			case "completed", "acknowledged", "blocked", "rejected":
+				// Terminal delivery or definite non-delivery. No request replay.
+			case "unknown":
+				// Stop may leave provider delivery UNKNOWN forever. A fresh
+				// stateless context does not reuse the abandoned request or
+				// claim that the remote provider stopped. Keep its original
+				// journal and attempt evidence intact in the archived source.
+				// Database writes are not ordinary inference; never bypass
+				// their outcome reconciliation.
+				if source.Status != "cancelled" || source.ProviderRun.Kind == "database_write" {
+					return errors.New("unresolved provider operation; stop the request or reconcile its effect first")
+				}
+			default:
+				// PREPARED/SENDING can still be admitted or completing.
+				return errors.New("provider request is still active; stop it and retry")
 			}
 		}
 		queue, err := s.readMessageQueueLocked(source)
