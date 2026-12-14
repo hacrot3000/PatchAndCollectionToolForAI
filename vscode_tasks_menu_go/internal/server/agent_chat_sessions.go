@@ -538,7 +538,7 @@ func (s *Server) agentChatSessionMetadataAPI(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "cannot persist session metadata", 409)
 		return
 	}
-	if x.Archived {agentDatabaseGrants.Clear(agentDBScope(x))}
+	if x.Archived {agentDatabaseGrants.Clear(agentDBScope(x));s.cerStandingClear(owner,id)}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"session": map[string]any{
 		"id": x.ID, "title": x.Title, "archived": x.Archived, "status": x.Status,
@@ -577,6 +577,8 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "workspace mismatch", 403)
 		return
 	}
+	// Stop revokes standing CER consent without claiming to stop a process.
+	s.cerStandingClear(owner,id)
 	// Stop also parks unsent messages without discarding their content.
 	if !x.Archived{
 		if _,e:=store.EditMessageQueue(id,owner,func(q *agentchat.MessageQueue,_ agentchat.Session)(bool,error){

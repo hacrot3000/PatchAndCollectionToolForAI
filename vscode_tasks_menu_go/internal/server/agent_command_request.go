@@ -96,6 +96,9 @@ type commandRequestBlockView struct{
 	ReviewedCapture *commandrequest.Capture `json:"reviewed_capture,omitempty"`
 	RedactionCount int `json:"redaction_count"`
 	CanExecute bool `json:"can_execute"`
+	CanAllowAutoExecute bool `json:"can_allow_auto_execute"`
+	AutoExecuteAllowed bool `json:"auto_execute_allowed"`
+	AutoExecuteTarget string `json:"auto_execute_target,omitempty"`
 	CanCancel bool `json:"can_cancel"`
 	CancelRequested bool `json:"cancel_requested,omitempty"`
 	ApprovalDigest string `json:"approval_digest,omitempty"`
@@ -134,6 +137,9 @@ func(s *Server) commandRequestViewEnabled(base commandrequest.Scope,j agentchat.
 		if enabled&&e.Status==commandrequest.Pending&&t.Available&&t.Scope==e.Scope&&j.Ledger.SubmissionDigest==""{
 			v.ReviewDigest,_=commandrequest.ApprovalDigest(t.Scope,e.Block)
 			v.CanExecute=v.ReviewDigest!=""
+			v.CanAllowAutoExecute=v.CanExecute&&!s.Config.SharedServerEnabled&&base.Owner=="local"
+			v.AutoExecuteAllowed=s.cerStandingAllowed(e)
+			if e.Block.Target.Type=="local"{v.AutoExecuteTarget="LOCAL"}else{v.AutoExecuteTarget=t.Profile.Name;if v.AutoExecuteTarget==""{v.AutoExecuteTarget=e.Block.Target.ProfileID}}
 		}
 		blocks=append(blocks,v)
 	}
@@ -141,12 +147,14 @@ func(s *Server) commandRequestViewEnabled(base commandrequest.Scope,j agentchat.
 	v:=map[string]any{"title":j.Ledger.Title,"reason":j.Ledger.Reason,"revision":j.Ledger.Revision,
 		"arguments_sha256":j.ArgumentsSHA256,"blocks":blocks,"ready_to_send":readyErr==nil,
 		"sealed":j.Ledger.SubmissionDigest!="","submission_digest":j.Ledger.SubmissionDigest,"workspace_generation_changed":drift}
+	v["auto_execute_ready"]=len(s.cerStandingPlan(base,j,enabled))>0
 	s.cerAutoView(base,v)
 	return v
 }
 
 type commandRequestAction struct{
 	Action string `json:"action"`
+	Automatic bool `json:"automatic,omitempty"`
 	Revision uint64 `json:"revision"`
 	ArgumentsSHA256 string `json:"arguments_sha256"`
 	BlockID string `json:"block_id,omitempty"`
@@ -183,11 +191,13 @@ func(s *Server) commandRequestExecute(ctx context.Context,store *agentchat.Store
 	t:=s.commandRequestResolve(base,e.Block)
 	if !t.Available||t.Scope!=e.Scope{return j,errors.New("execution target changed; reject and request a fresh proposal")}
 	err=cerAutoBegin(ctx,func()error{
+		return s.cerStandingBegin(ctx,e,func()error{
 		var e error
 		j,e=store.MutateCommandRequest(x.ID,x.Owner,base.CallID,j.Ledger.Revision,func(l *commandrequest.Ledger)([]byte,error){
 			_,err:=l.Begin(id,t.Scope,l.Revision,digest,time.Now());return nil,err
 		})
 		return e
+		})
 	})
 	if err!=nil{return j,err}
 	e,ok=commandRequestEntry(j,id)
@@ -330,7 +340,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 	// Never silently rebind a pending script to the new workspace.
 	drift:=false
 	for _,e:=range j.Ledger.Entries{if e.Scope.Generation!=base.Generation{drift=true}}
-	if drift&&(a.Action=="execute"||a.Action=="execute_all"||a.Action=="execute_all_send"||a.Action=="edit"){http.Error(w,"workspace generation changed; reject pending blocks",409);return}
+	if drift&&(a.Action=="execute"||a.Action=="execute_all"||a.Action=="execute_all_send"||a.Action=="edit"||a.Action=="allow_auto_execute"){http.Error(w,"workspace generation changed; reject pending blocks",409);return}
 	if drift&&a.Action=="send"&&!a.ConfirmHistoricalScope{http.Error(w,"explicit confirmation of historical workspace results required",403);return}
 	sealScope:=base
 	if drift{
@@ -339,6 +349,11 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 		sealScope.Generation=j.Ledger.Entries[0].Scope.Generation
 	}
 	e,found:=commandRequestEntry(j,a.BlockID)
+	if a.Automatic&&a.Action!="execute_all_send"{http.Error(w,"invalid automatic action",400);return}
+	if a.Action=="allow_auto_execute"||a.Action=="revoke_auto_execute"{
+		if err=s.cerStandingReview(ctx,base,j,e,found,s.commandRequestEnabled(x),&a);err!=nil{http.Error(w,err.Error(),403);return}
+		if a.Action!="execute_all_send"{writeJSON(w,200,s.commandRequestView(x,base,j));return}
+	}
 	mutate:=func(fn func(*commandrequest.Ledger)([]byte,error)){
 		j,err=store.MutateCommandRequest(id,x.Owner,callID,j.Ledger.Revision,fn)
 	}
@@ -377,6 +392,10 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
 		}
 		if a.Action=="execute_all_send"{
 			if !a.ConfirmExternal||s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"explicit execution and provider consent required",403);return}
+			if a.Automatic{
+				if !s.cerStandingClaim(base,j){http.Error(w,"standing target approval unavailable or already attempted",403);return}
+				ctx=context.WithValue(ctx,cerStandingContextKey{},true)
+			}
 			ctx,auto,finishAuto,err=s.cerAutoStart(ctx,s.cerAutoKey(owner,"session",id,callID),a.BatchID,a.ArgumentsSHA256)
 			if err!=nil{http.Error(w,"auto batch unavailable",409);return};defer finishAuto()
 		}
@@ -416,7 +435,7 @@ func(s *Server) agentCommandRequestAPI(w http.ResponseWriter,r *http.Request,id,
   if e!=nil||live.Generation!=base.Generation{finishAuto();writeJSON(w,200,s.commandRequestView(latest,base,j));return}
   x=latest
   if s.agentLiveProviderAdmission(ctx,owner)!=nil{http.Error(w,"provider permission revoked; results retained",403);return}
-  if auto.commitSend(){
+  if s.cerStandingCommitSend(ctx,auto,j){
    // UNKNOWN stops the existing batch for safety. The original combined
    // approval allows reporting UNKNOWN and skipping any unstarted blocks.
    if _,e:=j.Ledger.Preview(a.Note);e!=nil{

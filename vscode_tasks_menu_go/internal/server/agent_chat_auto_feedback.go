@@ -379,7 +379,7 @@ func (s *Server) runAgentAutoFeedback(ctx context.Context) {
 	}
 	for _, sess := range sessions {
 		if ctx.Err() != nil { return }
-		if sess.Owner != "local" || sess.Archived || (!agentAutoFeedbackNeedsWork(sess)&&!agentMessageQueueNeedsWork(store,sess)) { continue }
+		if sess.Owner != "local" || sess.Archived || (!agentAutoFeedbackNeedsWork(sess)&&!agentMessageQueueNeedsWork(store,sess)&&!s.cerStandingHasSession(sess)) { continue }
 		s.processAgentAutoFeedbackSession(ctx, store, sess.ID)
 	}
 }
@@ -394,6 +394,7 @@ func (s *Server) processAgentAutoFeedbackSession(ctx context.Context, store *age
 	// Resume an exact legacy PREPARED request using its durable provider
 	// attempt record. Never replay SENDING/UNKNOWN.
 	if s.resumePreparedAgentProviderRun(ctx,store,id){return}
+	if s.cerStandingWorker(ctx,store,id){return}
 	// Preserve the provider-bound run fence, but a historical completed or
 	// failed run must not strand a later, independently admitted legacy Patch.
 	if s.agentConversationRequiresRunContinuation("local", id) {
@@ -901,7 +902,7 @@ func (s *Server) scheduleAgentAutoFeedback(ctx context.Context) {
    // No provider worker is needed while this proposal is pending.
    continue
   }
-  if agentAutoFeedbackNeedsWork(sess)||agentMessageQueueNeedsWork(store,sess){eligible=append(eligible,sess.ID)}
+  if agentAutoFeedbackNeedsWork(sess)||agentMessageQueueNeedsWork(store,sess)||s.cerStandingHasSession(sess){eligible=append(eligible,sess.ID)}
  }
  scope:=aiWorkspaceHash(s.Workspace)+":local"
  for _,id:=range agentAutoPatchWorkers.acquireFairBatch(scope,patchEligible){

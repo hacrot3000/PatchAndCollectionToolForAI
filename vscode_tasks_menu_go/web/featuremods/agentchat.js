@@ -2018,7 +2018,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  async function action(a){
   if(busy||sent||!state||state.auto_batch_id||agentActive!==session.id||(!run&&agentSessionBusy(session.id)))return;
   busy=true;loadGeneration++;
-  const auto=a.action==='execute_all_send';
+  const auto=a.action==='execute_all_send'||a.action==='allow_auto_execute';
   if(auto){localBatch={id:a.batch_id,digest:state.arguments_sha256};cancelWanted=false;cancelPhase='';cancelTarget='';}
   executionPending=a.action==='execute'||a.action==='execute_all'||auto;
   if(executionPending)schedulePoll();
@@ -2091,7 +2091,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(state.workspace_generation_changed)body.append(agentEl('p','agentchat-info','Workspace changed since review. Execution and editing are disabled. Reject pending blocks and review only the historical results.'));
   const blocks=state.blocks||[],pending=blocks.filter(v=>v.status==='pending'),running=blocks.some(v=>v.status==='running');
   const single=blocks.length===1;
-  let singleField=null,singleControls=null,singleReject=null;
+  let singleField=null,singleControls=null,singleReject=null,singleAutoGrant=null;
   showLive(state);
   for(const v of blocks){
    const b=v.block,field=agentEl('fieldset','agentchat-question');
@@ -2129,6 +2129,20 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     stopOnError.dataset.cerPolicy=b.id;
     const reject=agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:''}));
     controls.append(save,execute);
+    if(v.can_allow_auto_execute){
+     const name=String(v.auto_execute_target||v.target_label);
+     const grant=agentButton((v.auto_execute_allowed?'Revoke auto execute for ':'Allow auto execute for ')+name,()=>{
+      if(v.auto_execute_allowed)return action({action:'revoke_auto_execute',block_id:b.id});
+      if(dirty()||running||[...body.querySelectorAll('[data-cer-review-dirty]')].some(n=>n.dataset.cerReviewDirty==='true')||[...body.querySelectorAll('textarea[data-cer-script]')].some(n=>n.dataset.cerDirty==='true'))return;
+      if(!window.confirm('Allow future AI-requested scripts to execute automatically on '+v.target_label+' in this conversation, without reviewing each script? Captured results may be sent to the AI automatically. This can modify files and services. Mixed-target batches wait until every target is allowed. Permission ends on Stop, disabling command requests, archiving, or TaskDeck restart. Continue?'))return;
+      const id=globalThis.crypto?.randomUUID?.()||('grant-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'0000000000000000');
+      return action({action:'allow_auto_execute',block_id:b.id,review_digest:v.review_digest,batch_id:id,confirm_execution:true,confirm_external:true,note:draft.note});
+     });
+     grant.title=v.auto_execute_allowed?'Revoke standing permission for this exact target':'Allow automatic execution and sending results for this target in this conversation until revoked or restart';
+     const updateGrant=()=>{grant.disabled=running||(!v.auto_execute_allowed&&(dirty()||!v.can_execute));};
+     updateGrant();script.addEventListener('input',updateGrant);stopOnError.addEventListener('change',updateGrant);
+     if(single)singleAutoGrant=grant;else controls.append(grant);
+    }
     if(single)singleReject=reject;else controls.append(reject);
     if(!v.can_execute)field.append(agentEl('p','agentchat-info','Execution disabled, target unavailable or changed. Reject and request a fresh proposal.'));
     if(v.current_target_label)field.append(agentEl('p','agentchat-info','Current target (not approved): '+v.current_target_label));
@@ -2225,6 +2239,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    for(const el of body.querySelectorAll('input,textarea,select')){el.addEventListener('input',updateAuto);el.addEventListener('change',updateAuto);}
    batch.append(autoControl);
   }
+  if(singleAutoGrant)batch.append(singleAutoGrant);
   if(singleReject)batch.append(singleReject);
   if(rejectAll)batch.append(rejectAll);
   batch.append(agentButton('Refresh request',()=>load()));
