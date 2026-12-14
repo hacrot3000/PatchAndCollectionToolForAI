@@ -141,7 +141,17 @@ func agentUCECollectWithoutCatalog(observed string,projectionErr error)string{
  }
  if rejected,ok:=projectionErr.(*agentUCEProofRejection);ok&&len(rejected.reasons)>0{
   if status=="CATALOG_UNAVAILABLE"{status="SOURCE_PROOF_UNAVAILABLE"}
-  advice+=" Verification: "+strings.Join(rejected.reasons,"; ")+". REPORT_NOT_DELIVERED: request a smaller numbered range if clipped; if unchanged, inspect the native ZIP/TXT proof pipeline. Other verification mismatches require local diagnosis, not repeated COLLECT."
+  advice+=" Verification: "+strings.Join(rejected.reasons,"; ")+"."
+  switch{
+  case strings.Contains(rejected.Error(),"REPORT_NOT_DELIVERED")||strings.Contains(rejected.Error(),"PACK_SOURCE_NOT_DELIVERED"):
+   advice+=" If clipped, request a smaller numbered range; otherwise inspect the native ZIP/TXT delivery pipeline."
+  case strings.Contains(rejected.Error(),"SOURCE_CHANGED_DURING_READ"):
+   advice+=" Retry once after the file revision is stable."
+  case strings.Contains(rejected.Error(),"REPORT_TOO_LARGE")||strings.Contains(rejected.Error(),"REPORT_TRUNCATED")||strings.Contains(rejected.Error(),"SNAPSHOT_BUDGET_EXHAUSTED"):
+   advice+=" Narrow the report or collect one file per request."
+  default:
+   advice+=" Inspect the stated local verification failure; do not repeat an unchanged read."
+  }
  }
  body["uce_coverage_status"],_=json.Marshal(status)
  body["uce_next"],_=json.Marshal(advice)
