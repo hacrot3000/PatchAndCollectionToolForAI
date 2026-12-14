@@ -552,7 +552,10 @@ class ResultBuilder:
         # Private bytes from the same authoritative read, never a second source read.
         snapshot = line_proof.pop('_uce_raw', None) if line_proof is not None else None
         original = text if line_proof else None
+        proof_reason = (line_proof or {}).get("uce_no_proof_reason", "")
         redacted = _redact_text(text)
+        if line_proof is not None and redacted != text and not proof_reason:
+            proof_reason = "REPORT_REDACTED"
         if redacted != text:
             redacted += ("\n[UCE SOURCE REDACTED] Credential-like values were masked in this report. "
                          "Markers are not original source; never copy them into an edit or infer syntax errors from them. "
@@ -569,6 +572,7 @@ class ResultBuilder:
             elif isinstance(snapshot, bytes) and self.uce_snapshot_bytes + len(snapshot) > min(4 * 1024 * 1024, self.limits["max_total_bytes"]):
                 reason = "SNAPSHOT_BUDGET_EXHAUSTED: collect this file separately (aggregate snapshot limit)."
             if reason:
+                proof_reason = reason.split(":", 1)[0]
                 text += "\n[UCE SOURCE PROOF UNAVAILABLE] " + reason + "\n"
                 raw = text.encode("utf-8", errors="replace")
         remaining = self.limits["max_report_bytes"] - self.report_bytes
@@ -606,6 +610,12 @@ class ResultBuilder:
                 self.uce_snapshot_bytes += len(snapshot)
                 report["uce_snapshot"] = {"archive_path": snapshot_member, "size": len(snapshot),
                                           "sha256": line_proof["source_revision_sha256"], "local_only": True}
+        if line_proof is not None and "uce_snapshot" not in report:
+            if truncated:
+                proof_reason = "REPORT_TRUNCATED"
+            report["uce_no_proof_reason"] = proof_reason or (
+                "SNAPSHOT_MISSING" if "line_proof" in report else "LINE_PROOF_MISSING"
+            )
         self.reports.append(report)
         if reasons:
             self.mark_incomplete(action=index,kind=kind,reasons=list(dict.fromkeys(reasons)))
