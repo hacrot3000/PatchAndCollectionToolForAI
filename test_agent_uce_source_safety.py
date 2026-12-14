@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Regression tests for native COLLECT redaction and data-only UCE writes."""
+import hashlib
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_patch_lib"))
+import python_patch_collect_compat as collect
+import python_patch_utils as patch
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class AgentUCESourceSafety(unittest.TestCase):
+    def test_runtime_expressions_are_exact_source(self):
+        source = (
+            "import secrets\n"
+            "import os\n"
+            "token = secrets.token_hex(8)\n"
+            "password = os.getenv('DB_PASSWORD')\n"
+            "api_key = os.environ['API_KEY']\n"
+            "token = secrets.token_urlsafe(32) # runtime\n"
+        )
+        self.assertEqual(collect._redact_text(source), source)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            path = root / "source.py"
+            path.write_text(source, encoding="utf-8")
+            proof = {}
+            report = collect._line_reader_action(root, {
+                "type": "range", "path": "source.py", "start_line": 3, "end_line": 4,
+            }, {}, proof=proof)
+            self.assertEqual(proof["source_revision_sha256"], digest(source.encode()))
+            self.assertEqual(proof["_uce_raw"], source.encode())
+            self.assertEqual((proof["start_line"], proof["end_line"]), (3, 4))
+            self.assertEqual(collect._redact_text(report), report)
+            self.assertIn("token = secrets.token_hex(8)", report)
+            self.assertEqual(collect._sensitive_file_reasons("source.py", path), [])
+
+    def test_real_secret_stays_masked_and_proof_is_explicitly_withheld(self):
+        for source, hidden in [
+            ("token = 'fixture-secret'\n", "fixture-secret"),
+            ("password = 'fixture secret with spaces'\n", "fixture secret with spaces"),
+            ("token = os.getenv('APP_TOKEN', 'fixture-fallback')\n", "fixture-fallback"),
+            ("Authorization: Bearer fixture-bearer\n", "fixture-bearer"),
+        ]:
+            with self.subTest(source=source):
+                self.assertNotIn(hidden, collect._redact_text(source))
+                self.assertIn("<REDACTED>", collect._redact_text(source))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / "mixed.py").write_text("x = 1\npassword = 'fixture-secret'\n", encoding="utf-8")
+            proof = {}
+            report = collect._line_reader_action(root, {
+                "type": "range", "path": "mixed.py", "start_line": 1, "end_line": 1,
+            }, {}, proof=proof)
+            self.assertNotIn("_uce_raw", proof)
+            self.assertNotIn("source_revision_sha256", proof)
+            self.assertEqual(proof["uce_no_proof_reason"], "SOURCE_REDACTED")
+            self.assertIn("[UCE SOURCE REDACTED]", report)
+            self.assertIn("outside the selected rows", report)
+            self.assertNotIn("fixture-secret", report)
+            self.assertIn("1: x = 1", report)
+
+    def test_invalid_python_candidate_never_modifies_batch(self):
+        def op(name, old, new):
+            return {"kind": "uce_write", "file": name, "sha256": digest(old),
+                    "new_sha256": digest(new), "content": new.decode(), "create": False}
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            first = b"x = 1\n"
+            second = b"def f():\n    return 1\n"
+            (root / "one.py").write_bytes(first)
+            (root / "two.py").write_bytes(second)
+            state = patch.apply_ops(root, "syntax", [
+                op("one.py", first, b"x = 2\n"),
+                op("two.py", second, b"def f():\n    x = 1\n     return x\n"),
+            ])
+            self.assertTrue(state.failures)
+            self.assertIn("UCE_SYNTAX_REGRESSION", state.failures[0].message)
+            self.assertIn("IndentationError", state.failures[0].message)
+            self.assertEqual((root / "one.py").read_bytes(), first)
+            self.assertEqual((root / "two.py").read_bytes(), second)
+
+    def test_invalid_baseline_can_be_repaired_without_execution(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            path = root / "broken.py"
+            old = b"def f():\n  x = 1\n   return x\n"
+            new = b"raise RuntimeError('must never execute during syntax check')\n"
+            path.write_bytes(old)
+            state = patch.apply_ops(root, "repair", [{
+                "kind": "uce_write", "file": "broken.py", "sha256": digest(old),
+                "new_sha256": digest(new), "content": new.decode(), "create": False,
+            }])
+            self.assertFalse(state.failures)
+            self.assertEqual(path.read_bytes(), new)
+            self.assertFalse((root / "__pycache__").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
