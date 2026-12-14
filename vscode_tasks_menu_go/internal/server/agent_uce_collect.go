@@ -34,6 +34,7 @@ type collectManifestProbe struct {
 		Type        string               `json:"type"`
 		LineProof   *nativeLineReadProof `json:"line_proof"`
 		NoProofReason string `json:"uce_no_proof_reason"`
+		SourceMasking string `json:"source_masking"`
 		Snapshot    *struct {
 			ArchivePath string `json:"archive_path"`
 			Size        int64  `json:"size"`
@@ -106,7 +107,7 @@ type agentUCEProofRejection struct { reasons []string }
 func (e *agentUCEProofRejection) Error() string { return "UCE source proof verification rejected: "+strings.Join(e.reasons,"; ") }
 func agentUCENativeNoProofReason(code,fallback string)string{
  switch code{
- case "SOURCE_REDACTED","SOURCE_SNAPSHOT_TOO_LARGE","SOURCE_CHANGED_DURING_READ","SOURCE_ENCODING_UNSUPPORTED","SOURCE_BARE_CR_UNSUPPORTED","SOURCE_STAT_UNAVAILABLE","SOURCE_EMPTY_OR_NO_ROWS","REPORT_REDACTED","REPORT_TOO_LARGE","SNAPSHOT_BUDGET_EXHAUSTED","REPORT_TRUNCATED","SNAPSHOT_MISSING","LINE_PROOF_MISSING":
+ case "SOURCE_REDACTED","SOURCE_PROTECTED_FILE_TYPE","SOURCE_PRIVATE_KEY","SOURCE_SNAPSHOT_TOO_LARGE","SOURCE_CHANGED_DURING_READ","SOURCE_ENCODING_UNSUPPORTED","SOURCE_BARE_CR_UNSUPPORTED","SOURCE_STAT_UNAVAILABLE","SOURCE_EMPTY_OR_NO_ROWS","REPORT_REDACTED","REPORT_TOO_LARGE","SNAPSHOT_BUDGET_EXHAUSTED","REPORT_TRUNCATED","SNAPSHOT_MISSING","LINE_PROOF_MISSING":
   return code
  default:return fallback
  }
