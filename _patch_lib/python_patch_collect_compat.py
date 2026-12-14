@@ -589,11 +589,15 @@ class ResultBuilder:
             return
         # Any report truncation means evidence was intentionally omitted.  Keep
         # the report/result ZIP, but do not advertise the collection as complete.
-        truncated = "[TRUNCATED" in text or "[PARTIAL RESULT" in text
+        # A complete numbered report has independently verified rows. Its
+        # source may literally assert the collector's truncation markers.
+        # Only generated report markers are diagnostic, not source literals.
+        exact_numbered = bool(line_proof and "start_line" in line_proof and isinstance(snapshot, bytes) and original == text)
+        truncated = not exact_numbered and ("[TRUNCATED" in text or "[PARTIAL RESULT" in text)
         reasons=[]
-        if "[TRUNCATED" in text:
+        if not exact_numbered and "[TRUNCATED" in text:
             reasons.append(f"{kind} report/action limit omitted additional evidence")
-        if "[PARTIAL RESULT" in text:
+        if not exact_numbered and "[PARTIAL RESULT" in text:
             reasons.append(f"{kind} report contains bounded partial evidence")
         if len(raw) > remaining:
             raw = raw[:remaining]
@@ -1860,15 +1864,15 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
         revision["_owner_unmasked_source"] = True
     # Optional proof uses the bytes already read by the native reader. No
     # second read, unbounded hashing, or claim about sensitive/redacted text.
-    if revision is not None and len(raw_bytes) > 1024 * 1024:
+    if revision is not None and protected:
+        revision["uce_no_proof_reason"] = "SOURCE_PROTECTED_FILE_TYPE" if protected_type else "SOURCE_PRIVATE_KEY"
+    elif revision is not None and len(raw_bytes) > 1024 * 1024:
         revision["uce_no_proof_reason"] = "SOURCE_SNAPSHOT_TOO_LARGE"
-    if revision is not None and len(raw_bytes) <= 1024 * 1024:
+    elif revision is not None:
         try:
             after = src.stat()
             stamp = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-            if protected:
-                revision["uce_no_proof_reason"] = "SOURCE_PROTECTED_FILE_TYPE" if protected_type else "SOURCE_PRIVATE_KEY"
-            elif not unmasked and _redact_text(text) != text:
+            if not unmasked and _redact_text(text) != text:
                 revision["uce_no_proof_reason"] = "SOURCE_REDACTED"
             elif stamp(before) != stamp(after) or len(raw_bytes) != before.st_size:
                 revision["uce_no_proof_reason"] = "SOURCE_CHANGED_DURING_READ"
