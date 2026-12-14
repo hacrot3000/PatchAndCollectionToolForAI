@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"strconv"
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
@@ -322,6 +323,7 @@ func agentNativeCollectionObservation(root string, identity patchtool.ProjectIde
 		"result_zip":     zipPath, "result_text": txtPath,
 		"evidence_verified": false, "partial_evidence_available": false,
 	}
+	if len(unmasked)>0&&unmasked[0]{outcome["source_masking"]="OFF"}else{outcome["source_masking"]="ON"}
 	if item.RC != nil {
 		outcome["rc"] = *item.RC
 	}
@@ -366,7 +368,7 @@ func agentNativeCollectionObservation(root string, identity patchtool.ProjectIde
 			}
 			// The warning also travels on INCOMPLETE results that never
 			// reach UCE registration; redaction is not a syntax diagnostic.
-			if agentUCEToolEnabled() && agentUCETextHasRedaction(excerpt) {
+			if agentUCEToolEnabled() && agentUCETextHasRedactionForMode(excerpt,outcome["source_masking"]=="OFF") {
 				outcome["uce_coverage_status"] = "SOURCE_REDACTED"
 				outcome["uce_next"] = agentUCEHiddenSourceAdvice
 			} else if agentUCEToolEnabled() && strings.Contains(excerpt, "[UCE SOURCE PROOF UNAVAILABLE]") {
@@ -570,8 +572,14 @@ func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, req
 	}
 	// Snapshot the explicit owner preference for this worker only. No model
 	// argument, process-wide environment mutation or shared-server opt-out.
-	unmasked:=agentSourceOnlyCollection(request)&&s.agentSourceMaskDisabled(owner,agentContextID)
+	ownerOptOut:=s.agentSourceMaskDisabled(owner,agentContextID)
+	unmasked:=agentSourceOnlyCollection(request)&&ownerOptOut
 	maskEnv:="1";if unmasked{maskEnv="0"}
+	if agentContextID!=""{
+		mode:="ON";if unmasked{mode="OFF"}
+		detail:="effective="+mode+"; owner_opt_out="+strconv.FormatBool(ownerOptOut)+"; numbered_source_only="+strconv.FormatBool(agentSourceOnlyCollection(request))
+		s.recordAgentDebugEvent(owner,agentContextID,"","uce_coverage","source_masking.admitted","SOURCE_MASKING_"+mode,detail)
+	}
 	if err = tasks.ApplyEnvironmentOverrides(&spec, map[string]string{
 		"TASKDECK_AGENT_MASK_SOURCE": maskEnv,
 		"TASKDECK_NIM_GATEWAY_LOCAL":     nimLocal,
