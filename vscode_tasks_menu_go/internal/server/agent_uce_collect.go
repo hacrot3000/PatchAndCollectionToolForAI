@@ -273,6 +273,7 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		ResultZip string `json:"result_zip"`
 		Verified  bool   `json:"evidence_verified"`
 		Excerpt   string `json:"text_excerpt"`
+		SourceMasking string `json:"source_masking"`
 		Truncated *bool  `json:"text_excerpt_truncated"`
 	}
 	if json.Unmarshal([]byte(observed), &receipt) != nil || receipt.Source != "native_patch_tool_collect" || receipt.Status != "PASS" || !receipt.Verified || receipt.ResultZip != resultZip || receipt.Truncated == nil || receipt.Excerpt == "" {
@@ -386,7 +387,7 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		}
 		proof := *report.LineProof
 		proof.ActionIndex = report.Action
-		proof, ok = validateNativeLineReport(body, report.Type, proof)
+		proof, ok = validateNativeLineReport(body, report.Type, proof,receipt.SourceMasking=="OFF"&&report.SourceMasking=="OFF")
 		if !ok {
 			rejected.add(report.Action,"REPORT_FORMAT_OR_DIGEST_MISMATCH");continue
 		}
