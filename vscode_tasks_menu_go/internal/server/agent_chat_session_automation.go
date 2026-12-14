@@ -31,8 +31,13 @@ func (s *Server) agentChatAutomationAPI(w http.ResponseWriter, r *http.Request, 
 	if err := dec.Decode(&req); err != nil { http.Error(w, "invalid automation settings",400);return }
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err,io.EOF) { http.Error(w,"exactly one automation setting required",400);return }
-	if req.Option!="patch" && req.Option!="collect_execute" && req.Option!="collection" && req.Option!="feedback" && req.Option!="continue" && req.Option!="command_request" {
+	if req.Option!="patch" && req.Option!="collect_execute" && req.Option!="collection" && req.Option!="feedback" && req.Option!="continue" && req.Option!="command_request" && req.Option!="mask_sensitive_data" {
 		http.Error(w,"unknown automation setting",400);return
+	}
+	if req.Option=="mask_sensitive_data" {
+		if s.Config.SharedServerEnabled || aiPlanOwner(r)!="local" || (!req.Enabled && !req.ConfirmExternal) {
+			http.Error(w,"source masking changes require a local owner; disabling requires explicit provider disclosure consent",403);return
+		}
 	}
 	if req.Option=="patch" && req.Enabled {
 		// Automatic source changes are currently supported only for local
