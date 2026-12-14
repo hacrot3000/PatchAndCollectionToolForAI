@@ -219,3 +219,29 @@ func TestAgentUCEHiddenSourceAdviceSurvivesCompactProjection(t *testing.T){
   }
  }
 }
+
+func TestAgentJavaSanitizerConflictPreservesExactSource(t *testing.T){
+ mask:=`    cleaned = cleaned.replaceAll("(?m)(\\btoken:\\s*)\"[^\"]*\"", "$1\"<redacted>\"");`
+ source:="class Example {\n<<<<<<< HEAD\n    int a = 1;\n=======\n    int a = 2;\n>>>>>>> develop\n"+mask+"\n}\n"
+ if got:=scrubAIContext(source,4096);got!=source{t.Fatal("Java sanitizer or conflict was altered",got)}
+ numbered:="7: "+mask+"\n"
+ if got:=scrubAIContext(numbered,4096);got!=numbered{t.Fatal("numbered source altered",got)}
+ sameLine:=mask+" String token = \"fixture-secret\";"
+ got:=scrubAIContext(sameLine,4096)
+ if !strings.Contains(got,mask)||strings.Contains(got,"fixture-secret")||!strings.Contains(got,"[REDACTED]"){t.Fatal("adjacent credential was not independently masked",got)}
+}
+
+func TestAgentSourceProofLimitAdviceSurvivesWire(t *testing.T){
+ src:=map[string]any{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,"text_excerpt":"[UCE SOURCE PROOF UNAVAILABLE] SOURCE_SNAPSHOT_TOO_LARGE.","text_excerpt_truncated":false}
+ raw,_:=json.Marshal(src)
+ for _,catalog:=range []string{"","UCE refs (immutable; delivered coverage only):\nFn1 other.java seen=1:2"}{
+  got:=agentUCECollectWithoutCatalog(string(raw),nil)
+  want:="SOURCE_PROOF_UNAVAILABLE"
+  if catalog!=""{got=withUCECatalog(string(raw),catalog);want="PARTIAL_SOURCE_PROOF"}
+  var body map[string]any
+  if json.Unmarshal([]byte(got),&body)!=nil||body["uce_coverage_status"]!=want||body["uce_next"]!=agentUCEMissingProofAdvice{t.Fatal(got)}
+  compact,ok:=agentchat.CompactNativeCollectionObservation(got)
+  var wire map[string]any
+  if !ok||json.Unmarshal([]byte(compact),&wire)!=nil||wire["g"]!=want||wire["h"]!=agentUCEMissingProofAdvice{t.Fatal(compact)}
+ }
+}
