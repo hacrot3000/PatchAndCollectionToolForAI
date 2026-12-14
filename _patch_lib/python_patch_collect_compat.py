@@ -61,7 +61,7 @@ SECRET_PATTERNS = [
     # Keep a quoted value or a simple runtime call together. A literal
     # fallback after a comma and a quoted password containing spaces must
     # not leak merely because the legacy token scanner stopped early.
-    re.compile(r"""(?i)((?:password|passwd|pwd|token|secret|api[_-]?key)\s*[=:]\s*)(?:(?:secrets\.token_(?:hex|urlsafe|bytes)|os\.(?:getenv|environ\.get))\([ \t]*(?:[^()"'\\\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*')*\)|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\s,;]+)"""),
+    re.compile(r"""(?i)((?:password|passwd|pwd|token|secret|api[_-]?key)\s*[=:]\s*)(?:(?:secrets\.token_(?:hex|urlsafe|bytes)|os\.(?:getenv|environ\.get))\((?:[^()"'\\\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*')*\)|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\s,;]+)"""),
 ]
 
 # v6.19.2 database profiles are operator-local configuration and form a hard
