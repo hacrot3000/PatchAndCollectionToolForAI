@@ -105,10 +105,24 @@ def _safe_id(value: object) -> str:
     return text[:96] or "collect"
 
 
+# Exempt only exact nonliteral runtime expressions; arbitrary expressions,
+# quoted credentials, defaults and concatenations remain protected.
+_SAFE_RUNTIME_CREDENTIAL_VALUE = re.compile(
+    r"""(?:secrets\.token_(?:hex|urlsafe|bytes)\([0-9]{0,4}\)|os\.(?:getenv|environ\.get)\((?:"[A-Z_][A-Z0-9_]{0,127}"|'[A-Z_][A-Z0-9_]{0,127}')\)|os\.environ\[(?:"[A-Z_][A-Z0-9_]{0,127}"|'[A-Z_][A-Z0-9_]{0,127}')\])"""
+)
+
+
 def _redact_text(text: str) -> str:
     out = text
-    for pattern in SECRET_PATTERNS:
-        out = pattern.sub(lambda m: m.group(1) + "<REDACTED>", out)
+    for index, pattern in enumerate(SECRET_PATTERNS):
+        def replace(match):
+            value = match.group(0)[len(match.group(1)):]
+            if index == 1 and _SAFE_RUNTIME_CREDENTIAL_VALUE.fullmatch(value):
+                tail = out[match.end():].split("\n", 1)[0].strip()
+                if "\n" not in match.group(1) and "\r" not in match.group(1) and (not tail or tail.startswith("#")):
+                    return match.group(0)
+            return match.group(1) + "<REDACTED>"
+        out = pattern.sub(replace, out)
     out = re.sub(
         r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
         "<REDACTED_PRIVATE_KEY>",
@@ -130,7 +144,7 @@ def _sensitive_file_reasons(rel: str, src: Path) -> list[str]:
                 reasons.append("private key marker")
             elif b"\x00" not in raw:
                 text = raw.decode("utf-8", errors="ignore")
-                if any(p.search(text) for p in SECRET_PATTERNS):
+                if _redact_text(text) != text:
                     reasons.append("credential/token-like text")
     except OSError:
         pass
@@ -517,7 +531,12 @@ class ResultBuilder:
         # Private bytes from the same authoritative read, never a second source read.
         snapshot = line_proof.pop('_uce_raw', None) if line_proof is not None else None
         original = text if line_proof else None
-        text = _redact_text(text)
+        redacted = _redact_text(text)
+        if redacted != text:
+            redacted += ("\n[UCE SOURCE REDACTED] Credential-like values were masked in this report. "
+                         "Markers are not original source; never copy them into an edit or infer syntax errors from them. "
+                         "Use only verified unmasked source with a delivered F/H/Q reference.\n")
+        text = redacted
         raw = text.encode("utf-8", errors="replace")
         remaining = self.limits["max_report_bytes"] - self.report_bytes
         if remaining <= 0:
@@ -1778,11 +1797,15 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
         try:
             after = src.stat()
             stamp = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            sensitive = (src.name.lower() in SENSITIVE_BASENAMES
+                         or src.suffix.lower() in SENSITIVE_NAME_SUFFIXES
+                         or "<REDACTED" in text or "[REDACTED]" in text
+                         or _redact_text(text) != text)
+            if sensitive:
+                revision["uce_no_proof_reason"] = "SOURCE_REDACTED"
             if (stamp(before) == stamp(after) and len(raw_bytes) == before.st_size
-                    and src.name.lower() not in SENSITIVE_BASENAMES
-                    and src.suffix.lower() not in SENSITIVE_NAME_SUFFIXES
-                    and "\x00" not in text and "\ufffd" not in text
-                    and "<REDACTED" not in text and _redact_text(text) == text):
+                    and not sensitive
+                    and "\x00" not in text and "\ufffd" not in text):
                 revision["source_revision_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
                 revision["_uce_raw"] = raw_bytes
         except OSError:
@@ -1813,6 +1836,11 @@ def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict |
     lines += ["```", ""]
     if proof is not None and "source_revision_sha256" in proof and total and end >= start:
         proof.update(path=rel, total_lines=total, start_line=start, end_line=end)
+    elif proof is not None and proof.get("uce_no_proof_reason") == "SOURCE_REDACTED":
+        lines += ["[UCE SOURCE REDACTED] This file contains sensitive or masked content "
+                  "(possibly outside the selected rows); no editable source proof is issued. "
+                  "Do not interpret redaction markers as disk bytes, guess F-refs, or repeat this read. "
+                  "Continue with other verified files, or ask the owner for a safe targeted repair.", ""]
     return "\n".join(lines) + "\n"
 
 
