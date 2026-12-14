@@ -42,6 +42,15 @@ type collectManifestProbe struct {
 	} `json:"reports"`
 }
 
+// Preserve a source-free redaction explanation on canonical and compact wire.
+const agentUCEHiddenSourceAdvice = "Some COLLECT source was masked or withheld by TaskDeck. [REDACTED] and <REDACTED> are display placeholders, not disk bytes or syntax errors. Do not copy, reconstruct, or edit masked rows, guess F-refs, or repeat the same read. Use only delivered F/H/Q refs within their verified coverage; continue other files or ask the owner for a targeted repair."
+
+func agentUCEObservationHasRedaction(body map[string]json.RawMessage)bool{
+ var excerpt string
+ if json.Unmarshal(body["text_excerpt"],&excerpt)!=nil{return false}
+ return strings.Contains(excerpt,"[UCE SOURCE REDACTED]")||strings.Contains(excerpt,"[REDACTED]")||strings.Contains(excerpt,"<REDACTED")||strings.Contains(excerpt,"[REDACTED PRIVATE KEY]")
+}
+
 // UCE catalogs are part of the same JSON tool observation. Appending free text
 // after the JSON would invalidate native receipt parsers and recovery checks.
 func withUCECatalog(observed, catalog string) string {
@@ -61,6 +70,10 @@ func withUCECatalog(observed, catalog string) string {
 	if string(body["text_excerpt_truncated"])=="true"{
 		body["uce_coverage_status"],_=json.Marshal("PARTIAL_CATALOG")
 		body["uce_next"],_=json.Marshal("Clipped observation: use only the explicitly returned F/H/Q and their verified rows after delivery; omitted rows remain unseen. For missing rows request one narrower native COLLECT; never assume whole-file coverage.")
+	}
+	if agentUCEObservationHasRedaction(body){
+		body["uce_coverage_status"],_=json.Marshal("PARTIAL_REDACTED_CATALOG")
+		body["uce_next"],_=json.Marshal(agentUCEHiddenSourceAdvice)
 	}
 	out, err := json.Marshal(body)
 	if err != nil {
@@ -88,6 +101,10 @@ func agentUCECollectWithoutCatalog(observed string,projectionErr error)string{
  if projectionErr!=nil{
   status="CATALOG_UNAVAILABLE"
   advice="Native COLLECT succeeded, but TaskDeck could not build or bind its UCE catalog. Do not guess refs or repeat the same EDIT/COLLECT. Reuse another already verified current ref if it covers the edit; otherwise report the local catalog failure for diagnosis."
+ }
+ if agentUCEObservationHasRedaction(body){
+  status="SOURCE_REDACTED"
+  advice=agentUCEHiddenSourceAdvice
  }
  body["uce_coverage_status"],_=json.Marshal(status)
  body["uce_next"],_=json.Marshal(advice)
