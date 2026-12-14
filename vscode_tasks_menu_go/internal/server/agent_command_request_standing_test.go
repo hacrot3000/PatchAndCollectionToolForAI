@@ -2,8 +2,13 @@ package server
 
 import (
  "context"
- "bletonfc/vscode_tasks_menu/internal/agentchat"
+ "encoding/json"
+ "net/http"
+ "runtime"
+ "strings"
  "testing"
+
+ "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/commandrequest"
 )
 
@@ -41,4 +46,40 @@ func TestCERStandingClaimMixedTargetAndNoReplay(t *testing.T){
  if s.cerStandingClaim(base,j){t.Fatal("ungranted mixed target admitted")}
  if err:=s.cerStandingSet(b,true);err!=nil{t.Fatal(err)}
  if !s.cerStandingClaim(base,j)||s.cerStandingClaim(base,j){t.Fatal("standing batch replay or initial refusal")}
+}
+
+
+func TestCERStandingLocalFirstAndFutureRequests(t *testing.T){
+ if runtime.GOOS!="linux"&&runtime.GOOS!="darwin"{t.Skip("local shell")}
+ s,id:=newAgentConversationFixture(t,"stateless")
+ enableCERFixture(t,s,id)
+ defer s.cerStandingClear("local",id)
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ req,err:=commandrequest.Parse(cerFixture);if err!=nil{t.Fatal(err)}
+ req.Blocks=req.Blocks[:1];req.Blocks[0].Script="printf 'standing-execution-fixture\\n'"
+ raw,_:=json.Marshal(req)
+ calls:=0
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,payload []byte)(agentchat.ResponsesResult,error){
+  calls++
+  switch calls{
+  case 1:return agentchat.ResponsesResult{ResponseID:"standing-first",Calls:[]agentchat.FunctionCall{{Name:commandrequest.ToolName,CallID:"standing-first-call",Arguments:string(raw)}}},nil
+  case 2:
+   if !strings.Contains(string(payload),"standing-execution-fixture")||!strings.Contains(string(payload),"first note"){t.Fatal("first receipt or note missing")}
+   return agentchat.ResponsesResult{ResponseID:"standing-second",Calls:[]agentchat.FunctionCall{{Name:commandrequest.ToolName,CallID:"standing-second-call",Arguments:string(raw)}}},nil
+  case 3:
+   if !strings.Contains(string(payload),"standing-execution-fixture"){t.Fatal("future receipt missing")}
+   return agentchat.ResponsesResult{ResponseID:"standing-done",Text:"Done"},nil
+  default:t.Fatal("unexpected repeated request");return agentchat.ResponsesResult{},nil
+  }
+ }
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":"propose scripts","expected_revision":1,"confirm_external":true})
+ if w.Code!=200{t.Fatalf("proposal %d %s",w.Code,w.Body)}
+ endpoint:="/api/agent/sessions/"+id+"/tools/standing-first-call/command-request"
+ w=invokeAI(t,s.agentChatSessionItemAPI,http.MethodGet,endpoint,nil)
+ var view struct{Revision uint64 `json:"revision"`;Digest string `json:"arguments_sha256"`;Blocks []commandRequestBlockView `json:"blocks"`}
+ if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&view)!=nil||len(view.Blocks)!=1||!view.Blocks[0].CanAllowAutoExecute||view.Blocks[0].AutoExecuteAllowed||view.Blocks[0].AutoExecuteTarget!="LOCAL"{t.Fatalf("initial view %d %s",w.Code,w.Body)}
+ w=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint,map[string]any{"action":"allow_auto_execute","revision":view.Revision,"arguments_sha256":view.Digest,"block_id":"one","review_digest":view.Blocks[0].ReviewDigest,"batch_id":"standing-fixture-batch","confirm_execution":true,"confirm_external":true,"note":"first note"})
+ if w.Code!=200||calls!=2{t.Fatalf("first approval %d %s calls=%d",w.Code,w.Body,calls)}
+ if !s.cerStandingWorker(context.Background(),store,id)||calls!=3{t.Fatalf("future worker did not execute/send exactly once, calls=%d",calls)}
+ if s.cerStandingWorker(context.Background(),store,id)||calls!=3{t.Fatal("completed batch replayed")}
 }

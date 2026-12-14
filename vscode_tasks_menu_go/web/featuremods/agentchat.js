@@ -1909,12 +1909,12 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(sent||!box.isConnected||generation!==loadGeneration)return;
    if(pollFailures)notice.textContent=executionPending?'Executing approved script(s).':'';
    pollFailures=0;showLive(current);
-   if(executionPending||current.auto_batch_id||current.blocks.some(v=>v.status==='running')){if(!busy){state=current;draw();}schedulePoll();}
+   if(executionPending||current.auto_batch_id||current.auto_execute_ready||current.blocks.some(v=>v.status==='running')){if(!busy){state=current;draw();}schedulePoll();}
    else if(!busy){state=current;draw();}
   }catch(e){
    if(sent||!box.isConnected||generation!==loadGeneration)return;
    const phase=lastLive?.auto_batch_phase;
-   const active=executionPending||busy||localBatch||lastLive?.auto_batch_id||state?.auto_batch_id||lastLive?.blocks?.some(v=>v.status==='running')||state?.blocks?.some(v=>v.status==='running');
+   const active=executionPending||busy||localBatch||lastLive?.auto_batch_id||state?.auto_batch_id||lastLive?.auto_execute_ready||state?.auto_execute_ready||lastLive?.blocks?.some(v=>v.status==='running')||state?.blocks?.some(v=>v.status==='running');
    // A failed status GET is not evidence of a failed script. Keep the last
    // confirmed progress and retry only reads, never the execution POST.
    pollFailures=Math.min(pollFailures+1,8);
@@ -1966,7 +1966,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   const blocks=current.blocks||[];
   const v=blocks.find(v=>v.status==='running');
   if(liveConsoleID&&!blocks.some(b=>b.block.id===liveConsoleID&&b.status==='running'))liveConsoleID='';
-  if(!executionPending&&!autoIdentity(current)&&!v){setCERPhase(current.ready_to_send?'Command results ready to send to AI.':'Waiting for command execution review.');return;}
+  if(!executionPending&&!autoIdentity(current)&&!v){setCERPhase(current.auto_execute_ready?'Automatic command execution authorized · waiting for worker…':current.ready_to_send?'Command results ready to send to AI.':'Waiting for command execution review.');return;}
   // This snapshot is read from the server while the execute POST is still
   // outstanding. Never infer that a pending block has already started.
   const phase=autoIdentity(current)?autoPhase(current):'running';
@@ -2081,7 +2081,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    try{state=await agentApp.jsonFetch(endpoint);busy=false;draw();notice.textContent=String(e?.message||e);}
    catch{body.replaceChildren(agentButton('Refresh request',()=>load()));}
    if((a.action==='send'||auto)&&agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
-  }finally{busy=false;executionPending=false;localBatch=null;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(!sent&&(state?.auto_batch_id||state?.blocks?.some(v=>v.status==='running')))schedulePoll();}
+  }finally{busy=false;executionPending=false;localBatch=null;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(!sent&&(state?.auto_batch_id||state?.auto_execute_ready||state?.blocks?.some(v=>v.status==='running')))schedulePoll();}
  }
  function draw(){
   if(!state||sent)return;
@@ -2263,7 +2263,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   notes.addEventListener('input',()=>{draft.note=notes.value;});
   reviewContainer.append(send);
   if(state.auto_batch_id){for(const b of body.querySelectorAll('button'))if(b.dataset.cerLiveToggle!=='true')b.disabled=true;for(const el of body.querySelectorAll('input,textarea,select'))el.disabled=true;syncAutoControl();}
-  if((running||state.auto_batch_id)&&!busy)schedulePoll();
+  if((running||state.auto_batch_id||state.auto_execute_ready)&&!busy)schedulePoll();
  }
  load();
  return box;
