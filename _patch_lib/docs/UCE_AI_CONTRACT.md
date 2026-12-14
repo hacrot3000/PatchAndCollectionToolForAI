@@ -95,6 +95,11 @@ Use explicit immutable F opener: `r F1:42:block` with `+` content replaces the b
 
 ### Source redaction and Python syntax safety
 
+- Recognized Java log-sanitizer regex syntax such as the escaped token-field pattern in `replaceAll` is source code, not a credential value. The exact pattern is preserved; unrelated actual credential assignments, even on the same row, are still masked.
+- Git conflict markers are not a secret or a reason to deny a stable source snapshot. Read each unmerged file with native `file` or `range` before UCE; Git status and diff are not edit references.
+- `SOURCE_PROOF_UNAVAILABLE` / `PARTIAL_SOURCE_PROOF` and the numbered report's `[UCE SOURCE PROOF UNAVAILABLE]` note explain fixed snapshot limits, report/batch budgets, unstable reads, unsupported encodings, or empty source. Narrow the numbered report or split the batch only when its stated budget is the blocker; retry an unstable file once after it settles. Do not repeatedly request a file whose whole backing snapshot exceeds the fixed 1 MiB cap.
+
+
 - COLLECT preserves exact recognized nonliteral credential-generation expressions (for example `token = secrets.token_hex(8)` and simple named environment lookups). Literal credentials and private keys remain protected; arbitrary expressions may still be conservatively masked.
 - `SOURCE_REDACTED`, `PARTIAL_REDACTED_CATALOG`, `[UCE SOURCE REDACTED]`, `[REDACTED]` and `<REDACTED>` indicate withheld or display-only material. Do not infer on-disk syntax from a display mask, copy it into UCE, reconstruct its hidden value or repeat an unchanged COLLECT to obtain an intentionally withheld reference. Use only the explicitly delivered F/H/Q and covered rows for other safe source. The current full-byte UCE package must not gain authority over a sensitive file just because a different row is visible; request a targeted owner-approved repair if no usable reference exists.
 - Native data-only UCE validates final Python candidates with the installed interpreter before writing. A syntax/indentation failure names the candidate file and line/column without echoing source; fix the candidate and resubmit. A valid candidate may repair a previously invalid file. The check does not import or execute project Python.
