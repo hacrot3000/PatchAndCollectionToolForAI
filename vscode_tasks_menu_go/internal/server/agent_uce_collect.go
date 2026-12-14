@@ -51,9 +51,19 @@ func agentUCETextHasRedaction(excerpt string)bool{
  return strings.Contains(excerpt,"[UCE SOURCE REDACTED]")||strings.Contains(excerpt,"[REDACTED]")||strings.Contains(excerpt,"<REDACTED")||strings.Contains(excerpt,"[REDACTED PRIVATE KEY]")
 }
 
+// In OFF mode, literal marker strings inside numbered source are not
+// redaction diagnostics. Trust explicit generated footer lines instead;
+// exact snapshot/report verification remains mandatory for edit authority.
+func agentUCETextHasRedactionForMode(excerpt string,unmasked bool)bool{
+ if !unmasked{return agentUCETextHasRedaction(excerpt)}
+ for _,line:=range strings.Split(excerpt,"\n"){
+  if strings.HasPrefix(line,"[UCE SOURCE REDACTED]"){return true}
+ }
+ return false
+}
 func agentUCEObservationHasRedaction(body map[string]json.RawMessage)bool{
  var excerpt string
- return json.Unmarshal(body["text_excerpt"],&excerpt)==nil&&agentUCETextHasRedaction(excerpt)
+ return json.Unmarshal(body["text_excerpt"],&excerpt)==nil&&agentUCETextHasRedactionForMode(excerpt,string(body["source_masking"])=="\"OFF\"")
 }
 
 const agentUCEMissingProofAdvice = "Native COLLECT includes an explicit [UCE SOURCE PROOF UNAVAILABLE] reason. Follow that reason for the affected path: retry only for a changed source or smaller report/batch, not a fixed snapshot or encoding limit. Git conflict markers alone do not prevent numbered source proof. Git diff/status is not an F-ref; use a native file/range read for each unmerged path. Reuse only actual delivered refs; do not guess references or infer a syntax error."
@@ -354,10 +364,14 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 			rejected.add(report.Action,agentUCENativeNoProofReason(report.NoProofReason,"REPORT_TRUNCATED_OR_METADATA_INVALID"));continue
 		}
 		if report.LineProof == nil {
-			rejected.add(report.Action,agentUCENativeNoProofReason(report.NoProofReason,"LINE_PROOF_MISSING"));continue
+			reason:=agentUCENativeNoProofReason(report.NoProofReason,"LINE_PROOF_MISSING")
+			if report.SourceMasking=="ON"||report.SourceMasking=="OFF"{reason+=" (worker masking="+report.SourceMasking+")"}
+			rejected.add(report.Action,reason);continue
 		}
 		if report.Snapshot == nil {
-			rejected.add(report.Action,agentUCENativeNoProofReason(report.NoProofReason,"SNAPSHOT_MISSING"));continue
+			reason:=agentUCENativeNoProofReason(report.NoProofReason,"SNAPSHOT_MISSING")
+			if report.SourceMasking=="ON"||report.SourceMasking=="OFF"{reason+=" (worker masking="+report.SourceMasking+")"}
+			rejected.add(report.Action,reason);continue
 		}
 		if report.ArchivePath != fmt.Sprintf("reports/%03d_%s.md", report.Action, report.Type) {
 			rejected.add(report.Action,"REPORT_PATH_MISMATCH");continue
