@@ -2640,10 +2640,18 @@ async function agentStopAndContinueFrom({id,index,item,keepAssistant},deps){
 }
 // The current canonical revision and exact history item are checked again at
 // click time, because retained rows can outlive a background status refresh.
+// Both labels intentionally use the same context-fork operation.
+// Use the canonical journal, not the currently visible history page.
+function agentContextActionLabel(history,index,keepAssistant){
+ if(index<0||index>=history.length)return '';
+ if(!keepAssistant)return 'Discard from here';
+ return index===history.length-1?'Start new conversation from here':'Continue from here';
+}
 function agentContinueFromControl(session,item,node,keepAssistant){
- const index=(session.history||[]).indexOf(item);
- if(index<0)return node;
- const label=keepAssistant?'Continue from here':'Discard from here';
+ const history=session.history||[];
+ const index=history.indexOf(item);
+ const label=agentContextActionLabel(history,index,keepAssistant);
+ if(!label)return node;
  const action=agentButton(label,async()=>{
   const current=agentCurrentSession;
   if(!current||current.id!==session.id||agentActive!==session.id)return;
@@ -2652,7 +2660,10 @@ function agentContinueFromControl(session,item,node,keepAssistant){
    setAgentStatusNotice('Conversation changed. Refresh and select the message again.');return;
   }
   if(agentContextContinuations.has(session.id))return;
-  const detail=keepAssistant?'Keep this response and all earlier context. Discard everything after it from the new conversation.':'Discard this message and everything after it from the new conversation.';
+  const currentLabel=agentContextActionLabel(current.history||[],index,keepAssistant);
+  const detail=currentLabel==='Start new conversation from here'?
+   'Start a new conversation with all current history through this response.':
+   keepAssistant?'Keep this response and all earlier context. Discard everything after it from the new conversation.':'Discard this message and everything after it from the new conversation.';
   if(!window.confirm(detail+' If an AI request is still active, stop it and automatically continue from this point. The original will be archived for audit. Existing file, shell and database changes are not undone. Old execution permissions and automation are not copied. Continue?'))return;
   agentContextContinuations.add(session.id);
   action.disabled=true;
@@ -2673,7 +2684,9 @@ function agentContinueFromControl(session,item,node,keepAssistant){
   }catch(error){if(agentActive===session.id)showAgentError(error);}
   finally{agentContextContinuations.delete(session.id);action.disabled=false;}
  });
- action.title=keepAssistant?'Stop active AI request if needed and continue in a fresh context ending with this response':'Stop active AI request if needed and continue without this message or its descendants';
+ action.title=label==='Start new conversation from here'?
+  'Start a fresh conversation with the complete current history':
+  keepAssistant?'Stop active AI request if needed and continue in a fresh context ending with this response':'Stop active AI request if needed and continue without this message or its descendants';
  const controls=agentEl('div','agentchat-question-actions');
  controls.append(action);node.append(controls);return node;
 }
@@ -3082,7 +3095,17 @@ function agentStopProgressPoll(sessionID){
 // The retained transcript compares only the changed native tool card's
 // canonical evidence. Restore this helper independently of live activity UI.
 function agentToolRenderVersion(item,records,outputs,session){
- if(item.type!=='function_call')return agentReceiptResendMatches(session,item)?'resend:'+JSON.stringify(session.receipt_resend):'';
+ if(item.type!=='function_call'){
+  const resend=agentReceiptResendMatches(session,item)?'resend:'+JSON.stringify(session.receipt_resend):'';
+  if(item.type==='assistant'||item.type==='user'){
+   const history=session.history||[];
+   const index=history.indexOf(item);
+   // Refresh the formerly last response when a later message arrives,
+   // even when the response bytes are identical and its DOM row is cached.
+   return resend+':context:'+index+':'+agentContextActionLabel(history,index,item.type==='assistant');
+  }
+  return resend;
+ }
  if(item.name==='taskdeck_collect_workspace'||item.name==='taskdeck_database_execute'){
   const output=outputs.get(item.call_id);
   return 'collect:'+String(output?.content||'');
