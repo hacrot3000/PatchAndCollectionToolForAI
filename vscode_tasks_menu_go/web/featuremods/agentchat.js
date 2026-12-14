@@ -1918,6 +1918,18 @@ function agentFocusCommandReview(session,key,box,run){
  };
  if(typeof requestAnimationFrame==='function')requestAnimationFrame(focus);else focus();
 }
+function agentCERReviewStatus(current){
+ const blocked=(current.blocks||[]).find(v=>v.status==='pending'&&v.execution_block_reason);
+ if(blocked){
+  if(blocked.execution_block_reason==='target_unavailable')return 'Command blocked · '+(blocked.current_target_label||blocked.target_label||'Execution target unavailable')+' · request a corrected target.';
+  if(blocked.execution_block_reason==='target_changed')return 'Command blocked · execution target changed · request a fresh proposal.';
+  if(blocked.execution_block_reason==='execution_disabled')return 'Command blocked · execution is disabled.';
+ }
+ return current.auto_execute_ready?'Automatic command execution authorized · waiting for worker…':current.ready_to_send?'Command results ready to send to AI.':'Waiting for command execution review.';
+}
+function agentCERTargetRepairNote(blocks){
+ return 'Execution refused before launch. No script in this request was executed. '+blocks.filter(v=>['target_unavailable','target_changed'].includes(v.execution_block_reason)).map(v=>v.block.id+': '+(v.current_target_label||v.target_label||v.execution_block_reason)+' ('+v.execution_block_reason+').').join(' ')+' Use the exact current SSH profile ID from the advertised catalog for the owner-requested target. If no matching profile exists, ask the owner. Do not guess an ID, silently switch to LOCAL or assume execution succeeded. Submit a new corrected command request.';
+}
 function renderAgentCommandRequest(session,item,record,box,run=null){
  const key=agentCommandReviewKey(session,item,run);
  const endpoint=(run?'/api/agent/runs/'+encodeURIComponent(run.spec.run_id):'/api/agent/sessions/'+encodeURIComponent(session.id))+'/tools/'+encodeURIComponent(item.call_id)+'/command-request';
@@ -2027,7 +2039,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   const blocks=current.blocks||[];
   const v=blocks.find(v=>v.status==='running');
   if(liveConsoleID&&!blocks.some(b=>b.block.id===liveConsoleID&&b.status==='running'))liveConsoleID='';
-  if(!executionPending&&!autoIdentity(current)&&!v){setCERPhase(current.auto_execute_ready?'Automatic command execution authorized · waiting for worker…':current.ready_to_send?'Command results ready to send to AI.':'Waiting for command execution review.');return;}
+  if(!executionPending&&!autoIdentity(current)&&!v){setCERPhase(agentCERReviewStatus(current));return;}
   // This snapshot is read from the server while the execute POST is still
   // outstanding. Never infer that a pending block has already started.
   const phase=autoIdentity(current)?autoPhase(current):'running';
@@ -2088,7 +2100,16 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   notice.textContent=a.action.startsWith('execute')?'Executing approved script(s).':'Saving review…';
   if(executionPending)showLive(state);
   try{
-   if(a.action==='send'){
+   if(a.action==='send'||a.action==='reject_target_send'){
+    if(a.action==='reject_target_send'){
+     // This is a user-authorized rejection, not a retry or execution.
+     // Require the entire original batch to remain pristine and pending.
+     const blocks=state.blocks||[];
+     if(state.sealed||!blocks.length||blocks.some(v=>v.status!=='pending')||!blocks.some(v=>['target_unavailable','target_changed'].includes(v.execution_block_reason)))throw Error('Command request changed; refresh before rejecting.');
+     const reason=agentCERTargetRepairNote(blocks);
+     state=await request({action:'reject_all',note:reason});
+     a.note=[reason,a.note].filter(Boolean).join('\n\n');
+    }
     // One explicit Send click, one immutable outbound note. The preview
     // endpoint is an internal preparation step, not a second UI action.
     if(a.finalize){
@@ -2138,10 +2159,10 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   }catch(e){
    if(auto){localBatch=null;cancelWanted=false;cancelPhase='';}
    notice.textContent=String(e?.message||e);
-   if(a.action==='send'||auto)setCERPhase('Command request status unresolved · refresh to reconcile.',true);
+   if(a.action==='send'||a.action==='reject_target_send'||auto)setCERPhase('Command request status unresolved · refresh to reconcile.',true);
    try{state=await agentApp.jsonFetch(endpoint);busy=false;draw();notice.textContent=String(e?.message||e);}
    catch{body.replaceChildren(agentButton('Refresh request',()=>load()));}
-   if((a.action==='send'||auto)&&agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
+   if((a.action==='send'||a.action==='reject_target_send'||auto)&&agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
   }finally{busy=false;executionPending=false;localBatch=null;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(!sent&&(state?.auto_batch_id||state?.auto_execute_ready||state?.blocks?.some(v=>v.status==='running')))schedulePoll();}
  }
  function draw(){
@@ -2188,7 +2209,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     const changed=()=>{draft.scripts.set(b.id,{value:script.value,stopOnError:stopOnError.checked});script.dataset.cerDirty=String(dirty());save.disabled=!dirty()||running||state.workspace_generation_changed;execute.disabled=dirty()||!v.can_execute||running;};
     script.addEventListener('input',changed);stopOnError.addEventListener('input',changed);stopOnError.addEventListener('change',changed);
     stopOnError.dataset.cerPolicy=b.id;
-    const reject=agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:''}));
+    const reject=agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:v.execution_block_reason?('Not executed: '+v.execution_block_reason+' · '+(v.current_target_label||v.target_label||'')):''}));
     controls.append(save,execute);
     if(v.can_allow_auto_execute){
      const name=String(v.auto_execute_target||v.target_label);
@@ -2205,7 +2226,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
      if(single)singleAutoGrant=grant;else controls.append(grant);
     }
     if(single)singleReject=reject;else controls.append(reject);
-    if(!v.can_execute)field.append(agentEl('p','agentchat-info','Execution disabled, target unavailable or changed. Reject and request a fresh proposal.'));
+    if(!v.can_execute)field.append(agentEl('p','agentchat-info',v.execution_block_reason==='target_unavailable'?'Execution target unavailable. No script was started. Request a corrected target from the AI.':v.execution_block_reason==='target_changed'?'Execution target changed since the original review. Request a fresh proposal.':v.execution_block_reason==='execution_disabled'?'Command execution is disabled. Check Automation settings.':'Execution disabled, target unavailable or changed. Reject and request a fresh proposal.'));
     if(v.current_target_label)field.append(agentEl('p','agentchat-info','Current target (not approved): '+v.current_target_label));
    }
    if(v.status==='unknown'&&!v.unknown_acknowledged&&!state.sealed){
@@ -2299,6 +2320,14 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    const updateAuto=()=>{if(!autoIdentity())autoControl.disabled=!canAuto();};
    for(const el of body.querySelectorAll('input,textarea,select')){el.addEventListener('input',updateAuto);el.addEventListener('change',updateAuto);}
    batch.append(autoControl);
+  }
+  if(!state.sealed&&blocks.length&&pending.length===blocks.length&&pending.some(v=>['target_unavailable','target_changed'].includes(v.execution_block_reason))){
+   const repair=agentButton('Reject & request corrected target',()=>{
+    if(busy||sent||state.auto_batch_id||!window.confirm('Reject all unexecuted blocks and send the target error to the AI so it can propose a corrected request? No script will be executed.'))return;
+    return action({action:'reject_target_send',note:draft.note,confirm_historical_scope:!!state.workspace_generation_changed});
+   });
+   repair.dataset.cerOutbound='true';
+   batch.append(repair);
   }
   if(singleAutoGrant)batch.append(singleAutoGrant);
   if(singleReject)batch.append(singleReject);

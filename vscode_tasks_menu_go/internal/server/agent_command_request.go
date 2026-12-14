@@ -96,6 +96,7 @@ type commandRequestBlockView struct{
 	ReviewedCapture *commandrequest.Capture `json:"reviewed_capture,omitempty"`
 	RedactionCount int `json:"redaction_count"`
 	CanExecute bool `json:"can_execute"`
+	ExecutionBlockReason string `json:"execution_block_reason,omitempty"`
 	CanAllowAutoExecute bool `json:"can_allow_auto_execute"`
 	AutoExecuteAllowed bool `json:"auto_execute_allowed"`
 	AutoExecuteTarget string `json:"auto_execute_target,omitempty"`
@@ -133,6 +134,13 @@ func(s *Server) commandRequestViewEnabled(base commandrequest.Scope,j agentchat.
 			v.ApprovalDigest=e.ApprovalDigest
 			v.ElapsedMS=time.Since(e.StartedAt).Milliseconds()
 			if v.ElapsedMS<0{v.ElapsedMS=0}
+		}
+		if e.Status==commandrequest.Pending&&j.Ledger.SubmissionDigest==""{
+			switch{
+			case !t.Available:v.ExecutionBlockReason="target_unavailable"
+			case t.Scope!=e.Scope:v.ExecutionBlockReason="target_changed"
+			case !enabled:v.ExecutionBlockReason="execution_disabled"
+			}
 		}
 		if enabled&&e.Status==commandrequest.Pending&&t.Available&&t.Scope==e.Scope&&j.Ledger.SubmissionDigest==""{
 			v.ReviewDigest,_=commandrequest.ApprovalDigest(t.Scope,e.Block)
