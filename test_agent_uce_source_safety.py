@@ -93,6 +93,48 @@ class AgentUCESourceSafety(unittest.TestCase):
             self.assertIn("narrowing rows alone cannot fix", report)
             self.assertNotIn("SOURCE REDACTED", report)
 
+    def test_owner_off_preserves_literal_redaction_markers(self):
+        source = 'expected = "[REDACTED]"\nmarker = "<REDACTED>"\npartial = "[TRUNCATED]"\nassert generation == previous\n'
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / "test_example.py").write_bytes(source.encode())
+            proof = {}
+            report = collect._line_reader_action(root, {
+                "type": "range", "path": "test_example.py", "start_line": 1, "end_line": 4,
+            }, {}, proof=proof, mask_sensitive_source=False)
+            self.assertEqual(proof["_uce_raw"], source.encode())
+            self.assertEqual(proof["source_revision_sha256"], digest(source.encode()))
+            self.assertTrue(proof["_owner_unmasked_source"])
+            self.assertIn('2: marker = "<REDACTED>"', report)
+            self.assertNotIn("[UCE SOURCE REDACTED]", report)
+            # Exercise the actual report builder with a local synthetic ZIP.
+            import io
+            import zipfile
+            builder = collect.ResultBuilder.__new__(collect.ResultBuilder)
+            builder.mask_sensitive_source = False
+            builder.limits = {"max_report_bytes": 128 * 1024, "max_total_bytes": 1024 * 1024}
+            builder.report_bytes = builder.uce_snapshot_bytes = 0
+            builder.reports = []
+            with zipfile.ZipFile(io.BytesIO(), "w") as archive:
+                builder.zf = archive
+                builder.add_report(1, "range", "fixture", report, line_proof=proof)
+                meta = builder.reports[0]
+                self.assertFalse(meta["truncated"])
+                self.assertEqual(meta["source_masking"], "OFF")
+                self.assertEqual(archive.read(meta["uce_snapshot"]["archive_path"]), source.encode())
+
+    def test_owner_off_does_not_disclose_protected_key_slice(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / "example.txt").write_text("-----BEGIN PRIVATE KEY-----\nfixture-key-material\n-----END PRIVATE KEY-----\n", encoding="utf-8")
+            proof = {}
+            report = collect._line_reader_action(root, {
+                "type": "range", "path": "example.txt", "start_line": 2, "end_line": 2,
+            }, {}, proof=proof, mask_sensitive_source=False)
+            self.assertEqual(proof["uce_no_proof_reason"], "SOURCE_PRIVATE_KEY")
+            self.assertNotIn("fixture-key-material", report)
+            self.assertNotIn("_uce_raw", proof)
+
     def test_real_secret_stays_masked_and_proof_is_explicitly_withheld(self):
         for source, hidden in [
             ("token = 'fixture-secret'\n", "fixture-secret"),
