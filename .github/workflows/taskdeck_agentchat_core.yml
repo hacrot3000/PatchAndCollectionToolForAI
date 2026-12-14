@@ -33,6 +33,10 @@ on:
       - 'python_patch_entry.py'
       - '_patch_lib/python_patch_collect_schema.py'
       - 'test_agent_collect_preflight.py'
+      - 'test_agent_uce_source_safety.py'
+      - '_patch_lib/python_patch_collect_compat.py'
+      - '_patch_lib/python_patch_utils.py'
+      - 'vscode_tasks_menu_go/internal/server/ai_assistant.go'
       - 'test_agent_failed_queue.py'
       - 'scripts/cache_ab_report.py'
       - 'scripts/test_cache_ab_report.py'
@@ -71,6 +75,10 @@ on:
       - 'python_patch_entry.py'
       - '_patch_lib/python_patch_collect_schema.py'
       - 'test_agent_collect_preflight.py'
+      - 'test_agent_uce_source_safety.py'
+      - '_patch_lib/python_patch_collect_compat.py'
+      - '_patch_lib/python_patch_utils.py'
+      - 'vscode_tasks_menu_go/internal/server/ai_assistant.go'
       - 'test_agent_failed_queue.py'
       - 'scripts/cache_ab_report.py'
       - 'scripts/test_cache_ab_report.py'
@@ -153,7 +161,9 @@ jobs:
           python -m pip install tiktoken==0.12.0
           python scripts/benchmark_ucp_tokens.py
       - name: Test canonical Python COLLECT schema preflight (no queue side effects)
-        run: python test_agent_collect_preflight.py
+        run: |
+          python test_agent_collect_preflight.py
+          python test_agent_uce_source_safety.py
       - name: Final integrated build and AI Pack compatibility
         working-directory: vscode_tasks_menu_go
         run: |
