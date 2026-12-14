@@ -42,7 +42,19 @@ func agentRecoverAcknowledgedCollection(x *agentchat.Session) bool {
 // history. If interrupted after acknowledgement, never re-run native work:
 // close the pending call with an explicitly unverified observation instead.
 func agentCloseInterruptedCollection(x *agentchat.Session)bool{
- if x==nil||x.ProviderRun==nil||x.ProviderRun.Phase!="acknowledged"{return false}
+ if x==nil||x.ProviderRun==nil{return false}
+ // A terminal read-only continuation may fail after staging its payload
+ // but before the SENDING CAS. It is unsent, not an acknowledged response
+ // and not ambiguous egress. Close it rather than strand PREPARED forever.
+ if x.ProviderRun.Kind=="collection"&&x.ProviderRun.Phase=="prepared"&&(x.Status=="failed"||x.Status=="cancelled")&&!x.ProviderRun.UsageRecorded{
+  run:=*x.ProviderRun
+  x.ProviderRun=&run
+  markAgentProviderOutcome(x,"blocked")
+  x.PreviousResponseID="";x.ConversationID=""
+  x.AppendEvent("provider_prepared_retired",x.Status,run.CallID,run.ID)
+  return true
+ }
+ if x.ProviderRun.Phase!="acknowledged"{return false}
  var event *agentchat.SessionEvent
  for i:=len(x.Events)-1;i>=0;i--{
   e:=&x.Events[i]
