@@ -360,6 +360,9 @@ func agentNativeCollectionObservation(root string, identity patchtool.ProjectIde
 			if agentUCEToolEnabled() && agentUCETextHasRedaction(excerpt) {
 				outcome["uce_coverage_status"] = "SOURCE_REDACTED"
 				outcome["uce_next"] = agentUCEHiddenSourceAdvice
+			} else if agentUCEToolEnabled() && strings.Contains(excerpt, "[UCE SOURCE PROOF UNAVAILABLE]") {
+				outcome["uce_coverage_status"] = "SOURCE_PROOF_UNAVAILABLE"
+				outcome["uce_next"] = agentUCEMissingProofAdvice
 			}
 			// Retain full-file and UCE no-truncation gates. CLP20 line
 			// novelty uses exact native ZIP reports only when all their
