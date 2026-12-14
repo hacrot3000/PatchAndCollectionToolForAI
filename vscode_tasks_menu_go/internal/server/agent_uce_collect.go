@@ -45,10 +45,13 @@ type collectManifestProbe struct {
 // Preserve a source-free redaction explanation on canonical and compact wire.
 const agentUCEHiddenSourceAdvice = "Some COLLECT source was masked or withheld by TaskDeck. [REDACTED] and <REDACTED> are display placeholders, not disk bytes or syntax errors. Do not copy, reconstruct, or edit masked rows, guess F-refs, or repeat the same read. Use only delivered F/H/Q refs within their verified coverage; continue other files or ask the owner for a targeted repair."
 
+func agentUCETextHasRedaction(excerpt string)bool{
+ return strings.Contains(excerpt,"[UCE SOURCE REDACTED]")||strings.Contains(excerpt,"[REDACTED]")||strings.Contains(excerpt,"<REDACTED")||strings.Contains(excerpt,"[REDACTED PRIVATE KEY]")
+}
+
 func agentUCEObservationHasRedaction(body map[string]json.RawMessage)bool{
  var excerpt string
- if json.Unmarshal(body["text_excerpt"],&excerpt)!=nil{return false}
- return strings.Contains(excerpt,"[UCE SOURCE REDACTED]")||strings.Contains(excerpt,"[REDACTED]")||strings.Contains(excerpt,"<REDACTED")||strings.Contains(excerpt,"[REDACTED PRIVATE KEY]")
+ return json.Unmarshal(body["text_excerpt"],&excerpt)==nil&&agentUCETextHasRedaction(excerpt)
 }
 
 // UCE catalogs are part of the same JSON tool observation. Appending free text
