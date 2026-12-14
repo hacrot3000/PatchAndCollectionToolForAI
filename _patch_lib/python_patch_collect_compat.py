@@ -559,6 +559,18 @@ class ResultBuilder:
                          "Use only verified unmasked source with a delivered F/H/Q reference.\n")
         text = redacted
         raw = text.encode("utf-8", errors="replace")
+        # The numbered report can be readable while its backing snapshot
+        # cannot be retained. Explain the exact budget, rather than letting
+        # the agent assume a syntax/sensitivity issue and retry blindly.
+        if line_proof and "start_line" in line_proof and original == text:
+            reason = ""
+            if len(raw) > 96 * 1024:
+                reason = "REPORT_TOO_LARGE: use a narrower numbered range (96 KiB report limit)."
+            elif isinstance(snapshot, bytes) and self.uce_snapshot_bytes + len(snapshot) > min(4 * 1024 * 1024, self.limits["max_total_bytes"]):
+                reason = "SNAPSHOT_BUDGET_EXHAUSTED: collect this file separately (aggregate snapshot limit)."
+            if reason:
+                text += "\n[UCE SOURCE PROOF UNAVAILABLE] " + reason + "\n"
+                raw = text.encode("utf-8", errors="replace")
         remaining = self.limits["max_report_bytes"] - self.report_bytes
         if remaining <= 0:
             self.mark_incomplete(action=index,kind=kind,reasons=[f"report omitted because max_report_bytes={self.limits['max_report_bytes']} was exhausted"])
@@ -1814,6 +1826,8 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
     text = raw_bytes.decode("utf-8", errors="replace")
     # Optional proof uses the bytes already read by the native reader. No
     # second read, unbounded hashing, or claim about sensitive/redacted text.
+    if revision is not None and len(raw_bytes) > 1024 * 1024:
+        revision["uce_no_proof_reason"] = "SOURCE_SNAPSHOT_TOO_LARGE"
     if revision is not None and len(raw_bytes) <= 1024 * 1024:
         try:
             after = src.stat()
@@ -1824,13 +1838,15 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
                          or _redact_text(text) != text)
             if sensitive:
                 revision["uce_no_proof_reason"] = "SOURCE_REDACTED"
-            if (stamp(before) == stamp(after) and len(raw_bytes) == before.st_size
-                    and not sensitive
-                    and "\x00" not in text and "\ufffd" not in text):
+            elif stamp(before) != stamp(after) or len(raw_bytes) != before.st_size:
+                revision["uce_no_proof_reason"] = "SOURCE_CHANGED_DURING_READ"
+            elif "\x00" in text or "\ufffd" in text:
+                revision["uce_no_proof_reason"] = "SOURCE_ENCODING_UNSUPPORTED"
+            else:
                 revision["source_revision_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
                 revision["_uce_raw"] = raw_bytes
         except OSError:
-            pass  # Missing proof is UNKNOWN, never a collection failure.
+            revision["uce_no_proof_reason"] = "SOURCE_STAT_UNAVAILABLE"
     return rel, src, text
 
 
@@ -1862,6 +1878,17 @@ def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict |
                   "(possibly outside the selected rows); no editable source proof is issued. "
                   "Do not interpret redaction markers as disk bytes, guess F-refs, or repeat this read. "
                   "Continue with other verified files, or ask the owner for a safe targeted repair.", ""]
+    elif proof is not None:
+        reason = proof.get("uce_no_proof_reason", "SOURCE_EMPTY_OR_NO_ROWS")
+        guidance = {
+            "SOURCE_SNAPSHOT_TOO_LARGE": "Whole-file backing snapshot exceeds 1 MiB; narrowing rows alone cannot fix this limit.",
+            "SOURCE_CHANGED_DURING_READ": "File changed during the read; wait for a stable revision and read once more.",
+            "SOURCE_ENCODING_UNSUPPORTED": "Source is not supported lossless UTF-8 text; do not guess its bytes.",
+            "SOURCE_STAT_UNAVAILABLE": "Source metadata could not be verified; check the local file before retrying.",
+            "SOURCE_EMPTY_OR_NO_ROWS": "No numbered source rows were delivered; do not invent an F-ref.",
+        }
+        lines += [f"[UCE SOURCE PROOF UNAVAILABLE] {reason}. "
+                  + guidance.get(reason, "No verified reference can be issued."), ""]
     return "\n".join(lines) + "\n"
 
 
