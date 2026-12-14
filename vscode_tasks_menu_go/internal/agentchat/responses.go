@@ -28,6 +28,10 @@ const (
 // For a tool call, Type is "function_call" and CallID/Name/Arguments are set.
 // For a tool result, Type is "function_call_output" and CallID/Content are set.
 type HistoryItem struct {
+	// Local presentation metadata for a context continuation. Provider
+	// encoders deliberately emit only the existing role/content fields.
+	HistoricalContext bool `json:"historical_context,omitempty"`
+	HistoricalToolName string `json:"historical_tool_name,omitempty"`
 	Type                  string `json:"type"`
 	Content               string `json:"content,omitempty"`
 	CallID                string `json:"call_id,omitempty"`

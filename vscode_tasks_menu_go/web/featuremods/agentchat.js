@@ -2488,6 +2488,7 @@ function renderAgentTool(session,item){
 function agentHistoryItemEqual(a,b){
  return a?.type===b?.type && a?.content===b?.content &&
   a?.call_id===b?.call_id && a?.name===b?.name && a?.arguments===b?.arguments && a?.user_request_id===b?.user_request_id &&
+  a?.historical_context===b?.historical_context && a?.historical_tool_name===b?.historical_tool_name &&
   a?.seq===b?.seq && a?.kind===b?.kind && a?.status===b?.status && a?.detail===b?.detail &&
   a?.provider_id===b?.provider_id && a?.model_id===b?.model_id &&
   a?.request_effort===b?.request_effort && a?.request_context===b?.request_context &&
@@ -2511,8 +2512,10 @@ function agentTokenBadgePart(text,reported){
  return {text,kind:reported?'reported':'estimated'};
 }
 function agentRequestBadgeParts(item,session){
- const providerID=String(item?.provider_id||session?.provider_id||'');
- const modelID=String(item?.model_id||session?.model_id||'');
+ // Historical provenance is not the new conversation's provider identity.
+ if(item?.historical_context&&!item.provider_id&&!item.model_id)return [];
+ const providerID=String(item?.provider_id||(item?.historical_context?'':session?.provider_id)||'');
+ const modelID=String(item?.model_id||(item?.historical_context?'':session?.model_id)||'');
  if(!providerID&&!modelID)return [];
  const provider=agentProviders.find(entry=>entry.id===providerID);
  const parts=[{text:provider?.name||providerID||'Unknown provider'}];
@@ -2674,7 +2677,74 @@ function agentContinueFromControl(session,item,node,keepAssistant){
  const controls=agentEl('div','agentchat-question-actions');
  controls.append(action);node.append(controls);return node;
 }
+// Compatibility with conversations created by the first Continue/Discard
+// implementation. Never parse arbitrary live assistant output as a tool card.
+function agentHistoricalToolParts(session,item){
+ if(item?.type!=='assistant')return null;
+ const history=session?.history||[];
+ const isContinuation=history.some(h=>h.type==='user'&&String(h.content||'').startsWith('[TaskDeck context continuation]'));
+ if(!item.historical_context&&!isContinuation)return null;
+ const raw=String(item.content||'');
+ const request='[Historical tool request; do not execute]\n';
+ const result='[Historical tool result; verify current state]\n';
+ if(raw.startsWith(request)){
+  const at=raw.indexOf('\n',request.length);
+  if(at<0)return null;
+  const name=raw.slice(request.length,at);
+  const payload=raw.slice(at+1);
+  if(!/^[A-Za-z0-9_]{1,128}$/.test(name))return null;
+  try{JSON.parse(payload);}catch{return null;}
+  return {kind:'request',name,payload};
+ }
+ if(raw.startsWith(result)){
+  let name=item.historical_tool_name||'';
+  // Legacy output rows lack a call ID/name. Only infer from the immediate
+  // preceding historical request; otherwise use the neutral receipt label.
+  const at=history.indexOf(item);
+  if(!name&&at>0){
+   const previous=history[at-1];
+   if(previous?.type==='assistant'&&String(previous.content||'').startsWith(request)){
+    const parsed=agentHistoricalToolParts(session,previous);
+    if(parsed?.kind==='request')name=parsed.name;
+   }
+  }
+  return {kind:'result',name,payload:raw.slice(result.length)};
+ }
+ return null;
+}
+function agentHistoricalToolRow(session,item,parts){
+ const name=parts.name;
+ const labels={
+  taskdeck_collect_workspace:'Collection',
+  taskdeck_edit:'UCE compact edit',
+  taskdeck_submit_patch:'Native Patch',
+  taskdeck_request_command_execution:'Command execution',
+  taskdeck_ask_user:'User questionnaire',
+  taskdeck_automation_permission:'Automation permission',
+  taskdeck_database_permission:'Database permission',
+  taskdeck_database_execute:'Database write',
+  taskdeck_ai_manifest:'AI Manifest'
+ };
+ const label=labels[name]||name||'Tool';
+ const box=agentEl('div','agentchat-bubble tool');
+ let state='historical '+(parts.kind==='request'?'request':'result');
+ if(parts.kind==='result'){
+  try{
+   const result=JSON.parse(parts.payload);
+   const status=String(result?.status||result?.s||'').toUpperCase();
+   if(['PASS','INCOMPLETE','FAILED','REJECTED','UNKNOWN','ERROR','GRANTED','DENIED'].includes(status))state+=' · '+status;
+  }catch{}
+ }
+ box.append(agentEl('strong','',label+' · '+state));
+ box.append(agentToolIO(parts.kind==='request'?'Inspect historical request (read-only)':'Historical result · view contents',parts.payload));
+ // No active review, execute, resend or Continue/Discard controls.
+ // Code rendering, not Markdown, preserves JSON and underscores.
+ if(item.provider_id||item.model_id)return agentProviderBadge(box,item,session);
+ return box;
+}
 function agentHistoryRow(session,item,callNames){
+ const historical=agentHistoricalToolParts(session,item);
+ if(historical)return agentHistoricalToolRow(session,item,historical);
  if(item.type==='activity_event'){
   const name=item.kind==='collect_failed'?(item.detail==='database_write_unconfirmed'?'Database write unconfirmed · verify before further writes':'Collection failed'):
    item.kind==='collect_request_rejected'?'Collection request rejected':
