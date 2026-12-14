@@ -370,7 +370,11 @@ func (s *Server) agentChatRunCollection(
 					observed=agentUCECollectWithoutCatalog(observed,refErr)
 					if refErr!=nil{
 						x.AppendEvent("uce_catalog_failed","requesting_ai",callID,"CATALOG_UNAVAILABLE")
-						s.recordAgentDebugEvent(x.Owner,x.ID,callID,"uce_coverage","catalog.unavailable","CATALOG_UNAVAILABLE","Native read succeeded; UCE catalog registration or binding failed")
+						code,detail:="CATALOG_UNAVAILABLE","Native read succeeded; UCE catalog registration or binding failed"
+						if diagnostic,ok:=refErr.(*agentUCEProofRejection);ok{
+							code="SOURCE_PROOF_UNAVAILABLE";detail=diagnostic.Error()
+						}
+						s.recordAgentDebugEvent(x.Owner,x.ID,callID,"uce_coverage","catalog.unavailable",code,detail)
 					}
 				}
 			}
