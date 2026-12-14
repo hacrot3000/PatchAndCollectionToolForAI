@@ -54,6 +54,13 @@ func agentUCEObservationHasRedaction(body map[string]json.RawMessage)bool{
  return json.Unmarshal(body["text_excerpt"],&excerpt)==nil&&agentUCETextHasRedaction(excerpt)
 }
 
+const agentUCEMissingProofAdvice = "Native COLLECT includes an explicit [UCE SOURCE PROOF UNAVAILABLE] reason. Follow that reason for the affected path: retry only for a changed source or smaller report/batch, not a fixed snapshot or encoding limit. Git conflict markers alone do not prevent numbered source proof. Git diff/status is not an F-ref; use a native file/range read for each unmerged path. Reuse only actual delivered refs; do not guess references or infer a syntax error."
+
+func agentUCEObservationHasMissingProof(body map[string]json.RawMessage)bool{
+ var excerpt string
+ return json.Unmarshal(body["text_excerpt"],&excerpt)==nil&&strings.Contains(excerpt,"[UCE SOURCE PROOF UNAVAILABLE]")
+}
+
 // UCE catalogs are part of the same JSON tool observation. Appending free text
 // after the JSON would invalidate native receipt parsers and recovery checks.
 func withUCECatalog(observed, catalog string) string {
@@ -77,6 +84,9 @@ func withUCECatalog(observed, catalog string) string {
 	if agentUCEObservationHasRedaction(body){
 		body["uce_coverage_status"],_=json.Marshal("PARTIAL_REDACTED_CATALOG")
 		body["uce_next"],_=json.Marshal(agentUCEHiddenSourceAdvice)
+	}else if agentUCEObservationHasMissingProof(body){
+		body["uce_coverage_status"],_=json.Marshal("PARTIAL_SOURCE_PROOF")
+		body["uce_next"],_=json.Marshal(agentUCEMissingProofAdvice)
 	}
 	out, err := json.Marshal(body)
 	if err != nil {
@@ -108,6 +118,9 @@ func agentUCECollectWithoutCatalog(observed string,projectionErr error)string{
  if agentUCEObservationHasRedaction(body){
   status="SOURCE_REDACTED"
   advice=agentUCEHiddenSourceAdvice
+ }else if agentUCEObservationHasMissingProof(body){
+  status="SOURCE_PROOF_UNAVAILABLE"
+  advice=agentUCEMissingProofAdvice
  }
  body["uce_coverage_status"],_=json.Marshal(status)
  body["uce_next"],_=json.Marshal(advice)
