@@ -224,6 +224,9 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 	if !s.agentSharedChatPrincipalAllowed(w,r) { return }
 	path := strings.TrimPrefix(r.URL.Path, "/api/agent/sessions/")
 	segments := strings.Split(path, "/")
+	if len(segments)==2 && segments[0]!="" && segments[1]=="continue-from" {
+		s.agentChatContinueFromAPI(w,r,segments[0]);return
+	}
 	if len(segments)==2&&segments[0]!=""&&segments[1]=="message-queue"{
 		s.agentChatMessageQueueAPI(w,r,segments[0]);return
 	}

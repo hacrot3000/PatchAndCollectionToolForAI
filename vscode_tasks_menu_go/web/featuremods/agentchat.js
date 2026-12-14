@@ -2576,6 +2576,37 @@ function agentReceiptOutput(session,item,label){
   agentButton('Resend to AI',()=>resendAgentReceipt(session.id,target).catch(showAgentError)));
  return box;
 }
+// The current canonical revision and exact history item are checked again at
+// click time, because retained rows can outlive a background status refresh.
+function agentContinueFromControl(session,item,node,keepAssistant){
+ const index=(session.history||[]).indexOf(item);
+ if(index<0)return node;
+ const label=keepAssistant?'Continue from here':'Discard from here';
+ const action=agentButton(label,async()=>{
+  const current=agentCurrentSession;
+  if(!current||current.id!==session.id||agentActive!==session.id)return;
+  const candidate=(current.history||[])[index];
+  if(!candidate||JSON.stringify(candidate)!==JSON.stringify(item)){
+   setAgentStatusNotice('Conversation changed. Refresh and select the message again.');return;
+  }
+  if(agentSessionBusy(session.id)){setAgentStatusNotice('Stop or reconcile active work before continuing from an earlier message.');return;}
+  const detail=keepAssistant?'Keep this response and all earlier context. Discard everything after it from the new conversation.':'Discard this message and everything after it from the new conversation.';
+  if(!window.confirm(detail+' The original will be archived for audit. Existing file, shell and database changes are not undone. Old execution permissions and automation are not copied. Continue?'))return;
+  action.disabled=true;
+  try{
+   const result=await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(session.id)+'/continue-from',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_revision:current.revision,history_index:index,keep_assistant:keepAssistant,confirm:true})
+   });
+   await loadAgentSessions();
+   if(agentActive===session.id)await selectAgentSession(result.session.id);
+   if(result.source_archived!==true)setAgentStatusNotice('Context restored in a new conversation. The original could not be archived; archive it manually.');
+  }catch(error){showAgentError(error);}
+  finally{action.disabled=false;}
+ });
+ action.title=keepAssistant?'Continue in a fresh context ending with this response':'Continue in a fresh context without this message or its descendants';
+ const controls=agentEl('div','agentchat-question-actions');
+ controls.append(action);node.append(controls);return node;
+}
 function agentHistoryRow(session,item,callNames){
  if(item.type==='activity_event'){
   const name=item.kind==='collect_failed'?(item.detail==='database_write_unconfirmed'?'Database write unconfirmed · verify before further writes':'Collection failed'):
@@ -2598,7 +2629,7 @@ function agentHistoryRow(session,item,callNames){
    return agentReceiptOutput(session,item,'Native Patch result sent to AI · view contents');
   }
   const parts=agentUserMessageParts(source);
-  return agentProviderBadge(agentUserMessageNode(parts.message,parts.attachments),item,session); }
+  return agentContinueFromControl(session,item,agentProviderBadge(agentUserMessageNode(parts.message,parts.attachments),item,session),false); }
  if(item.type==='assistant'){
   const raw=String(item.content||'');
   const trimmed=raw.trim();
@@ -2624,7 +2655,7 @@ function agentHistoryRow(session,item,callNames){
     if(parsed.type==='taskdeck_patch_proposal')return agentProviderBadge(agentToolIO('AI proposed Patch · view request',raw),item,session);
    }catch{}
   }
-  return agentProviderBadge(agentMessageBubble('assistant',raw),item,session);
+  return agentContinueFromControl(session,item,agentProviderBadge(agentMessageBubble('assistant',raw),item,session),true);
  }
  if(item.type==='function_call'){
   const row=renderAgentTool(session,item);
