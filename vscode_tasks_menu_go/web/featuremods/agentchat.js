@@ -2576,6 +2576,60 @@ function agentReceiptOutput(session,item,label){
   agentButton('Resend to AI',()=>resendAgentReceipt(session.id,target).catch(showAgentError)));
  return box;
 }
+// Stop the source inference once, then retry only an explicitly refused
+// context-continuation admission. Never retry an ambiguous POST or resend
+// the discarded prompt. Each attempt uses the latest canonical revision.
+const agentContextContinuations=new Set();
+async function agentStopAndContinueFrom({id,index,item,keepAssistant},deps){
+ const path='/api/agent/sessions/'+encodeURIComponent(id);
+ const assertCurrent=()=>{
+  if(!deps.isCurrent())throw Error('Conversation changed; context continuation stopped.');
+ };
+ const matches=session=>session?.id===id&&JSON.stringify(session.history?.[index])===JSON.stringify(item);
+ let stopRequested=false;
+ for(let attempt=0;attempt<60;attempt++){
+  assertCurrent();
+  const {session}=await deps.fetch(path,{cache:'no-store'});
+  assertCurrent();
+  if(!matches(session)||session.archived)throw Error('Conversation or selected message changed. Refresh and select the message again.');
+  const active=session.status==='requesting_ai'||['prepared','sending'].includes(session.provider_run?.phase);
+  if(active&&!stopRequested){
+   // The ordinary provider Stop endpoint never requests native Stop.
+   // Do not issue a second cancellation against a later turn.
+   stopRequested=true;
+   deps.notice('Stopping current AI request…');
+   const stopped=await deps.fetch(path+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+   assertCurrent();
+   if(stopped?.patch_execution_untouched||stopped?.status==='waiting_tool'||stopped?.status==='tool_unknown'){
+    throw Error(stopped.note||'A native operation requires review before continuing.');
+   }
+   continue;
+  }
+  if(!active&&!deps.isBusy()){
+   try{
+    return await deps.fetch(path+'/continue-from',{
+     method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({expected_revision:session.revision,history_index:index,keep_assistant:keepAssistant,confirm:true})
+    });
+   }catch(error){
+    const message=String(error?.message||error).trim();
+    // Only these server-side pre-admission refusals prove no fork was made.
+    if(Number(error?.httpStatus)!==409||![
+     'conversation busy; stop or reconcile active work first',
+     'provider request is still stopping; retry when local cancellation finishes',
+     'conversation changed; refresh and select the message again',
+     'provider request is still active; stop it and retry'
+    ].includes(message))throw error;
+   }
+  }else if(!active&&!stopRequested&&session.status!=='requesting_ai'){
+   // A browser may still be completing a tool approval or a just-admitted
+   // message. Do not cancel native work; let the backend fence decide.
+  }
+  deps.notice(stopRequested?'Waiting for AI request to stop…':'Waiting for current conversation operation…');
+  await deps.wait(1000);
+ }
+ throw Error('The current operation has not settled. No context continuation was submitted successfully; check the conversation and try again.');
+}
 // The current canonical revision and exact history item are checked again at
 // click time, because retained rows can outlive a background status refresh.
 function agentContinueFromControl(session,item,node,keepAssistant){
@@ -2589,21 +2643,26 @@ function agentContinueFromControl(session,item,node,keepAssistant){
   if(!candidate||JSON.stringify(candidate)!==JSON.stringify(item)){
    setAgentStatusNotice('Conversation changed. Refresh and select the message again.');return;
   }
-  if(agentSessionBusy(session.id)){setAgentStatusNotice('Stop or reconcile active work before continuing from an earlier message.');return;}
+  if(agentContextContinuations.has(session.id))return;
   const detail=keepAssistant?'Keep this response and all earlier context. Discard everything after it from the new conversation.':'Discard this message and everything after it from the new conversation.';
-  if(!window.confirm(detail+' The original will be archived for audit. Existing file, shell and database changes are not undone. Old execution permissions and automation are not copied. Continue?'))return;
+  if(!window.confirm(detail+' If an AI request is still active, stop it and automatically continue from this point. The original will be archived for audit. Existing file, shell and database changes are not undone. Old execution permissions and automation are not copied. Continue?'))return;
+  agentContextContinuations.add(session.id);
   action.disabled=true;
   try{
-   const result=await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(session.id)+'/continue-from',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_revision:current.revision,history_index:index,keep_assistant:keepAssistant,confirm:true})
+   const result=await agentStopAndContinueFrom({id:session.id,index,item,keepAssistant},{
+    fetch:(url,opts)=>agentApp.jsonFetch(url,opts),
+    isCurrent:()=>agentActive===session.id,
+    isBusy:()=>agentSessionBusy(session.id),
+    notice:message=>{if(agentActive===session.id)setAgentStatusNotice(message);},
+    wait:ms=>new Promise(resolve=>setTimeout(resolve,ms))
    });
    await loadAgentSessions();
    if(agentActive===session.id)await selectAgentSession(result.session.id);
    if(result.source_archived!==true)setAgentStatusNotice('Context restored in a new conversation. The original could not be archived; archive it manually.');
-  }catch(error){showAgentError(error);}
-  finally{action.disabled=false;}
+  }catch(error){if(agentActive===session.id)showAgentError(error);}
+  finally{agentContextContinuations.delete(session.id);action.disabled=false;}
  });
- action.title=keepAssistant?'Continue in a fresh context ending with this response':'Continue in a fresh context without this message or its descendants';
+ action.title=keepAssistant?'Stop active AI request if needed and continue in a fresh context ending with this response':'Stop active AI request if needed and continue without this message or its descendants';
  const controls=agentEl('div','agentchat-question-actions');
  controls.append(action);node.append(controls);return node;
 }
