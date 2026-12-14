@@ -598,6 +598,7 @@ const autoPatch=agentButton('Auto apply Patch: OFF',()=>toggleAgentAutomation('p
 const commandRequestToggle=agentButton('Command execution request: OFF',()=>toggleAgentAutomation('command_request').catch(showAgentError));
 const autoExecuteCollection=agentButton('Auto execute COLLECT commands: OFF',()=>toggleAgentAutomation('collect_execute').catch(showAgentError));
 const autoCollection=agentButton('Auto Collection: ON',()=>toggleAgentAutomation('collection').catch(showAgentError));
+const maskSensitiveData=agentButton('Mask sensitive data: ON',()=>toggleAgentAutomation('mask_sensitive_data').catch(showAgentError));
 const databasePermissions=agentButton('Database Permissions',()=>showAgentDatabasePermissions().catch(showAgentError));
 databasePermissions.disabled=true;
 const commandExecutionPermissions=agentButton('Command Execution Permissions',()=>showAgentCommandExecutionPermissions().catch(showAgentError));
@@ -672,7 +673,7 @@ function makeAgentHeaderGroup(label,items){
  return group;
 }
 const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,rename,archive,deleteChat,privateStorage,refresh]);
-const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,autoExecuteCollection,commandRequestToggle,commandExecutionPermissions,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
+const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,maskSensitiveData,autoExecuteCollection,commandRequestToggle,commandExecutionPermissions,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
 const toolsGroup=makeAgentHeaderGroup('Tools',[attachButton,preview,planButton,agentTaskPlanButton,agentHandoffButton]);
 const layoutGroup=makeAgentHeaderGroup('Layout',[dockPositionButton,autoHideButton]);
 const agentHeaderGroups=[conversationGroup,automationGroup,toolsGroup,layoutGroup];
@@ -5254,6 +5255,10 @@ function renderAgentAutomationControls(session){
 
  autoCollection.textContent='Auto Collection: '+(session?.auto_collection===false?'OFF':'ON');
  autoCollection.setAttribute('aria-pressed',String(session?.auto_collection!==false));
+ maskSensitiveData.disabled=!exists||Boolean(session?.archived)||Boolean(agentApp.sharedMode);
+ maskSensitiveData.textContent='Mask sensitive data: '+(session?.mask_sensitive_data===false&&!agentApp.sharedMode?'OFF':'ON');
+ maskSensitiveData.setAttribute('aria-pressed',String(session?.mask_sensitive_data!==false||Boolean(agentApp.sharedMode)));
+ maskSensitiveData.title='Owner-only. Masks sensitive values in new numbered COLLECT source reads. OFF can disclose embedded credentials to the AI provider. Command and database output remain protected.';
  renderAgentFeedbackControl(session);
  autoContinueText.textContent='Auto continue (no plan): '+(session?.auto_continue_text?'ON':'OFF');
  autoContinueText.setAttribute('aria-pressed',String(Boolean(session?.auto_continue_text)));
@@ -5293,7 +5298,7 @@ function queueAgentAutomationWrite(action){
 function toggleAgentAutomation(option){
  // Capture the user's intended setting from the visible control, not from
  // a later GET which may already reflect an intervening successful write.
- const control={patch:autoPatch,collect_execute:autoExecuteCollection,command_request:commandRequestToggle,collection:autoCollection,continue:autoContinueText,feedback:autoFeedback}[option];
+ const control={patch:autoPatch,collect_execute:autoExecuteCollection,command_request:commandRequestToggle,collection:autoCollection,mask_sensitive_data:maskSensitiveData,continue:autoContinueText,feedback:autoFeedback}[option];
  const enabled=control.getAttribute('aria-pressed')!=='true';
  return queueAgentAutomationWrite(id=>writeAgentAutomation(id,option,enabled));
 }
@@ -5305,10 +5310,12 @@ async function writeAgentAutomation(id,option,enabled){
   option==='command_request'?Boolean(session.command_request_enabled):
   option==='collect_execute'?Boolean(session.auto_execute_collection||session.collect_command_approvals?.length):
   option==='collection'?session.auto_collection!==false:
+  option==='mask_sensitive_data'?session.mask_sensitive_data!==false:
   option==='continue'?Boolean(session.auto_continue_text):
   agentFeedbackEnabled(session);
  if(typeof enabled!=='boolean')throw new Error('Missing explicit automation preference.');
  if(current===enabled){if(agentActive===id)await selectAgentSession(id);return;}
+ if(option==='mask_sensitive_data'&&!enabled&&!window.confirm('Disable sensitive data masking for new numbered source reads in this conversation? Embedded passwords and tokens in ordinary source code may be sent to the AI provider. Re-enabling does not erase previously shared content. Continue?'))return;
  if(option==='command_request'&&enabled&&!window.confirm('Allow AI to propose shell commands for manual review in this conversation? Each script still requires explicit Execute approval, and results require separate Send.'))return;
  if(option==='collect_execute'&&enabled&&!window.confirm('Allow eligible local COLLECT commands in this conversation? Scripts may modify files, databases or other systems. This does not enable automatic PATCH. Continue?'))return;
  if(option==='continue'&&enabled&&session.task_plan)
@@ -5321,7 +5328,7 @@ async function writeAgentAutomation(id,option,enabled){
   method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({option,enabled,expected_revision:session.revision,
    confirm_execution:(option==='patch'||option==='collect_execute'||option==='command_request')&&enabled,
-   confirm_external:(option==='feedback'||option==='continue')&&enabled}),
+   confirm_external:((option==='feedback'||option==='continue')&&enabled)||(option==='mask_sensitive_data'&&!enabled)}),
  });
  if(agentActive!==session.id)return;
  const latest=await selectAgentSession(session.id);
@@ -5329,7 +5336,7 @@ async function writeAgentAutomation(id,option,enabled){
  if(latest)renderAgentAutomationControls(latest);
  else if(agentCurrentSession?.id===id&&Number(result.session?.automation_revision||0)>=Number(agentCurrentSession.automation_revision||0))renderAgentAutomationControls(result.session);
  setAgentStatusNotice((option==='patch'?'Automatic native Patch approval':option==='collect_execute'?'Automatic COLLECT command execution':
-  option==='command_request'?'Reviewed command requests':option==='collection'?'Read-only Collection':option==='continue'?'Unfinished conversation continuation':'Automatic provider feedback')+
+  option==='command_request'?'Reviewed command requests':option==='mask_sensitive_data'?'Sensitive source masking':option==='collection'?'Read-only Collection':option==='continue'?'Unfinished conversation continuation':'Automatic provider feedback')+
   (enabled?' enabled for this conversation.':' disabled for this conversation.')+
   (option==='feedback'&&enabled?' Enabled until you turn it off.':'')+
   ' Applies to subsequent work; already admitted work is not cancelled.');
