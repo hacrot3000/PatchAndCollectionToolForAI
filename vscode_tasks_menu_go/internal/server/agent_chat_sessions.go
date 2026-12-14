@@ -274,6 +274,9 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 		s.agentChatToolContinueAPI(w, r, segments[0], segments[2])
 		return
 	}
+	if len(segments)==2&&segments[0]!=""&&segments[1]=="command-execution-permissions"{
+		s.agentCommandExecutionPermissionsAPI(w,r,segments[0]);return
+	}
 	if len(segments) == 2 && segments[0] != "" && segments[1] == "database-permissions" {
 		s.agentDatabasePermissionsAPI(w,r,segments[0])
 		return

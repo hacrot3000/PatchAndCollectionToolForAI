@@ -83,3 +83,49 @@ func TestCERStandingLocalFirstAndFutureRequests(t *testing.T){
  if !s.cerStandingWorker(context.Background(),store,id)||calls!=3{t.Fatalf("future worker did not execute/send exactly once, calls=%d",calls)}
  if s.cerStandingWorker(context.Background(),store,id)||calls!=3{t.Fatal("completed batch replayed")}
 }
+
+
+func TestCERStandingPermissionsListAndRevoke(t *testing.T){
+ s,id:=newAgentConversationFixture(t,"stateless")
+ enableCERFixture(t,s,id)
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ base:=commandrequest.Scope{Owner:x.Owner,ProjectID:x.ProjectID,Workspace:x.Workspace,Generation:"g",SessionID:x.ID,CallID:"one",TargetRevision:"v",TargetLabel:"LOCAL"}
+ a:=commandrequest.Entry{Scope:base,Block:commandrequest.Block{Target:commandrequest.Target{Type:"local"}}}
+ b:=a;b.Block.Target=commandrequest.Target{Type:"ssh",ProfileID:"dev"};b.Scope.TargetLabel="SSH: dev"
+ other:=b;other.Scope.SessionID="other-session"
+ defer s.cerStandingClear(x.Owner,x.ID);defer s.cerStandingClear(x.Owner,other.Scope.SessionID)
+ for _,e:=range []commandrequest.Entry{a,b,other}{if err=s.cerStandingSet(e,true);err!=nil{t.Fatal(err)}}
+ endpoint:="/api/agent/sessions/"+id+"/command-execution-permissions"
+ get:=func(method string,body any)[]cerStandingGrantView{
+  t.Helper()
+  w:=invokeAI(t,s.agentChatSessionItemAPI,method,endpoint,body)
+  var v struct{Grants []cerStandingGrantView `json:"grants"`}
+  if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&v)!=nil{t.Fatalf("permissions %d %s",w.Code,w.Body)}
+  return v.Grants
+ }
+ grants:=get(http.MethodGet,nil)
+ if len(grants)!=2||grants[0].TargetType!="local"||grants[1].ProfileID!="dev"{t.Fatalf("unexpected grants: %+v",grants)}
+ if remaining:=get(http.MethodDelete,map[string]any{"grant_id":cerStandingGrantID(s.cerStandingKey(other))});len(remaining)!=2||!s.cerStandingAllowed(other){t.Fatal("cross-session revocation")}
+ // Revocation must not need the conversation turn lock.
+ release,ok:=s.lockAgentTurn("local",id);if !ok{t.Fatal("lock")}
+ defer release()
+ if remaining:=get(http.MethodDelete,map[string]any{"grant_id":grants[0].ID});len(remaining)!=1||s.cerStandingAllowed(a)||!s.cerStandingAllowed(b){t.Fatal("selective revocation failed")}
+ if remaining:=get(http.MethodDelete,map[string]any{"all":true});len(remaining)!=0||s.cerStandingAllowed(b)||!s.cerStandingAllowed(other){t.Fatal("all revocation leaked scope")}
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,endpoint,map[string]any{"all":true})
+ if w.Code!=405{t.Fatal("grant endpoint exposed")}
+}
+
+func TestCERStandingEarlyCancelCannotRestoreGrant(t *testing.T){
+ s:=&Server{Workspace:t.TempDir()}
+ base:=commandrequest.Scope{Owner:"local",ProjectID:"p",Workspace:s.Workspace,Generation:"g",SessionID:"session",CallID:"call",TargetRevision:"v",TargetLabel:"LOCAL"}
+ e:=commandrequest.Entry{Scope:base,Block:commandrequest.Block{Target:commandrequest.Target{Type:"local"}}}
+ defer s.cerStandingClear("local","session")
+ const batch="early-cancel-fixture"
+ digest:=strings.Repeat("a",64)
+ key:=s.cerAutoScopeKey(base)
+ phase,revoked:=s.cerStandingCancelBatch("local","session",key,batch,digest)
+ if phase!="not_active"||!revoked{t.Fatal("early revoke refused")}
+ if err:=s.cerStandingGrantForBatch(e,batch,digest);err==nil||s.cerStandingAllowed(e){t.Fatal("late allow restored revoked grant")}
+ if err:=s.cerStandingGrantForBatch(e,"new-explicit-grant-fixture",digest);err!=nil||!s.cerStandingAllowed(e){t.Fatal("new explicit consent refused")}
+}

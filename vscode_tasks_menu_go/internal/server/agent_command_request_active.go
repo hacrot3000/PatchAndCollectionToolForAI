@@ -78,8 +78,12 @@ func(s *Server) agentCommandRequestCancelAPI(w http.ResponseWriter,r *http.Reque
  var extra any
  if d.Decode(&a)!=nil||d.Decode(&extra)!=io.EOF||!a.ConfirmCancel{http.Error(w,"explicit cancellation confirmation required",400);return}
  if a.BatchID!=""{
-  if !cerAutoID.MatchString(a.BatchID)||a.BlockID!=""||a.ApprovalDigest!=""{http.Error(w,"invalid batch cancellation",400);return}
-  writeJSON(w,200,map[string]any{"auto_batch_phase":s.cerAutoCancel(s.cerAutoKey(owner,"session",id,callID),a.BatchID,a.ArgumentsSHA256)});return
+  if !cerAutoID.MatchString(a.BatchID)||len(a.ArgumentsSHA256)!=64||a.BlockID!=""||a.ApprovalDigest!=""{http.Error(w,"invalid batch cancellation",400);return}
+  if !s.Config.SharedServerEnabled{
+   if _,err:=s.cerStandingSession(owner,id);err!=nil{http.Error(w,"conversation unavailable",404);return}
+  }
+  phase,revoked:=s.cerStandingCancelBatch(owner,id,s.cerAutoKey(owner,"session",id,callID),a.BatchID,a.ArgumentsSHA256)
+  writeJSON(w,200,map[string]any{"auto_batch_phase":phase,"auto_execute_revoked":revoked});return
  }
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"journal unavailable",503);return}
  x,err:=store.Get(id,owner);if err!=nil{http.Error(w,"conversation unavailable",404);return}

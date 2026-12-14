@@ -117,8 +117,16 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
   var extra any
   if d.Decode(&a)!=nil||d.Decode(&extra)!=io.EOF||!a.ConfirmCancel{http.Error(w,"explicit cancel required",400);return}
   if a.BatchID!=""{
-   if !cerAutoID.MatchString(a.BatchID)||a.BlockID!=""||a.ApprovalDigest!=""{http.Error(w,"invalid batch cancellation",400);return}
-   writeJSON(w,200,map[string]any{"auto_batch_phase":s.cerAutoCancel(s.cerAutoKey(owner,"run",runID,callID),a.BatchID,a.ArgumentsSHA256)});return
+   if !cerAutoID.MatchString(a.BatchID)||len(a.ArgumentsSHA256)!=64||a.BlockID!=""||a.ApprovalDigest!=""{http.Error(w,"invalid batch cancellation",400);return}
+   id:=""
+   if !s.Config.SharedServerEnabled{
+    manager,err:=s.agentRunManager(owner);if err!=nil{http.Error(w,"run unavailable",404);return}
+    record,ok:=manager.Get(runID);if !ok{http.Error(w,"run unavailable",404);return}
+    id=record.Spec.ConversationID
+    if _,err=s.cerStandingSession(owner,id);err!=nil{http.Error(w,"conversation unavailable",404);return}
+   }
+   phase,revoked:=s.cerStandingCancelBatch(owner,id,s.cerAutoKey(owner,"run",runID,callID),a.BatchID,a.ArgumentsSHA256)
+   writeJSON(w,200,map[string]any{"auto_batch_phase":phase,"auto_execute_revoked":revoked});return
   }
   c,err:=s.resolveRunCER(r.Context(),owner,runID,callID)
   if err!=nil{http.Error(w,"run command review unavailable",409);return}

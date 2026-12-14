@@ -600,6 +600,9 @@ const autoExecuteCollection=agentButton('Auto execute COLLECT commands: OFF',()=
 const autoCollection=agentButton('Auto Collection: ON',()=>toggleAgentAutomation('collection').catch(showAgentError));
 const databasePermissions=agentButton('Database Permissions',()=>showAgentDatabasePermissions().catch(showAgentError));
 databasePermissions.disabled=true;
+const commandExecutionPermissions=agentButton('Command Execution Permissions',()=>showAgentCommandExecutionPermissions().catch(showAgentError));
+commandExecutionPermissions.disabled=true;
+commandExecutionPermissions.title='Review and revoke automatic shell execution permissions for this conversation.';
 const retryMenu=agentEl('div','agentchat-retry-submenu');
 const aiRetry=agentButton('AI retry: OFF',()=>toggleAgentRetryMenu());
 aiRetry.title='Choose the AI provider retry policy. Retries are 10 seconds apart. Use Stop request to cancel; Native Patch is never automatically rerun.';
@@ -669,7 +672,7 @@ function makeAgentHeaderGroup(label,items){
  return group;
 }
 const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,rename,archive,deleteChat,privateStorage,refresh]);
-const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,autoExecuteCollection,commandRequestToggle,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
+const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,autoExecuteCollection,commandRequestToggle,commandExecutionPermissions,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
 const toolsGroup=makeAgentHeaderGroup('Tools',[attachButton,preview,planButton,agentTaskPlanButton,agentHandoffButton]);
 const layoutGroup=makeAgentHeaderGroup('Layout',[dockPositionButton,autoHideButton]);
 const agentHeaderGroups=[conversationGroup,automationGroup,toolsGroup,layoutGroup];
@@ -1713,6 +1716,53 @@ function renderAgentDatabasePermission(session,item,record,box){
  if(!draft.autoStarted&&!draft.busy){draft.autoStarted=true;Promise.resolve().then(()=>{if(isCurrent())return reviewRequest();draft.autoStarted=false;});}
  return box;
 }
+async function showAgentCommandExecutionPermissions(){
+ const id=agentActive;if(!id)return;
+ const endpoint='/api/agent/sessions/'+encodeURIComponent(id)+'/command-execution-permissions';
+ const panel=agentEl('dialog','agentchat-questions');
+ const content=agentEl('div','agentchat-question-summary');
+ const error=agentEl('p','agentchat-info');
+ let busy=false;
+ const close=agentButton('Close',()=>panel.close());
+ panel.append(agentEl('strong','','Command Execution Permissions · current conversation'),
+  agentEl('p','','Automatic script execution and result sending. Revoking does not terminate a script already admitted. Restart clears these grants.'),content,error,close);
+ document.body.append(panel);
+ panel.addEventListener('close',()=>panel.remove(),{once:true});
+ function draw(data){
+  if(!panel.isConnected)return;
+  content.replaceChildren();
+  const grants=Array.isArray(data.grants)?data.grants:[];
+  if(!grants.length)content.append(agentEl('p','','No active automatic command permissions.'));
+  for(const grant of grants){
+   const row=agentEl('div','agentchat-question-choice');
+   row.append(agentEl('span','',String(grant.target_label||grant.profile_id||'LOCAL')),
+    agentButton('Revoke',()=>revoke({grant_id:grant.id})));
+   content.append(row);
+  }
+  if(grants.length)content.append(agentButton('Revoke all',()=>revoke({all:true})));
+  content.append(agentButton('Refresh',()=>load()));
+ }
+ async function load(){
+  if(busy)return;
+  busy=true;error.textContent='';
+  for(const b of content.querySelectorAll('button'))b.disabled=true;
+  try{draw(await agentApp.jsonFetch(endpoint));}
+  catch(e){error.textContent=String(e?.message||e);if(!content.children.length)content.append(agentButton('Refresh',()=>load()));}
+  finally{busy=false;for(const b of content.querySelectorAll('button'))b.disabled=false;}
+ }
+ async function revoke(body){
+  if(busy)return;
+  busy=true;error.textContent='';
+  for(const b of content.querySelectorAll('button'))b.disabled=true;
+  try{
+   const data=await agentApp.jsonFetch(endpoint,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   agentRefreshCERPermissions(id);
+   draw(data);
+  }catch(e){error.textContent='Revocation not confirmed: '+String(e?.message||e);}
+  finally{busy=false;for(const b of content.querySelectorAll('button'))b.disabled=false;}
+ }
+ panel.showModal();await load();
+}
 async function showAgentDatabasePermissions(){
  const id=agentActive;if(!id)return;
  const endpoint='/api/agent/sessions/'+encodeURIComponent(id)+'/database-permissions';
@@ -1823,6 +1873,12 @@ function renderAgentAutomationPermission(session,item,record,box){
 // CER is a distinct owner-review tool. Never interpret arbitrary Markdown
 // as a command and never use native PATCH controls for these blocks.
 const agentCommandRequestDrafts=new Map();
+const agentCERPermissionRefreshers=new Map();
+function agentRefreshCERPermissions(id){
+ for(const [key,entry] of agentCERPermissionRefreshers){
+  if(entry.id===id&&!entry.refresh())agentCERPermissionRefreshers.delete(key);
+ }
+}
 // Presentation-only snapshots from the exact CER card; never grant execution
 // or provider authority. Canonical session status wins after admission.
 const agentCERLivePhases=new Map();
@@ -1878,6 +1934,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    box.append(agentButton('Send previously reviewed results',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
   }
   agentCommandRequestDrafts.delete(key);
+  agentCERPermissionRefreshers.delete(key);
   agentCERLivePhases.delete(key);
   return box;
  }
@@ -1946,9 +2003,13 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(autoControl){autoControl.textContent='Cancelling auto-send…';autoControl.disabled=true;}
   try{
    const result=await agentApp.jsonFetch(endpoint+'-cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch_id:id,arguments_sha256:current?.arguments_sha256||localBatch?.digest,confirm_cancel:true})});
-   if(result.auto_batch_phase==='cancelled'){cancelPhase='cancelled';notice.textContent='Auto-send cancelled. The current command will finish; remaining blocks will not execute.';}
-   else if(result.auto_batch_phase==='too_late'){cancelPhase='too_late';notice.textContent='Results are already being sent; cancellation is too late.';}
-   else if(result.auto_batch_phase==='not_active'&&!localBatch){cancelPhase='too_late';notice.textContent='Batch already finished; cancellation had no effect.';}
+   const revoked=result.auto_execute_revoked===true;
+   const suffix=revoked?' All automatic command execution permissions for this conversation revoked.':'';
+   if(result.auto_batch_phase==='cancelled'){cancelPhase='cancelled';notice.textContent='Auto-send cancelled. The current command will finish; remaining blocks will not execute.'+suffix;}
+   else if(result.auto_batch_phase==='too_late'){cancelPhase='too_late';notice.textContent='Results are already being sent; cancellation is too late.'+suffix;}
+   else if(result.auto_batch_phase==='not_active'&&!localBatch){cancelPhase='too_late';notice.textContent='Batch already finished or no longer active.'+suffix;}
+   else if(revoked)notice.textContent='Automatic command execution permissions revoked; waiting for cancellation confirmation.';
+   if(revoked)agentRefreshCERPermissions(session.id);
   }catch(e){notice.textContent='Cancel request failed: '+String(e?.message||e);cancelWanted=false;}
   finally{cancelBusy=false;syncAutoControl(current);if(localBatch||current?.auto_batch_id)schedulePoll();}
  }
@@ -2070,7 +2131,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(a.action==='review_console')draft.reviews.delete(a.block_id);
    if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);
    executionPending=false;loadGeneration++;busy=false;draw();
-   if(wasCancelled)notice.textContent='Auto-send cancelled. Results retained for manual Send.';
+   if(wasCancelled)notice.textContent='Auto-send cancelled. Results retained for manual Send. Automatic command permissions are revoked in local mode.';
    // Only an explicitly executed batch requests a jump. Background polls,
    // editing and refreshing must continue preserving the reading position.
    if(a.action==='execute_all'&&agentActive===session.id&&!state.blocks?.some(v=>v.status==='running'))agentScrollToLatest(session.id);
@@ -2265,6 +2326,12 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(state.auto_batch_id){for(const b of body.querySelectorAll('button'))if(b.dataset.cerLiveToggle!=='true')b.disabled=true;for(const el of body.querySelectorAll('input,textarea,select'))el.disabled=true;syncAutoControl();}
   if((running||state.auto_batch_id||state.auto_execute_ready)&&!busy)schedulePoll();
  }
+ agentCERPermissionRefreshers.set(key,{id:session.id,refresh:()=>{
+  if(sent||!box.isConnected)return false;
+  if(busy||pollInFlight||cancelBusy)schedulePoll(0);else void load();
+  return true;
+ }});
+ if(agentCERPermissionRefreshers.size>256)agentCERPermissionRefreshers.delete(agentCERPermissionRefreshers.keys().next().value);
  load();
  return box;
 }
@@ -5136,6 +5203,7 @@ function renderAgentAutomationControls(session){
  commandRequestToggle.setAttribute('aria-pressed',String(Boolean(session?.command_request_enabled)));
  autoPatch.disabled=!exists;autoExecuteCollection.disabled=!exists||Boolean(session?.archived)||agentApp.sharedMode;autoCollection.disabled=!exists;autoFeedback.disabled=!exists;
  databasePermissions.disabled=!exists||Boolean(session?.archived)||agentApp.sharedMode;
+ commandExecutionPermissions.disabled=!exists||agentApp.sharedMode;
  autoContinueText.disabled=!exists||(Boolean(session?.task_plan)&&!session?.auto_continue_text);
  aiRetry.disabled=!exists;
  const retryMode=session?.retry_mode||'off';

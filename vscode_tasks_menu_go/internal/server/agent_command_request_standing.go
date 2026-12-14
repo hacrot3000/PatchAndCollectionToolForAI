@@ -111,7 +111,7 @@ func(s *Server) cerStandingReview(ctx context.Context,base commandrequest.Scope,
  digest,_:=commandrequest.ApprovalDigest(live.Scope,e.Block)
  if !live.Available||live.Scope!=e.Scope||digest==""||digest!=a.ReviewDigest{return errors.New("reviewed target changed")}
  if s.sharedCERAdmission(ctx,base.Owner,e.Block.Target)!=nil||s.agentLiveProviderAdmission(ctx,base.Owner)!=nil{return errors.New("live execution or provider admission refused")}
- if err:=s.cerStandingSet(e,true);err!=nil{return err}
+ if err:=s.cerStandingGrantForBatch(e,a.BatchID,j.ArgumentsSHA256);err!=nil{return err}
  if digests:=s.cerStandingPlan(base,j,enabled);len(digests)>0{
   a.Action="execute_all_send"
   a.Automatic=true
@@ -163,4 +163,32 @@ func(s *Server) cerStandingWorker(ctx context.Context,store *agentchat.Store,id 
   if call,ok:=agentrun.PendingCommandRequest(r);ok&&invoke("run",r.Spec.RunID,call.CallID){return true}
  }
  return false
+}
+
+
+// An early Cancel must not be undone by the still-in-flight Allow POST.
+// Lock order: standing registry, then batch registry. Cancel records its
+// batch intent before clearing grants, without holding the batch lock.
+func(s *Server) cerStandingGrantForBatch(e commandrequest.Entry,batchID,digest string)error{
+ if s.Config.SharedServerEnabled||e.Scope.Owner!="local"||!cerAutoID.MatchString(batchID)||len(digest)!=64{return errors.New("invalid standing approval identity")}
+ key:=s.cerStandingKey(e)
+ cerStanding.Lock();defer cerStanding.Unlock()
+ cerAutoBatches.Lock();defer cerAutoBatches.Unlock()
+ now:=time.Now()
+ for k,expiry:=range cerAutoBatches.early{if !now.Before(expiry){delete(cerAutoBatches.early,k)}}
+ if _,cancelled:=cerAutoBatches.early[cerAutoEarlyCancel{s.cerAutoScopeKey(e.Scope),batchID,digest}];cancelled||len(cerAutoBatches.early)>=256{return errCERAutoCancelled}
+ if len(cerStanding.grants)>=1024&&!cerStanding.grants[key]{return errors.New("standing command grant limit reached")}
+ cerStanding.grants[key]=true
+ return nil
+}
+
+// The caller has resolved the authenticated owner and canonical session.
+// A different active batch token cannot revoke this batch's permission.
+// A valid early/late cancellation still revokes future standing consent.
+func(s *Server) cerStandingCancelBatch(owner,id string,key cerAutoKey,batchID,digest string)(string,bool){
+ if b:=s.cerAutoLookup(key);b!=nil&&(b.id!=batchID||b.digest!=digest){return "not_active",false}
+ phase:=s.cerAutoCancel(key,batchID,digest)
+ if s.Config.SharedServerEnabled||owner!="local"{return phase,false}
+ s.cerStandingClear(owner,id)
+ return phase,true
 }
