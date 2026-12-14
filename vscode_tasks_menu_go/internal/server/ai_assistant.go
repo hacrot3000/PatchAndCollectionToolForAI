@@ -152,7 +152,7 @@ func (s *Server) aiSettingsAPI(w http.ResponseWriter,r *http.Request){
 // The collector and provider scrubber must agree about exact, nonliteral
 // runtime expressions. Do not turn executable source into fake credentials.
 // Only simple numeric generators and named environment lookups qualify.
-var aiCredentialAssignment = regexp.MustCompile(`(?i)(api[_-]?key|password|passwd|pwd|token|secret)(\s*[:=]\s*)((?:secrets\.token_(?:hex|urlsafe|bytes)|os\.(?:getenv|environ\.get))\([ \t]*(?:[^()"'\\\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*')*\)|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\s,;]+)`)
+var aiCredentialAssignment = regexp.MustCompile(`(?i)(api[_-]?key|password|passwd|pwd|token|secret)(\s*[:=]\s*)((?:secrets\.token_(?:hex|urlsafe|bytes)|os\.(?:getenv|environ\.get))\((?:[^()"'\\\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*')*\)|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\s,;]+)`)
 var aiSafeRuntimeCredentialValue = regexp.MustCompile(`^(?:secrets\.token_(?:hex|urlsafe|bytes)\([0-9]{0,4}\)|os\.(?:getenv|environ\.get)\((?:"[A-Z_][A-Z0-9_]{0,127}"|'[A-Z_][A-Z0-9_]{0,127}')\)|os\.environ\[(?:"[A-Z_][A-Z0-9_]{0,127}"|'[A-Z_][A-Z0-9_]{0,127}')\])$`)
 
 func redactAIContextAssignments(input string) string {
