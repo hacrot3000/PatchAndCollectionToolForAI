@@ -247,7 +247,15 @@ func agentNativeCollectionManifest(root, relative string, identity patchtool.Pro
 	return "", errors.New("native COLLECT ZIP is missing COLLECTION_MANIFEST.json")
 }
 
-func agentNativeCollectionTextExcerpt(root, relative string) (string, bool, error) {
+// The opt-out is passed only by an admitted owner-authorized native source read.
+// Diagnostics and unrelated callers retain the default scrubber.
+func agentSourceExcerpt(text string, limit int, unmasked bool) string {
+ if !unmasked{return scrubAIContext(text,limit)}
+ if len(text)>limit{return text[:limit]+"\n[TRUNCATED]"}
+ return text
+}
+func agentNativeCollectionTextExcerpt(root, relative string, unmasked ...bool) (string, bool, error) {
+ rawSource:=len(unmasked)>0&&unmasked[0]
 	path, err := agentNativeCollectionArtifactPath(root, relative, ".txt")
 	if err != nil {
 		return "", false, err
@@ -271,9 +279,9 @@ func agentNativeCollectionTextExcerpt(root, relative string) (string, bool, erro
 		text := strings.ToValidUTF8(string(data), "")
 		text, _ = agentchat.NativeCollectionEvidenceCompanion(text)
 		if int64(len(text)) <= max {
-			return scrubAIContext(text, agentNativeCollectionTextBudget), false, nil
+			return agentSourceExcerpt(text, agentNativeCollectionTextBudget,rawSource), false, nil
 		}
-		return compactNativeCollectionTextWindow(text), true, nil
+		return compactNativeCollectionTextWindow(text,rawSource), true, nil
 	}
 	// Very large companions remain bounded. Preserve partial raw framing;
 	// neither the proof reducer nor the wire projector may guess missing bytes.
@@ -288,22 +296,23 @@ func agentNativeCollectionTextExcerpt(root, relative string) (string, bool, erro
 		return "", false, e
 	}
 	combined := strings.ToValidUTF8(string(prefix[:n]), "") + "\n[TRUNCATED: native COLLECT TXT exceeds the bounded read window; full ZIP/TXT preserved in Patch Tool History]\n" + strings.ToValidUTF8(string(suffix[:k]), "")
-	return scrubAIContext(combined, agentNativeCollectionTextBudget+256), true, nil
+	return agentSourceExcerpt(combined, agentNativeCollectionTextBudget+256,rawSource), true, nil
 }
 
-func compactNativeCollectionTextWindow(text string) string {
+func compactNativeCollectionTextWindow(text string, unmasked ...bool) string {
+ rawSource:=len(unmasked)>0&&unmasked[0]
 	max := agentNativeCollectionTextBudget
 	if len(text) <= max {
-		return scrubAIContext(text, max)
+		return agentSourceExcerpt(text,max,rawSource)
 	}
 	prefix := text[:max/2]
 	suffix := text[len(text)-max/2:]
 	combined := prefix + "\n[TRUNCATED: requested COLLECT evidence exceeds model budget; full ZIP/TXT preserved in Patch Tool History]\n" + suffix
-	return scrubAIContext(combined, max+256)
+	return agentSourceExcerpt(combined,max+256,rawSource)
 }
 
 func agentNativeCollectionObservation(root string, identity patchtool.ProjectIdentity, nativeSession string,
-	item session.ProtocolItemState, zipPath, txtPath string) string {
+	item session.ProtocolItemState, zipPath, txtPath string, unmasked ...bool) string {
 	outcome := map[string]any{
 		"source": "native_patch_tool_collect", "project": identity,
 		"native_session_id": nativeSession, "run_id": item.RunID, "request_name": item.Name,
@@ -346,7 +355,7 @@ func agentNativeCollectionObservation(root string, identity patchtool.ProjectIde
 		}
 	}
 	if outcome["evidence_verified"] == true && txtPath != "" && zipPath != "" {
-		excerpt, truncated, err := agentNativeCollectionTextExcerpt(root, txtPath)
+		excerpt, truncated, err := agentNativeCollectionTextExcerpt(root, txtPath,unmasked...)
 		if err == nil {
 			outcome["text_excerpt"] = excerpt
 			outcome["text_excerpt_truncated"] = truncated
@@ -484,6 +493,20 @@ func agentCollectScriptContext(ctx context.Context, granted bool) context.Contex
 	return context.WithValue(ctx, collectScriptGrantKey{}, granted)
 }
 
+// Only plain numbered source reads can use this opt-out. Commands, database
+// operations, search, metadata and mixed action requests stay masked.
+func agentSourceOnlyCollection(request []byte)bool{
+ var body struct{Actions []struct{Type string `json:"type"`} `json:"actions"`}
+ if json.Unmarshal(request,&body)!=nil||len(body.Actions)==0{return false}
+ for _,a:=range body.Actions{switch a.Type{case "file","range","head","tail":default:return false}}
+ return true
+}
+func(s *Server) agentSourceMaskDisabled(owner,id string)bool{
+ if s.Config.SharedServerEnabled||owner!="local"||id==""{return false}
+ store,err:=s.agentChatStore();if err!=nil{return false}
+ x,err:=store.Get(id,owner)
+ return err==nil&&!x.Archived&&x.Workspace==s.agentOwnerWorkspace()&&x.MaskSensitiveData!=nil&&!*x.MaskSensitiveData
+}
 func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, request []byte, identity patchtool.ProjectIdentity, agentContextID string) (string, error) {
 	var err error
 	if agentContextID != "" {
@@ -545,7 +568,12 @@ func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, req
 	if !s.Config.SharedServerEnabled {
 		nimLocal = "1"
 	}
+	// Snapshot the explicit owner preference for this worker only. No model
+	// argument, process-wide environment mutation or shared-server opt-out.
+	unmasked:=agentSourceOnlyCollection(request)&&s.agentSourceMaskDisabled(owner,agentContextID)
+	maskEnv:="1";if unmasked{maskEnv="0"}
 	if err = tasks.ApplyEnvironmentOverrides(&spec, map[string]string{
+		"TASKDECK_AGENT_MASK_SOURCE": maskEnv,
 		"TASKDECK_NIM_GATEWAY_LOCAL":     nimLocal,
 		"TASKDECK_PATCH_PROGRESS_RUN_ID": expectedRunID,
 	}); err != nil {
@@ -593,13 +621,13 @@ func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, req
 				}
 				z, t := agentNativeCollectionArtifacts(state, final)
 				if z != "" && t != "" {
-					return s.agentNativeCollectionWithRetirement(ctx, owner, identity, receipt, nativeID, final, z, t), nil
+					return s.agentNativeCollectionWithRetirement(ctx, owner, identity, receipt, nativeID, final, z, t, unmasked&&s.agentSourceMaskDisabled(owner,agentContextID)), nil
 				}
 				// The native item_finished event can precede the two artifact events.
 				// Never lose a partial rc=3 artifact because the session closed first.
 				if strings.EqualFold(final.Status, "PREFLIGHT_FAIL") ||
 					time.Since(finalSeenAt) > 3*time.Second {
-					return s.agentNativeCollectionWithRetirement(ctx, owner, identity, receipt, nativeID, final, z, t), nil
+					return s.agentNativeCollectionWithRetirement(ctx, owner, identity, receipt, nativeID, final, z, t, unmasked&&s.agentSourceMaskDisabled(owner,agentContextID)), nil
 				}
 			}
 		}
@@ -621,8 +649,8 @@ func (s *Server) agentRunNativeCollection(ctx context.Context, owner string, req
 	}
 }
 
-func (s *Server) agentNativeCollectionWithRetirement(ctx context.Context, owner string, identity patchtool.ProjectIdentity, receipt patchUploadResult, nativeID string, item session.ProtocolItemState, z, t string) string {
-	observed := agentNativeCollectionObservation(s.Workspace, identity, nativeID, item, z, t)
+func (s *Server) agentNativeCollectionWithRetirement(ctx context.Context, owner string, identity patchtool.ProjectIdentity, receipt patchUploadResult, nativeID string, item session.ProtocolItemState, z, t string, unmasked ...bool) string {
+	observed := agentNativeCollectionObservation(s.Workspace, identity, nativeID, item, z, t,unmasked...)
 	// A PASS wrapper or verified PASS artifact is never a cleanup candidate,
 	// even if the model-facing observation was truncated or missing a TXT.
 	switch strings.ToUpper(item.Status) {
