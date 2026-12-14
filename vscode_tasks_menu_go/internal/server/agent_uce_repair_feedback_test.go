@@ -189,15 +189,14 @@ func TestAgentSourceAwareRedactionKeepsRuntimeCode(t *testing.T){
  for _,tc:=range []struct{source,secret string}{
   {"password=fixture-secret","fixture-secret"},
   {"token=\"fixture-token\"","fixture-token"},
+  {"password=\"fixture secret with spaces\"","fixture secret with spaces"},
   {"token = os.getenv(\"APP_TOKEN\", \"fixture-fallback\")","fixture-fallback"},
   {"Authorization: Bearer fixture-bearer","fixture-bearer"},
   {"passwd=fixture-pass","fixture-pass"},
  }{
   got:=scrubAIContext(tc.source,4096)
-  // A fallback after a comma must never be mistaken for a safe runtime
-  // expression; the legacy detector masks the matched RHS prefix.
   if got==tc.source||!strings.Contains(got,"[REDACTED]"){t.Fatalf("no masking: %q",tc.source)}
-  if !strings.Contains(tc.source,"getenv")&&strings.Contains(got,tc.secret){t.Fatalf("credential leaked: %q",got)}
+  if strings.Contains(got,tc.secret){t.Fatalf("credential leaked: %q",got)}
  }
  masked:="token = <REDACTED>\n"
  if got:=scrubAIContext(masked,4096);got!=masked{t.Fatal("native mask spelling changed",got)}
