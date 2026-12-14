@@ -274,6 +274,12 @@ func(s *Store) RestoreOrderedHistory(x Session)(Session,[]ToolCallRecord,int,str
 }
 
 func restoreArchivePrefix(history,items []HistoryItem,o *historyArchiveOrder)([]HistoryItem,string){
+ return restoreArchivePrefixBounded(history,items,o,MaxArchiveProjectionItems,16<<20)
+}
+
+// Context continuation is a local journal operation, not a provider request.
+// Its separate reconstruction budget must not change provider wire limits.
+func restoreArchivePrefixBounded(history,items []HistoryItem,o *historyArchiveOrder,itemLimit,byteLimit int)([]HistoryItem,string){
  if o==nil||len(o.Positions)!=len(items)||len(items)==0||o.PrefixCount<=len(items)||o.PrefixCount>maxItems+256{return nil,"archive_order_invalid"}
  keep:=o.PrefixCount-len(items)
  if keep>len(history)||collectionHistoryOrderDigest(history[:keep])!=o.RetainedSHA256{return nil,"retained_prefix_changed"}
@@ -283,7 +289,7 @@ func restoreArchivePrefix(history,items []HistoryItem,o *historyArchiveOrder)([]
   if _,ok:=positions[pos];ok{return nil,"archive_order_invalid"}
   positions[pos]=items[i]
  }
- if len(history)+len(items)>MaxArchiveProjectionItems{return nil,"archive_projection_item_limit"}
+ if len(history)+len(items)>itemLimit{return nil,"archive_projection_item_limit"}
  merged:=make([]HistoryItem,0,len(history)+len(items))
  ki:=0
  for i:=0;i<o.PrefixCount;i++{
@@ -292,7 +298,7 @@ func restoreArchivePrefix(history,items []HistoryItem,o *historyArchiveOrder)([]
  merged=append(merged,history[keep:]...)
  raw,e:=json.Marshal(merged)
  if e!=nil{return nil,"archive_order_invalid"}
- if len(raw)>16<<20{return nil,"archive_projection_byte_limit"}
+ if len(raw)>byteLimit{return nil,"archive_projection_byte_limit"}
  // Never introduce duplicated historical call/output IDs. Existing orphan
  // repair and final wire validation still handle pending and legacy gaps.
  calls,outputs:=map[string]bool{},map[string]bool{}
@@ -328,6 +334,24 @@ func(s *Store) restoreOrderedHistory(x Session,includePatch bool)(Session,[]Tool
 // Reuse the existing checksum/order/size fences for provider attempt evidence.
 // The returned history is a private projection; never write it to the journal.
 func(s *Store) restoreOrderedHistoryLocked(current,x Session,includePatch bool)(Session,[]ToolCallRecord,int,string){
+ return s.restoreOrderedHistoryBoundedLocked(current,x,includePatch,MaxArchiveProjectionItems,16<<20,nil)
+}
+
+// Track the exact retained row by position as verified archive segments are
+// reversed. Identical user prompts or assistant responses are not ambiguous.
+func restoreArchiveAnchor(index int,o *historyArchiveOrder)int{
+ keep:=o.PrefixCount-len(o.Positions)
+ if index>=keep{return index+len(o.Positions)}
+ removed:=make(map[int]bool,len(o.Positions))
+ for _,p:=range o.Positions{removed[p]=true}
+ for p:=0;p<o.PrefixCount;p++{
+  if removed[p]{continue}
+  if index==0{return p}
+  index--
+ }
+ return -1
+}
+func(s *Store) restoreOrderedHistoryBoundedLocked(current,x Session,includePatch bool,itemLimit,byteLimit int,anchor *int)(Session,[]ToolCallRecord,int,string){
  result:=x
  var records []ToolCallRecord
  restored:=0
@@ -355,8 +379,9 @@ func(s *Store) restoreOrderedHistoryLocked(current,x Session,includePatch bool)(
   }
   if cLatest{
    if uint64(len(c.Items))>result.ArchivedHistoryItems{reason="archive_order_invalid";break}
-   merged,why:=restoreArchivePrefix(result.History,c.Items,c.Order)
+   merged,why:=restoreArchivePrefixBounded(result.History,c.Items,c.Order,itemLimit,byteLimit)
    if merged==nil{reason=why;break}
+   if anchor!=nil{*anchor=restoreArchiveAnchor(*anchor,c.Order)}
    result.History=merged
    result.ArchivedHistoryItems-=uint64(len(c.Items))
    result.HistoryArchiveParts--
@@ -375,8 +400,9 @@ func(s *Store) restoreOrderedHistoryLocked(current,x Session,includePatch bool)(
    batch=append(batch,entry.Call)
   }
   if !valid{reason="archive_patch_binding_invalid";break}
-  merged,why:=restoreArchivePrefix(result.History,items,p.Order)
+  merged,why:=restoreArchivePrefixBounded(result.History,items,p.Order,itemLimit,byteLimit)
   if merged==nil{reason=why;break}
+  if anchor!=nil{*anchor=restoreArchiveAnchor(*anchor,p.Order)}
   result.History=merged
   result.ArchivedPatchCalls-=uint64(len(p.Entries))
   result.PatchArchiveParts--

@@ -455,7 +455,7 @@ function parentProjectPath(path){
   return parts.join('/');
 }
 
-function createDBDialog(titleText){
+function createDBDialog(titleText,onDismiss=()=>{}){
   const overlay=document.createElement('div');overlay.className='db-script-dialog';
   const card=document.createElement('div');card.className='db-script-card';
   const head=document.createElement('div');head.className='db-script-head';
@@ -464,15 +464,16 @@ function createDBDialog(titleText){
   const body=document.createElement('div');body.className='db-script-body';
   const actions=document.createElement('div');actions.className='db-script-actions';
   head.append(title,close);card.append(head,body,actions);overlay.append(card);document.body.append(overlay);
-  const remove=()=>overlay.remove();close.onclick=remove;
-  overlay.onpointerdown=event=>{if(event.target===overlay)remove();};
-  overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();remove();}});
+  const remove=()=>overlay.remove();
+  const dismiss=()=>{remove();onDismiss();};close.onclick=dismiss;
+  overlay.onpointerdown=event=>{if(event.target===overlay)dismiss();};
+  overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();dismiss();}});
   return {overlay,card,body,actions,remove};
 }
 
-function chooseScriptLocation(titleText,{allowViewText=false}={}){
+function chooseScriptLocation(titleText,{allowViewText=false,clientDescription='This browser / local computer'}={}){
   return new Promise(resolve=>{
-    const dialog=createDBDialog(titleText);
+    const dialog=createDBDialog(titleText,()=>resolve(null));
     const grid=document.createElement('div');grid.className='db-script-location';
     const locationButton=(label,description)=>{
       const button=document.createElement('button');button.type='button';
@@ -481,7 +482,7 @@ function chooseScriptLocation(titleText,{allowViewText=false}={}){
       button.append(strong,document.createElement('br'),small);return button;
     };
     const host=locationButton('Host','Workspace on the TaskDeck server');
-    const client=locationButton('Client','This browser / local computer');
+    const client=locationButton('Client',clientDescription);
     host.onclick=()=>{dialog.remove();resolve('host');};
     client.onclick=()=>{dialog.remove();resolve('client');};
     dialog.body.append(grid);grid.append(host,client);
@@ -496,9 +497,11 @@ function chooseScriptLocation(titleText,{allowViewText=false}={}){
   });
 }
 
-function chooseHostSQLScript(){
+function chooseHostSQLScript(){return chooseHostProjectFile({title:'Open SQL script from host',accept:sqlScriptNameAllowed});}
+
+function chooseHostProjectFile({title='Open file from host',accept=()=>true}={}){
   return new Promise(resolve=>{
-    const dialog=createDBDialog('Open SQL script from host');
+    const dialog=createDBDialog(title,()=>resolve(null));
     const pathLine=document.createElement('div');pathLine.className='db-script-browser-path';
     const list=document.createElement('div');list.className='db-script-browser-list';
     dialog.body.append(pathLine,list);
@@ -517,7 +520,7 @@ function chooseHostSQLScript(){
       }
       const items=await app.jsonFetch('/api/project/tree?path='+encodeURIComponent(current));
       for(const item of Array.isArray(items)?items:[]){
-        if(item?.type!=='dir'&&(item?.type!=='file'||!sqlScriptNameAllowed(item.name)))continue;
+        if(item?.type!=='dir'&&(item?.type!=='file'||!accept(item.name)))continue;
         const full=joinProjectPath(current,item.name);
         const row=document.createElement('button');row.type='button';row.className='db-script-browser-row';
         const name=document.createElement('span');name.className='db-script-browser-name';name.textContent=(item.type==='dir'?'📁 ':'')+item.name;
@@ -3252,6 +3255,8 @@ window.addEventListener('taskmenu:view-activated',event=>{
 });
 
 globalThis.TaskMenuDatabase={
+  chooseFileLocation:chooseScriptLocation,
+  chooseHostProjectFile,
   snapshotState(){
     const rows=[];
     for(const view of dbViews.values()){

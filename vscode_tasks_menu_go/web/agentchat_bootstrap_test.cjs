@@ -288,9 +288,12 @@ const hitNode=find(cacheBadge,n=>n.textContent==='Cache hit 75.0%');
 assert.equal(hitNode.className,'agentchat-token-reported');
 assert.match(hitNode.title,/75 \/ 100 input tokens/);
 // Composer remains a single action row, with an independent one-line footer.
-const composerParts=vm.runInNewContext('({composer,actionLine,composerButtons,agentRunSelectorMount,cancel,send,footer,status,sessionStatus,prompt})',context);
+const composerParts=vm.runInNewContext('({composer,actionLine,composerButtons,agentRunSelectorMount,composerAttachButton,attachButton,cancel,send,agentSendSplit,footer,status,sessionStatus,prompt})',context);
 assert.deepEqual(composerParts.actionLine.children,[composerParts.agentRunSelectorMount,composerParts.composerButtons]);
-assert.deepEqual(composerParts.composerButtons.children,[composerParts.cancel,composerParts.send]);
+assert.deepEqual(composerParts.composerButtons.children,[composerParts.composerAttachButton,composerParts.cancel,composerParts.agentSendSplit]);
+assert.equal(composerParts.composerAttachButton.textContent,'Attach file');
+assert.equal(composerParts.attachButton.textContent,'Attach file');
+assert.ok(composerParts.agentSendSplit.children.includes(composerParts.send));
 assert.deepEqual(composerParts.footer.children,[composerParts.status,composerParts.sessionStatus]);
 assert.ok(source.includes('text-overflow:ellipsis;white-space:nowrap'));
 assert.ok(source.includes('flex-wrap:nowrap;overflow-x:auto'));
@@ -965,6 +968,54 @@ console.log('PASS: safe Markdown, syntax-highlighted PHP/Python, per-block Copy,
     'Project Explorer large files must bypass old preview 32 KiB check');
   assert.equal(source.includes('File is larger than 32 KiB; select a smaller range in the editor.'),false);
   console.log('PASS: large Nim editor attachment is compacted locally before provider context');
+  // Host and Client must both reach the normal project-file staging path.
+  {
+    const originalChooser=context.TaskMenuDatabase;
+    const originalFetch=context.TaskMenuApp.fetchWithLease;
+    const originalJSON=context.TaskMenuApp.jsonFetch;
+    const originalForm=context.FormData;
+    const originalClient=vm.runInNewContext('chooseAgentClientFile',context);
+    const calls=[];
+    let location='host', chosen='src/host.txt';
+    context.TaskMenuDatabase={
+      chooseFileLocation:async()=>location,
+      chooseHostProjectFile:async()=>chosen?{path:chosen}:null,
+    };
+    context.TaskMenuApp.jsonFetch=async(url)=>{
+      calls.push(url);
+      const path=decodeURIComponent(url.split('?path=')[1]);
+      return {name:path.split('/').pop(),text:'FILE_PATH: '+path,kind:'metadata',original_size:3};
+    };
+    context.testClientFile=async()=>({name:'client.bin',size:3});
+    vm.runInNewContext('chooseAgentClientFile=testClientFile',context);
+    context.FormData=class{append(key,file,name){assert.equal(key,'file');assert.equal(name,'client.bin');assert.equal(file.size,3);}};
+    context.TaskMenuApp.fetchWithLease=async(url,opts)=>{
+      calls.push(url);assert.equal(opts.method,'POST');
+      return {ok:true,json:async()=>({project_path:'taskdeck-chat-attachments/file-123/client.bin',size:3})};
+    };
+    try{
+      await vm.runInNewContext('pickAgentAttachment(null)',context);
+      assert.equal(vm.runInNewContext('agentPendingAttachments[0].source.path',context),'src/host.txt');
+      location='client';
+      await vm.runInNewContext('pickAgentAttachment(null)',context);
+      assert.equal(vm.runInNewContext('agentPendingAttachments[1].source.path',context),'taskdeck-chat-attachments/file-123/client.bin');
+      assert.equal(vm.runInNewContext("agentPendingAttachments.every(x=>x.source.content_source==='project_file_summary')",context),true);
+      assert.deepEqual(calls,['/api/project/attachment-summary?path=src%2Fhost.txt','/api/files/upload?agent_attachment=1','/api/project/attachment-summary?path=taskdeck-chat-attachments%2Ffile-123%2Fclient.bin']);
+      location=null;
+      await vm.runInNewContext('pickAgentAttachment(null)',context);
+      assert.equal(vm.runInNewContext('agentPendingAttachments.length',context),2);
+      location='host';chosen='@root/other/test.txt';
+      await assert.rejects(vm.runInNewContext('pickAgentAttachment(null)',context),/primary project root/);
+      assert.equal(calls.length,3);
+    }finally{
+      context.TaskMenuDatabase=originalChooser;context.TaskMenuApp.fetchWithLease=originalFetch;
+      context.TaskMenuApp.jsonFetch=originalJSON;context.FormData=originalForm;
+      context.testOriginalClient=originalClient;
+      vm.runInNewContext('chooseAgentClientFile=testOriginalClient;agentPendingAttachments.splice(0);renderAgentAttachments()',context);
+    }
+  }
+  console.log('PASS: host/client file picker uses the same staged project attachments, cancel is inert');
+
 
   const quoteOne={kind:'file_selection',name:'main.go',mime:'text/plain',
     text:'alpha',quotes:[{start_line:1,start_column:1,end_line:1,end_column:6,text:'alpha'}],

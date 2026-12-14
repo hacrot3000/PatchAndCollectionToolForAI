@@ -11,10 +11,16 @@ import (
 )
 
 const maxWorkspaceUpload = int64(256 << 20)
+const agentChatUploadDirectory = "taskdeck-chat-attachments"
 
 func (s *Server) fileUpload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	attachment := r.URL.Query().Get("agent_attachment") == "1"
+	if attachment && (s.restrictedPolicyForRequest(r) != nil || r.URL.Query().Get("overwrite") == "1") {
+		http.Error(w, "attachment upload not permitted", http.StatusForbidden)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxWorkspaceUpload+(2<<20))
@@ -22,6 +28,7 @@ func (s *Server) fileUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid multipart upload", http.StatusBadRequest)
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	src, header, err := r.FormFile("file")
 	if err != nil {
 		http.Error(w, "missing file", http.StatusBadRequest)
@@ -29,15 +36,36 @@ func (s *Server) fileUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer src.Close()
 
-	dir, err := s.resolveUploadDir(r.FormValue("dir"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	name := cleanUploadName(header.Filename)
-	if name == "" {
+	if name == "" || name == ".." || (attachment && (len(name) > 120 || strings.ContainsAny(name, "\r\n"))) {
 		http.Error(w, "invalid filename", http.StatusBadRequest)
 		return
+	}
+	var dir string
+	if attachment {
+		// The destination is server-selected; the client cannot supply a path
+		// or overwrite an earlier attachment with the same filename.
+		if r.FormValue("dir") != "" || (s.Config.SharedServerEnabled && isTaskDeckManagedProjectPath(name)) {
+			http.Error(w, "invalid attachment destination or filename", http.StatusBadRequest)
+			return
+		}
+		lease, ok := s.acquireSharedMutation(w, r, "file.upload", agentChatUploadDirectory)
+		if !ok { return }
+		defer s.releaseSharedMutation(lease)
+		dir, err = s.createAgentChatUploadDir()
+		if err != nil {
+			http.Error(w, "cannot create project attachment directory", http.StatusInternalServerError)
+			return
+		}
+		// Remove an unused unique directory after a rejected or failed upload.
+		// Remove (not RemoveAll) cannot erase other project files.
+		defer os.Remove(dir)
+	} else {
+		dir, err = s.resolveUploadDir(r.FormValue("dir"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	target := filepath.Join(dir, name)
     if s.Config.SharedServerEnabled {
@@ -72,11 +100,11 @@ func (s *Server) fileUpload(w http.ResponseWriter, r *http.Request) {
 			resourceID = filepath.ToSlash(rel)
 		}
 	}
-	lease, ok := s.acquireSharedMutation(w, r, "file.upload", resourceID)
-	if !ok {
-		return
+	if !attachment {
+		lease, ok := s.acquireSharedMutation(w, r, "file.upload", resourceID)
+		if !ok { return }
+		defer s.releaseSharedMutation(lease)
 	}
-	defer s.releaseSharedMutation(lease)
 
 	tmp, err := os.CreateTemp(dir, ".task-menu-upload-*")
 	if err != nil {
@@ -104,7 +132,9 @@ func (s *Server) fileUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload sync failed", http.StatusInternalServerError)
 		return
 	}
-	if err := tmp.Chmod(0o644); err != nil {
+	mode := os.FileMode(0o644)
+	if attachment { mode = 0o600 }
+	if err := tmp.Chmod(mode); err != nil {
 		cleanup()
 		http.Error(w, "upload chmod failed", http.StatusInternalServerError)
 		return
@@ -131,6 +161,10 @@ func (s *Server) fileUpload(w http.ResponseWriter, r *http.Request) {
 		"size":      n,
 	})
 
+	if attachment {
+		writeJSON(w, http.StatusCreated, map[string]any{"project_path": resourceID, "name": name, "size": n})
+		return
+	}
 	writeJSON(w, http.StatusCreated, downloadableFile{
 		Path: target,
 		Name: name,
@@ -180,4 +214,40 @@ func (s *Server) resolveUploadDir(requested string) (string, error) {
 		return "", fmt.Errorf("upload directory not found")
 	}
 	return candidate, nil
+}
+
+ // Each upload has a unique directory beneath the primary project root.
+ // Project files are deliberately not private conversation storage: native
+ // COLLECT and project file APIs must resolve the same project-relative path.
+func (s *Server) createAgentChatUploadDir() (string, error) {
+	root, err := s.projectRoot()
+	if err != nil { return "", err }
+	base := filepath.Join(root, agentChatUploadDirectory)
+	if err = os.Mkdir(base, 0o700); err != nil && !os.IsExist(err) { return "", err }
+	info, err := os.Lstat(base)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("unsafe attachment directory")
+	}
+	resolved, err := filepath.EvalSymlinks(base)
+	if err != nil || resolved != base || !pathWithin(root, resolved) {
+		return "", fmt.Errorf("unsafe attachment directory")
+	}
+	// Avoid accidentally committing uploaded data to source control. Never
+	// overwrite an existing project .gitignore or follow a symlink.
+	ignore := filepath.Join(base, ".gitignore")
+	f, err := os.OpenFile(ignore, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, err = f.WriteString("*\n")
+		closeErr := f.Close()
+		if err != nil { return "", err }
+		if closeErr != nil { return "", closeErr }
+	} else if !os.IsExist(err) {
+		return "", err
+	} else {
+		info, err := os.Lstat(ignore)
+		if err != nil || !info.Mode().IsRegular() {
+			return "", fmt.Errorf("unsafe attachment ignore file")
+		}
+	}
+	return os.MkdirTemp(base, "file-")
 }

@@ -611,6 +611,9 @@ func sharedRoutePermissions(r *http.Request) []string {
 		return []string{identity.PermissionFilesDownload}
 	case "/api/files/upload":
 		permissions := []string{identity.PermissionFilesUpload}
+		if r.URL.Query().Get("agent_attachment") == "1" {
+			permissions = append(permissions, identity.PermissionFilesRead)
+		}
 		if r.URL.Query().Get("overwrite") == "1" {
 			permissions = append(permissions, identity.PermissionFilesWrite)
 		}
