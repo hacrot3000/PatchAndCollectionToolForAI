@@ -174,3 +174,49 @@ func TestAgentUCEEscalationDoesNotConfuseReferenceOrSourceSyntax(t *testing.T){
   if !strings.Contains(got,tc.want)||strings.Contains(got,tc.unwanted){t.Fatal(got)}
  }
 }
+
+func TestAgentSourceAwareRedactionKeepsRuntimeCode(t *testing.T){
+ for _,line:=range []string{
+  "    token = secrets.token_hex(8)",
+  "    token = secrets.token_urlsafe(32) # runtime",
+  "password = os.getenv(\"DB_PASSWORD\")",
+  "api_key = os.environ['API_KEY']",
+  "token = os.environ.get(\"APP_TOKEN\")",
+ }{
+  source:="before\n"+line+"\nafter\n"
+  if got:=scrubAIContext(source,4096);got!=source{t.Fatalf("runtime expression changed: %q",got)}
+ }
+ for _,tc:=range []struct{source,secret string}{
+  {"password=fixture-secret","fixture-secret"},
+  {"token=\"fixture-token\"","fixture-token"},
+  {"token = os.getenv(\"APP_TOKEN\", \"fixture-fallback\")","fixture-fallback"},
+  {"Authorization: Bearer fixture-bearer","fixture-bearer"},
+  {"passwd=fixture-pass","fixture-pass"},
+ }{
+  got:=scrubAIContext(tc.source,4096)
+  // A fallback after a comma must never be mistaken for a safe runtime
+  // expression; the legacy detector masks the matched RHS prefix.
+  if got==tc.source||!strings.Contains(got,"[REDACTED]"){t.Fatalf("no masking: %q",tc.source)}
+  if !strings.Contains(tc.source,"getenv")&&strings.Contains(got,tc.secret){t.Fatalf("credential leaked: %q",got)}
+ }
+ masked:="token = <REDACTED>\n"
+ if got:=scrubAIContext(masked,4096);got!=masked{t.Fatal("native mask spelling changed",got)}
+}
+
+func TestAgentUCEHiddenSourceAdviceSurvivesCompactProjection(t *testing.T){
+ for _,marker:=range []string{"[REDACTED]","<REDACTED>","[UCE SOURCE REDACTED]"}{
+  src:=map[string]any{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,"text_excerpt":"Path: fixture.py\n1: "+marker,"text_excerpt_truncated":false}
+  raw,_:=json.Marshal(src)
+  for _,catalog:=range []string{"","UCE refs (immutable; delivered coverage only):\nFn1 other.py seen=1:2"}{
+   got:=agentUCECollectWithoutCatalog(string(raw),nil)
+   want:="SOURCE_REDACTED"
+   if catalog!=""{got=withUCECatalog(string(raw),catalog);want="PARTIAL_REDACTED_CATALOG"}
+   var body map[string]any
+   if json.Unmarshal([]byte(got),&body)!=nil||body["uce_coverage_status"]!=want||body["uce_next"]!=agentUCEHiddenSourceAdvice{t.Fatal(got)}
+   if catalog!=""&&body["uce_catalog"]!=catalog{t.Fatal("valid unrelated catalog lost")}
+   compact,ok:=agentchat.CompactNativeCollectionObservation(got)
+   var wire map[string]any
+   if !ok||json.Unmarshal([]byte(compact),&wire)!=nil||wire["g"]!=want||wire["h"]!=agentUCEHiddenSourceAdvice{t.Fatal(compact)}
+  }
+ }
+}
