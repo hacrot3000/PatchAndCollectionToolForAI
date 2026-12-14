@@ -115,11 +115,29 @@ _SAFE_RUNTIME_CREDENTIAL_VALUE = re.compile(
 )
 
 
+def _is_java_log_mask_pattern(text: str, match: re.Match) -> bool:
+    """Recognize the exact escaped regex grammar, not arbitrary Java strings.
+
+    E.g. replaceAll("(?m)(\\btoken:\\s*)\"[^\"]*\"", ...).
+    The matched RHS contains only regex syntax, no credential value.
+    Inspect only the matched expression; other matches on the line are
+    still redacted independently. Works on raw and numbered source rows.
+    """
+    rhs = match.group(0)[len(match.group(1)):]
+    prefix = text[max(0, match.start() - 64):match.start()]
+    return (
+        prefix.endswith(r'replaceAll("(?m)(\\b')
+        and rhs == r'\\s*)\"[^\"]*\""'
+    )
+
+
 def _redact_text(text: str) -> str:
     out = text
     for index, pattern in enumerate(SECRET_PATTERNS):
         def replace(match):
             value = match.group(0)[len(match.group(1)):]
+            if index == 1 and _is_java_log_mask_pattern(out, match):
+                return match.group(0)
             if index == 1 and _SAFE_RUNTIME_CREDENTIAL_VALUE.fullmatch(value):
                 tail = out[match.end():].split("\n", 1)[0].strip()
                 if "\n" not in match.group(1) and "\r" not in match.group(1) and (not tail or tail.startswith("#")):
