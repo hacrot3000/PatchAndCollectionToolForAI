@@ -41,6 +41,44 @@ class AgentUCESourceSafety(unittest.TestCase):
             self.assertIn("token = secrets.token_hex(8)", report)
             self.assertEqual(collect._sensitive_file_reasons("source.py", path), [])
 
+    def test_java_sanitizer_and_conflict_are_exact_source(self):
+        # Synthetic fixture: do not include user project code or credentials.
+        mask = r'    cleaned = cleaned.replaceAll("(?m)(\\btoken:\\s*)\"[^\"]*\"", "$1\"<redacted>\"");'
+        source = "class Example {\n<<<<<<< HEAD\n    int a = 1;\n=======\n    int a = 2;\n>>>>>>> develop\n" + mask + "\n}\n"
+        self.assertEqual(collect._redact_text(source), source)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            path = root / "Example.java"
+            path.write_bytes(source.encode())
+            proof = {}
+            report = collect._line_reader_action(root, {
+                "type": "file", "path": "Example.java",
+            }, {}, proof=proof)
+            self.assertEqual(proof["source_revision_sha256"], digest(source.encode()))
+            self.assertEqual(proof["_uce_raw"], source.encode())
+            self.assertEqual(collect._redact_text(report), report)
+            self.assertIn("<<<<<<< HEAD", report)
+            self.assertIn(mask, report)
+            self.assertEqual(collect._sensitive_file_reasons("Example.java", path), [])
+        same_line = mask + ' String token = "fixture-secret";'
+        redacted = collect._redact_text(same_line)
+        self.assertIn(mask, redacted)
+        self.assertNotIn("fixture-secret", redacted)
+        self.assertNotIn("fixture-secret", collect._redact_text(mask.replace(r'\\s*)\"[^\"]*\""', '"fixture-secret"')))
+
+    def test_missing_source_proof_explains_fixed_snapshot_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / "Large.java").write_bytes(b"// x\n" * (220 * 1024))
+            proof = {}
+            report = collect._line_reader_action(root, {
+                "type": "range", "path": "Large.java", "start_line": 1, "end_line": 1,
+            }, {}, proof=proof)
+            self.assertNotIn("_uce_raw", proof)
+            self.assertIn("SOURCE_SNAPSHOT_TOO_LARGE", report)
+            self.assertIn("narrowing rows alone cannot fix", report)
+            self.assertNotIn("SOURCE REDACTED", report)
+
     def test_real_secret_stays_masked_and_proof_is_explicitly_withheld(self):
         for source, hidden in [
             ("token = 'fixture-secret'\n", "fixture-secret"),
