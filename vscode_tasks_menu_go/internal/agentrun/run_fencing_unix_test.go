@@ -63,3 +63,31 @@ func TestAcquireRunFenceRejectsUnsafeDirectory(t *testing.T) {
 		t.Fatalf("empty run ID must fail closed: %v", err)
 	}
 }
+
+func TestWorkspaceRegistryLockExcludesSecondHolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "workspaces.json")
+	release, err := lockWorkspaceRegistry(path)
+	if err != nil {
+		t.Fatalf("first registry lock failed: %v", err)
+	}
+	// A second open of the same lock file conflicts even inside one process,
+	// which is exactly what a second daemon does.
+	second, err := lockWorkspaceRegistry(path)
+	if err == nil {
+		second()
+		t.Fatal("second registry lock holder was admitted")
+	}
+	release()
+	again, err := lockWorkspaceRegistry(path)
+	if err != nil {
+		t.Fatalf("registry lock must be reacquirable after release: %v", err)
+	}
+	again()
+	if _, err := lockWorkspaceRegistry("relative-path"); err == nil {
+		t.Fatal("relative registry path was accepted for locking")
+	}
+}

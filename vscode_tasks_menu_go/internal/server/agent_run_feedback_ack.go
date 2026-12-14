@@ -61,6 +61,15 @@ func (s *Server) acknowledgeRunPatchFeedback(ctx context.Context, owner string, 
  if !hasPatch{return nil}
  inputs,err:=s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,owner),spec)
  if err!=nil{return err}
+	if s.Config.SharedServerEnabled {
+		registry, registryErr := s.agentWorkspaceRegistryForOwner(owner)
+		if registryErr != nil {
+			return registryErr
+		}
+		if _, liveErr := s.agentRequireLiveWorkspaceBinding(ctx, spec, owner, registry); liveErr != nil {
+			return liveErr
+		}
+	}
  if err=verifyAgentRunSnapshotBinding(spec,inputs.Snapshot);err!=nil{return err}
  if !reflect.DeepEqual(history,inputs.Snapshot.History){return errors.New("run feedback input differs from immutable snapshot")}
  release,ok:=s.lockAgentTurn(owner,spec.ConversationID)

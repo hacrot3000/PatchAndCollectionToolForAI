@@ -333,9 +333,10 @@ func TestOpenSQLiteDatabaseMigratesV2ToSessionScopeTriggerV3(t *testing.T) {
 	defer db.Close()
 
 	version, execs, _ := state.snapshot()
-	if version != 3 {
-		t.Fatalf("schema version=%d want=3", version)
+	if version != 4 {
+		t.Fatalf("schema version=%d want=4", version)
 	}
+	assertSQLLogContains(t, execs, "project_canonical_remotes")
 	assertSQLLogContains(t, execs, "auth_sessions_require_project_insert")
 	for _, query := range execs {
 		if strings.Contains(query, "ALTER TABLE auth_sessions") {

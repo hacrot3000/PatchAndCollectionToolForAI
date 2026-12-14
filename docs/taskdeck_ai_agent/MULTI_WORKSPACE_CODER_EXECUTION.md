@@ -9,19 +9,19 @@
 ```text
 HANDBOOK_VERSION=1
 MASTER_BASE=7f37ce6dbb9df57771cc7f40a0391e14baa167d0
-CURRENT_BATCH=B00
-CURRENT_CARD=AUD-01
-CURRENT_STAGE=NOT_STARTED
-LAST_SOURCE_COMMIT=NONE
-LAST_RECEIPT=NONE
-LAST_VERIFICATION=NOT_RUN
-NEXT_CARD=AUD-01
+CURRENT_BATCH=B02
+CURRENT_CARD=WS-02.02
+CURRENT_STAGE=SOURCE_PARTIAL
+LAST_SOURCE_COMMIT=ec291b5d1
+LAST_RECEIPT=uce-f7c0f303c180815b/P49e2616cfcfd
+LAST_VERIFICATION=deploy_mirror_help_pass_tests_blocked_indentation_error
+NEXT_CARD=WS-02.02
 OPEN_BLOCKER=NONE
-LOCAL_COMMIT_PENDING=NO
+LOCAL_COMMIT_PENDING=YES
 PARENT_DONE=0/41
-SOURCE_READY=0/276
+SOURCE_READY=9/276
 VERIFIED_SUBTASKS=0/276
-AUDIT_DONE=0/27
+AUDIT_DONE=27/27
 VERIFICATION_PASS=0/37
 OWNER_LIVE_ACCEPTANCE=PENDING
 ```
@@ -174,228 +174,313 @@ EVIDENCE=<actual HEAD + COLLECT refs>
 
 ### AUD-01 — HTTP Files read/write
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: workspace_roots.go, project_mutations.go, upload.go, file_transfer_host.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target resolver + canonical relative path; read/write lease. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: same path A/B, symlink/traversal, stale version. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-01`.
+- Output (inventoried): `AUD-01 STATUS=INVENTORIED FILE=server.go:projectFile,upload.go:fileUpload,project_mutations.go:projectMutate,workspace_roots.go:projectRootForVirtualPath ENTRY=HTTP_file_routes CURRENT_SCOPE=Server.Workspace_and_at-root_paths EXECUTION=direct_host_FS GATE=shared_permissions_and_pathWithin GAP=no_WS-01_workspace_resolver TARGET=WS-01_WS-04_WS-07 EVIDENCE=ec291b5d1`.
 
 ### AUD-02 — Files search/archive/download
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: server file handlers, remote file handlers. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target owner-visible projection, bounded descriptor reads. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: archive leakage, protected runtime paths. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-02`.
+- Output: audit record below (replace placeholder only): `AUD-02 STATUS=INVENTORIED FILE=project_search.go:projectFileSearch,project_archive_extract.go:projectArchiveExtract,project_open_with.go:projectDownload,remote_access_files_read.go:remoteFileReadSnapshotNamed ENTRY=HTTP_search_archive_download_remote GAP=single_projectRoot_index TARGET=WS-04 EVIDENCE=COLLECT_C26-C33`.
 
 ### AUD-03 — Editor/LSP
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: lsp.go, task_variables.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target workspace URI mapping + executor executable. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: foreign URI, executor down. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-03`.
+- Output: audit record below (replace placeholder only): `AUD-03 STATUS=INVENTORIED FILE=lsp.go:lspAPI,runLSPAction,task_variables.go:resolveTaskEditorVariables ENTRY=HTTP_/api/lsp_and_task_vars CURRENT_SCOPE=resolveProjectPath_editor_must_match_taskRoot EXECUTION=LSP_exec_in_s.Workspace_cwd GAP=LSP_cwd_not_per_attached_root_or_WS_executor TARGET=WS-04_WS-T10 EVIDENCE=COLLECT_C41-C44`.
 
 ### AUD-04 — Git status/diff/log
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: remote_access_git_* and local Git handlers. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target repo/worktree scope, safe view vs full preflight. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: hidden runtime files, two branch outputs. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-04`.
+- Output: audit record below (replace placeholder only): `AUD-04 STATUS=INVENTORIED FILE=gitstatus.go:gitStatus,gitrepositories.go:resolveGitRepository,remote_access_git_status.go:readRemoteGitStatus,remote_access_git_diff.go:readRemoteGitDiff ENTRY=HTTP_/api/git/status_and_remote_E2EE_git_actions CURRENT_SCOPE=discoverGitRepositories_repo_id_plus_s.Workspace_for_remote EXECUTION=local_git_subviews_and_bounded_remote_read GATE=PermissionGitStatus_and_TASKDECK_REMOTE_GIT_*_env GAP=no_per_workspace_namespace_repo_binding TARGET=WS-02_WS-04 EVIDENCE=COLLECT_C49-C55`.
 
 ### AUD-05 — Git stage/commit/pull/push
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: remote_access_git_commit.go and related Git routes. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target repo/workspace locks, role, no unsafe hooks/fallback. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: protected staged entries, remote conflict. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-05`.
+- Output: audit record below (replace placeholder only): `AUD-05 STATUS=INVENTORIED FILE=gitquick.go:gitAction,remote_access_git_commit.go:executeRemoteGitCommit,remote_access_git_pull.go:executeRemoteGitPull,remote_access_git_push.go:executeRemoteGitPush,remote_access_git_file.go:executeRemoteGitFileIndex,remote_access_git_mutation_slot.go:reserveRemoteGitMutation ENTRY=POST_/api/git/status_gitAction_and_E2EE_git_write CURRENT_SCOPE=resolveGitRepository_ctx_plus_s.Workspace_root EXECUTION=direct_git_argv_reserveRemoteGitMutation GATE=PermissionGitWrite_Push_remote_RBAC_portal_grant_env_opt_in GAP=no_WS-02_workspace_repo_namespace_locks_are_process_slot_not_registry TARGET=WS-02_WS-07 EVIDENCE=COLLECT_C58-C62`.
 
 ### AUD-06 — Git switch/merge/new worktree
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agentrun/workspace.go, new workspace adapter. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target transition intent, lease, exact ref. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: branch occupancy, dirty/active/unknown. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-06`.
+- Output: audit record below (replace placeholder only): `AUD-06 STATUS=INVENTORIED FILE=gitquick.go:gitAction,gitworktrees.go:gitWorktrees_gitWorktreeRows,agentrun/workspace.go:CreateDetached_Register,agent_run_api.go:agentRunWorktreeAPI,remote_access_git_switch.go:executeRemoteGitSwitchSameHead ENTRY=POST_/api/git/status_switch_merge_worktree_actions_and_/api/agent/runs/worktrees CURRENT_SCOPE=gitRepositoryFromContext_repo.Root_plus_s.Workspace_remote EXECUTION=runGit_gitMergeToAction_reserveRemoteGitMutation_gitSwitchMu_lease GATE=PermissionGitWrite_Push_branch_occupancy_dirty_preflight GAP=agent_registry_and_UI_git_paths_not_WS-01_workspace_resolver_worktree_open_uses_OpenWorkspace_not_workspace_id TARGET=WS-01_WS-02_WS-07 EVIDENCE=COLLECT_C72-C91`.
 
 ### AUD-07 — Terminal UI/SSH
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: server.go, shared_sessions.go, broker. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target process bound immutable workspace + live control. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: switch tab, wrong session, revoke. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-07`.
+- Output: audit record below (replace placeholder only): `AUD-07 STATUS=INVENTORIED FILE=server.go:sessionsRoot_sessionItem_sessionWebSocket,shared_sessions.go:authorizeSharedSessionItem,ssh_terminal.go:sshTerminalExecutionAt,terminal_cwd.go:workspaceTerminalExecutionAtProjectPath,broker/sessions.go:registerSessionRoutes,session/session.go:Manager.Start ENTRY=POST_/api/sessions_terminal_GET_/api/sessions/_id_ws_stop CURRENT_SCOPE=s.Workspace_plus_projectRootForVirtualPath_cwd_immutable_spec.Cwd EXECUTION=session.Manager_PTY_broker_per_workspace_socket GATE=PermissionTerminal_PermissionSSHUse_OwnerUserID_ProjectID_sharedSessionActionAllowed GAP=no_workspace_id_on_session_metadata_broker_locks_workspace_path_not_WS-01_registry TARGET=WS-01_WS-04_WS-07 EVIDENCE=COLLECT_C103-C129`.
 
 ### AUD-08 — Remote Terminal
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: remote_access_terminal_unix.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target same executor, E2EE auth. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: no direct daemon shell. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-08`.
+- Output: audit record below (replace placeholder only): `AUD-08 STATUS=INVENTORIED FILE=remote_access_terminal_unix.go:startRemoteTerminal_writeRemoteTerminal,remote_access_dispatch.go:RemoteActionTerminalOpen_to_Close,remote_access_terminal_types.go:remoteTerminalSnapshot,remotetransport/action_terminal.go:ValidRemoteTerminalInput,remote_access_features.go:Terminal_env_gate ENTRY=E2EE_terminal.open_poll_write_resize_close CURRENT_SCOPE=s.Workspace_canonical_root_fixed_/bin/sh_-i EXECUTION=one_PTY_per_session_reserveRemoteWorkspaceExecution_keystrokes_only_no_shell_selector GATE=portalGrant_channel_TASKDECK_REMOTE_TERMINAL_TerminalCreate_ControlOwn_remoteTerminalHostConsent GAP=no_workspace_id_not_multi_workspace_registry TARGET=WS-01_WS-04_WS-07 EVIDENCE=COLLECT_C135-C147`.
 
 ### AUD-09 — Task start
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: workspace_tasks.go, server.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target task catalog commitment and resolved spec. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: identical label diff branch. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-09`.
+- Output: audit record below (replace placeholder only): `AUD-09 STATUS=INVENTORIED FILE=workspace_tasks.go:loadWorkspaceTasks_workspaceWorkflowByTaskID,server.go:tasks_sessionsRoot_task,tasks/workflow_execution.go:ResolveWorkflowExecutionWithContext,tasks/command.go:ResolveExecutionWithContext,patch_task_filter.go:visibleTasks ENTRY=GET_/api/tasks_POST_/api/sessions_task_id CURRENT_SCOPE=workspaceRootViews_per_root_tasks.json_taskRoot.Path_cwd EXECUTION=Sessions.Start_immutable_Cwd_prepareSharedSession GATE=PermissionTasksRun_secrets_inject_task_id_collision_seen_map GAP=same_label_ambiguity_within_one_tasks.json_TaskByLabel_first_match_distinct_IDs_across_roots_only TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C154-C171`.
 
 ### AUD-10 — Task variables/workflow
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: internal/tasks/variables.go, workflow_execution.go, task_variables.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target executor root, all DAG same binding. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: inputs/outputs/secret/quote. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-10`.
+- Output: audit record below (replace placeholder only): `AUD-10 STATUS=INVENTORIED FILE=server/task_variables.go:resolveTaskEditorVariables_taskWorkflowNeedsVSCodeSettings,tasks/variables.go:VariableContext_expandVariablesWithContext_taskVariableValue,tasks/workflow_execution.go:ResolveWorkflowExecutionWithContext_workflowCommandLine_prepareWorkflowTask,server/task_secrets.go:taskWorkflowSecretRefs_injectTaskSecrets,tasks/command.go:shellQuote ENTRY=POST_/api/sessions_task_server.go_resolveTaskEditorVariables_ResolveWorkflowExecutionWithContext CURRENT_SCOPE=taskRoot.Path_single_workspace_arg_for_all_DAG_nodes_WorkspaceFolders_from_workspaceRootViews_config_from_task_root EXECUTION=DAG_compiles_one_/bin/bash_-c_script_Cwd_workspace_mktemp_TD_DIR_output_refs GATE=editor_path_must_match_taskRoot.ID_secret_refs_union_interactive_authorizeTaskSecretUse_quote_aware_shell_expansion VERIFY=missing_input_error_undeclared_output_error_secret_env_collision_private_AI_secret_denied GAP=workspaceFolder_name_not_WS-01_id_per-node_options.cwd_ignored_share_one_root_path TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C183-C198`.
 
 ### AUD-11 — Task schedule
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: schedule_model.go, schedule_runtime.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target persisted owner binding, trigger idempotency. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: restart, no UI selection, pull correct branch. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-11`.
+- Output: audit record below (replace placeholder only): `AUD-11 STATUS=INVENTORIED FILE=schedule_model.go:scheduleDataDirectory_scheduleEngine_validateSchedule,schedule_runtime.go:scheduleLoop_scheduleTick_scheduleSignalWithSource_scheduleStartWithWorkflowConditions_scheduleExecuteAttempt,schedule_api.go:schedulesAPI_scheduleElevatedAllowed,schedule_queue.go:scheduleDequeue,schedule_remote_git.go:scheduleGitPull ENTRY=GET_POST_/api/schedules_background_tick_5s CURRENT_SCOPE=UserConfigDir_taskdeck_schedules_sha256_workspace_path_s.Workspace_git_under_s.Workspace EXECUTION=exec.CommandContext_background_not_Sessions_queued_interrupted_on_restart GitAutoPull_FF_only TRIGGER=lastCron_minute_dedupe_edge_observation_latching GATE=SchedulesRun_and_Manage_both_elevated_no_per_schedule_owner_unattended_no_secrets_deploy GAP=no_workspace_id_or_owner_on_definition_single_server_Workspace_binding_not_WS-01 TARGET=WS-01_WS-04_WS-T07 EVIDENCE=COLLECT_C202-C219`.
 
 ### AUD-12 — Remote Task preview/run
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: remote_access_task_pages.go, remote_access_task_prepare.go, remote_access_task_run.go, remote_access_long_task.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target exact catalog/role/key/target. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: stale preview, short and long process no fallback. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-12`.
+- Output: audit record below (replace placeholder only): `AUD-12 STATUS=INVENTORIED FILE=remote_access_task_pages.go:readRemoteTaskPage,remote_access_task_prepare.go:remoteTaskSourceDigest_prepareRemoteTaskExecutionInputMode_remoteTaskParentsStable,remote_access_task_run.go:runRemoteTaskBoundedWithInput_revalidateRemoteShortTaskAtLaunch_auditRemoteTaskRunAttempt,remote_access_long_task.go:startRemoteLongTask_remoteLongTaskHostConsent,remote_access_dispatch.go:TasksPreview_TasksRun_TasksStart_today ENTRY=E2EE_tasks_preview_inspect_run_start_poll_cancel_clear CURRENT_SCOPE=canonical_s.Workspace_root_plus_.vscode_tasks.json_hash_session.taskPageHash_no_workspace_id EXECUTION=short_exec_6s_timeout_2048B_capture_long_exec_background_jobCtx_GIT_process_group_kill GATE=session.taskPageReady_and_taskIssuedIDs_permitted_ID_env_TASKDECK_REMOTE_TASKS_PREVIEW_RUN_LONG_TasksRun_live_Portal_grant_uncached_verifyGitRepository_duplicates_rejected GAP=root_is_single_server_workspace_not_WS-01_registry_no_workspace_binding_in_session_long_task_has_no_persisted_owner TARGET=WS-01_WS-04_WS-T07 EVIDENCE=COLLECT_C223-C233`.
 
 ### AUD-13 — Native manual Patch/Collect
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: patch_upload.go, server.go, internal/patchtool, _patch_lib. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target physical workspace namespace + ledger. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: manual/private queue, alias, wrong source. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-13`.
+- Output: audit record below (replace placeholder only): `AUD-13 STATUS=INVENTORIED FILE=patch_upload.go:patchUploadDir_patchUpload,patch_paste.go:patchPaste_pastedUCEPackage_ensurePastedIdentity_pastedCollectionPackage,server.go:patchToolExecutionForUI_patchCollectExecution_POST_sessions_patch,agent_private_queue.go:isAgentPrivateQueueName_agentPrivateQueueName,patchtool/runtime.go:Resolve_Command,patchtool/project_identity.go:EnsureProjectIdentity,_patch_lib/python_patch_project_state.py:ensure_project_identity,_patch_lib/python_patch_utils.py:find_project_root ENTRY=POST_/api/patch/upload_POST_/api/patch/paste_POST_/api/sessions_kind=patch CURRENT_SCOPE=projectRoot_patchs_s.Workspace_python_--project-root EXECUTION=Patch_Tool_session_queue_resume_COLLECT_worker_patchs_zip GATE=shared_mutation_upload_paste_identity_match_UCE_data_only_agent_private_PATCH_only_shared POSITIVE=matching_identity_paste_queues_NEGATIVE=COLLECT_on_private_queue_403_reserved_name_on_upload_403_wrong_project_id GAP=single_s.Workspace_no_WS-01_manual_upload_no_ZIP_identity_preflight TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C258-C270`.
 
 ### AUD-14 — AI provider admission
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agent_chat_messages.go, agent_chat_sessions.go, agent_run_api.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target conversation binding + user provider. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: parallel scopes, hot-switch. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-14`.
+- Output: audit record below (replace placeholder only): `AUD-14 STATUS=INVENTORIED FILE=agent_chat_sessions.go:agentChatSessionsAPI_provider_registry_Get_NewSession_EnsureProjectIdentity,agent_chat_messages.go:agentChatMessageAPI_agentResolveTurnModel_agentPinActiveTurnBinding_SHARED_STATEFUL_CONTEXT_BLOCKED,agent_chat_turn_binding.go:agentApplyNextTurnSelection_NextSelection,agent_live_provider_admission.go:agentLiveProviderAdmission_agentLivePermissionAdmission,agent_run_api.go:agentRunSubmitAPI_providerStore_Get_ProviderConfigVersion_execution_workspace_registry,agent_chat_providers.go:agentChatProviders_agentProviderProjectScope ENTRY=POST_/api/agent/sessions_POST_messages_Agent_Run_submit CURRENT_SCOPE=owner_scoped_ProviderStore_session.ProjectID_equals_patchtool_identity.ID_s.Workspace_physical_root_per_server EXECUTION=registry.Get(owner,provider_id)_TurnBinding_fingerprint_CredentialFingerprint_hot_switch_via_NextSelection GATE=shared_requires_owner_provider_shared_stateful_blocked_auto_recovery_rejects_binding_drift_confirm_external_on_run_live_membership_recheck POSITIVE=owner_provider_model_admitted_NEGATIVE=foreign_project_id_409_provider_config_version_mismatch_409_parallel_execution_workspace_without_provider_ref_403 GAP=legacy_chat_not_WS-01_workspace_id_per_conversation_Run_Manager_registry_separate_from_session_target TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C273-C288`.
 
 ### AUD-15 — AI COLLECT validation/execution
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agent_chat_native_collection.go, agent_chat_collection_flow.go, agent_run_collection.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target executor validation and scoped native runtime. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: no daemon preflight, exact observation. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-15`.
+- Output: audit record below (replace placeholder only): `AUD-15 STATUS=INVENTORIED FILE=agent_chat_native_collection.go:agentNativeCollectionRequest_agentNativeCollectionTextRequest_agentQueueNativeCollection_agentPrevalidateNativeCollect_agentRunNativeCollection_agentNativeCollectionObservation_agentNativeCollectionArtifactPath_agentNativeCollectionManifest,agent_chat_collection_flow.go:agentChatRunCollection_agentNeedsWorkspaceTools_agentChatEnsureTools,agent_run_collection.go:agentRunCollectionAllowed_agentRunCollectScriptAllowed_pendingRunCollection_runCollectionDiagnostic ENTRY=tool_taskdeck_collect_workspace_manifest_tool_db_execute CURRENT_SCOPE=legacy_chat_s.Workspace_physical_root_vs_agent_run_inputs.ExecutionWorkspacePath_per_run_execution_workspace_owner_scope_artifact_owner EXECUTION=one_native_run_per_tool_call_prevalidate_validate-collect_then_paste_queue_then_patchCollectExecution_direct_worker_run_id_agent_collect_nonce GATE=project_identity_bound_ucp_binding_RejectClientBinding_AutoCollection_opt_out_CollectCommandRequestAllowed_live_provider_admission_revision_check_repair_budget POSITIVE=valid_read_only_action_returns_manifest_verified_PASS_with_same_stem_TXT_NEGATIVE=foreign_project_rejected_schema_invalid_no_ZIP_queued_script_action_without_consent_COLLECT_EXECUTION_NOT_AUTHORIZED_shared_server_disabled GAP=legacy_chat_scope_is_single_s.Workspace_not_WS-01_execution_workspace_only_in_Run_Manager_path_run_manager_executes_in_detached_worktree_not_owner_root TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C291-C301`.
 
 ### AUD-16 — AI PATCH/UCE
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agent_run_patch.go, agent_uce_proposal.go, agent_uce_command.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target scope/ref/lease/approval. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: stale edit, wrong workspace, no-execution denial. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-16`.
+- Output: audit record below (replace placeholder only): `AUD-16 STATUS=INVENTORIED FILE=agent_uce.go:agentUCERegistry_agentUCERegistryLookupScope_agentResolveUCEProposal_agentQueueUCE_verifyUCEApprovalPayload,agent_uce_proposal.go:agentSyncUCEProposalLifecycle_agentBoundUCELifecycleOutcome_agentExpandUCEProposal_agentPersistBoundUCEProposal,agent_uce_command.go:agentUCECommandRegistry_agentSeedUCECommandProfiles_agentQueueUCECommand_agentResolveUCECheck,agent_run_patch.go:agentRunToolDecisionAPI_continueAgentRunFromNativeResults_scopeIncludes ENTRY=tool_taskdeck_submit_patch_UCE_compile_run_X_profile CURRENT_SCOPE=uce.RegistryScope_Owner_artifactOwner_SessionID_Workspace_EvalSymlinks(s.Workspace)_ProjectKey_ProjectID_runID_provenance_only_not_permission EXECUTION=uce.Compile_data_only_OPS_ZIP_via_paste_kind_patch-uce_command_via_patch-manifest_private_agent_queue_origin GATE=verifyUCEApprovalPayload_approved_digest_equals_compiled_bytes_agentUCEAllowed_agentNativeQueueAdmission_Nim_gateway_validation_F_H_Q_provenance_mismatch_refuses_guards_apply patch.propose_plus_patch.execute.approval_required_scope_and_confirm_execution POSITIVE=approved_payload_compiles_and_queues_with_receipt_NEGATIVE=payload_digest_changed_no_package_queued_stale_revision_mixed_snapshot_requires_explicit_revision_H_without_historical_delivery_UNSEEN_Q_provenance_mismatch_wrong_workspace_scope_rejected_no_execution_without_confirm_execution GAP=registry_root_is_single_owner_workspace_s.Workspace_not_WS-01_run_manager_uses_execution_workspace_server_scope_not_owner_worktree TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C303-C311`.
 
 ### AUD-17 — AI native result & archive
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agent_uce_receipt.go, agent_uce_delivery.go, agent_uce_predecessor.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target original receipt/artifact scope. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: lost ACK, retry alias, archive isolation. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-17`.
+- Output: audit record below (replace placeholder only): `AUD-17 STATUS=INVENTORIED FILE=agent_uce_receipt.go:agentUCEReceiptAPI_agentFindUCEReceiptCall_agentUCEReceiptCallMatches_agentUCEReceiptView,agent_uce_predecessor.go:agentVerifiedUCEPredecessor_ucePredecessorDenied_ucePredecessorCallMatches_ucePredecessorEvidenceMatches,agent_uce_delivery.go:agentRecordUCEWireDelivery_ConfirmHistoricalDelivery_agentCheckpointUCEUnifiedDelivery_agentRecoverUCECommittedDelivery_agentReportUCEExactInput,agent_uce_post_state.go:agentReadUCEPostState ENTRY=GET_uce-receipt_query_p_call_id CURRENT_SCOPE=local_only_not_shared_x.Workspace_agentOwnerWorkspace_scope.ProjectID_P_ref_InvocationID_callID_binding EXECUTION=read_only_native_post_state_from_History_not_provider GATE=agentUCEReceiptCallMatches_done_no_TextFallback_agentReadUCEPostState_archive_scan_unique_call_PatchArchiveParts_gt_64_refuses_predecessor_error_acknowledged_retired_native_evidence_no_active_patch_delivery_checkpoint_fail_diagnostic_only_recover_completed_run_no_replay POSITIVE=verified_receipt_view_for_bound_P_call_NEGATIVE=shared_or_nonlocal_403_ambiguous_call_id_404_lost_ACK_no_post_state_409_archive_over_limit_predecessor_mismatch GAP=owner_workspace_binding_not_WS-01_registry_per_s.Workspace TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C314-C321`.
 
 ### AUD-18 — AI feedback/continuation
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agent_chat_auto_feedback.go, agent_chat_continuation.go, agent_run_continuation.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target journal binding independent of UI. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: AF/AC with executor restart. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-18`.
+- Output: audit record below (replace placeholder only): `AUD-18 STATUS=INVENTORIED FILE=agent_chat_auto_feedback.go:agentAutoFeedbackAdmission_agentDeliverToolResult_autoFeedbackOne_scheduleAgentAutoFeedback_startAgentAutoFeedback_recoverAgentReceivedResponseOne_resumePreparedAgentProviderRun,agent_chat_continuation.go:autoContinueConversationOne_deferStandaloneAdmission_agentPatchCorrectionPolicy,agent_run_continuation.go:runAutoContinueMode_ResolveCompletedTurn_runContinuationWorkSignature ENTRY=background_poll_3s_processAgentAutoFeedbackSession_POST_messages_automatic_continuation CURRENT_SCOPE=local_owner_only_session_ToolCalls_History_OriginRunID_FeedbackStatus_acknowledged EXECUTION=agentDeliverToolResult_same_call_id_grant_revalidated_at_egress_scheduler_survives_restart GATE=AutoFeedback_grant_provider_completed_acknowledged_run_ledger_blocks_legacy_revision_fence POSITIVE=grant_delivers_acknowledged_feedback_NEGATIVE=shared_disabled_SENDING_UNKNOWN_not_replayed GAP=single_s.Workspace_not_WS-01 TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C324-C331`.
 
 ### AUD-19 — AI TaskPlan/Run Manager
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agent_chat_plan_coordinator.go, agent_task_workflows.go, agent_run_routing.go, agentrun/report.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target parent/child binding, DAG scope. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: parallel runs and integration diff. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-19`.
+- Output: audit record below (replace placeholder only): `AUD-19 STATUS=INVENTORIED FILE=agent_chat_plan_coordinator.go:autoContinueTaskPlanOne,agent_chat_plan_autocheck.go:autoCheckTaskPlanOne,agent_run_routing.go:agentRunForToolCall_conversationHasExecutionWorktree_agentRunHasCall,agent_task_workflows.go:taskWorkflowCoordinator_agentWorkflowStore_NewDAGScheduler_workflowPermissionScope_agentTaskManifestRunsAPI,agentrun/report.go:IntegrationReport_WorkspaceRegistry_IntegrationReport ENTRY=TaskPlan_AC_confirm_external_workflow_manifest_runs_DAG_concurrency_integration_report CURRENT_SCOPE=chat_TaskPlan_x.Workspace_equals_s.Workspace_local_owner_workflow_store_agent-workflows-scope-ownerHash_per-step_agentRunManager_execution_workspace_worktree EXECUTION=autoContinue_resume_or_new_provider_turn_per_step_DAG_parallel_scheduled_runs_with_permission_scope_integration_diff_bounded GATE=confirm_external_plan_admission_stall_cap_criteria_reviewed_auto_check_archived_evidence_only_parallel_needs_concurrency_and_scope POSITIVE=verified_plan_step_done_via_archived_native_proof_workflow_run_with_scope_NEGATIVE=shared_server_plan_AC_off_foreign_workspace_mismatch_no_execution_worktree_without_registry GAP=TaskPlan_bound_one_s.Workspace_not_WS-01_run_ledger_and_detached_worktree_separate_from_owner_root TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C334-C343`.
 
 ### AUD-20 — AI permissions/questions
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agent_automation_permission.go, agent_chat_ask_user.go, agent_run_database_permission.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target current owner and workspace grants. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: revoke, stale, imported scope. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-20`.
+- Output: audit record below (replace placeholder only): `AUD-20 STATUS=INVENTORIED FILE=agent_automation_permission.go:agentAutomationPermissionDecisionAPI_CommitAutomationPermission,agent_chat_ask_user.go:agentChatAnswerUserAPI_CommitQuestionnaireAnswers,agent_run_database_permission.go:agentRunDatabasePermissionAPI_agentDatabaseGrants_prepareDatabaseChallenge_decideDatabaseGrants_combinedDeleteEffectsReview,agent_chat_tool_feedback.go:agentFeedbackCallIsCurrent ENTRY=/api/agent/sessions/{id}/tools/{callID}/automation-permission_database-permission_answer CURRENT_SCOPE=owner_local_not_shared_session.ProjectID_patchtool_identity_session_revision_call.ArgumentsSHA256_binding EXECUTION=owner_checkbox_decision_commits_conversation_automation_or_DB_grants_only_no_raw_SQL GATE=ConfirmExternal_confirm_execution_where_required_agentFeedbackCallIsCurrent_stale_409_workspace_equals_agentOwnerWorkspace_PermissionPatchRun_for_patch_in_automation POSITIVE=matching_questionnaire_or_permission_card_submitted_NEGATIVE=shared_server_403_stale_call_409_project_drift_wrong_workspace_identity_drift_run_binding_mismatch GAP=grants_live_on_conversation_session_not_WS-01_registry_run_DB_uses_execution_workspace_identity TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C344-C351`.
 
 ### AUD-21 — AI Context/Cache
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agent_chat_context_request.go, agent_chat_retry.go, agent_chat_cache_diagnostics.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target same-scope stable history, historical evidence. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: no churn on unrelated source. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-21`.
+- Output: audit record below (replace placeholder only): `AUD-21 STATUS=INVENTORIED FILE=agent_chat_context_request.go:agentBuildCachedContextRequest_agentBuildContextEpoch_agentBuildContextEpochAttempt_agentScopedProviderAffinity,agent_chat_retry.go:agentRetryModeForSession_agentChatProviderWithRetry_agentRefreshBoundProvider_InvalidateCacheEpochForRun,agent_chat_cache_diagnostics.go:recordAgentCacheObservationDiagnostics ENTRY=provider_context_build_and_provider_request_retry CURRENT_SCOPE=session_store_agentOwnerWorkspace_ReadCacheEpoch_WriteCacheEpoch_per_revision_shared_forces_stateless_prompt_cache_affinity EXECUTION=FullHistory_before_compact_local_limit_only RetryLimited_max_6_context_recoveries_max_3 GATE=pins_and_receipts_preserved_in_projection_native_patch_never_replayed_hot_switch_PROVIDER_SELECTION_STALE_live_admission_each_attempt POSITIVE=stable_same_scope_history_with_cache_epoch_negative=compact_without_full_history_first_stagnant_same_digest_3x_no_auto_replay GAP=agentRetryModeForSession_checks_x.Workspace_equals_s.Workspace_not_WS-01 TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C353-C359`.
 
 ### AUD-22 — AI Sharing
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agentchat/conversation_sharing.go, share API. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target read/import vs execution authority. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: recipient workspace, no inherited grants. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-22`.
+- Output: audit record below (replace placeholder only): `AUD-22 STATUS=INVENTORIED FILE=conversation_sharing.go:SetConversationSharing_GetSharedConversation_SharedTranscript_NewSharedContinuation_AcceptSharedContinuation,agent_conversation_shares.go:agentConversationSharesAPI,store.go:matchesProject ENTRY=GET_PUT_POST_/api/agent/shares CURRENT_SCOPE=matchesProject_projectID_plus_workspace_read_shared_transcript_only_not_owner_Get_Save EXECUTION=continue_confirm_import_recipient_provider_api_key_AutoCollection_off_inert_history GATE=SharedServerEnabled_only_PUT_confirm_share_active_member_recipients_stale_sharing_revision_rejects_continue GAP=import_session_uses_source.Workspace_and_ProjectID_no_WS-01_recipient_workspace TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C361-C364`.
 
 ### AUD-23 — Broker/recovery
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: internal/broker/state.go, client.go, server.go, recover.go, protocol.go, lifecycle.go, external_linux.go. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target process and executor generation. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: restart/lost start/unknown. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-23`.
+- Output: audit record below (replace placeholder only): `AUD-23 STATUS=INVENTORIED FILE=state.go:StatePath_LoadInfo_SaveInfo_RemoveInfoIfPID,lifecycle.go:EnsureClient_StartDetached,recover.go:brokerLockBusy_recoverMissingBrokerInfo,server.go:Run_Probe,client.go:NewClient_Start,external_linux.go:NewExternalClient ENTRY=cmd/vscode_tasks_menu/main.go:broker.EnsureClient CURRENT_SCOPE=one_clean_absolute_workspace_string_per_broker_lock_socket_state_JSON_adjacent_runtime EXECUTION=EnsureClient_reuse_NewClient_or_wait_advisory_lock_reconnect_or_StartDetached_then_poll_5s;Probe_live_/v1/info_with_recoverMissingBrokerInfo_when_metadata_missing_lock_held_no_PTY_kill;external_executor_socket_outside_workspace_peer_UID_probe_disables_compat_local_fallback GATE=ProtocolVersion_workspace_PID_socket_match_before_trust_RemoveInfoIfPID_only_matching_PID_advisory_flock_prevents_competing_spawn POSITIVE=metadata_loss_macOS_temp_reconnect_via_lock_plus_socket_restore_SaveInfo_NEGATIVE=stranded_lock_without_recoverable_socket_workspace_mismatch_or_identity_changed_during_recovery_external_capability_or_UID_fail GAP=broker_scoped_by_filesystem_workspace_path_not_WS-01_registry_multi_workspace_one_daemon_still_one_EnsureClient_per_startup_workspace TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C367-C377`.
 
 ### AUD-24 — Debug/audit/support/export
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: agent_chat_debug_report.go, native History/support bundles. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target scoped safe metadata and live auth. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: no secret/foreign runtime. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-24`.
+- Output: audit record below (replace placeholder only): `AUD-24 STATUS=INVENTORIED FILE=agent_chat_debug_report.go:agentChatDebugReportAPI_agentEncodeSafeDebugReport_agentSafeDebugPatchMetadata,agent_chat_debug.go:agentChatDebugStateAPI_agentChatDebugTracesAPI_agentChatDebugTraceAPI_agentChatDebugPayloadAPI_agentChatDebugClearAPI,agent_chat_debug_clear_marker.go:readAgentDebugClearMarker_writeAgentDebugClearMarker,agent_uce_collect_report.go:parseUCECollectSearchReport_verifyUCECollectMatches ENTRY=GET_/api/agent/debug/report_state_traces_clear server.go:208-212 CURRENT_SCOPE=owner_aiPlanOwner_debugOwner_agentRunManagerKey_in-memory_traces_plus_journal.List(owner)_private_dir_under_s.Workspace EXECUTION=safe_metadata_export_sha256_not_bodies_2MiB_cap_raw_opt-in_TTL_Clear_watermark_not_journal_delete GATE=settings.read_write_agentSharedChatPrincipalAllowed_RAW_needs_agent.debug.raw.read_active_grant POSITIVE=support_JSON_with_blockers_bounded_sessions_NEGATIVE=cross-owner_404_raw_expired GAP=workspace_name_Base_s.Workspace_not_WS-01 TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C379-C385`.
 
 ### AUD-25 — Host deployment
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: deploy/docker/taskdeck-projects.py, Dockerfile.projects, related scripts. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target admin-only typed provisioning. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: root path/label/image spoof denied. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-25`.
+- Output: audit record below (replace placeholder only): `AUD-25 STATUS=INVENTORIED FILE=taskdeck-projects.py:main_build_configure_bindings_sync_one_bootstrap,project-entrypoint.sh,Dockerfile.projects ENTRY=root-only_docker_CLI CURRENT_SCOPE=/data/projects_NAME_regex_ROOT_STATE_flock_one_container_per_project_label_MANAGED_SPEC EXECUTION=build_pins_TASKDECK_REV_40hex_sync_requires_--trusted-execution_bootstrap_tty_no_password_on_argv GATE=trusted_dir_root-owned_no_symlink_project_managed_label_match_port_registry_integrity_POSITIVE=spec_hash_skips_recreate_NEGATIVE=sync_without_trusted_execution_invalid_name_or_label_spoof GAP=one_bind_mount_/workspace_per_container_not_WS-01_registry TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C389-C391`.
 
 ### AUD-26 — Self-update/upgrade
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: selfupdate.go and existing upgrade guidance. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target drain/generation/compatibility. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: broker and state preserved. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-26`.
+- Output: audit record below (replace placeholder only): `AUD-26 STATUS=INVENTORIED FILE=selfupdate.go:selfUpdateState_RegisterSelfUpdateCheck_Start_Detach_Handoff,internal/selfupdate ENTRY=/api/state/tasks?scope=self-update CURRENT_SCOPE=s.Workspace_updater.RequestPath_ReconcileAbandoned EXECUTION=acquireSharedMutation_selfupdate.run_start_confirm_cancel_ack_detach_handoff_internalControlToken_local_only GATE=ensureSharedSelfUpdateMutation_active_status_conflict_abandoned_reconcile POSITIVE=detach_preserves_broker_handoff_new_binary_NEGATIVE=remote_handoff_detach_403_concurrent_start GAP=single_workspace_upgrade_state_not_per_WS-01 TARGET=WS-01 EVIDENCE=COLLECT_C392-C395`.
 
 ### AUD-27 — Background housekeeping
 
-- Status: NOT_STARTED.
+- Status: INVENTORIED.
 - Start COLLECT: runtime cleanup, GC, TTL, scheduler scan. Search entrypoint + callers; inspect current root, principal and actual side-effect route.
 - Record: target owner/workspace and active reference fences. List each path that currently bypasses or lacks scope, or cite proof of existing safe adapter. Do not implement in audit card.
 - Verify inventory coverage: unknown/native evidence not deleted. Record file:function and expected positive/negative scenario, not test PASS.
-- Output: audit record below (replace placeholder only): `PENDING:AUD-27`.
+- Output: audit record below (replace placeholder only): `AUD-27 STATUS=INVENTORIED FILE=schedule_model.go:pruneLocked,agent_chat_debug.go:pruneLocked,server.go:history-cleanup_history-support,agent_runtime_namespace.go:agentRuntimeNamespace ENTRY=scheduleLoop_debug_prune_patch_protocol CURRENT_SCOPE=workspace_scoped_schedule_and_debug_TTL EXECUTION=schedule_run_retention_debug_trace_cap_confirmed_patch_history_cleanup GATE=skip_running_queued_schedule_runs_POSITIVE=bounded_retention_NEGATIVE=no_auto_delete_unknown_native_evidence GAP=not_WS-01_registry TARGET=WS-01_WS-04 EVIDENCE=COLLECT_C396-C401`.
 
 ### SET-01 — freeze implementation contract
 
-- Status: NOT_STARTED.
+- Status: SOURCE_READY.
 - Prerequisite: AUD-01–27 inventory complete or explicitly unresolved with exact missing evidence; read Master Plan §3–4/15/19 and current MU tail.
 - Decide and document **actual** existing store/identity schema, package/type/interface names, root mapping, executor protocol and lease primitives to reuse. Write a concise contract appendix or reference in this card. Do not invent a second registry if current one can be extended safely.
 - Record source paths/entrypoints needing change, feature flag default OFF, actual owner/project/workspace IDs mapping, local compatibility, exact errors and migration strategy. Identify unsupported actual scripts and owner decisions; these may be LIVE_PENDING, not excuses to omit code.
 - Set B01 / WS-01.01 only after contracts are consistent. No runtime or production enable here.
-- Evidence/contract reference: `PENDING:SET-01`.
+- Evidence/contract reference: `SET-01 STATUS=SOURCE_READY CARD=SET-01_base=ec291b5d1_commit=LOCAL_COMMIT_PENDING CONTRACT_APPENDIX=below_identity_store=internal/identity_schema_v3_project_id_key+user_id_role_member_permissions_project_key_UUID_project.identity+user:owner+agentrun.workspace_binding_lease=sharedMutationLock+reserveRemoteWorkspaceExecution+broker_flock FLAGS_DEFAULT_OFF=SharedServerEnabled_remote_env_gates_TASKDECK_REMOTE_*_TASKDECK_NIM_GATEWAY_LOCAL_local_only_UCE_native_tool_disabled_unless_enabled_selfupdate_handoff_requires_InternalControlToken LOCAL_COMPAT=single_workspace_s.Workspace_primary_root_plus_attached_roots_disabled_in_shared MIGRATION=extend_identity_v3_no_new_project_tables_workspace_registry_versioned_JSON_atomic_rename_UNSUPPORTED_LIVE_PENDING=Docker_per_workspace_executor_real_migration_cutover_quota_backup_owner_decisions EVIDENCE=COLLECT_C406-C423`.
+
+#### SET-01 contract appendix (actual HEAD ec291b5d1)
+
+```text
+[IDENTITY — reuse, do not re-create]
+internal/identity/schema.go : schemaVersion=3 ; SchemaV1 users/projects/roles/permissions/
+  role_permissions/project_members/member_permissions/auth_sessions/audit_log (FK+PK+CHECK)
+internal/identity/model.go : identity.ID (opaque), User, Project{ID,Key}, Role, Permission,
+  ProjectMember, ProjectMemberDetails, MemberPermission{ALLOW|DENY}, AuthSession, AuditEvent
+internal/identity/permissions.go : 50+ permission keys; identity.KnownPermission denies unknown
+internal/server/shared_auth.go : PrincipalFromContext(ctx) -> identity.Principal (live auth only)
+internal/server/shared_authorization.go : requireSharedActionPermission(w,r,permission,action,resource)
+  -> fail-closed without principal in shared mode; audit denial
+
+[NATIVE PROJECT IDENTITY — existing, extends identity.Project]
+internal/patchtool/project_identity.go : EnsureProjectIdentity(workspace) / ReadProjectIdentity
+  -> {key, id(UUID)} in <root>/.python_patch_tool.json ; never replaced once valid
+_patch_lib/python_patch_project_state.py : ensure_project_identity (same contract, Python side)
+
+[OWNER KEY]
+owner string = "user:"+identity.ID(user) (shared) | "local" (single-user)
+  internal/server/agent_artifact_scope.go : agentArtifactOwnerScope(owner) -> scoped digest
+  internal/server/agent_run_api.go : agentRunManagerKey(owner) -> scope+":"+owner
+
+[WORKSPACE / EXECUTION BINDING — existing registry, extend it]
+internal/agentrun/workspace.go : WorkspaceBinding{owner_workspace_id, execution_workspace_id,
+  worktree_path, conversation_id, run_id, provider_configuration_reference, permission_scope,
+  lifecycle_status, project_id, git_common_dir, base_head}; workspaceRegistryFile{Version:1,Entries}
+  WorkspaceRegistry{Register,CreateDetached,Resolve,ResolveRun}; WorkspaceResolver interface
+  workspaceID(path)=sha256(canonical path); readLocked/writeLocked = atomic tmp+rename, <=512 entries
+internal/server/workspace_roots.go : workspaceRootRecord{ID,Name,Path} in vscode_tasks_menu.roots.json
+  (<=32, 0600); "primary" = s.Workspace; attached roots DISABLED in shared mode
+
+[ROOT MAPPING]
+primary root  -> s.Workspace (canonical, EvalSymlinks)  = owner_workspace_id
+attached root -> root-<rand12> id, @root/<id>/rel virtual path
+execution     -> detached git worktree of owner repo (git worktree add --detach)
+
+[LEASES / LOCKS — reuse]
+internal/server/shared_mutation_lock.go : sharedMutationLock (process-local, token+owner,
+  bindResource/release/releaseOperation/releaseResource) ; acquireSharedMutation
+internal/server/remote_access_*.go : reserveRemoteWorkspaceExecution (canonical-path lease)
+internal/broker/server.go : flock on session-broker.lock per workspace (single broker per workspace)
+internal/agentrun/coordination_lock_*.go : per-run coordination locks
+
+[EXECUTOR PROTOCOL]
+internal/broker/protocol.go : Info{protocol_version,pid,workspace,socket_path,capabilities};
+  ExecutionSpec (wire form of tasks.Execution incl. Env/OwnerUserID/ProjectID)
+internal/broker/client.go : unix socket client; capability gates (session_ownership,
+  patch_protocol_events, patch_protocol_commands, terminal_clone, session_title)
+internal/broker/external_linux.go : NewExternalClient(workspace,socket,peerUID) — socket OUTSIDE workspace,
+  private perms, SO_PEERCRED UID check; disables daemon-local fallback
+internal/agentrun/report.go : IntegrationReport (base/head/diff digest, bounded)
+
+[FEATURE FLAGS — all default OFF / local-only]
+Config.SharedServerEnabled | TASKDECK_REMOTE_TASKS_PREVIEW/RUN/LONG, TASKDECK_REMOTE_TERMINAL,
+  TASKDECK_REMOTE_GIT_* (env opt-in) | TASKDECK_NIM_GATEWAY_LOCAL=1 only when NOT shared
+  (agentChatCallForOwner) | UCE/native tool enabled only when advertised+probe-verified
+  | selfupdate handoff/detach require InternalControlToken + loopback
+
+[LOCAL COMPATIBILITY]
+s.Workspace stays the single physical root; primary root == s.Workspace; attached roots are
+  local-mode only; broker still one per workspace; patchs/ artifacts/uce/ History stay inside root
+
+[MIGRATION]
+Extend identity v3 (no new project table). Extend WorkspaceRegistry file (Version 1 -> versioned
+  migration) with atomic tmp+rename; keep owner_workspace_id/execution_workspace_id semantics.
+  Legacy single-root workspaces map to primary root; no auto-move of /data/projects.
+
+[EXACT ERRORS OBSERVED]
+"run owner workspace mismatch" | "owner project identity mismatch" | "worktree project identity mismatch"
+  "worktree belongs to a different repository" | "worktree binding scope mismatch"
+  "registered worktree path changed" | "owner Git repository changed" | "worktree repository changed"
+  "worktree is not registered for this owner" | "attached workspace roots are disabled in shared-server mode"
+
+[LIVE_PENDING / OWNER DECISIONS]
+Docker executor per active workspace + stable /workspace mount (WS-10) | real migration cutover/backup
+  (WS-11) | quota/backup gate (WS-12) | shared-server multi-project identity DB sharing policy
+```
+
+#### SET-01 next card
+
+- `NEXT=WS-01.01` — inventory schema/IDs already recorded above; WS-01.01 implements the versioned
+  migration mapping table on top of `internal/agentrun/workspace.go` + `internal/identity/schema.go`.
+- B01 opened; no runtime/production enable performed in SET-01.
 
 ## 6. Implementation work cards (276)
 
@@ -411,75 +496,75 @@ EVIDENCE=<actual HEAD + COLLECT refs>
 
 ### WS-01.01 — B01 / Registry, identity và resolver
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Kiểm kê schema project identity, native project key, user ID bất biến, session IDs, path-derived workspace ID; phân biệt logical ID và physical path; lập bảng migration mapping versioned.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Identity comes from auth context and registry, not path, branch, browser/model or user-supplied owner. Keep feature off until end-to-end route exists. No unrelated refactor, no production changes.
 - **Deliverable / check:** A small committed contract/inventory or implementation slice with actual file:function, fields and invariants, consumers and unresolved decisions. A prose-only note is insufficient if requirement calls for runtime enforcement; link downstream adapter cards. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-01.01` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-01.01 STATUS=SOURCE_READY FILES=internal/agentrun/workspace.go:IdentityMappingTableV1,InventoryOwnerWorkspace,ensureRegistryIdentityMapping,workspaceRegistryFile.identity_mapping_version;internal/identity/schema.go:WorkspaceIdentityMappingVersion,SchemaVersion TESTS=TestIdentityMappingTableV1RowCount,TestInventoryOwnerWorkspaceMatchesNativeIdentity MAPPING=v1/10rows REGISTRY_HOOK=readLocked+write(Register) RUNTIME_ENABLE=none_legacy_unchanged VERIFY=go_test_blocked_COLLECT_module_cwd LAST_VERIFICATION=NOT_RUN UCE=uce-526453cb,uce-0d1265f2,uce-24b90250,uce-7cab4124 COMMIT=LOCAL_COMMIT_PENDING NEXT=WS-01.02`.
 
 ### WS-01.02 — B01 / Registry, identity và resolver
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY.
 - **Requirement:** Chốt schema Project/Repository/Workspace/Operation/Lease/Intent; foreign keys, unique constraint, tombstone, revision CAS, generation monotonic, bounded records và schema upgrade có backup.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Identity comes from auth context and registry, not path, branch, browser/model or user-supplied owner. Keep feature off until end-to-end route exists. No unrelated refactor, no production changes.
 - **Deliverable / check:** A small committed contract/inventory or implementation slice with actual file:function, fields and invariants, consumers and unresolved decisions. A prose-only note is insufficient if requirement calls for runtime enforcement; link downstream adapter cards. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-01.02` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-01.02 STATUS=SOURCE_READY FILES=internal/agentrun/workspace.go:RegistryState,validateRegistrySchema,upgradeRegistrySchema,Update,TombstoneWorkspace,backupRegistryLocked,maxRegistryRecords=512 TESTS=TestRegistrySchema* SCHEMA=v2 FK+unique+tombstone+CAS+generation+backup ENTRY_SYNC=upgradeRegistrySchema RUNTIME_ENABLE=none VERIFY=go_test_pass UCE=uce-4134dab4 COMMIT=LOCAL_COMMIT_PENDING NEXT=WS-01.03`.
 
 ### WS-01.03 — B01 / Registry, identity và resolver
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY.
 - **Requirement:** Thiết kế interface Resolve(principal, project, workspaceID, capability, expectedGeneration) trả immutable resolved binding + executor descriptor; không trả secret hoặc path cho client không đủ quyền.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Identity comes from auth context and registry, not path, branch, browser/model or user-supplied owner. Keep feature off until end-to-end route exists. No unrelated refactor, no production changes.
 - **Deliverable / check:** A small committed contract/inventory or implementation slice with actual file:function, fields and invariants, consumers and unresolved decisions. A prose-only note is insufficient if requirement calls for runtime enforcement; link downstream adapter cards. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-01.03` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-01.03 STATUS=SOURCE_READY FILES=internal/agentrun/resolver.go:BindingResolver,ResolvedBinding,ExecutorDescriptor,ResolveOutcome.ClientBinding,RegistryBindingResolver.Resolve,KnownWorkspaceCapability;internal/agentrun/workspace.go:syncRegistryEntriesToEntities TESTS=TestKnownWorkspaceCapability*,TestResolveOutcome*,TestRegistryBindingResolver* CLIENT_SAFE=ResolvedBinding_no_paths RUNTIME_ENABLE=none VERIFY=go_test_pass UCE=uce-32ce7eb3,uce-7a6bac9c,uce-f7c0f303 COMMIT=LOCAL_COMMIT_PENDING NEXT=WS-01.04`.
 
 ### WS-01.04 — B01 / Registry, identity và resolver
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Thực hiện resolve theo live principal từ auth context; validate membership, owner, project, capability, lifecycle, root identity, current repo/executor; không tin owner do body/header tự khai.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Identity comes from auth context and registry, not path, branch, browser/model or user-supplied owner. Keep feature off until end-to-end route exists. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-01.04` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-01.04 STATUS=SOURCE_READY FILES=internal/agentrun/resolver_live.go:OwnerScopeForPrincipal,LiveBindingResolver.Resolve;internal/agentrun/workspace.go:BindIdentityProject,EnsureIdentityProject,OwnerRoot;internal/server/agent_workspace_resolver.go:agentLiveWorkspaceResolver,agentEnsureLiveIdentityMapping,agentResolveLiveWorkspaceBinding,agentRequireLiveWorkspaceBinding;internal/server/agent_run_api.go:ownerBoundRunExecutor.Execute;internal/server/agent_run_provider_executor.go:ownerBoundAgentRunExecutor.Execute;internal/server/agent_run_patch.go:agentRunToolDecisionAPI;internal/server/agent_run_feedback_ack.go:acknowledgeRunPatchFeedback;internal/server/agent_run_database_permission.go:agentRunDatabasePermissionAPI;internal/server/agent_run_database_worker.go:agentRunDatabaseWorker TESTS=TestLiveBindingResolverMapsRBACAndNativeProjectIDs,TestBindIdentityProjectRejectsConflictingAuthority,TestEnsureIdentityProjectRegistersOwnerRootForLiveResolution,TestOwnerBoundSharedExecutorRejectsMissingLiveAdmissionBeforeDispatch,TestOwnerBoundSharedExecutorRunsWhenLiveBindingIsValid,TestOwnerBoundSharedExecutorResolvesOwnerRootAfterLiveMapping LIVE_GATE=membership+owner_scope+project+capability+lifecycle+root_identity+repo_executor_revoked RUNTIME_ENABLE=shared_only_local_unchanged VERIFY=focused_go_test_pass UCE=uce-921d8e3,uce-6e0aee5,uce-1a7001d,uce-d704cae,uce-aef6321,uce-e52b801 COMMIT=LOCAL_COMMIT_PENDING NEXT=WS-01.05 RESIDUAL=agent_run_context.go:ResolveAgentRun_call_site_not_yet_live_gated_no_editable_UCE_ref FULL_SERVER_SUITE=blocked_by_harness_fd6_patch_protocol_error COMMIT=LOCAL_COMMIT_PENDING`.
 
 ### WS-01.05 — B01 / Registry, identity và resolver
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Persist intents tạo/rebind/archive, idempotency scope và CAS; cross-process transaction/lock, atomic write/fsync, recovery nếu crash giữa filesystem và registry.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Identity comes from auth context and registry, not path, branch, browser/model or user-supplied owner. Keep feature off until end-to-end route exists. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-01.05` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-01.05 STATUS=SOURCE_READY FILES=internal/agentrun/workspace.go:RecordIntent,RecordOperation,RecordLease,ReleaseLease,parseWorkspaceRegistry,readBackupLocked,quarantineDamagedRegistryLocked,backupCurrentRegistryLocked,writeRegistryFileAtomic,syncDirectory,writeLocked,Update;internal/agentrun/run_fencing.go:ErrWorkspaceRegistryBusy;internal/agentrun/coordination_lock_unix.go:lockWorkspaceRegistry;internal/agentrun/coordination_lock_other.go:lockWorkspaceRegistry TESTS=TestRegistryIntentIdempotencyScopeIsPerWorkspace,TestRegistryLeaseLifecycleReleasesWithoutDeletingHistory,TestRegistryRecoversFromDamagedFileWithoutLosingEvidence,TestWorkspaceRegistryLockExcludesSecondHolder INTENT_KINDS=create_rebind_archive IDEMPOTENCY_SCOPE=per_workspace CAS=revision+monotonic_generation CROSS_PROCESS_LOCK=flock_nonblocking_busy_retry_atomic_write=tmp+rename+fsync_file+fsync_dir RECOVERY=backup_restore+damaged_quarantine RUNTIME_ENABLE=none_registry_local_only VERIFY=go_test_pass UCE=uce-f4188343,uce-96c272e2,uce-bd233380,uce-0bb9126d,uce-ebdb0127,uce-772e62d,uce-b2eb5020,uce-1d8f040d,uce-2d1b3a08,uce-ddf4fcac,uce-c8347cc7,uce-1de44e3f,uce-2b2927a1,uce-31824961 COMMIT=LOCAL_COMMIT_PENDING NEXT=WS-01.06 RESIDUAL=none_for_card FULL_SERVER_SUITE=blocked_by_harness_fd6_patch_protocol_error`.
 
 ### WS-01.06 — B01 / Registry, identity và resolver
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** API list/get/create/inspect/reconcile pagination, bounded validation, safe errors; list chỉ scope được phép; audit request/decision trước và sau mutation.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Identity comes from auth context and registry, not path, branch, browser/model or user-supplied owner. Keep feature off until end-to-end route exists. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-01.06` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-01.06 STATUS=SOURCE_READY FILES=internal/agentrun/workspace.go:WorkspaceView,WorkspacePage,WorkspaceListRequest.Validate,ListWorkspaces,InspectWorkspace,RebindWorkspace,RebindDetached,RebindTarget,ArchiveWorkspace,prepareDetachedWorktree,Register;internal/server/agent_run_api.go:agentWorkspaceListAPI,agentWorkspaceItemAPI,agentWorkspaceReconcileAPI,agentWorkspaceMutationAPI,agentRunWorktreeAPI,agentRunItemAPI TESTS=TestWorkspaceListingIsScopedBoundedAndClientSafe,TestRebindWorkspaceMovesBindingAndKeepsHistory,TestArchiveWorkspaceAtomicallyPersistsIntentAndTombstone,TestAgentWorkspaceAPIListIsPaginatedAndScoped,TestAgentWorkspaceMutationRecordsIntentAndAuditsDecision,TestAgentWorkspaceMutationAuditsRequestAndDecision,TestAgentWorkspaceMutationRebindsAndPersistsIntent API=list/get/create/inspect/reconcile PAGINATION=offset+limit_bound_100 BOUNDED_VALIDATION=offset_limit_intent_ids<=64 SCOPE=owner_scope_from_auth_context_only CLIENT_SAFE=no_path_no_git_dir_no_secret AUDIT=attempt_before_permission_and_decision_after CAS=archive_intent_and_tombstone_atomic_rebind_intent_and_binding_atomic RUNTIME_ENABLE=route_under_/api/agent/runs/workspaces VERIFY=focused_go_test_pass UCE=uce-ed16f078,uce-387bf703,uce-6e226614,uce-138f14c1,uce-4d868b19,uce-2f0ef0dc,uce-7f761e0f,uce-975e46fc,uce-31af185e,uce-b0dfd013,uce-d9b8ae3b,uce-f86c8718,uce-98385bf1,uce-ffa4a735 COMMIT=LOCAL_COMMIT_PENDING NEXT=WS-01.07 RESIDUAL=agent_run_context.go:ResolveAgentRun_call_site_not_yet_live_gated_no_editable_UCE_ref FULL_SERVER_SUITE=blocked_by_harness_fd6_patch_protocol_error`.
 
 ### WS-01.07 — B01 / Registry, identity và resolver
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Adapter single-root local giữ semantics cũ; shared multi-source reject missing binding, không fallback primary; không dùng global mutable s.Workspace.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Identity comes from auth context and registry, not path, branch, browser/model or user-supplied owner. Keep feature off until end-to-end route exists. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-01.07` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-01.07 STATUS=SOURCE_READY FILES=internal/agentrun/workspace.go:WorkspaceRegistry.strictBinding,NewStrictWorkspaceRegistry,newWorkspaceRegistry,ResolveRun;internal/server/agent_run_api.go:agentWorkspaceRegistryForOwner,agentRunAPIWithCreationPolicy TESTS=TestStrictRegistryRefusesOwnerRootFallback,TestAgentWorkspaceRegistryIsStrictInSharedModeAndLegacyLocally ADAPTER=local_single_root_keeps_legacy_owner_root_fallback SHARED_MULTI_SOURCE=strict_registry_refuses_owner_root_fallback_missing_binding_rejected OWNER_ROOT=agentOwnerWorkspace_not_mutable_s.Workspace VERIFY=focused_go_test_pass UCE=uce-83326589,uce-252dd7be,uce-880d9fd0,uce-fbabb562,uce-876e9199,uce-eda744f2,uce-6db3685c COMMIT=LOCAL_COMMIT_PENDING NEXT=WS-01.08 RESIDUAL=agent_run_context.go:ResolveAgentRunInputs_still_reads_s.Workspace_no_editable_UCE_ref_full_server_suite=blocked_by_harness_fd6_patch_protocol_error`.
 
 ### WS-01.08 — B01 / Registry, identity và resolver
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Thêm fixtures schema corruption, stale CAS, missing path, symlink/root replacement, duplicate ID, membership revoked, restart/concurrent create; ghi route inventory §16.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Identity comes from auth context and registry, not path, branch, browser/model or user-supplied owner. Keep feature off until end-to-end route exists. No unrelated refactor, no production changes.
 - **Deliverable / check:** A named targeted fixture/regression or exact existing test mapping. Record actual run result separately (PASS/FAIL/NOT_RUN/LIVE_PENDING), expected/observed and source/receipt identity. No claim Docker/live PASS without corresponding evidence. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-01.08` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-01.08 STATUS=SOURCE_READY FILES=internal/agentrun/workspace_test.go:TestFixtureSchemaCorruptionIsRefused,TestFixtureStaleCASIsRefused,TestFixtureMissingPathIsRefused,TestFixtureSymlinkRootReplacementIsRefused,TestFixtureDuplicateIDIsRefused,TestFixtureMembershipRevokedIsRefused,TestFixtureRestartAndConcurrentCreateIsRefused;docs/taskdeck_ai_agent/MULTI_WORKSPACE_MASTER_PLAN.md:16_initial_route_inventory_B01_WS-01.06-01.08 FIXTURES=schema_corruption,stale_CAS,missing_path,symlink_root_replacement,duplicate_ID,membership_revoked,restart_concurrent_create ALL_7=PASS_expected_refused_observed_refused RUN_RESULT=PASS_receipt_C1805 ROUTE_INVENTORY=initial_partial_8_rows_verified_remaining_lanes_UNKNOWN_blocks_full_16_closure VERIFY=focused_go_test_pass UCE=uce-6047c500,uce-e198e7e4,uce-3d9546a9 COMMIT=LOCAL_COMMIT_PENDING NEXT=WS-02.01 RESIDUAL=agent_run_context.go:ResolveAgentRunInputs_still_reads_s.Workspace_no_editable_UCE_ref_full_server_suite=blocked_by_harness_fd6_patch_protocol_error`.
 
 ## Group WS-02 — Repository theo owner và mirror
 
@@ -490,21 +575,21 @@ EVIDENCE=<actual HEAD + COLLECT refs>
 
 ### WS-02.01 — B02 / Repository theo owner và mirror
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Admin register canonical remote và allowlisted transport; reject local file path, arbitrary URL scheme, remote helper hoặc user-supplied executable; credentials không nằm trong URL/log.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No clone --shared dependency, no writable cross-owner refs, no credentials in command output, no arbitrary remote helpers. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-02.01` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-02.01 STATUS=SOURCE_READY FILES=internal/config/git.go:CanonicalRemote,ValidateCanonicalRemoteURL,validateCanonicalRemotePath;internal/identity/model.go:CanonicalRemote,CanonicalRemoteStore;internal/identity/schema.go:SchemaV4,schemaVersion=4;internal/identity/sqlite_db.go:migrateSQLite_v4;internal/identity/sqlite_admin_reader.go:UpsertCanonicalRemote,ListCanonicalRemotes,DeleteCanonicalRemote;internal/identity/store.go:Store_CanonicalRemoteStore;internal/server/agent_artifact_scope.go:agentCanonicalRemoteAPI,agentRegisteredCanonicalRemoteURL;internal/server/agent_run_api.go:agentRunItemAPI_canonical-remotes;internal/server/shared_authorization.go:sharedRoutePermissions_canonical-remotes;internal/server/gitrecovery.go:gitRepairAction_case_add_remote,gitRepairAction_case_set_remote_url TESTS=TestCanonicalRemoteURLAllowlist,TestCanonicalRemoteRegistrationRoundTripAndRejectsUnsafeURL,TestGitRecoveryAddRemote,TestGitRecoveryRejectsUnsafeRemoteTransports,TestCanonicalRemoteAdminRegistersProjectRemote,TestCanonicalRemoteAdminRequiresProjectAdmin,TestSharedGitRemoteUsesRegisteredCanonicalRemoteOnly TRANSPORT_ALLOWLIST=https,ssh,scp-ssh REJECTED=local_path,file_scheme,git_scheme,arbitrary_scheme,ext_helper,url_embedded_credentials,path_traversal,query,fragment REGISTRY=project_canonical_remotes_in_shared_identity_db_schema_v4 ADMIN_API=/api/agent/runs/canonical-remotes_requires_project.admin AUDIT=agent.canonical_remote.mutate SHARED_MODE=remote_url_taken_from_admin_registry_not_request RUN_RESULT=PASS_receipt_C2027_C2035 VERIFY=go_test_pass_identity_config_agentrun_and_focused_server UCE=uce-1772f97f,uce-12bf1e09,uce-6047c500,uce-e198e7e4,uce-c66d879a,uce-d13d49ef,uce-d61ce4833,uce-5bd4f076,uce-969787dc,uce-c37cd522,uce-b534bf74,uce-00e46d5b,uce-49b246337,uce-5502b2c3,uce-b060907d,uce-95ba17c4,uce-a5c8f348,uce-0296d602,uce-8561ceb4 COMMIT=LOCAL_COMMIT_PENDING NEXT=WS-02.02 RESIDUAL=server.go_mux_yields_no_editable_UCE_ref_so_admin_route_reuses_existing_/api/agent/runs/_dispatch_no_new_mux_entry_identity_schema_bump_v3_to_v4_requires_no_external_migration FULL_SERVER_SUITE=blocked_by_harness_fd6_patch_protocol_error`.
 
 ### WS-02.02 — B02 / Repository theo owner và mirror
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_PARTIAL. **Previous master status at generation:** unchecked.
 - **Requirement:** Mirror create/fetch/sync kiểm tra remote identity, repo lock, timeout, disk headroom, shallow/partial policy; không auto reset/delete remote refs người dùng.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No clone --shared dependency, no writable cross-owner refs, no credentials in command output, no arbitrary remote helpers. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-02.02` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-02.02 STATUS=SOURCE_PARTIAL FILES=deploy/docker/taskdeck-projects.py:canonical_remote_url,mirror_root,mirror_disk_headroom,mirror_run,mirror_lock,mirror_remote_identity,mirror_sync,mirror_verify_complete,main_mirror_subcommand TESTS=deploy/docker/test_executor_gate.py:MirrorManagerTest_* NOT_RUN=source_file_has_duplicate_with_at_lines_61-62_and_python_test_command_exits_IndentationError RUN_RESULT=INCOMPLETE_receipt_C3130_STATIC=taskdeck-projects.py_--help_exit_0 REMOTE_IDENTITY=CLI_supplied_allowlisted_URL_not_verified_against_identity_DB ADMIN_AUTH=host_root_cli_only not API DISK=512MiB_minimum shallow/alternates/bare/fsck guards no prune/no force no shared_objects lock=fcntl_nonblocking timeout=300s IDENTITY_LOCK=CURRENT_SOURCE_MISMATCH_EXIT=IndentationError FILE=deploy/docker/test_executor_gate.py_line_62 block=duplicate_with_source_drift_reported_by_failed_UCE_receipt pending_ref_repair FULL_MIRROR_PROOF=NOT_RUN NEXT=WS-02.02 RESIDUAL=fix_test_file_syntax_get_editable_ref_then_run_tests_wire_admin_registry_and_add_UI_menu COMMIT=LOCAL_COMMIT_PENDING`.
 
 ### WS-02.03 — B02 / Repository theo owner và mirror
 

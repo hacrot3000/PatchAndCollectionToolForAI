@@ -1,20 +1,29 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/identity"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
 func TestLegacyCoordinationJournalMigratesOnlyOwnerRecords(t *testing.T) {
 	s := newAIServerForTest(t)
-	// The pre-tenant journal was shared by every shared user, so a shared
-	// installation must only migrate the records this owner owns.
+	// Exercise the retained migration helper directly; shared mode does not auto-import.
 	s.Config.SharedServerEnabled = true
+	s.Config.SharedProjectID = "fixture-project"
+	db, err := identity.OpenSQLiteStore(context.Background(), filepath.Join(t.TempDir(), "identity.db"))
+	if err != nil { t.Fatal(err) }
+	t.Cleanup(func() { _ = db.Close() })
+	s.Identity = db
+	now := time.Now().UTC()
+	if _, err := db.EnsureProject(context.Background(), identity.Project{ID: "fixture-project-id", Key: s.Config.SharedProjectID, Enabled: true, CreatedAt: now, UpdatedAt: now}); err != nil { t.Fatal(err) }
 	if err := os.MkdirAll(s.Workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +88,7 @@ func TestLegacyCoordinationJournalMigratesOnlyOwnerRecords(t *testing.T) {
 	if err := os.WriteFile(legacyPath, append(body, '\n'), 0600); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := s.agentCoordinationHub("local")
+	hub, err := directLegacyMigrationHub(t, s, legacyPath, "local")
 	if err != nil {
 		t.Fatal(err)
 	}

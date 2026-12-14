@@ -259,6 +259,184 @@ if True:  # Keep the CLI definitions together; no work runs on import.
      raise ValueError(f'{cn}: not healthy; run logs {name}. Data/port preserved; no automatic SQLite rollback.')
 
 
+ MIRROR_ROOT = Path('/var/cache/taskdeck-repos')
+ MIRROR_TIMEOUT = 300
+ MIRROR_MIN_FREE_BYTES = 512 * 1024 * 1024
+ MIRROR_MAX_FREE_BYTES = 64 * 1024 * 1024 * 1024
+ SCP_REMOTE = re.compile(r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+$')
+
+
+ def canonical_remote_url(value):
+     """Accept only an allowlisted Git transport for a canonical remote.
+
+     A local path, an arbitrary URL scheme, a Git transport helper and a
+     credential-bearing URL are all refused, so the host mirror can never
+     clone from a directory or run a user-supplied helper.
+     """
+     url = value.strip()
+     if not url or len(url) > 512 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+         raise ValueError('invalid canonical remote URL')
+     if '::' in url:
+         raise ValueError('Git transport helpers are not allowed for a canonical remote')
+     if SCP_REMOTE.fullmatch(url):
+         tail = url.split(':', 1)[1]
+         if tail.startswith('/'):
+             raise ValueError('canonical remote URL must not be an absolute local path')
+         for part in tail.split('/'):
+             if part in ('', '.', '..'):
+                 raise ValueError('canonical remote URL path must not traverse')
+         return url
+     u = urlsplit(url)
+     if not u.scheme:
+         raise ValueError('canonical remote URL must not be a local file path')
+     if u.opaque or u.fragment or u.query:
+         raise ValueError('canonical remote URL must not carry opaque, query or fragment parts')
+     if u.scheme == 'https':
+         if u.username is not None or u.password is not None:
+             raise ValueError('canonical remote URL must not embed credentials')
+     elif u.scheme == 'ssh':
+         if u.username is None or u.password is not None:
+             raise ValueError('canonical SSH remote URL must not embed credentials')
+     else:
+         raise ValueError('canonical remote transport is not allowlisted')
+     if not u.hostname:
+         raise ValueError('canonical remote URL requires a host')
+     lowered = u.path.lower()
+     if '%2f' in lowered or '%5c' in lowered:
+         raise ValueError('canonical remote URL path is malformed')
+     path = u.path.lstrip('/')
+     if not path or path.startswith('/'):
+         raise ValueError('canonical remote URL path is malformed')
+     for segment in path.split('/'):
+         if segment in ('', '.', '..'):
+             raise ValueError('canonical remote URL path must not traverse')
+     return url
+
+
+ def mirror_root(project):
+     """Return the host mirror directory of one project.
+
+     The path is built from the validated project name, never from a raw
+     caller-supplied path, and the directory must be a real root-owned
+     directory without unsafe write permissions.
+     """
+     if not NAME.fullmatch(project):
+         raise ValueError('invalid project name')
+     root = MIRROR_ROOT / project
+     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+     trusted_dir(root, private=True)
+     return root
+
+
+ def mirror_disk_headroom(path):
+     """Refuse to fetch when the mirror filesystem has no free space left.
+
+     The check runs before the fetch so a full disk never leaves a half
+     written mirror behind.
+     """
+     free = os.statvfs(path).f_bavail * os.statvfs(path).f_frsize
+     if free < MIRROR_MIN_FREE_BYTES:
+         raise ValueError(f'{path}: insufficient free space for a mirror fetch ({free} bytes)')
+     return free
+
+ def mirror_run(*args):
+     """Run one bounded Git command for a mirror operation.
+
+     Every mirror Git command is bounded by a timeout, so a stalled network
+     or a stuck server cannot hold the mirror lock forever.
+     """
+     try:
+         return subprocess.run(args, check=True, text=True,
+                               stdout=subprocess.PIPE,
+                               timeout=MIRROR_TIMEOUT).stdout
+     except subprocess.TimeoutExpired:
+         raise ValueError(f'mirror Git command timed out after {MIRROR_TIMEOUT}s')
+
+
+
+ def mirror_lock(path):
+     """Take the exclusive host lock of one mirror.
+
+     The lock is held for the whole fetch so two hosts cannot write the same
+     mirror at once. A contended mirror fails closed instead of waiting.
+     """
+     lock_path = path / '.mirror.lock'
+     handle = open(lock_path, 'a')
+     try:
+         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+     except OSError:
+         handle.close()
+         raise ValueError(f'{path}: mirror is owned by another sync')
+     return handle
+
+
+ def mirror_remote_identity(mirror, remote):
+     """Verify that the mirror still points at the canonical remote.
+
+     A mirror whose origin was repointed must not be fetched into, so the
+     configured origin is compared with the canonical remote before any
+     network access happens.
+     """
+     current = run('git', '-C', str(mirror), 'remote', 'get-url', 'origin', capture=True).strip()
+     if current != remote:
+         raise ValueError(f'{mirror}: mirror origin does not match the canonical remote')
+     return current
+
+
+ def mirror_sync(project, remote):
+     """Create or fetch the host mirror of one project.
+
+     The mirror is a clone source only: it never receives user write
+     authority, no remote ref of the user is reset or deleted, and a fetch
+     never prunes. The fetch is bounded by a timeout, and the free space of
+     the mirror filesystem is checked before it starts.
+     """
+     remote = canonical_remote_url(remote)
+     root = mirror_root(project)
+     mirror = root / 'mirror.git'
+     lock = mirror_lock(root)
+     try:
+         if not mirror.exists():
+             mirror_disk_headroom(root)
+             # A bare mirror is created with an explicit canonical remote and
+             # without any shared object directory, so owners never share
+             # writable objects or refs.
+             mirror_run('git', 'clone', '--bare', '--no-local', '--', remote, str(mirror))
+             mirror_run('git', '-C', str(mirror), 'remote', 'set-url', 'origin', remote)
+             mirror_verify_complete(mirror)
+             print(f'{project}: mirror created from the canonical remote', flush=True)
+             return
+         mirror_remote_identity(mirror, remote)
+         mirror_disk_headroom(root)
+         # The fetch never prunes and never resets a ref, so a remote ref the
+         # user depends on is never deleted by a host mirror sync.
+         mirror_run('git', '-C', str(mirror), '-c', 'gc.auto=0', 'fetch',
+                    '--no-prune', '--tags', 'origin')
+         mirror_verify_complete(mirror)
+         print(f'{project}: mirror fetched', flush=True)
+     finally:
+         fcntl.flock(lock, fcntl.LOCK_UN)
+         lock.close()
+
+
+ def mirror_verify_complete(mirror):
+     """Refuse a mirror that is shallow, partial or not a bare repository.
+
+     A shallow or partial mirror cannot serve an independent clone, so the
+     host refuses it instead of publishing a mirror that silently lacks
+     history.
+     """
+     if (mirror / 'shallow').exists():
+         raise ValueError(f'{mirror}: mirror is shallow and cannot serve a clone')
+     if (mirror / 'objects' / 'info' / 'alternates').exists():
+         raise ValueError(f'{mirror}: mirror borrows objects from another repository')
+     bare = mirror_run('git', '-C', str(mirror), 'rev-parse', '--is-bare-repository').strip()
+     if bare != 'true':
+         raise ValueError(f'{mirror}: mirror is not a bare repository')
+     # A partial clone leaves an incomplete pack; the connectivity check
+     # proves every advertised ref still resolves to a present object.
+     mirror_run('git', '-C', str(mirror), 'fsck', '--connectivity-only', '--no-progress')
+
  def main():
      ap = argparse.ArgumentParser(description=__doc__)
      ap.add_argument('--first-port', type=int, default=42881)
@@ -278,9 +456,6 @@ if True:  # Keep the CLI definitions together; no work runs on import.
      c.add_argument('--all', action='store_true', help='apply the same host/TLS/Portal settings to every discovered project')
      c.add_argument('--host', required=True)
      c.add_argument('--cert')
-     c.add_argument('--key')
-     c.add_argument('--allow-self-signed', action='store_true')
-     c.add_argument('--portal')
      c.add_argument('--relay')
      c.add_argument('--portal-key')
      b = sub.add_parser('bootstrap')
@@ -288,6 +463,10 @@ if True:  # Keep the CLI definitions together; no work runs on import.
      b.add_argument('--user', default='admin')
      for op in ('stop', 'logs'):
          sub.add_parser(op).add_argument('project')
+     m = sub.add_parser('mirror')
+     m.add_argument('project')
+     m.add_argument('--remote', required=True,
+                    help='canonical HTTPS or SSH remote registered by an administrator')
      args = ap.parse_args()
      if args.op in ('sync', 'update') and not args.trusted_execution:
          ap.error('deployment refused: this image has no isolated executor; do not expose it to users with untrusted terminal/task/Patch access')
@@ -310,6 +489,8 @@ if True:  # Keep the CLI definitions together; no work runs on import.
              if not current_container(name):
                  raise ValueError(f'{name}: no managed container')
              docker('container', *(['stop'] if args.op == 'stop' else ['logs', '--tail=100']), container_name(name))
+         if args.op == 'mirror':
+             mirror_sync(name, args.remote)
              return
          names = list(projects())
          if name is not None and name not in names:

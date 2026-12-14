@@ -58,3 +58,68 @@ func TestReadGitSettingsRejectsTraversalAndExcessiveDepth(t *testing.T) {
 		t.Fatal("expected excessive scan depth rejection")
 	}
 }
+
+func TestCanonicalRemoteURLAllowlist(t *testing.T) {
+	allowed := []string{
+		"https://git.example.com/team/repo.git",
+		"ssh://git@git.example.com/team/repo.git",
+		"git@git.example.com:team/repo.git",
+	}
+	for _, value := range allowed {
+		if err := ValidateCanonicalRemoteURL(value); err != nil {
+			t.Fatalf("allowlisted remote refused %q: %v", value, err)
+		}
+	}
+	refused := []string{
+		"",
+		"/var/lib/repos/remote.git",
+		"./relative/remote.git",
+		"file:///var/lib/repos/remote.git",
+		"git://git.example.com/team/repo.git",
+		"ftp://git.example.com/team/repo.git",
+		"ext::sh -c 'touch /tmp/pwn'",
+		"helper::whatever",
+		"https://user:secret@git.example.com/team/repo.git",
+		"ssh://user:secret@git.example.com/team/repo.git",
+		"https://git.example.com",
+		"https://git.example.com/team/../repo.git",
+		"https://git.example.com/team/%2e%2e/repo.git",
+		"https://git.example.com/team/repo.git?token=secret",
+		"https://git.example.com/team/repo.git#fragment",
+	}
+	for _, value := range refused {
+		if err := ValidateCanonicalRemoteURL(value); err == nil {
+			t.Fatalf("unsafe remote accepted: %q", value)
+		}
+	}
+}
+
+func TestCanonicalRemoteRegistrationRoundTripAndRejectsUnsafeURL(t *testing.T) {
+	workspace := t.TempDir()
+	if err := RegisterCanonicalRemote(workspace, "origin", "https://git.example.com/team/repo.git"); err != nil {
+		t.Fatalf("canonical remote registration failed: %v", err)
+	}
+	remotes, err := ReadCanonicalRemotes(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remotes) != 1 || remotes[0].ID != "origin" || remotes[0].URL != "https://git.example.com/team/repo.git" {
+		t.Fatalf("canonical remotes=%+v", remotes)
+	}
+	if err := RegisterCanonicalRemote(workspace, "local", "/var/lib/repos/remote.git"); err == nil {
+		t.Fatal("local file path was registered as a canonical remote")
+	}
+	if err := RegisterCanonicalRemote(workspace, "helper", "ext::sh -c 'touch /tmp/pwn'"); err == nil {
+		t.Fatal("transport helper was registered as a canonical remote")
+	}
+	if err := RegisterCanonicalRemote(workspace, "secret", "https://user:secret@git.example.com/team/repo.git"); err == nil {
+		t.Fatal("credential-bearing URL was registered as a canonical remote")
+	}
+	remotes, err = ReadCanonicalRemotes(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remotes) != 1 {
+		t.Fatalf("a refused registration changed the canonical remotes: %+v", remotes)
+	}
+}

@@ -28,10 +28,20 @@ func (e ownerBoundAgentRunExecutor) router(spec agentchat.RunSpec) (*agentchat.P
 }
 
 func (e ownerBoundAgentRunExecutor) Execute(ctx context.Context, spec agentchat.RunSpec, history []agentchat.HistoryItem, sink agentchat.EventSink) error {
-	if e.server!=nil&&e.server.Config.SharedServerEnabled{
-  var err error
-  ctx,err=e.server.agentRunExecutionContext(ctx,e.owner);if err!=nil{return err}
- }
+	if e.server != nil && e.server.Config.SharedServerEnabled {
+		var err error
+		ctx, err = e.server.agentRunExecutionContext(ctx, e.owner)
+		if err != nil {
+			return err
+		}
+		registry, err := e.server.agentWorkspaceRegistryForOwner(e.owner)
+		if err != nil {
+			return err
+		}
+		if _, err := e.server.agentResolveLiveWorkspaceBinding(ctx, spec, e.owner, registry); err != nil {
+			return err
+		}
+	}
  router, err := e.router(spec)
 	if err != nil {
 		return err
@@ -121,7 +131,8 @@ func (o serverAgentRunPromptOptions) inputs(spec agentchat.RunSpec) (AgentRunInp
 	if o.server == nil || o.owner == "" {
 		return AgentRunInputs{}, errors.New("run prompt owner is unavailable")
 	}
-	return o.server.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(context.Background(), o.owner), spec)
+	ctx := agentrun.WithPrincipalOwner(context.Background(), o.owner)
+	return o.server.ResolveAgentRunInputs(ctx, spec)
 }
 
 func (o serverAgentRunPromptOptions) VerifyHistory(spec agentchat.RunSpec, history []agentchat.HistoryItem) error {

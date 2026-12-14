@@ -1,6 +1,9 @@
 package identity
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // ID is an opaque stable identifier. Callers must not derive authorization
 // decisions from workspace paths, ports, usernames or other mutable metadata.
@@ -116,6 +119,27 @@ type AuditEvent struct {
 	Result       string
 	ClientIP     string
 	Details      string
+}
+
+// CanonicalRemote is one admin-registered canonical Git remote of a project.
+// The identifier is opaque and the URL is validated against an allowlisted
+// transport before it is stored, so a credential is never part of it and a
+// local path or a transport helper can never be registered.
+type CanonicalRemote struct {
+	ProjectID ID
+	ID        string
+	URL       string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// CanonicalRemoteStore persists the canonical remotes of a project. The
+// registry is project-scoped and lives in the shared identity database, so a
+// workspace user cannot edit the source of authority.
+type CanonicalRemoteStore interface {
+	UpsertCanonicalRemote(ctx context.Context, remote CanonicalRemote) error
+	ListCanonicalRemotes(ctx context.Context, projectID ID) ([]CanonicalRemote, error)
+	DeleteCanonicalRemote(ctx context.Context, projectID ID, id string) error
 }
 
 type AuditQuery struct {

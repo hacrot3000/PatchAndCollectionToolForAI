@@ -49,6 +49,11 @@ func(e ownerBoundAgentRunExecutor) resolveRunDatabaseTool(ctx context.Context,ru
  fail:=func(err error)(bool,[]agentchat.HistoryItem,string,error){return true,nil,"",err}
  if e.server==nil||run.Status!=agentrun.WaitingTool{return fail(errors.New("native database run unavailable"))}
  s:=e.server
+  if s.Config.SharedServerEnabled{
+   registry,registryErr:=s.agentWorkspaceRegistryForOwner(e.owner)
+   if registryErr!=nil{return fail(registryErr)}
+   if _,liveErr:=s.agentRequireLiveWorkspaceBinding(ctx,run.Spec,e.owner,registry);liveErr!=nil{return fail(liveErr)}
+  }
  inputs,err:=s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx,e.owner),run.Spec)
  if err!=nil{return fail(err)}
  if err=agentRunDBInputBinding(run,inputs,call.CallID);err!=nil{return fail(err)}

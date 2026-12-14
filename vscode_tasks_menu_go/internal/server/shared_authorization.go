@@ -228,6 +228,11 @@ func sharedRoutePermissions(r *http.Request) []string {
 			return []string{identity.PermissionSettingsRead, identity.PermissionSettingsWrite, identity.PermissionFilesRead}
 		}
 		return nil
+	case path == "/api/agent/runs/canonical-remotes":
+		// Registering the canonical remote of a project is an administrator
+		// action. The registry lives in the shared identity database, so no
+		// workspace user can edit the source of authority.
+		return []string{identity.PermissionProjectAdmin}
 	case strings.HasPrefix(path, "/api/agent/runs/"):
 		if strings.Contains(path,"/tools/")&&(strings.HasSuffix(path,"/command-request")||strings.HasSuffix(path,"/command-request-cancel"))&&(r.Method==http.MethodGet||r.Method==http.MethodPost){return []string{identity.PermissionSettingsRead,identity.PermissionFilesRead}}
 		if r.Method == http.MethodPost && strings.Contains(path, "/tools/") && strings.HasSuffix(path, "/decision") {

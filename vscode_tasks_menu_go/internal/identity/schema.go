@@ -1,6 +1,12 @@
 package identity
 
-const schemaVersion = 3
+const schemaVersion = 4
+
+// WorkspaceIdentityMappingVersion documents the WS-01.01 cross-store mapping table in agentrun.
+const WorkspaceIdentityMappingVersion = 1
+
+// SchemaVersion returns the supported identity SQLite schema revision.
+func SchemaVersion() int { return schemaVersion }
 
 // SchemaV1 is intentionally multi-project even though each TaskDeck daemon
 // serves exactly one workspace. A common DB can therefore be shared by several
@@ -112,7 +118,6 @@ CREATE INDEX IF NOT EXISTS idx_audit_user_time
     ON audit_log(user_id, timestamp);
 `
 
-
 const SchemaV2 = `
 ALTER TABLE auth_sessions
 ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE CASCADE;
@@ -128,4 +133,18 @@ WHEN NEW.project_id IS NULL OR NEW.project_id = ''
 BEGIN
     SELECT RAISE(ABORT, 'auth session project_id is required');
 END;
+`
+
+const SchemaV4 = `
+CREATE TABLE IF NOT EXISTS project_canonical_remotes (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    remote_id TEXT NOT NULL,
+    remote_url TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, remote_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_canonical_remotes_project
+    ON project_canonical_remotes(project_id);
 `

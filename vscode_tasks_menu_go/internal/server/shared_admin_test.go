@@ -728,3 +728,109 @@ func TestSharedAuditTimelineFiltersUsernameResourceResultAndCursor(t *testing.T)
 		t.Fatalf("user-id filter failed status=%d body=%s", byID.Code, byID.Body.String())
 	}
 }
+
+// A project administrator registers the canonical remote of the project. The
+// registry lives in the shared identity database, so the source of authority
+// is not a workspace file, and only an allowlisted transport is accepted.
+func TestCanonicalRemoteAdminRegistersProjectRemote(t *testing.T) {
+	s := sharedLoginTestServer(t)
+	cookie := sharedAPILogin(t, s, "alice")
+	request := func(method string, payload any) *httptest.ResponseRecorder {
+		t.Helper()
+		var body *strings.Reader
+		if payload != nil {
+			encoded, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = strings.NewReader(string(encoded))
+		} else {
+			body = strings.NewReader("")
+		}
+		req := httptest.NewRequest(method, "https://taskdeck.test/api/agent/runs/canonical-remotes", body)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	registered := request(http.MethodPost, map[string]any{
+		"id": "origin", "url": "https://git.example.invalid/team/repo.git",
+	})
+	if registered.Code != http.StatusCreated {
+		t.Fatalf("register canonical remote status=%d body=%s", registered.Code, registered.Body.String())
+	}
+	listed := request(http.MethodGet, nil)
+	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), "https://git.example.invalid/team/repo.git") {
+		t.Fatalf("list canonical remotes status=%d body=%s", listed.Code, listed.Body.String())
+	}
+	// A local file path, an arbitrary scheme, a transport helper and a
+	// credential-bearing URL are all refused and never reach the registry.
+	for _, unsafe := range []string{
+		"/var/lib/repos/remote.git",
+		"file:///var/lib/repos/remote.git",
+		"git://git.example.invalid/team/repo.git",
+		"ext::sh -c 'touch /tmp/pwn'",
+		"https://user:secret@git.example.invalid/team/repo.git",
+	} {
+		refused := request(http.MethodPost, map[string]any{"id": "unsafe", "url": unsafe})
+		if refused.Code != http.StatusBadRequest {
+			t.Errorf("unsafe canonical remote %q accepted: status=%d body=%s", unsafe, refused.Code, refused.Body.String())
+		}
+	}
+	after := request(http.MethodGet, nil)
+	if strings.Contains(after.Body.String(), "unsafe") {
+		t.Fatalf("refused canonical remote reached the registry: %s", after.Body.String())
+	}
+	if strings.Contains(after.Body.String(), "secret") {
+		t.Fatalf("canonical remote listing exposed a credential: %s", after.Body.String())
+	}
+}
+
+// A member without project.admin must not be able to register or read the
+// canonical remote registry of the project.
+func TestCanonicalRemoteAdminRequiresProjectAdmin(t *testing.T) {
+	s := sharedLoginTestServer(t)
+	ctx := context.Background()
+	admin, err := s.Identity.UserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.Identity.ProjectByKey(ctx, s.Config.SharedProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	memberID := identity.ID("canonical-member")
+	if err := s.Identity.CreateProjectUser(ctx, identity.User{
+		ID: memberID, Username: "canonical-member", PasswordHash: admin.PasswordHash,
+		Enabled: true, CreatedAt: now, UpdatedAt: now,
+	}, identity.ProjectMember{
+		ProjectID: project.ID, UserID: memberID, RoleID: "system:developer",
+		Enabled: true, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cookie := sharedAPILogin(t, s, "canonical-member")
+	encoded, err := json.Marshal(map[string]any{
+		"id": "origin", "url": "https://git.example.invalid/team/repo.git",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "https://taskdeck.test/api/agent/runs/canonical-remotes", strings.NewReader(string(encoded)))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin canonical remote register status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	remotes, err := s.Identity.ListCanonicalRemotes(ctx, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remotes) != 0 {
+		t.Fatalf("non-admin registration reached the canonical remote registry: %+v", remotes)
+	}
+}

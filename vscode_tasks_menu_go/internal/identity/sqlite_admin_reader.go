@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 	"strings"
 )
 
@@ -367,4 +368,112 @@ WHERE auth_sessions.project_id = ? AND auth_sessions.id = ?
 		return AuthSession{}, err
 	}
 	return value, nil
+}
+
+// ---- WS-02.01 project canonical remote registry -------------------------
+
+var _ CanonicalRemoteStore = (*sqliteDatabase)(nil)
+
+// UpsertCanonicalRemote registers or replaces one canonical remote of a
+// project. The registry lives in the shared identity database, so a workspace
+// user can never edit the source of authority for a canonical remote.
+func (d *sqliteDatabase) UpsertCanonicalRemote(ctx context.Context, remote CanonicalRemote) error {
+	if d == nil || d.db == nil {
+		return fmt.Errorf("identity DB is not open")
+	}
+	remote.ID = strings.TrimSpace(remote.ID)
+	remote.URL = strings.TrimSpace(remote.URL)
+	if remote.ProjectID == "" || remote.ID == "" || remote.URL == "" {
+		return fmt.Errorf("canonical remote requires project_id, remote_id and remote_url")
+	}
+	if len(remote.ID) > 128 || strings.ContainsAny(remote.ID, "\r\n\x00") {
+		return fmt.Errorf("canonical remote id is invalid")
+	}
+	if len(remote.URL) > 512 || strings.ContainsAny(remote.URL, "\r\n\x00") {
+		return fmt.Errorf("canonical remote url is invalid")
+	}
+	now := time.Now().UTC()
+	created := remote.CreatedAt.UTC()
+	if created.IsZero() {
+		created = now
+	}
+	result, err := d.db.ExecContext(ctx, `
+INSERT INTO project_canonical_remotes(project_id, remote_id, remote_url, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(project_id, remote_id) DO UPDATE SET
+    remote_url = excluded.remote_url,
+    updated_at = excluded.updated_at
+`,
+		string(remote.ProjectID),
+		remote.ID,
+		remote.URL,
+		created.Format(time.RFC3339Nano),
+		now.Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return fmt.Errorf("upsert identity canonical remote: %w", err)
+	}
+	return requireChangedRow(result, "identity canonical remote")
+}
+
+// ListCanonicalRemotes returns the canonical remotes of one project in a
+// stable order.
+func (d *sqliteDatabase) ListCanonicalRemotes(ctx context.Context, projectID ID) ([]CanonicalRemote, error) {
+	if d == nil || d.db == nil {
+		return nil, fmt.Errorf("identity DB is not open")
+	}
+	if projectID == "" {
+		return nil, fmt.Errorf("list canonical remotes requires project_id")
+	}
+	rows, err := d.db.QueryContext(ctx, `
+SELECT project_id, remote_id, remote_url, created_at, updated_at
+FROM project_canonical_remotes
+WHERE project_id = ?
+ORDER BY remote_id
+`, string(projectID))
+	if err != nil {
+		return nil, fmt.Errorf("query identity canonical remotes: %w", err)
+	}
+	defer rows.Close()
+	remotes := make([]CanonicalRemote, 0)
+	for rows.Next() {
+		var remote CanonicalRemote
+		var scopedProjectID, id, url, createdAt, updatedAt string
+		if err := rows.Scan(&scopedProjectID, &id, &url, &createdAt, &updatedAt); err != nil {
+			return nil, fmt.Errorf("scan identity canonical remote: %w", err)
+		}
+		remote.ProjectID = ID(scopedProjectID)
+		remote.ID = id
+		remote.URL = url
+		if remote.CreatedAt, err = parseDBTime(createdAt); err != nil {
+			return nil, err
+		}
+		if remote.UpdatedAt, err = parseDBTime(updatedAt); err != nil {
+			return nil, err
+		}
+		remotes = append(remotes, remote)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate identity canonical remotes: %w", err)
+	}
+	return remotes, nil
+}
+
+// DeleteCanonicalRemote retires one canonical remote of a project.
+func (d *sqliteDatabase) DeleteCanonicalRemote(ctx context.Context, projectID ID, id string) error {
+	if d == nil || d.db == nil {
+		return fmt.Errorf("identity DB is not open")
+	}
+	id = strings.TrimSpace(id)
+	if projectID == "" || id == "" {
+		return fmt.Errorf("delete canonical remote requires project_id and remote_id")
+	}
+	result, err := d.db.ExecContext(ctx, `
+DELETE FROM project_canonical_remotes
+WHERE project_id = ? AND remote_id = ?
+`, string(projectID), id)
+	if err != nil {
+		return fmt.Errorf("delete identity canonical remote: %w", err)
+	}
+	return requireChangedRow(result, "identity canonical remote")
 }

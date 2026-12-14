@@ -190,11 +190,12 @@ func TestAgentUnknownCollectionAutoResumeAfterRestart(t *testing.T){
  old,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
  if old.Status!="failed"||old.ProviderRun.Phase!="unknown"||!agentUnknownCollectionResumeCandidate(old){t.Fatalf("startup failed to schedule recovery: %+v",old.ProviderRun)}
  calls:=0
+ s.AgentCollectionCall=func(_ string,_ patchtool.ProjectIdentity,_ []byte)string{t.Fatal("old native read replayed");return ""}
  s.AgentChatCall=func(_ context.Context,provider agentchat.ProviderConfig,key string,body []byte)(agentchat.ResponsesResult,error){
   calls++
   if provider.ID!=p.ID||modelFromAgentPayload(body)!=p.Models[0].ID||key!="TEST-KEY"{t.Fatal("wrong recovery provider binding")}
   if agentchat.ProviderPayloadDigest(body)==old.ProviderRun.PayloadSHA256||!strings.Contains(string(body),"NEW continuation"){t.Fatal("old payload replayed or recovery instruction missing")}
-  return agentchat.ResponsesResult{ResponseID:"fresh-response",Text:"recovered response"},nil
+  return agentchat.ResponsesResult{ResponseID:"fresh-response",Text:"```taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\",\"next_action\":\"\"}\n```"},nil
  }
  s.processAgentAutoFeedbackSession(context.Background(),store,id)
  y,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
@@ -278,7 +279,7 @@ func TestAgentUnknownCollectionAutoResumeLargeFullHistory(t *testing.T){
   calls++
   if len(body)<=2<<20||len(body)>4<<20{t.Fatalf("expected full payload in previously rejected range: %d",len(body))}
   if provider.ID!=p.ID||key!="TEST-KEY"||agentchat.ProviderPayloadDigest(body)==old.ProviderRun.PayloadSHA256||!strings.Contains(string(body),"NEW continuation"){t.Fatal("wrong recovery binding")}
-  return agentchat.ResponsesResult{ResponseID:"fresh-response",Text:"recovered response"},nil
+  return agentchat.ResponsesResult{ResponseID:"fresh-response",Text:"```taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\",\"next_action\":\"\"}\n```"},nil
  }
  s.processAgentAutoFeedbackSession(context.Background(),store,id)
  y,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}

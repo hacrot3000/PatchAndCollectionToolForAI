@@ -718,8 +718,8 @@ func TestAgentRunJournalPinsPersistInDerivedSnapshot(t *testing.T){
 func TestAgentRunAmbiguousBlockerClarification(t *testing.T){
  for _,tc:=range []struct{name,first,second string;want int32}{
   {"reported guard","Tests confirm requests are blocked by the guard. Next step: implement the adapter.","Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60",2},
-  {"ambiguous resolved","One path is blocked; next step: inspect the adapter.","Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60",2},
-  {"ambiguous repeated","One path is blocked; next step: inspect the adapter.","One path is blocked; next step: inspect the adapter.",2},
+  {"ambiguous resolved","One path is blocked; next step: inspect the adapter.","\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\",\"next_action\":\"\"}\n\x60\x60\x60",2},
+  {"ambiguous repeated","One path is blocked; next step: inspect the adapter.","One path is blocked; next step: inspect the adapter.",3},
   {"actual blocker","The task is blocked. I cannot proceed without your approval.","",1},
  }{
   t.Run(tc.name,func(t *testing.T){
@@ -733,7 +733,13 @@ func TestAgentRunAmbiguousBlockerClarification(t *testing.T){
      if strings.HasPrefix(tc.name,"ambiguous")&&!strings.Contains(string(payload),agentchat.AmbiguousTurnStatusCheckPrefix){t.Error("missing status-only clarification in provider payload")}
      return agentchat.ResponsesResult{ResponseID:"blocker-second",Text:tc.second},nil
     }
-    t.Error("unexpected repeated continuation")
+    if tc.name!="ambiguous repeated" {t.Error("unexpected repeated continuation")} else {
+     var wire struct{Input []struct{Role string `json:"role"`; Content string `json:"content"`} `json:"input"`}
+     if err:=json.Unmarshal(payload,&wire);err!=nil {t.Errorf("invalid provider payload: %v",err)} else {
+      latest:=""; for _,item:=range wire.Input {if item.Role=="user" {latest=item.Content}}
+      if !strings.HasPrefix(latest,"TaskDeck owner-authorized continuation of the ORIGINAL unfinished conversation") {t.Errorf("expected ordinary continuation as latest user message, got %q",latest)}
+     }
+    }
     return agentchat.ResponsesResult{ResponseID:"blocker-stop",Text:"Task complete: all work done.\n\x60\x60\x60taskdeck-progress\n{\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60"},nil
    }
    manager,err:=s.agentRunManager("local");if err!=nil{t.Fatal(err)}

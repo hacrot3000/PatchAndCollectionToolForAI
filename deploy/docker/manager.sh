@@ -130,6 +130,7 @@ perform() {
       revision || return 1
       trusted_notice
       printf '%s\n' 'Update build image và thay container đủ điều kiện; hãy sao lưu workspace/state và dự kiến downtime. Không có rollback SQLite tự động.'
+      printf '%s\n' 'Nếu build lỗi, bước đồng bộ container không được gọi; hãy kiểm tra trạng thái thực tế trước khi chạy lại.'
       confirm "Update tất cả project với revision $REV?" || { printf '%s\n' 'Đã hủy.'; return 0; }
       run_backend update --revision "$REV" --trusted-execution ;;
     11) docker --host=unix:///var/run/docker.sock container ls -a --filter label=io.taskdeck.projects.managed ;;

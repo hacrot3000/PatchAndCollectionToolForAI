@@ -53,6 +53,17 @@ func (s *Server) agentRunToolDecisionAPI(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "Agent Run is not awaiting tool approval", 409)
 		return
 	}
+	if s.Config.SharedServerEnabled {
+		registry, registryErr := s.agentWorkspaceRegistryForOwner(owner)
+		if registryErr != nil {
+			http.Error(w, "workspace registry unavailable", 500)
+			return
+		}
+		if _, liveErr := s.agentRequireLiveWorkspaceBinding(r.Context(), run.Spec, owner, registry); liveErr != nil {
+			http.Error(w, "run workspace binding is no longer valid", 409)
+			return
+		}
+	}
 	inputs, err := s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(r.Context(), owner), run.Spec)
 	if err != nil {
 		http.Error(w, "run workspace binding is no longer valid", 409)

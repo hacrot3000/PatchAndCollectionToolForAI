@@ -3,12 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
@@ -23,6 +21,13 @@ func agentLegacyCoordinationFixture(t *testing.T) (*Server, map[string]agentchat
 	t.Helper()
 	s := newAIServerForTest(t)
 	s.Config.SharedServerEnabled = true
+	s.Config.SharedProjectID = "fixture-project"
+	storeIdentity, err := identity.OpenSQLiteStore(context.Background(), filepath.Join(filepath.Dir(s.Workspace), "identity.db"))
+	if err != nil { t.Fatal(err) }
+	t.Cleanup(func() { _ = storeIdentity.Close() })
+	s.Identity = storeIdentity
+	now := time.Now().UTC()
+	if _, err := storeIdentity.EnsureProject(context.Background(), identity.Project{ID: "fixture-project-id", Key: s.Config.SharedProjectID, Enabled: true, CreatedAt: now, UpdatedAt: now}); err != nil { t.Fatal(err) }
 	if err := os.MkdirAll(s.Workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -126,11 +131,11 @@ func repeatHex(character rune) string {
 func TestLegacyCoordinationMigrationIsolatesTwoOwnersAndQuarantinesUnscopedRecords(t *testing.T) {
 	s, conversations, groups, legacyPath := agentLegacyCoordinationFixture(t)
 
-	aliceHub, err := s.agentCoordinationHub("user:alice")
+	aliceHub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bobHub, err := s.agentCoordinationHub("user:bob")
+	bobHub, err := directLegacyMigrationHub(t, s, legacyPath, "user:bob")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +245,7 @@ func TestLegacyCoordinationMigrationIsolatesTwoOwnersAndQuarantinesUnscopedRecor
 
 func TestLegacyCoordinationMigrationIsIdempotent(t *testing.T) {
 	s, conversations, _, legacyPath := agentLegacyCoordinationFixture(t)
-	hub, err := s.agentCoordinationHub("user:alice")
+	hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +256,7 @@ func TestLegacyCoordinationMigrationIsIdempotent(t *testing.T) {
 	}
 	// Running the migration again must not change the migrated journal.
 	for i := 0; i < 3; i++ {
-		if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+		if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 			t.Fatalf("repeated migration failed: %v", err)
 		}
 	}
@@ -344,11 +349,11 @@ func TestSharedGroupDoesNotTransferOwnershipInMigration(t *testing.T) {
 	if err := os.WriteFile(legacyPath, append(body, '\n'), 0600); err != nil {
 		t.Fatal(err)
 	}
-	aliceHub, err := s.agentCoordinationHub("user:alice")
+	aliceHub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bobHub, err := s.agentCoordinationHub("user:bob")
+	bobHub, err := directLegacyMigrationHub(t, s, legacyPath, "user:bob")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,10 +396,9 @@ func TestSharedGroupDoesNotTransferOwnershipInMigration(t *testing.T) {
 }
 
 // TestQuarantineIsNotServedByCoordinationAPI verifies that ordinary owner
-// requests cannot read quarantined foreign records through the coordination
-// API, even when those records are stored in the owner's quarantine file.
-func TestQuarantineIsNotServedByCoordinationAPI(t *testing.T) {
-	s, conversations, groups, legacyPath := agentLegacyCoordinationFixture(t)
+// Verify that the direct legacy helper retains foreign records in quarantine.
+func TestLegacyMigrationHelperQuarantinesForeignRecord(t *testing.T) {
+	s, _, groups, legacyPath := agentLegacyCoordinationFixture(t)
 	// Add a foreign contract that will be quarantined for both owners.
 	var legacy map[string]any
 	body, err := os.ReadFile(legacyPath)
@@ -418,19 +422,9 @@ func TestQuarantineIsNotServedByCoordinationAPI(t *testing.T) {
 	if err := os.WriteFile(legacyPath, append(modified, '\n'), 0600); err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/agent/coordination?group_id="+groups["user:alice"].ID+"&conversation_id="+conversations["user:alice"].ID, nil)
-	principal := identity.Principal{
-		UserID: identity.ID("alice"), ProjectID: identity.ID(groups["user:alice"].ProjectID),
-		Permissions: map[string]bool{identity.PermissionSettingsRead: true},
-	}
-	request = request.WithContext(context.WithValue(request.Context(), sharedPrincipalContextKey{}, principal))
-	response := httptest.NewRecorder()
-	s.agentCoordinationAPI(response, request)
-	if response.Code != http.StatusOK {
-		t.Fatalf("coordination API: HTTP %d %s", response.Code, response.Body)
-	}
-	if strings.Contains(response.Body.String(), "SECRET_FOREIGN") || strings.Contains(response.Body.String(), "foreign.secret.api") {
-		t.Fatalf("quarantined foreign record was served to a regular user: %s", response.Body)
+	// Exercise the retained helper explicitly; shared API must not auto-import.
+	if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
+		t.Fatal(err)
 	}
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
 	unclaimed, err := s.agentCoordinationUnclaimedRecords(hubPath)

@@ -83,6 +83,7 @@ type Store interface {
 	SessionStore
 	AuditStore
 	AdminStore
+	CanonicalRemoteStore
 	AdminReader
 	BootstrapStore
 	Close() error

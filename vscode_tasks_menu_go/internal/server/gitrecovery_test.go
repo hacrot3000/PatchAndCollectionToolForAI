@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"net/http/httptest"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -8,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"bletonfc/vscode_tasks_menu/internal/identity"
 )
 
 func TestClassifyGitFailureCommonCases(t *testing.T) {
@@ -172,13 +176,11 @@ func TestGitRecoveryRejectsUnknownRepairAndReportsFailureCode(t *testing.T) {
 
 func TestGitRecoveryAddRemote(t *testing.T) {
 	workspace, s, _ := setupGitQuickRepo(t)
-	remote := filepath.Join(t.TempDir(), "remote.git")
-	gitQuickRun(t, filepath.Dir(remote), "init", "--bare", remote)
-
+	remote := "https://git.example.invalid/team/repo.git"
 	body := `{"action":"repair","repair":"add_remote","remote":"origin","remote_url":"` + remote + `"}`
 	rr := callGitStatusHandler(t, s, http.MethodPost, "/api/git/status", body)
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"ok":true`) {
-		t.Fatalf("add remote status=%d body=%s", rr.Code, rr.Body.String())
+		t.Fatalf("add allowlisted remote status=%d body=%s", rr.Code, rr.Body.String())
 	}
 	if got := gitQuickRun(t, workspace, "remote", "get-url", "origin"); got != remote {
 		t.Fatalf("origin url=%q want=%q", got, remote)
@@ -191,5 +193,82 @@ func TestClassifyCherryPickAndRevertConflictOutput(t *testing.T) {
 		if got := classifyGitFailure(action, output, "exit status 1"); got != "conflicts" {
 			t.Fatalf("%s classified as %q", action, got)
 		}
+	}
+}
+
+
+func TestGitRecoveryRejectsUnsafeRemoteTransports(t *testing.T) {
+	_, s, _ := setupGitQuickRepo(t)
+	unsafe := []string{
+		"/tmp/local.git",
+		"file:///tmp/local.git",
+		"git://git.example.invalid/team/repo.git",
+		"ext::sh -c 'touch /tmp/pwn'",
+		"https://user:secret@git.example.invalid/team/repo.git",
+		"ssh://user:secret@git.example.invalid/team/repo.git",
+	}
+	for _, remoteURL := range unsafe {
+		body := `{"action":"repair","repair":"add_remote","remote":"unsafe","remote_url":"` + remoteURL + `"}`
+		rr := callGitStatusHandler(t, s, http.MethodPost, "/api/git/status", body)
+		if !strings.Contains(rr.Body.String(), `"ok":false`) {
+			t.Errorf("unsafe remote URL was accepted %q: status=%d body=%s", remoteURL, rr.Code, rr.Body.String())
+		}
+		if got := gitQuickRun(t, s.Workspace, "remote"); got != "" {
+			t.Errorf("rejected remote URL %q changed remotes: %s", remoteURL, got)
+		}
+	}
+}
+
+// In shared mode a project remote URL comes from the administrator-registered
+// canonical remote. A workspace user must not be able to point the shared
+// remote at a local directory, an arbitrary scheme or an unregistered host.
+func TestSharedGitRemoteUsesRegisteredCanonicalRemoteOnly(t *testing.T) {
+	s := sharedLoginTestServer(t)
+	workspace := t.TempDir()
+	gitQuickRun(t, workspace, "init")
+	s.Workspace = workspace
+	ctx := context.Background()
+	project, err := s.Identity.ProjectByKey(ctx, s.Config.SharedProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, err := s.Identity.UserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := identity.Principal{UserID: alice.ID, Username: alice.Username, ProjectID: project.ID,
+		Permissions: map[string]bool{identity.PermissionGitWrite: true}}
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/git/status", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), sharedPrincipalContextKey{}, principal))
+		rr := httptest.NewRecorder()
+		s.gitStatus(rr, req)
+		return rr
+	}
+	// An unregistered remote is refused even when its transport is allowed.
+	unregistered := `{"action":"repair","repair":"add_remote","remote":"origin","remote_url":"https://evil.example.invalid/team/repo.git"}`
+	rr := post(unregistered)
+	if !strings.Contains(rr.Body.String(), `"ok":false`) {
+		t.Fatalf("unregistered canonical remote was accepted: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if got := gitQuickRun(t, workspace, "remote"); got != "" {
+		t.Fatalf("unregistered remote changed remotes: %s", got)
+	}
+	// After an administrator registers the canonical remote, the same request
+	// resolves to the registered URL and never to the requested one.
+	if err := s.Identity.UpsertCanonicalRemote(ctx, identity.CanonicalRemote{
+		ProjectID: project.ID, ID: "origin", URL: "https://git.example.invalid/team/repo.git",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	spoofed := `{"action":"repair","repair":"add_remote","remote":"origin","remote_url":"https://evil.example.invalid/team/repo.git"}`
+	rr = post(spoofed)
+	if !strings.Contains(rr.Body.String(), `"ok":true`) {
+		t.Fatalf("registered canonical remote was refused: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if got := gitQuickRun(t, workspace, "remote", "get-url", "origin"); got != "https://git.example.invalid/team/repo.git" {
+		t.Fatalf("shared remote URL=%q want the registered canonical remote", got)
 	}
 }

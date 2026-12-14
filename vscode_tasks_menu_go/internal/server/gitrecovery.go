@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"bletonfc/vscode_tasks_menu/internal/config"
 	"time"
 )
 
@@ -384,8 +385,23 @@ func (s *Server) gitRepairAction(ctx context.Context, req gitActionRequest) (str
 			return "", false, fmt.Errorf("invalid Git remote name %q", remote)
 		}
 		value := strings.TrimSpace(req.RemoteURL)
+		if s.Config.SharedServerEnabled {
+			// In shared mode the remote URL of a project comes from the
+			// administrator-registered canonical remote, never from the request.
+			registered, err := s.agentRegisteredCanonicalRemoteURL(ctx, remote)
+			if err != nil {
+				return "", false, err
+			}
+			value = registered
+		}
 		if value == "" || len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
 			return "", false, fmt.Errorf("valid remote URL is required")
+		}
+		// A registered remote must use an allowlisted transport. A local file
+		// path, an arbitrary URL scheme or a Git transport helper would let a
+		// caller point Git at a directory or run a user-supplied helper.
+		if err := config.ValidateCanonicalRemoteURL(value); err != nil {
+			return "", false, fmt.Errorf("remote URL is not allowed: %w", err)
 		}
 		return run(10*time.Second, "remote", "add", remote, value)
 	case "set_remote_url":
@@ -394,8 +410,21 @@ func (s *Server) gitRepairAction(ctx context.Context, req gitActionRequest) (str
 			return "", false, err
 		}
 		value := strings.TrimSpace(req.RemoteURL)
+		if s.Config.SharedServerEnabled {
+			// The URL of a project remote is administrator-registered, so a
+			// workspace user cannot repoint the shared remote.
+			registered, err := s.agentRegisteredCanonicalRemoteURL(ctx, remote)
+			if err != nil {
+				return "", false, err
+			}
+			value = registered
+		}
 		if value == "" || len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
 			return "", false, fmt.Errorf("valid remote URL is required")
+		}
+		// The same allowlisted transport applies when a remote URL changes.
+		if err := config.ValidateCanonicalRemoteURL(value); err != nil {
+			return "", false, fmt.Errorf("remote URL is not allowed: %w", err)
 		}
 		return run(10*time.Second, "remote", "set-url", remote, value)
 	case "trust_repository":

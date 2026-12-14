@@ -14,6 +14,11 @@ var (
 	ErrRunFenceUnavailable = errors.New("same-host run fence unavailable")
 )
 
+// ErrWorkspaceRegistryBusy means another daemon on this host already holds
+// the cross-process lease for the same registry file. The caller must not
+// retry the mutation blindly; the registry revision is unchanged.
+var ErrWorkspaceRegistryBusy = errors.New("workspace registry is owned by another daemon")
+
 // runFenceDigest derives a fixed, filename-safe identity from an exact run ID.
 // The raw run ID is never embedded in a lock filename.
 func runFenceDigest(runID string) string {

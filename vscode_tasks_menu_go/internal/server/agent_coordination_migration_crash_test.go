@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
+	"bletonfc/vscode_tasks_menu/internal/identity"
 )
 
 // TestCoordinationMigrationRecoversFromWriteFaults injects a failure at each
@@ -41,7 +43,7 @@ func TestCoordinationMigrationRecoversFromWriteFaults(t *testing.T) {
 			if err := os.Mkdir(blocked, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.agentCoordinationHub("user:alice"); err == nil {
+			if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err == nil {
 				t.Fatalf("%s write fault did not fail the migration", step)
 			}
 			if err := os.Remove(blocked); err != nil {
@@ -49,14 +51,14 @@ func TestCoordinationMigrationRecoversFromWriteFaults(t *testing.T) {
 			}
 			// A fresh call simulates a process restart. It must finish the
 			// pending marker and never create duplicate records.
-			if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+			if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 				t.Fatalf("restart after %s fault: %v", step, err)
 			}
 			marker, err := loadAgentCoordinationMigration(agentCoordinationMigrationPath(hubPath))
 			if err != nil || marker == nil || marker.Status != agentCoordinationMigrationComplete {
 				t.Fatalf("migration marker is not complete after %s fault: %+v %v", step, marker, err)
 			}
-			hub, err := s.agentCoordinationHub("user:alice")
+			hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,9 +87,9 @@ func TestCoordinationMigrationRecoversFromWriteFaults(t *testing.T) {
 // coordination.json alone is not accepted as completion evidence. A foreign or
 // unreadable journal without a valid marker is recomputed from the legacy file.
 func TestCoordinationMigrationDoesNotTrustHubExistence(t *testing.T) {
-	s, conversations, _, _ := agentLegacyCoordinationFixture(t)
+	s, conversations, _, legacyPath := agentLegacyCoordinationFixture(t)
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
-	if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+	if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(hubPath, []byte("{\"version\":2,\"owner_id\":\"user:bob\"}\n"), 0600); err != nil {
@@ -96,7 +98,7 @@ func TestCoordinationMigrationDoesNotTrustHubExistence(t *testing.T) {
 	if err := os.Remove(agentCoordinationMigrationPath(hubPath)); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := s.agentCoordinationHub("user:alice")
+	hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +118,7 @@ func TestUnmarkedJournalIsRepairedRecordByRecord(t *testing.T) {
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
 	// First create a correct journal, then simulate the older buggy migration:
 	// foreign records copied in, valid post-migration additions, no marker.
-	if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+	if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 		t.Fatal(err)
 	}
 	var state map[string]any
@@ -149,7 +151,7 @@ func TestUnmarkedJournalIsRepairedRecordByRecord(t *testing.T) {
 	if err := os.Remove(agentCoordinationMigrationPath(hubPath)); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := s.agentCoordinationHub("user:alice")
+	hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +236,7 @@ func TestUnmarkedJournalIsRepairedRecordByRecord(t *testing.T) {
 // opening the same owner hub at once migrate exactly once and never expose a
 // partially written journal.
 func TestConcurrentFirstMigrationKeepsSingleJournal(t *testing.T) {
-	s, conversations, _, _ := agentLegacyCoordinationFixture(t)
+	s, conversations, _, legacyPath := agentLegacyCoordinationFixture(t)
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
 	var wg sync.WaitGroup
 	results := make([]*agentrun.CoordinationHub, 2)
@@ -243,7 +245,7 @@ func TestConcurrentFirstMigrationKeepsSingleJournal(t *testing.T) {
 		wg.Add(1)
 		go func(index int) {
 			defer wg.Done()
-			results[index], errs[index] = s.agentCoordinationHub("user:alice")
+			results[index], errs[index] = directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 		}(i)
 	}
 	wg.Wait()
@@ -272,14 +274,14 @@ func TestConcurrentFirstMigrationKeepsSingleJournal(t *testing.T) {
 // and a migration on the same journal cannot interleave. The operation that
 // obtains the journal lock first completes before the other starts.
 func TestMigrationDoesNotOverwriteConcurrentHubUpdate(t *testing.T) {
-	s, conversations, _, _ := agentLegacyCoordinationFixture(t)
+	s, conversations, _, legacyPath := agentLegacyCoordinationFixture(t)
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
 	// Create the migrated journal first so a later migration call only
 	// verifies it, while the concurrent operation writes a new peer.
-	if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+	if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := s.agentCoordinationHub("user:alice")
+	hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +294,7 @@ func TestMigrationDoesNotOverwriteConcurrentHubUpdate(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		_, migrateErr = s.agentCoordinationHub("user:alice")
+		_, migrateErr = directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	}()
 	wg.Wait()
 	if updateErr != nil {
@@ -324,6 +326,7 @@ const (
 	coordinationProcessOwnerEnv     = "TASKDECK_COORDINATION_TEST_OWNER"
 	coordinationProcessMarkerEnv    = "TASKDECK_COORDINATION_TEST_MARKER"
 	coordinationProcessSharedEnv    = "TASKDECK_COORDINATION_TEST_SHARED"
+	coordinationProcessIdentityEnv = "TASKDECK_COORDINATION_TEST_IDENTITY"
 )
 
 // TestCoordinationMigrationHelperProcess is a helper process that opens an
@@ -334,8 +337,18 @@ func TestCoordinationMigrationHelperProcess(t *testing.T) {
 	}
 	s := &Server{Workspace: os.Getenv(coordinationProcessWorkspaceEnv), ConnectionSecrets: &mockAISecretStore{}}
 	s.Config.SharedServerEnabled = os.Getenv(coordinationProcessSharedEnv) == "1"
+	if s.Config.SharedServerEnabled {
+		store, err := identity.OpenSQLiteStore(context.Background(), os.Getenv(coordinationProcessIdentityEnv))
+		if err != nil { t.Fatal(err) }
+		defer store.Close()
+		s.Identity = store
+		s.Config.SharedProjectID = "fixture-project"
+	}
 	owner := os.Getenv(coordinationProcessOwnerEnv)
-	hub, err := s.agentCoordinationHub(owner)
+	privatePath, err := aiPrivatePath(s.Workspace)
+	if err != nil { t.Fatal(err) }
+	legacy := filepath.Join(filepath.Dir(privatePath), "agent-coordination-"+aiWorkspaceHash(s.Workspace), "coordination.json")
+	hub, err := directLegacyMigrationHub(t, s, legacy, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,11 +364,12 @@ func TestCoordinationMigrationHelperProcess(t *testing.T) {
 // processes opening the same owner journal cannot both migrate it or serve a
 // partially migrated journal.
 func TestConcurrentMigrationAcrossProcesses(t *testing.T) {
-	s, conversations, _, _ := agentLegacyCoordinationFixture(t)
+	s, conversations, _, legacyPath := agentLegacyCoordinationFixture(t)
 	env := append(os.Environ(),
 		coordinationProcessHelperEnv+"=1",
 		coordinationProcessWorkspaceEnv+"="+s.Workspace,
 		coordinationProcessSharedEnv+"=1",
+		coordinationProcessIdentityEnv+"="+filepath.Join(filepath.Dir(s.Workspace), "identity.db"),
 	)
 	type processCase struct {
 		owner  string
@@ -402,7 +416,7 @@ func TestConcurrentMigrationAcrossProcesses(t *testing.T) {
 		"user:alice": conversations["user:alice"].ID,
 		"user:bob":   conversations["user:bob"].ID,
 	} {
-		hub, err := s.agentCoordinationHub(owner)
+		hub, err := directLegacyMigrationHub(t, s, legacyPath, owner)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -435,9 +449,9 @@ func TestConcurrentMigrationAcrossProcesses(t *testing.T) {
 // valid event cursor, filters foreign events, and lets polling continue from
 // the old cursor without missing newly published events.
 func TestUnmarkedJournalRepairPreservesEventCursor(t *testing.T) {
-	s, _, groups, _ := agentLegacyCoordinationFixture(t)
+	s, _, groups, legacyPath := agentLegacyCoordinationFixture(t)
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
-	if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+	if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 		t.Fatal(err)
 	}
 	groupID := groups["user:alice"].ID
@@ -473,7 +487,7 @@ func TestUnmarkedJournalRepairPreservesEventCursor(t *testing.T) {
 	if err := os.Remove(agentCoordinationMigrationPath(hubPath)); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := s.agentCoordinationHub("user:alice")
+	hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,9 +529,9 @@ func TestUnmarkedJournalRepairPreservesEventCursor(t *testing.T) {
 // TestRepairMergesExistingQuarantine verifies that old quarantine records are
 // preserved and deduplicated when repair detects new unverified records.
 func TestRepairMergesExistingQuarantine(t *testing.T) {
-	s, _, _, _ := agentLegacyCoordinationFixture(t)
+	s, _, _, legacyPath := agentLegacyCoordinationFixture(t)
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
-	if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+	if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 		t.Fatal(err)
 	}
 	quarantinePath := agentCoordinationUnclaimedPath(hubPath)
@@ -558,7 +572,7 @@ func TestRepairMergesExistingQuarantine(t *testing.T) {
 	if err := os.Remove(agentCoordinationMigrationPath(hubPath)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.agentCoordinationHub("user:alice")
+	_, err = directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +586,7 @@ func TestRepairMergesExistingQuarantine(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(hubPath), "unclaimed.unmarked-backup.json")); err != nil {
 		t.Fatalf("quarantine backup missing: %v", err)
 	}
-	_, err = s.agentCoordinationHub("user:alice")
+	_, err = directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,57 +599,31 @@ func TestRepairMergesExistingQuarantine(t *testing.T) {
 	}
 }
 
-// TestModeSwitchReverifiesOwnership verifies that switching from single-user
-// to shared mode does not silently reuse a complete marker.
-func TestModeSwitchReverifiesOwnership(t *testing.T) {
+// TestModeSwitchDoesNotAutoImportLegacy verifies that shared mode uses a
+// separate scope and leaves old journals and migration markers unchanged.
+func TestModeSwitchDoesNotAutoImportLegacy(t *testing.T) {
 	s, conversations, groups, legacyPath := agentLegacyCoordinationFixture(t)
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
 	s.Config.SharedServerEnabled = false
 	singleHub, err := s.agentCoordinationHub("user:alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := singleHub.UpsertPeer(agentrun.Peer{ConversationID: conversations["user:alice"].ID, GroupID: groups["user:alice"].ID, Status: agentrun.PeerRunning, Summary: "added before mode switch"}); err != nil {
-		t.Fatal(err)
-	}
-	marker, err := loadAgentCoordinationMigration(agentCoordinationMigrationPath(hubPath))
-	if err != nil || marker == nil || marker.SharedMode {
-		t.Fatalf("single-user marker not recorded: %+v %v", marker, err)
-	}
+	if err != nil { t.Fatal(err) }
+	if _, err := singleHub.UpsertPeer(agentrun.Peer{ConversationID: conversations["user:alice"].ID, GroupID: groups["user:alice"].ID, Status: agentrun.PeerRunning, Summary: "added before mode switch"}); err != nil { t.Fatal(err) }
+	beforeHub, err := os.ReadFile(hubPath)
+	if err != nil { t.Fatal(err) }
+	beforeLegacy, err := os.ReadFile(legacyPath)
+	if err != nil { t.Fatal(err) }
+	beforeMarker, err := os.ReadFile(agentCoordinationMigrationPath(hubPath))
+	if err != nil { t.Fatal(err) }
 	s.Config.SharedServerEnabled = true
-	hub, err := s.agentCoordinationHub("user:alice")
-	if err != nil {
-		t.Fatal(err)
+	for _, owner := range []string{"user:alice", "user:bob"} {
+		hub, err := s.agentCoordinationHub(owner)
+		if err != nil { t.Fatal(err) }
+		peers, err := hub.Peers("")
+		if err != nil || len(peers) != 0 { t.Fatalf("shared %s imported prior peers: %+v %v", owner, peers, err) }
 	}
-	marker, err = loadAgentCoordinationMigration(agentCoordinationMigrationPath(hubPath))
-	if err != nil || marker == nil || !marker.SharedMode || marker.PolicyVersion != agentCoordinationMigrationPolicyVersion {
-		t.Fatalf("mode switch did not rebind policy: %+v %v", marker, err)
-	}
-	peers, err := hub.Peers("")
-	foundPostMigration := false
-	for _, peer := range peers {
-		if peer.ConversationID == conversations["user:alice"].ID && peer.Summary == "added before mode switch" {
-			foundPostMigration = true
-		}
-	}
-	if err != nil || !foundPostMigration {
-		t.Fatalf("mode switch lost valid peer added before switch: %+v %v", peers, err)
-	}
-	if _, err := os.Stat(legacyPath); err != nil {
-		t.Fatalf("legacy journal removed during mode switch: %v", err)
-	}
-	bobHub, err := s.agentCoordinationHub("user:bob")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bobContracts, err := bobHub.Contracts("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, contract := range bobContracts {
-		if contract.OwnerGroup == groups["user:alice"].ID {
-			t.Fatalf("Bob received Alice's contract after mode switch: %+v", contract)
-		}
+	for path, before := range map[string][]byte{hubPath: beforeHub, legacyPath: beforeLegacy, agentCoordinationMigrationPath(hubPath): beforeMarker} {
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(after, before) { t.Fatalf("old journal or marker changed at mode switch: %v", err) }
 	}
 }
 
@@ -664,7 +652,7 @@ func TestFirstMigrationBlocksReadersUntilJournalIsComplete(t *testing.T) {
 	<-lockAcquired
 
 	go func() {
-		hub, err := s.agentCoordinationHub("user:alice")
+		hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 		if err != nil {
 			readerErr <- err
 			return
@@ -711,9 +699,9 @@ func TestFirstMigrationBlocksReadersUntilJournalIsComplete(t *testing.T) {
 // TestEventOwnershipExplicitPrincipalWins verifies precedence and that an
 // unverified Actor cannot claim ownership of an event.
 func TestEventOwnershipExplicitPrincipalWins(t *testing.T) {
-	s, _, groups, _ := agentLegacyCoordinationFixture(t)
+	s, _, groups, legacyPath := agentLegacyCoordinationFixture(t)
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
-	if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+	if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 		t.Fatal(err)
 	}
 	var state map[string]any
@@ -741,7 +729,7 @@ func TestEventOwnershipExplicitPrincipalWins(t *testing.T) {
 	if err := os.Remove(agentCoordinationMigrationPath(hubPath)); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := s.agentCoordinationHub("user:alice")
+	hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -772,9 +760,9 @@ func TestEventOwnershipExplicitPrincipalWins(t *testing.T) {
 func TestV2RepairRecoversFromWriteFaults(t *testing.T) {
 	for _, step := range []string{"backup", "plan", "marker", "quarantine", "hub", "complete"} {
 		t.Run(step, func(t *testing.T) {
-			s, _, _, _ := agentLegacyCoordinationFixture(t)
+			s, _, _, legacyPath := agentLegacyCoordinationFixture(t)
 			hubPath := agentOwnerHubPath(t, s, "user:alice")
-			if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+			if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Remove(agentCoordinationMigrationPath(hubPath)); err != nil {
@@ -813,7 +801,7 @@ func TestV2RepairRecoversFromWriteFaults(t *testing.T) {
 			case "complete":
 				// Let the first repair finish, then corrupt only the final
 				// marker write by removing the plan after the hub is committed.
-				if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+				if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Remove(agentCoordinationRepairPlanPath(hubPath)); err != nil {
@@ -822,7 +810,7 @@ func TestV2RepairRecoversFromWriteFaults(t *testing.T) {
 				if err := os.WriteFile(agentCoordinationMigrationPath(hubPath), []byte(`{"version":1,"owner":"user:alice","legacy_sha256":"x","status":"preparing","source":"v2-repair","plan_sha256":"missing","shared_mode":true,"policy_version":4}`), 0600); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := s.agentCoordinationHub("user:alice"); err == nil {
+				if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err == nil {
 					t.Fatal("missing repair plan did not fail closed")
 				}
 				return
@@ -830,14 +818,14 @@ func TestV2RepairRecoversFromWriteFaults(t *testing.T) {
 			if err := os.Mkdir(blocked, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.agentCoordinationHub("user:alice"); err == nil {
+			if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err == nil {
 				t.Fatalf("%s fault did not fail the repair", step)
 			}
 			if err := os.Remove(blocked); err != nil {
 				t.Fatal(err)
 			}
 			// Restart must replay or rebuild and finish consistently.
-			if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+			if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 				t.Fatalf("restart after %s fault: %v", step, err)
 			}
 			marker, err := loadAgentCoordinationMigration(agentCoordinationMigrationPath(hubPath))
@@ -848,11 +836,11 @@ func TestV2RepairRecoversFromWriteFaults(t *testing.T) {
 				t.Fatalf("repair marker lost plan binding after %s fault: %+v", step, marker)
 			}
 			for i := 0; i < 2; i++ {
-				if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+				if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 					t.Fatalf("idempotent re-run %d after %s fault: %v", i, step, err)
 				}
 			}
-			hub, err := s.agentCoordinationHub("user:alice")
+			hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -871,9 +859,9 @@ func TestV2RepairRecoversFromWriteFaults(t *testing.T) {
 // TestPreparingRepairMarkerReplaysPlan verifies that a crash after a repair
 // marker is written replays from the durable plan, never from legacy.
 func TestPreparingRepairMarkerReplaysPlan(t *testing.T) {
-	s, conversations, groups, _ := agentLegacyCoordinationFixture(t)
+	s, conversations, groups, legacyPath := agentLegacyCoordinationFixture(t)
 	hubPath := agentOwnerHubPath(t, s, "user:alice")
-	hub, err := s.agentCoordinationHub("user:alice")
+	hub, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -884,7 +872,7 @@ func TestPreparingRepairMarkerReplaysPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TASKDECK_TEST_COORDINATION_FAULT_STEP", "repair-after-marker")
-	if _, err := s.agentCoordinationHub("user:alice"); err == nil {
+	if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err == nil {
 		t.Fatal("repair did not fail at the injected step")
 	}
 	t.Setenv("TASKDECK_TEST_COORDINATION_FAULT_STEP", "")
@@ -892,10 +880,10 @@ func TestPreparingRepairMarkerReplaysPlan(t *testing.T) {
 	if err != nil || marker == nil || marker.Status != agentCoordinationMigrationPreparing || marker.Source != agentCoordinationMigrationSourceV2Repair || marker.PlanSHA256 == "" {
 		t.Fatalf("preparing repair marker missing: %+v %v", marker, err)
 	}
-	if _, err := s.agentCoordinationHub("user:alice"); err != nil {
+	if _, err := directLegacyMigrationHub(t, s, legacyPath, "user:alice"); err != nil {
 		t.Fatalf("replay failed: %v", err)
 	}
-	hub, err = s.agentCoordinationHub("user:alice")
+	hub, err = directLegacyMigrationHub(t, s, legacyPath, "user:alice")
 	if err != nil {
 		t.Fatal(err)
 	}

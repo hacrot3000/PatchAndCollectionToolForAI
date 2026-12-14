@@ -41,6 +41,8 @@ SQLite identity **không thể chỉ đọc** với Shared Server hiện tại: 
 
 Root filesystem chỉ đọc bảo vệ bản cài mặc định, không phải chính sách chặn mọi binary hoặc đường dẫn do người dùng tự chọn: upstream cho phép `TASKDECK_APP_DIR` trỏ sang vị trí khác. Không coi thử ghi `/opt/taskdeck/current` thất bại là bằng chứng mọi lệnh tự cập nhật hay chạy binary riêng trong workspace bị chặn. Cần kiểm thử CLI trong môi trường disposable và tách executor khỏi daemon trước khi mở quyền shell không tin cậy.
 
+Đã kiểm thử cục bộ trên một container dùng một lần với các mount tương tự `taskdeck-projects.py`: `/workspace` ghi được; `/etc/taskdeck` và `/opt/taskdeck/current` từ chối ghi; root filesystem chỉ đọc; không mount Docker socket hoặc project thử thứ hai. Đây không chứng minh cô lập mạng hay ngăn người dùng chạy binary riêng; cũng không thay thế kiểm tra `docker inspect` trên server. `build --revision main` phân giải `main` tại thời điểm chạy; nên dùng SHA đã kiểm thử nếu cần kết quả lặp lại. Nếu build thất bại, luồng update không gọi bước thay container, nhưng vẫn cần kiểm tra trạng thái thực tế sau lỗi; không giả định rollback SQLite hoặc các tác dụng phụ Docker.
+
 `external-ini.py` là shim build-time: TaskDeck upstream gọi `chmod` trên INI khi load, nên chỉ bind mount INI cũ dưới `.vscode` vào chế độ read-only sẽ làm startup lỗi. Image này đọc INI 0600 từ đường dẫn ngoài workspace do host quản lý; shim dừng build nếu các đoạn mã upstream cần sửa đã đổi.
 
 ## Vận hành và nâng cấp
@@ -57,6 +59,8 @@ sudo python3 taskdeck-projects.py update --revision main --trusted-execution
 ```
 
 `sync` giữ nguyên container đang chạy nếu image và cấu hình không đổi, và khởi động lại container đã `stop` khi được chọn. Không tự xóa container, state hay thu hồi port của project biến mất khỏi thư mục; chạy `stop` trước khi di chuyển/xóa project. `update` build image trước rồi thay các container đủ điều kiện, giữ workspace, port và state. Có downtime ngắn và các terminal đang chạy có thể mất. Sao lưu `/var/lib/taskdeck-projects` và workspace trước khi nâng cấp; dừng các container để có bản sao SQLite nhất quán, hoặc dùng lệnh backup của TaskDeck. Không có rollback SQLite tự động. Không self-update trong container từ UI.
+
+Lưu ý: `build` và `update` là hai lần build độc lập; `update --revision main` phân giải lại `main` và có thể dùng commit khác lần build trước. Để thử và update cùng source, nhập cùng SHA đầy đủ đã duyệt cho cả hai lệnh. Build thành công không tự chứng minh container đang chạy image đó; đối chiếu image ID của từng container sau update. Lỗi khi thay một container có thể khiến các project ở trạng thái khác nhau; kiểm tra từng project, không mặc định rollback.
 
 Trước khi mở cổng ra ngoài, kiểm tra login bằng hai user có role khác nhau, xác nhận request ẩn danh không truy cập được workspace, thử ghi project và xác nhận `docker inspect` báo rootfs read-only và mount `/etc/taskdeck` có `RW=false`. Kiểm tra không có mount project khác và lịch sử còn sau khi recreate. Các project thuộc nhóm tin cậy khác nhau nên dùng hostname và chứng chỉ riêng: trình duyệt không cô lập cookie theo port. Chỉ dùng `config --all` với cùng hostname nếu các project cùng nhóm tin cậy. Healthcheck chỉ xác nhận daemon phản hồi qua loopback; không thay thế các bước trên.
 

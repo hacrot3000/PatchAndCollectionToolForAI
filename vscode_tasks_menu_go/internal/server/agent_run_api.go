@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
@@ -28,11 +29,21 @@ type ownerBoundRunExecutor struct {
 }
 
 func (e ownerBoundRunExecutor) Execute(ctx context.Context, spec agentchat.RunSpec, history []agentchat.HistoryItem, sink agentchat.EventSink) error {
-	if e.server!=nil&&e.server.Config.SharedServerEnabled {
-  var err error
-  ctx,err=e.server.agentRunExecutionContext(ctx,e.owner);if err!=nil{return err}
- }
- return e.base.Execute(agentrun.WithPrincipalOwner(ctx, e.owner), spec, history, sink)
+	if e.server != nil && e.server.Config.SharedServerEnabled {
+		var err error
+		ctx, err = e.server.agentRunExecutionContext(ctx, e.owner)
+		if err != nil {
+			return err
+		}
+		registry, err := e.server.agentWorkspaceRegistryForOwner(e.owner)
+		if err != nil {
+			return err
+		}
+		if _, err := e.server.agentResolveLiveWorkspaceBinding(ctx, spec, e.owner, registry); err != nil {
+			return err
+		}
+	}
+	return e.base.Execute(agentrun.WithPrincipalOwner(ctx, e.owner), spec, history, sink)
 }
 
 func (e ownerBoundRunExecutor) Cancel(ctx context.Context, spec agentchat.RunSpec) error {
@@ -162,7 +173,7 @@ func (s *Server) agentRunAPIWithCreationPolicy(w http.ResponseWriter,r *http.Req
 		http.Error(w, "invalid immutable run binding", 400)
 		return
 	}
-	ownerWorkspaceID, err := agentrun.WorkspaceID(s.Workspace)
+	ownerWorkspaceID, err := agentrun.WorkspaceID(s.agentOwnerWorkspace())
 	if err != nil || request.Spec.OwnerWorkspaceID != ownerWorkspaceID {
 		http.Error(w, "run owner workspace mismatch", 403)
 		return
@@ -177,7 +188,7 @@ func (s *Server) agentRunAPIWithCreationPolicy(w http.ResponseWriter,r *http.Req
 		http.Error(w, "conversation not found for owner workspace", 404)
 		return
 	}
-	project, err := patchtool.ReadProjectIdentity(s.Workspace)
+	project, err := patchtool.ReadProjectIdentity(s.agentOwnerWorkspace())
 	if err != nil || project.ID != session.ProjectID {
 		http.Error(w, "conversation project identity mismatch", 409)
 		return
@@ -247,7 +258,14 @@ func (s *Server) agentWorkspaceRegistryForOwner(owner string) (*agentrun.Workspa
 		return nil, err
 	}
 	scope,err:=s.agentProviderProjectScope();if err!=nil{return nil,err}
-	return agentrun.NewWorkspaceRegistry(filepath.Join(filepath.Dir(privatePath), "agent-workspaces-"+scope+"-"+aiOwnerHash(owner)+".json"), ownerWorkspace)
+	path := filepath.Join(filepath.Dir(privatePath), "agent-workspaces-"+scope+"-"+aiOwnerHash(owner)+".json")
+	if s.Config.SharedServerEnabled {
+		// A shared multi-source registry never falls back to the owner root,
+		// so a missing execution workspace is refused instead of silently
+		// resolving to the primary workspace.
+		return agentrun.NewStrictWorkspaceRegistry(path, ownerWorkspace)
+	}
+	return agentrun.NewWorkspaceRegistry(path, ownerWorkspace)
 }
 
 func (s *Server) agentRunItemAPI(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +273,19 @@ func (s *Server) agentRunItemAPI(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/agent/runs/")
 	if path == "worktrees" {
 		s.agentRunWorktreeAPI(w, r, owner)
+		return
+	}
+	if path == "canonical-remotes" {
+		s.agentCanonicalRemoteAPI(w, r)
+		return
+	}
+	if path == "workspaces" {
+		s.agentWorkspaceListAPI(w, r)
+		return
+	}
+	if strings.HasPrefix(path, "workspaces/") {
+		r.URL.Path = "/api/agent/workspaces/" + strings.TrimPrefix(path, "workspaces/")
+		s.agentWorkspaceItemAPI(w, r)
 		return
 	}
 	segments := strings.Split(path, "/")
@@ -478,11 +509,324 @@ func (s *Server) agentRunWorktreeAPI(w http.ResponseWriter, r *http.Request, own
 		return
 	}
 	target := filepath.Join(worktreeRoot, request.RunID)
-	binding, err := registry.CreateDetached(r.Context(), target, project.ID, request.ConversationID, request.RunID, request.ProviderID+"@"+request.ProviderConfigVersion, request.PermissionScope)
+	// The create intent is persisted with the binding row in one write, so a
+	// recorded create intent always matches a registered worktree.
+	createIntent := agentrun.IntentRecord{
+		IntentID: request.RunID, WorkspaceID: "", IdempotencyKey: request.RunID,
+		Kind: "create", State: "recorded",
+	}
+	binding, err := registry.CreateDetached(r.Context(), target, project.ID, request.ConversationID, request.RunID, request.ProviderID+"@"+request.ProviderConfigVersion, request.PermissionScope, createIntent)
+	if err == nil && s.Config.SharedServerEnabled {
+		principal, ok := PrincipalFromContext(r.Context())
+		if !ok || owner != agentrun.OwnerScopeForPrincipal(principal) {
+			err = errors.New("authenticated worktree owner mismatch")
+		} else {
+			_, err = registry.BindIdentityProject(project.ID, principal.ProjectID, owner)
+		}
+	}
 	if err != nil {
 		http.Error(w, "cannot create authorized detached worktree", 409)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{"workspace_id": binding.ExecutionWorkspaceID, "run_id": binding.RunID, "base_head": binding.BaseHEAD, "lifecycle_status": binding.LifecycleStatus})
+}
+
+
+// agentWorkspaceListAPI serves the bounded, scope-filtered workspace listing
+// and records the workspace create, rebind or archive intents. The owner scope
+// comes from the authenticated request context, never from a query parameter
+// or a request body, so a caller cannot widen the scope it may see.
+func (s *Server) agentWorkspaceListAPI(w http.ResponseWriter, r *http.Request) {
+	owner := aiPlanOwner(r)
+	if r.Method == http.MethodPost {
+		s.agentWorkspaceMutationAPI(w, r, owner)
+		return
+	}
+	if !s.requireSharedActionPermission(w, r, identity.PermissionSettingsRead, "agent.workspace.list", "agent_workspaces") {
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	registry, err := s.agentWorkspaceRegistryForOwner(owner)
+	if err != nil {
+		http.Error(w, "workspace registry unavailable", 503)
+		return
+	}
+	request := agentrun.WorkspaceListRequest{}
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		offset, parseErr := strconv.Atoi(raw)
+		if parseErr != nil {
+			http.Error(w, "invalid workspace list offset", 400)
+			return
+		}
+		request.Offset = offset
+	}
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		limit, parseErr := strconv.Atoi(raw)
+		if parseErr != nil {
+			http.Error(w, "invalid workspace list limit", 400)
+			return
+		}
+		request.Limit = limit
+	}
+	page, err := registry.ListWorkspaces(request, owner)
+	if err != nil {
+		http.Error(w, "invalid workspace list request", 400)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"workspaces": page.Workspaces, "offset": page.Offset, "limit": page.Limit, "total": page.Total, "has_more": page.HasMore, "revision": page.Revision})
+}
+
+// agentWorkspaceItemAPI serves one workspace record in the client-safe view
+// and reconciles it against the current registry state. A record outside the
+// caller's scope is reported as unknown so the caller cannot probe for
+// another owner's workspace identifiers.
+func (s *Server) agentWorkspaceItemAPI(w http.ResponseWriter, r *http.Request) {
+	owner := aiPlanOwner(r)
+	id := strings.TrimPrefix(r.URL.Path, "/api/agent/workspaces/")
+	id = strings.TrimPrefix(id, "/api/agent/runs/workspaces/")
+	if id == "" || strings.Contains(id, "/") {
+		http.Error(w, "invalid workspace ID", 400)
+		return
+	}
+	if r.Method == http.MethodPost {
+		s.agentWorkspaceReconcileAPI(w, r, owner, id)
+		return
+	}
+	if !s.requireSharedActionPermission(w, r, identity.PermissionSettingsRead, "agent.workspace.inspect", id) {
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	registry, err := s.agentWorkspaceRegistryForOwner(owner)
+	if err != nil {
+		http.Error(w, "workspace registry unavailable", 503)
+		return
+	}
+	view, err := registry.InspectWorkspace(id, owner)
+	if err != nil {
+		http.Error(w, "workspace not found", 404)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"workspace": view})
+}
+
+// agentWorkspaceReconcileAPI re-reads the registry and reports whether one
+// workspace record is still consistent with its repository and project. A
+// drifted record is reported, never silently repaired.
+func (s *Server) agentWorkspaceReconcileAPI(w http.ResponseWriter, r *http.Request, owner, workspaceID string) {
+	if !s.requireSharedActionPermission(w, r, identity.PermissionSettingsRead, "agent.workspace.reconcile", workspaceID) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	registry, err := s.agentWorkspaceRegistryForOwner(owner)
+	if err != nil {
+		http.Error(w, "workspace registry unavailable", 503)
+		return
+	}
+	state, err := registry.State()
+	if err != nil {
+		http.Error(w, "workspace registry unavailable", 503)
+		return
+	}
+	view, err := registry.InspectWorkspace(workspaceID, owner)
+	if err != nil {
+		s.auditSharedResult(r, "agent.workspace.reconcile", "agent_workspace", workspaceID, "denied", map[string]any{"reason": "unknown_workspace"})
+		http.Error(w, "workspace not found", 404)
+		return
+	}
+	repositoryFound := false
+	for _, repository := range state.Repositories {
+		if repository.RepositoryID == view.RepositoryID && !repository.Tombstoned {
+			repositoryFound = true
+			break
+		}
+	}
+	if !repositoryFound {
+		s.auditSharedResult(r, "agent.workspace.reconcile", "agent_workspace", workspaceID, "denied", map[string]any{"reason": "repository_missing"})
+		http.Error(w, "workspace record is inconsistent with its repository", 409)
+		return
+	}
+	s.auditSharedResult(r, "agent.workspace.reconcile", "agent_workspace", workspaceID, "success", map[string]any{"lifecycle_status": view.LifecycleStatus, "revision": view.Revision})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"workspace": view, "registry_revision": state.Revision})
+}
+
+// agentWorkspaceMutationAPI records a workspace create, rebind or archive
+// intent through the versioned registry path. The request is audited before
+// the mutation and the decision is audited after it, so a denied or failed
+// mutation still leaves an auditable trail.
+func (s *Server) agentWorkspaceMutationAPI(w http.ResponseWriter, r *http.Request, owner string) {
+	// Record the authenticated request attempt before permission or payload
+	// decisions; a denied mutation must not disappear from the audit trail.
+	s.auditSharedResult(r, "agent.workspace.mutate.requested", "agent_workspace", "", "attempted", map[string]any{"owner_scope": owner})
+	if !s.requireSharedActionPermission(w, r, identity.PermissionSettingsWrite, "agent.workspace.mutate", "agent_workspaces") {
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	var request struct {
+		IntentID         string   `json:"intent_id"`
+		WorkspaceID      string   `json:"workspace_id"`
+		IdempotencyKey   string   `json:"idempotency_key"`
+		Kind             string   `json:"kind"`
+		ExpectedRevision uint64   `json:"expected_revision"`
+		RunID            string   `json:"run_id"`
+		ConversationID   string   `json:"conversation_id"`
+		ProviderID       string   `json:"provider_id"`
+		ModelID          string   `json:"model_id"`
+		ProviderVersion  string   `json:"provider_config_version"`
+		PermissionScope  []string `json:"permission_scope"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&request); err != nil {
+		http.Error(w, "invalid workspace mutation", 400)
+		return
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		http.Error(w, "exactly one workspace mutation object required", 400)
+		return
+	}
+	switch request.Kind {
+	case "rebind", "archive":
+	default:
+		http.Error(w, "unsupported workspace mutation kind", 400)
+		return
+	}
+	if request.IntentID == "" || request.IdempotencyKey == "" || len(request.IntentID) > 64 || len(request.IdempotencyKey) > 64 {
+		http.Error(w, "workspace mutation identifiers are incomplete", 400)
+		return
+	}
+	registry, err := s.agentWorkspaceRegistryForOwner(owner)
+	if err != nil {
+		http.Error(w, "workspace registry unavailable", 503)
+		return
+	}
+	s.auditSharedResult(r, "agent.workspace.mutate.requested", "agent_workspace", request.IntentID, "attempted", map[string]any{"kind": request.Kind, "workspace_id": request.WorkspaceID})
+	state, err := registry.State()
+	if err != nil {
+		s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "registry_unavailable"})
+		http.Error(w, "workspace registry unavailable", 503)
+		return
+	}
+	if request.ExpectedRevision != 0 && request.ExpectedRevision != state.Revision {
+		s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "revision_mismatch"})
+		http.Error(w, "workspace registry revision changed", 409)
+		return
+	}
+	var updated agentrun.RegistryState
+	workspaceID := request.WorkspaceID
+	if workspaceID == "" {
+		workspaceID = request.IntentID
+	}
+	if request.Kind == "archive" {
+		updated, err = registry.ArchiveWorkspace(state.Revision, workspaceID, agentrun.IntentRecord{
+			IntentID: request.IntentID, WorkspaceID: workspaceID,
+			IdempotencyKey: request.IdempotencyKey, Kind: "archive", State: "recorded",
+		})
+		if err != nil {
+			s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "archive_rejected"})
+			http.Error(w, "workspace archive rejected", 409)
+			return
+		}
+	}
+	if request.Kind == "rebind" {
+		// A rebind re-points the workspace at a new detached worktree of the
+		// same owner repository. The provider and model come from the
+		// authenticated owner registry, never from the request body.
+		if request.RunID == "" || request.ConversationID == "" || request.ProviderID == "" || request.ModelID == "" || request.ProviderVersion == "" || len(request.PermissionScope) == 0 {
+			s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "rebind_binding_incomplete"})
+			http.Error(w, "workspace rebind binding is incomplete", 400)
+			return
+		}
+		// The workspace being rebound must belong to this owner scope.
+		if _, targetErr := registry.RebindTarget(workspaceID, owner); targetErr != nil {
+			s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "workspace_not_owned"})
+			http.Error(w, "workspace not found for owner", 404)
+			return
+		}
+		store, storeErr := s.agentChatStore()
+		if storeErr != nil {
+			http.Error(w, "Agent conversation store unavailable", 500)
+			return
+		}
+		session, sessionErr := store.Get(request.ConversationID, owner)
+		if sessionErr != nil {
+			s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "conversation_not_owned"})
+			http.Error(w, "conversation not found for owner", 404)
+			return
+		}
+		providers, providersErr := s.agentChatProviders()
+		if providersErr != nil {
+			http.Error(w, "owner provider registry unavailable", 503)
+			return
+		}
+		provider, providerErr := providers.Get(owner, request.ProviderID)
+		if providerErr != nil {
+			s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "provider_not_configured"})
+			http.Error(w, "provider is not configured in owner workspace", 400)
+			return
+		}
+		model, modelOk := provider.FindModel(request.ModelID)
+		if !modelOk || agentchat.RunProviderConfigVersion(provider, model) != request.ProviderVersion {
+			s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "provider_model_unavailable"})
+			http.Error(w, "provider model/config version is unavailable", 409)
+			return
+		}
+		ownerWorkspace := s.agentOwnerWorkspace()
+		privatePath, privateErr := aiPrivatePath(ownerWorkspace)
+		if privateErr != nil {
+			http.Error(w, "private state directory unavailable", 500)
+			return
+		}
+		scope, scopeErr := s.agentProviderProjectScope()
+		if scopeErr != nil {
+			http.Error(w, "project scope unavailable", 503)
+			return
+		}
+		worktreeRoot := filepath.Join(filepath.Dir(privatePath), "agent-worktrees-"+scope+"-"+aiOwnerHash(owner))
+		if err := os.MkdirAll(worktreeRoot, 0700); err != nil {
+			http.Error(w, "worktree storage unavailable", 500)
+			return
+		}
+		project, projectErr := patchtool.ReadProjectIdentity(ownerWorkspace)
+		if projectErr != nil || project.ID != session.ProjectID {
+			s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "owner_project_identity_unavailable"})
+			http.Error(w, "owner project identity unavailable", 409)
+			return
+		}
+		target := filepath.Join(worktreeRoot, request.RunID+"-rebind-"+request.IntentID)
+		// The intent is persisted in the same compare-and-swap mutation as the
+		// binding change, so a rejected rebind never leaves a recorded intent.
+		rebindIntent := agentrun.IntentRecord{
+			IntentID: request.IntentID, WorkspaceID: workspaceID,
+			IdempotencyKey: request.IdempotencyKey, Kind: request.Kind, State: "recorded",
+		}
+		rebound, rebindState, rebindErr := registry.RebindDetached(r.Context(), state.Revision, workspaceID, target, project.ID, request.ConversationID, request.RunID, request.ProviderID+"@"+request.ProviderVersion, request.PermissionScope, rebindIntent)
+		if rebindErr != nil {
+			s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "denied", map[string]any{"reason": "rebind_rejected"})
+			http.Error(w, "workspace rebind rejected", 409)
+			return
+		}
+		updated = rebindState
+		workspaceID = rebound.ExecutionWorkspaceID
+	}
+	s.auditSharedResult(r, "agent.workspace.mutate", "agent_workspace", request.IntentID, "success", map[string]any{"kind": request.Kind, "workspace_id": workspaceID, "revision": updated.Revision})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, map[string]any{"intent_id": request.IntentID, "workspace_id": workspaceID, "kind": request.Kind, "revision": updated.Revision})
 }

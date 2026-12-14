@@ -1,12 +1,16 @@
 package agentrun
 
 import (
+	"encoding/json"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"bletonfc/vscode_tasks_menu/internal/identity"
+	"bletonfc/vscode_tasks_menu/internal/agentchat"
 
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
@@ -126,5 +130,708 @@ func TestWorkspaceRegistryRejectsUnrelatedDirectory(t *testing.T) {
 	}
 	if _, err := registry.Register(context.Background(), outside, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"}); err == nil {
 		t.Fatal("unrelated workspace was registered")
+	}
+}
+
+func TestIdentityMappingTableV1RowCount(t *testing.T) {
+	table := IdentityMappingTableV1()
+	if table.Version != IdentityMappingTableVersion || len(table.Rows) != 10 {
+		t.Fatalf("mapping table: version=%d rows=%d", table.Version, len(table.Rows))
+	}
+}
+
+func TestInventoryOwnerWorkspaceMatchesNativeIdentity(t *testing.T) {
+	owner, _, projectID := makeTestWorktree(t)
+	inventory, err := InventoryOwnerWorkspace(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inventory.NativeProjectID != projectID || inventory.OwnerWorkspacePathID == "" {
+		t.Fatalf("inventory mismatch: %+v want project %q", inventory, projectID)
+	}
+}
+
+func TestRegistrySchemaRejectsForeignKeyAndDuplicate(t *testing.T) {
+	reg := &workspaceRegistryFile{Version: 1, SchemaVersion: WorkspaceRegistrySchemaVersion}
+	reg.Repositories = append(reg.Repositories, RepositoryRecord{RepositoryID: "repo-1", ProjectID: "project-missing"})
+	if err := validateRegistrySchema(reg); err == nil {
+		t.Fatal("repository with unknown project was accepted")
+	}
+	reg = &workspaceRegistryFile{Version: 1, SchemaVersion: WorkspaceRegistrySchemaVersion}
+	reg.Projects = append(reg.Projects, ProjectRecord{ProjectID: "project-1"})
+	reg.Projects = append(reg.Projects, ProjectRecord{ProjectID: "project-1"})
+	if err := validateRegistrySchema(reg); err == nil {
+		t.Fatal("duplicate project record was accepted")
+	}
+}
+
+func TestRegistrySchemaRejectsDuplicateIntentIdempotencyKey(t *testing.T) {
+	reg := &workspaceRegistryFile{Version: 1, SchemaVersion: WorkspaceRegistrySchemaVersion}
+	reg.Projects = append(reg.Projects, ProjectRecord{ProjectID: "project-1"})
+	reg.Repositories = append(reg.Repositories, RepositoryRecord{RepositoryID: "repo-1", ProjectID: "project-1"})
+	reg.Workspaces = append(reg.Workspaces, WorkspaceRecord{WorkspaceID: "ws-1", RepositoryID: "repo-1"})
+	reg.Intents = append(reg.Intents,
+		IntentRecord{IntentID: "intent-1", WorkspaceID: "ws-1", IdempotencyKey: "key-1"},
+		IntentRecord{IntentID: "intent-2", WorkspaceID: "ws-1", IdempotencyKey: "key-1"})
+	if err := validateRegistrySchema(reg); err == nil {
+		t.Fatal("duplicate intent idempotency key was accepted")
+	}
+}
+
+func TestRegistryUpdateEnforcesRevisionCASAndMonotonicGeneration(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := registry.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Revision != 0 {
+		t.Fatalf("unexpected initial revision: %d", state.Revision)
+	}
+	if _, err := registry.Update(state.Revision, func(s *RegistryState) error {
+		return errors.New("stale writer")
+	}); err == nil {
+		t.Fatal("stale revision was accepted")
+	}
+	updated, err := registry.Update(state.Revision, func(s *RegistryState) error {
+		s.Intents = append(s.Intents, IntentRecord{IntentID: "intent-1", WorkspaceID: s.Workspaces[0].WorkspaceID, IdempotencyKey: "key-1"})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Revision != state.Revision+1 {
+		t.Fatalf("revision did not advance: %d", updated.Revision)
+	}
+	if updated.Generation <= state.Generation {
+		t.Fatalf("generation did not advance: %d -> %d", state.Generation, updated.Generation)
+	}
+	if _, err := registry.Update(state.Revision, func(s *RegistryState) error { return nil }); err == nil {
+		t.Fatal("stale revision was accepted after an update")
+	}
+}
+
+func TestRegistryTombstoneRetiresWorkspaceWithoutDeletingHistory(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := registry.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := registry.TombstoneWorkspace(state.Revision, binding.ExecutionWorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, record := range updated.Workspaces {
+		if record.WorkspaceID != binding.ExecutionWorkspaceID {
+			continue
+		}
+		found = true
+		if !record.Tombstoned || record.LifecycleStatus != "archived" {
+			t.Fatalf("workspace record was not retired: %+v", record)
+		}
+		if record.Revision < 2 {
+			t.Fatalf("workspace revision did not advance: %d", record.Revision)
+		}
+	}
+	if !found {
+		t.Fatal("retired workspace record was deleted instead of tombstoned")
+	}
+}
+
+
+func TestArchiveWorkspaceAtomicallyPersistsIntentAndTombstone(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := registry.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := registry.ArchiveWorkspace(state.Revision, binding.ExecutionWorkspaceID, IntentRecord{
+		IntentID: "intent-archive-atomic", WorkspaceID: binding.ExecutionWorkspaceID,
+		IdempotencyKey: "key-archive-atomic", Kind: "archive", State: "recorded",
+	})
+	if err != nil {
+		t.Fatalf("atomic archive failed: %v", err)
+	}
+	intentFound, recordRetired := false, false
+	for _, intent := range archived.Intents {
+		if intent.IntentID == "intent-archive-atomic" && intent.WorkspaceID == binding.ExecutionWorkspaceID {
+			intentFound = true
+		}
+	}
+	for _, record := range archived.Workspaces {
+		if record.WorkspaceID == binding.ExecutionWorkspaceID {
+			recordRetired = record.Tombstoned && record.LifecycleStatus == "archived"
+		}
+	}
+	if !intentFound || !recordRetired {
+		t.Fatalf("atomic archive state incomplete: intent=%t retired=%t", intentFound, recordRetired)
+	}
+	if _, err := registry.ArchiveWorkspace(archived.Revision, binding.ExecutionWorkspaceID, IntentRecord{
+		IntentID: "intent-archive-again", WorkspaceID: binding.ExecutionWorkspaceID,
+		IdempotencyKey: "key-archive-again", Kind: "archive", State: "recorded",
+	}); err == nil {
+		t.Fatal("archive of an already retired workspace was accepted")
+	}
+}
+func TestRegistryIntentIdempotencyScopeIsPerWorkspace(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := registry.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := registry.RecordIntent(state.Revision, IntentRecord{
+		IntentID: "intent-1", WorkspaceID: binding.ExecutionWorkspaceID,
+		IdempotencyKey: "key-1", Kind: "create_worktree", State: "recorded",
+	})
+	if err != nil {
+		t.Fatalf("first intent was rejected: %v", err)
+	}
+	if len(updated.Intents) != 1 {
+		t.Fatalf("unexpected intent count: %d", len(updated.Intents))
+	}
+	// The same idempotency key in the same workspace is a repeated request.
+	if _, err := registry.RecordIntent(updated.Revision, IntentRecord{
+		IntentID: "intent-2", WorkspaceID: binding.ExecutionWorkspaceID,
+		IdempotencyKey: "key-1", Kind: "create_worktree", State: "recorded",
+	}); err == nil {
+		t.Fatal("repeated idempotency key in the same workspace was accepted")
+	}
+	// The same key in a different workspace scope is a different request.
+	other, err := registry.RecordIntent(updated.Revision, IntentRecord{
+		IntentID: "intent-3", WorkspaceID: binding.OwnerWorkspaceID,
+		IdempotencyKey: "key-1", Kind: "create_worktree", State: "recorded",
+	})
+	if err != nil {
+		t.Fatalf("idempotency key was not scoped per workspace: %v", err)
+	}
+	if len(other.Intents) != 2 {
+		t.Fatalf("intent count after scoped key: %d", len(other.Intents))
+	}
+}
+
+func TestRegistryLeaseLifecycleReleasesWithoutDeletingHistory(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := registry.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	withOperation, err := registry.RecordOperation(state.Revision, OperationRecord{
+		OperationID: "operation-1", WorkspaceID: binding.ExecutionWorkspaceID,
+		Kind: "worktree_create", State: "active",
+	})
+	if err != nil {
+		t.Fatalf("operation was rejected: %v", err)
+	}
+	withLease, err := registry.RecordLease(withOperation.Revision, LeaseRecord{
+		LeaseID: "lease-1", OperationID: "operation-1", Holder: "holder-1", State: "held",
+	})
+	if err != nil {
+		t.Fatalf("lease was rejected: %v", err)
+	}
+	released, err := registry.ReleaseLease(withLease.Revision, "lease-1")
+	if err != nil {
+		t.Fatalf("lease release failed: %v", err)
+	}
+	found := false
+	for _, record := range released.Leases {
+		if record.LeaseID != "lease-1" {
+			continue
+		}
+		found = true
+		if !record.Tombstoned || record.State != "released" {
+			t.Fatalf("lease was not released: %+v", record)
+		}
+	}
+	if !found {
+		t.Fatal("released lease was deleted instead of tombstoned")
+	}
+	if _, err := registry.ReleaseLease(released.Revision, "lease-1"); err == nil {
+		t.Fatal("releasing an already released lease was accepted")
+	}
+	if _, err := registry.ReleaseLease(released.Revision, "lease-unknown"); err == nil {
+		t.Fatal("releasing an unknown lease was accepted")
+	}
+}
+
+func TestRegistryRecoversFromDamagedFileWithoutLosingEvidence(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registryPath := filepath.Join(t.TempDir(), "registry", "workspaces.json")
+	registry, err := NewWorkspaceRegistry(registryPath, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A schema upgrade keeps the pre-upgrade copy, which is the recovery source.
+	state, err := registry.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Update(state.Revision, func(s *RegistryState) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	damaged := []byte("{\"version\":1,\"entries\":[")
+	if err := os.WriteFile(registryPath, damaged, 0600); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := registry.State()
+	if err != nil {
+		t.Fatalf("registry did not recover from the backup copy: %v", err)
+	}
+	if len(recovered.Workspaces) == 0 {
+		t.Fatalf("recovered registry lost its workspace records: %+v", recovered.Workspaces)
+	}
+	restored := false
+	for _, record := range recovered.Workspaces {
+		if record.WorkspaceID != binding.ExecutionWorkspaceID {
+			continue
+		}
+		restored = true
+	}
+	if !restored {
+		t.Fatalf("recovered registry lost the execution workspace: %+v", recovered.Workspaces)
+	}
+	quarantined, err := os.ReadFile(registryPath + ".damaged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(quarantined) != string(damaged) {
+		t.Fatalf("damaged evidence was not preserved: %q", quarantined)
+	}
+}
+
+func TestRebindWorkspaceMovesBindingAndKeepsHistory(t *testing.T) {
+	owner, child, nativeProjectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, nativeProjectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second worktree of the same owner repository is the rebind target.
+	target := filepath.Join(t.TempDir(), "child-2")
+	gitTest(t, owner, "worktree", "add", "--detach", "--", target, "HEAD")
+	if _, err := patchtool.EnsureProjectIdentity(target); err != nil {
+		t.Fatal(err)
+	}
+	state, err := registry.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebound, updated, err := registry.RebindWorkspace(context.Background(), state.Revision, binding.ExecutionWorkspaceID, target, "conversation-2", "run-2", "provider-config-2", []string{"files.read"})
+	if err != nil {
+		t.Fatalf("rebind was rejected: %v", err)
+	}
+	if rebound.WorktreePath != target {
+		t.Fatalf("rebind did not move the binding: %+v", rebound)
+	}
+	if updated.Revision <= state.Revision {
+		t.Fatalf("rebind did not advance the registry revision: %d", updated.Revision)
+	}
+	// The old workspace is retired in place and the new one is registered.
+	oldRetired := false
+	newActive := false
+	for _, record := range updated.Workspaces {
+		if record.WorkspaceID == binding.ExecutionWorkspaceID {
+			oldRetired = record.Tombstoned && record.LifecycleStatus == "rebound"
+		}
+		if record.WorkspaceID == rebound.ExecutionWorkspaceID {
+			newActive = !record.Tombstoned && record.LifecycleStatus == "active"
+		}
+	}
+	if !oldRetired {
+		t.Fatal("rebind did not retire the old workspace record")
+	}
+	if !newActive {
+		t.Fatal("rebind did not register the new workspace record")
+	}
+	// The new binding resolves, the old one does not.
+	if _, err := registry.Resolve(context.Background(), rebound.ExecutionWorkspaceID, "conversation-2", "run-2", nativeProjectID); err != nil {
+		t.Fatalf("rebound workspace did not resolve: %v", err)
+	}
+	if _, err := registry.Resolve(context.Background(), binding.ExecutionWorkspaceID, "conversation-1", "run-1", nativeProjectID); err == nil {
+		t.Fatal("retired workspace still resolved")
+	}
+	// A rebind of an unknown workspace is refused.
+	if _, _, err := registry.RebindWorkspace(context.Background(), updated.Revision, "unknown-workspace", target, "conversation-3", "run-3", "provider-config-3", []string{"files.read"}); err == nil {
+		t.Fatal("rebind of an unknown workspace was accepted")
+	}
+	// A stale revision is refused.
+	if _, _, err := registry.RebindWorkspace(context.Background(), state.Revision, binding.ExecutionWorkspaceID, target, "conversation-4", "run-4", "provider-config-4", []string{"files.read"}); err == nil {
+		t.Fatal("stale rebind revision was accepted")
+	}
+	// A target outside the owner repository is refused.
+	outside := t.TempDir()
+	if _, _, err := registry.RebindWorkspace(context.Background(), updated.Revision, binding.ExecutionWorkspaceID, outside, "conversation-5", "run-5", "provider-config-5", []string{"files.read"}); err == nil {
+		t.Fatal("rebind to a foreign directory was accepted")
+	}
+}
+
+func TestWorkspaceListingIsScopedBoundedAndClientSafe(t *testing.T) {
+	owner, child, nativeProjectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, nativeProjectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.EnsureIdentityProject(context.Background(), nativeProjectID, "rbac-project-1", "user:alice"); err != nil {
+		t.Fatalf("identity mapping failed: %v", err)
+	}
+	// A foreign owner scope sees nothing of this owner's workspaces.
+	foreign, err := registry.ListWorkspaces(WorkspaceListRequest{}, "user:bob")
+	if err != nil {
+		t.Fatalf("foreign scope listing failed: %v", err)
+	}
+	if foreign.Total != 0 || len(foreign.Workspaces) != 0 {
+		t.Fatalf("foreign scope saw owner workspaces: %+v", foreign)
+	}
+	page, err := registry.ListWorkspaces(WorkspaceListRequest{}, "user:alice")
+	if err != nil {
+		t.Fatalf("owner scope listing failed: %v", err)
+	}
+	if page.Total == 0 {
+		t.Fatal("owner scope saw no workspace")
+	}
+	// A bounded request never returns more than one page.
+	limited, err := registry.ListWorkspaces(WorkspaceListRequest{Limit: 1}, "user:alice")
+	if err != nil {
+		t.Fatalf("bounded listing failed: %v", err)
+	}
+	if len(limited.Workspaces) != 1 {
+		t.Fatalf("bounded listing returned %d records", len(limited.Workspaces))
+	}
+	if !limited.HasMore && limited.Total <= 1 {
+		t.Fatalf("bounded listing lost the remaining page marker: %+v", limited)
+	}
+	// An unbounded or negative request is refused before any record is read.
+	if _, err := registry.ListWorkspaces(WorkspaceListRequest{Limit: maxWorkspaceListPage + 1}, "user:alice"); err == nil {
+		t.Fatal("oversized page size was accepted")
+	}
+	if _, err := registry.ListWorkspaces(WorkspaceListRequest{Offset: -1}, "user:alice"); err == nil {
+		t.Fatal("negative offset was accepted")
+	}
+	// The client-safe view never carries a filesystem path.
+	encoded, err := json.Marshal(page.Workspaces[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), child) || strings.Contains(string(encoded), owner) {
+		t.Fatalf("client view leaked a workspace path: %s", encoded)
+	}
+	// One record outside the caller's scope is reported as unknown.
+	if _, err := registry.InspectWorkspace(binding.ExecutionWorkspaceID, "user:bob"); err == nil {
+		t.Fatal("foreign scope inspected an owner workspace")
+	}
+	view, err := registry.InspectWorkspace(binding.ExecutionWorkspaceID, "user:alice")
+	if err != nil {
+		t.Fatalf("owner scope could not inspect its workspace: %v", err)
+	}
+	if view.WorkspaceID != binding.ExecutionWorkspaceID {
+		t.Fatalf("inspected workspace mismatch: %+v", view)
+	}
+}
+
+func TestStrictRegistryRefusesOwnerRootFallback(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	ownerID := workspaceID(owner)
+	childID := workspaceID(child)
+	spec := agentchat.RunSpec{RunID: "run-1", ConversationID: "conversation-1", OwnerWorkspaceID: ownerID,
+		ExecutionWorkspaceID: childID, ProviderID: "provider", ModelID: "model", ProviderConfigVersion: "config-v1",
+		ContextSnapshotID: "snapshot", AttemptID: "attempt", IdempotencyKey: "idem"}
+	// Local single-root mode keeps the legacy owner-root fallback.
+	local, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerSpec := spec
+	ownerSpec.ExecutionWorkspaceID = ownerID
+	resolved, err := local.ResolveRun(context.Background(), ownerSpec)
+	if err != nil {
+		t.Fatalf("legacy owner-root resolve was refused: %v", err)
+	}
+	if resolved.WorktreePath != owner {
+		t.Fatalf("legacy owner-root resolve used another path: %+v", resolved)
+	}
+	// A shared multi-source registry refuses the same owner-root fallback.
+	strict, err := NewStrictWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := strict.ResolveRun(context.Background(), ownerSpec); err == nil {
+		t.Fatal("strict registry fell back to the owner root")
+	}
+	// An explicitly registered execution workspace still resolves.
+	if _, err := strict.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"}); err != nil {
+		t.Fatal(err)
+	}
+	bound, err := strict.ResolveRun(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("strict registry refused a registered workspace: %v", err)
+	}
+	if bound.WorktreePath != child {
+		t.Fatalf("strict registry resolved another path: %+v", bound)
+	}
+	// An unregistered execution workspace is refused instead of resolving to
+	// the primary owner workspace.
+	unregistered := spec
+	unregistered.ExecutionWorkspaceID = workspaceID(filepath.Join(t.TempDir(), "unknown"))
+	if _, err := strict.ResolveRun(context.Background(), unregistered); err == nil {
+		t.Fatal("strict registry accepted an unregistered execution workspace")
+	}
+	if _, err := local.ResolveRun(context.Background(), unregistered); err == nil {
+		t.Fatal("local registry accepted an unregistered execution workspace")
+	}
+}
+
+// ---- WS-01.08 negative fixtures -----------------------------------------
+
+// TestFixtureSchemaCorruptionIsRefused proves a corrupted registry file is
+// never served as valid state: the parse fails closed and the damaged bytes
+// stay available as evidence.
+func TestFixtureSchemaCorruptionIsRefused(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registryPath := filepath.Join(t.TempDir(), "registry", "workspaces.json")
+	registry, err := NewWorkspaceRegistry(registryPath, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"}); err != nil {
+		t.Fatal(err)
+	}
+	corrupted := []byte(`{"version":1,"entries":[{"execution_workspace_id":`)
+	if err := os.WriteFile(registryPath, corrupted, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.State(); err == nil {
+		t.Fatal("corrupted registry was served as valid state")
+	}
+	// The corrupted bytes remain inspectable for an operator.
+	raw, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != string(corrupted) {
+		t.Fatalf("corrupted registry evidence was replaced: %q", raw)
+	}
+}
+
+// TestFixtureStaleCASIsRefused proves a stale compare-and-swap revision
+// never applies a mutation.
+func TestFixtureStaleCASIsRefused(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := registry.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanced, err := registry.Update(state.Revision, func(s *RegistryState) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The old revision is now stale and must be refused.
+	if _, err := registry.Update(state.Revision, func(s *RegistryState) error { return nil }); err == nil {
+		t.Fatal("stale compare-and-swap revision was accepted")
+	}
+	if _, err := registry.RecordIntent(state.Revision, IntentRecord{
+		IntentID: "intent-stale", WorkspaceID: binding.ExecutionWorkspaceID,
+		IdempotencyKey: "key-stale", Kind: "archive", State: "recorded",
+	}); err == nil {
+		t.Fatal("stale intent revision was accepted")
+	}
+	current, err := registry.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Revision != advanced.Revision {
+		t.Fatalf("refused stale mutations changed the revision: %d", current.Revision)
+	}
+}
+
+// TestFixtureMissingPathIsRefused proves a registered worktree whose path
+// disappeared no longer resolves.
+func TestFixtureMissingPathIsRefused(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(child); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Resolve(context.Background(), binding.ExecutionWorkspaceID, "conversation-1", "run-1", projectID); err == nil {
+		t.Fatal("missing worktree path still resolved")
+	}
+}
+
+// TestFixtureSymlinkRootReplacementIsRefused proves a worktree replaced by a
+// symlink to another directory no longer resolves.
+func TestFixtureSymlinkRootReplacementIsRefused(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "other")
+	if err := os.MkdirAll(elsewhere, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, child); err != nil {
+		t.Skipf("symlink replacement is unsupported here: %v", err)
+	}
+	if _, err := registry.Resolve(context.Background(), binding.ExecutionWorkspaceID, "conversation-1", "run-1", projectID); err == nil {
+		t.Fatal("symlink-replaced worktree still resolved")
+	}
+}
+
+// TestFixtureDuplicateIDIsRefused proves the same execution workspace cannot
+// be registered twice.
+func TestFixtureDuplicateIDIsRefused(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Register(context.Background(), child, projectID, "conversation-2", "run-2", "provider-config-1", []string{"files.read"}); err == nil {
+		t.Fatal("duplicate execution workspace id was accepted")
+	}
+}
+
+// TestFixtureMembershipRevokedIsRefused proves a revoked project member can
+// no longer resolve a live workspace binding.
+func TestFixtureMembershipRevokedIsRefused(t *testing.T) {
+	owner, child, nativeProjectID := makeTestWorktree(t)
+	registry, err := NewWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, nativeProjectID, "conversation-1", "run-1", "provider-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rbacProjectID = "rbac-project-revoked"
+	if _, err := registry.EnsureIdentityProject(context.Background(), nativeProjectID, identity.ID(rbacProjectID), "user:alice"); err != nil {
+		t.Fatal(err)
+	}
+	principal := identity.Principal{UserID: "alice", ProjectID: identity.ID(rbacProjectID)}
+	enabled := &LiveBindingResolver{
+		Registry: registry,
+		Identity: liveIdentityReader{
+			member:      identity.ProjectMember{ProjectID: identity.ID(rbacProjectID), UserID: principal.UserID, RoleID: "system:admin", Enabled: true},
+			permissions: map[string]bool{identity.PermissionFilesRead: true},
+		},
+		OwnerScope: OwnerScopeForPrincipal(principal),
+	}
+	if _, err := enabled.Resolve(context.Background(), principal, identity.ID(rbacProjectID), binding.ExecutionWorkspaceID, identity.PermissionFilesRead, 0); err != nil {
+		t.Fatalf("enabled member was refused: %v", err)
+	}
+	revoked := &LiveBindingResolver{
+		Registry: registry,
+		Identity: liveIdentityReader{
+			member:      identity.ProjectMember{ProjectID: identity.ID(rbacProjectID), UserID: principal.UserID, RoleID: "system:admin", Enabled: false},
+			permissions: map[string]bool{identity.PermissionFilesRead: true},
+		},
+		OwnerScope: OwnerScopeForPrincipal(principal),
+	}
+	if _, err := revoked.Resolve(context.Background(), principal, identity.ID(rbacProjectID), binding.ExecutionWorkspaceID, identity.PermissionFilesRead, 0); err == nil {
+		t.Fatal("revoked membership still resolved a workspace binding")
+	}
+}
+
+// TestFixtureRestartAndConcurrentCreateIsRefused proves a restarted daemon
+// sees the persisted binding and a concurrent create of the same workspace is
+// refused instead of duplicating it.
+func TestFixtureRestartAndConcurrentCreateIsRefused(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registryPath := filepath.Join(t.TempDir(), "registry", "workspaces.json")
+	registry, err := NewWorkspaceRegistry(registryPath, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := registry.Register(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A restarted daemon reads the persisted binding back.
+	restarted, err := NewWorkspaceRegistry(registryPath, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := restarted.Resolve(context.Background(), binding.ExecutionWorkspaceID, "conversation-1", "run-1", projectID)
+	if err != nil {
+		t.Fatalf("restarted daemon lost the registered binding: %v", err)
+	}
+	if resolved.WorktreePath != child {
+		t.Fatalf("restarted daemon resolved another path: %+v", resolved)
+	}
+	// A concurrent create of the same execution workspace is refused.
+	if _, err := restarted.Register(context.Background(), child, projectID, "conversation-2", "run-2", "provider-config-1", []string{"files.read"}); err == nil {
+		t.Fatal("concurrent create of the same workspace was accepted")
 	}
 }

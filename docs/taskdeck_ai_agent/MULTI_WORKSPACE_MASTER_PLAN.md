@@ -1239,7 +1239,23 @@ Phase 0 must turn this into a concrete call-site inventory (file:function, calle
 
 **Inventory closure rule:** every executable route classified as ROUTED_AND_VERIFIED, LEGACY_ONLY (cannot reach shared multi-source), or BACKEND_DENIED (documented blocker). UNKNOWN/unclassified blocks release. Any supported feature promised in §1 cannot remain BACKEND_DENIED at final acceptance unless owner explicitly approves a reduced scope; do not count deny as implementation. Audit both privileged and nonprivileged lanes, direct and indirect child process launches. No route classified safe solely from UI or a successful permission check before an untrusted shell.
 
-## 17. UI pages and precise interaction requirements
+
+### §16 initial route inventory — B01 WS-01.06–01.08 (2026-12-11)
+
+This is a scoped initial inventory, not full §16 closure. Status reflects only current source readback and targeted test receipts; no live-server, Docker or production claim is implied.
+
+| file:function / route | caller and mode | workspace source / binding | direct process, auth, lease, adapter | test / status |
+|---|---|---|---|---|
+| `internal/server/server.go:HandleFunc(/api/agent/runs)` → `agentRunAPI` | HTTP GET/POST; shared route gate | request owner via `aiPlanOwner`; run spec pins owner/execution workspace IDs | shared permission gate; submission admission path | focused owner-bound run tests PASS; broader route inventory still incomplete |
+| `internal/server/server.go:HandleFunc(/api/agent/runs/)` → `agentRunItemAPI` → `agentRunWorktreeAPI` (`/worktrees`) | POST worktree creation; local and shared paths | server-derived owner workspace; provider config version verified against owner provider store | registry creates detached Git worktree; shared principal checked before identity bind | `TestAgentRunWorktreeEndpointRegistersDetachedWorkspace` PASS |
+| `/api/agent/runs/workspaces` → `agentWorkspaceListAPI` | GET bounded list; POST mutation | list scope from authenticated `aiPlanOwner`, not query/body | SettingsRead for list; SettingsWrite for mutation; attempted/decision audit in shared mode | `TestAgentWorkspaceAPIListIsPaginatedAndScoped`, archive/rebind and audit regressions PASS |
+| `/api/agent/runs/workspaces/{id}` → `agentWorkspaceItemAPI` | GET inspect; POST reconcile | opaque workspace ID; scope checked through registry owner mapping | SettingsRead; out-of-scope/unknown maps to not-found | focused `TestAgentWorkspaceAPIListIsPaginatedAndScoped` PASS |
+| `internal/server/agent_run_context.go:ResolveAgentRunInputs` | provider/context adapter; local and shared | currently reads `s.Workspace` as owner path; registry carries canonical root; shared registry strict fallback gate is selected by `agentWorkspaceRegistryForOwner` | registry resolve; downstream workspace pack uses binding path | focused run tests pass; residual: this function has no editable UCE ref, so mutable `s.Workspace` owner-path use remains uncorrected |
+| `internal/agentrun/workspace.go:ResolveRun` | local legacy adapter and shared strict registry | local: owner-root fallback; shared: `strictBinding` rejects owner-root fallback and requires persisted child binding | canonical path/Git identity and registered entry checks | `TestStrictRegistryRefusesOwnerRootFallback`, `TestAgentWorkspaceRegistryIsStrictInSharedModeAndLegacyLocally` PASS |
+| `internal/agentrun/workspace.go:Register`, `RebindWorkspace`, `ArchiveWorkspace` | registry create/rebind/archive mutations | binding/intent IDs, CAS revision, tombstone history | local registry lock + Unix registry lock where supported; server audit is separate | `TestRebindWorkspaceMovesBindingAndKeepsHistory`, `TestArchiveWorkspaceAtomicallyPersistsIntentAndTombstone`, `TestRegistryIntentIdempotencyScopeIsPerWorkspace` PASS |
+| remaining HTTP files/Git/Terminal/Task/Workflow/Schedule/Remote Access/PATCH-COLLECT/Python/shell entrypoints | not exhaustively read in this card | UNKNOWN pending per-lane source and call-site review | direct/indirect execution and lease status not established | UNKNOWN; blocks full §16 inventory closure and final release |
+
+**WS-01.08 fixture results:** `TestFixtureSchemaCorruptionIsRefused`, `TestFixtureStaleCASIsRefused`, `TestFixtureMissingPathIsRefused`, `TestFixtureSymlinkRootReplacementIsRefused`, `TestFixtureDuplicateIDIsRefused`, `TestFixtureMembershipRevokedIsRefused`, `TestFixtureRestartAndConcurrentCreateIsRefused` each ran with `go test ./internal/agentrun/ -run TestFixture -count=1 -v` and PASS (native receipt `C1805`). The route inventory above is initial and partial by design; all uninspected lanes remain UNKNOWN.
 
 All interactive operations must show target scope before confirmation. UI mockups are requirements, not current implementation. Reuse current visual components and avoid a second global settings system.
 

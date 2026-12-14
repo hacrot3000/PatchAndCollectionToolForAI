@@ -94,6 +94,11 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  if !ok{http.Error(w,"conversation busy",409);return};defer release()
  run,ok=manager.Get(runID)
  if !ok{http.Error(w,"run unavailable",404);return}
+ if s.Config.SharedServerEnabled{
+  registry,registryErr:=s.agentWorkspaceRegistryForOwner(owner)
+  if registryErr!=nil{http.Error(w,"workspace registry unavailable",500);return}
+  if _,liveErr:=s.agentRequireLiveWorkspaceBinding(r.Context(),run.Spec,owner,registry);liveErr!=nil{http.Error(w,"run workspace binding changed",409);return}
+ }
  inputs,err:=s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(r.Context(),owner),run.Spec)
  if err!=nil{http.Error(w,"run workspace binding changed",409);return}
  var call agentchat.HistoryItem

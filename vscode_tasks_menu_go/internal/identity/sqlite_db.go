@@ -226,6 +226,20 @@ func migrateSQLite(ctx context.Context, db *sql.DB, appliedAt time.Time) error {
 		}
 		current = 3
 	}
+	if current < 4 {
+		if _, err := conn.ExecContext(ctx, SchemaV4); err != nil {
+			return fmt.Errorf("apply identity schema v4: %w", err)
+		}
+		if _, err := conn.ExecContext(
+			ctx,
+			"INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+			4,
+			appliedAt.UTC().Format(time.RFC3339Nano),
+		); err != nil {
+			return fmt.Errorf("record identity schema v4: %w", err)
+		}
+		current = 4
+	}
 	if current != schemaVersion {
 		return fmt.Errorf("identity migration registry stopped at version %d, expected %d", current, schemaVersion)
 	}
