@@ -369,6 +369,29 @@ def op_write(state: PatchRunState, op: dict[str, Any]) -> bool:
     return _write_text(state, op["file"], str(op.get("content", "")), create=bool(op.get("create", True)))
 
 
+def _guard_uce_python_syntax(rel: str, data: bytes) -> None:
+    """Validate authored Python without importing or executing project code.
+
+    Check the candidate, not the original: an already invalid file can
+    be repaired by a valid edit. Never include source text in the error.
+    """
+    if PurePosixPath(rel).suffix.lower() not in (".py", ".pyw"):
+        return
+    try:
+        compile(data, rel, "exec", dont_inherit=True)
+    except (SyntaxError, ValueError) as exc:
+        line = getattr(exc, "lineno", None)
+        col = getattr(exc, "offset", None)
+        kind = type(exc).__name__
+        raise PatchFailure(
+            rel,
+            f"UCE_SYNTAX_REGRESSION: Python candidate does not compile "
+            f"({kind}, line {line or '?'}, column {col or '?'}). "
+            "No write to this file. Correct indentation, delimiters or syntax "
+            "in the candidate; an invalid baseline may be repaired by a valid edit.",
+        ) from None
+
+
 def op_uce_write(state: PatchRunState, op: dict[str, Any]) -> bool:
     """Exact raw-byte UCE write; create is distinct from replace."""
     rel = op["file"]
@@ -396,6 +419,7 @@ def op_uce_write(state: PatchRunState, op: dict[str, Any]) -> bool:
             return False
     elif not create or expected_old not in ("", hashlib.sha256(b"").hexdigest()):
         raise PatchFailure(rel, "UCE operation expected an existing file")
+    _guard_uce_python_syntax(rel, data)
     # Legacy text equality normalizes CRLF. UCE requires exact bytes.
     changed = _write_text(state, rel, text, create=create, exact_bytes=True)
     if hashlib.sha256(path.read_bytes()).hexdigest() != expected_new:
