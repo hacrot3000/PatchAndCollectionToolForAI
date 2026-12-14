@@ -1842,6 +1842,8 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
                 revision["uce_no_proof_reason"] = "SOURCE_CHANGED_DURING_READ"
             elif "\x00" in text or "\ufffd" in text:
                 revision["uce_no_proof_reason"] = "SOURCE_ENCODING_UNSUPPORTED"
+            elif "\r" in text.replace("\r\n", "\n"):
+                revision["uce_no_proof_reason"] = "SOURCE_BARE_CR_UNSUPPORTED"
             else:
                 revision["source_revision_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
                 revision["_uce_raw"] = raw_bytes
@@ -1850,9 +1852,21 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
     return rel, src, text
 
 
+def _uce_physical_rows(text: str) -> list[str]:
+    # Match Go UCE splitLines and uceSourceRows. Python splitlines() also
+    # treats form feed, VT, NEL and Unicode paragraph/line separators as
+    # line endings; that can shift edit coordinates even for valid Java.
+    text = text.replace("\r\n", "\n")
+    if not text:
+        return []
+    if text.endswith("\n"):
+        text = text[:-1]
+    return text.split("\n")
+
+
 def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict | None = None) -> str:
     rel, _src, text = _read_text_file_bounded(root, action["path"], limits, revision=proof)
-    rows = text.splitlines()
+    rows = _uce_physical_rows(text)
     kind = action["type"]
     total = len(rows)
     if kind == "head":
@@ -1884,6 +1898,7 @@ def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict |
             "SOURCE_SNAPSHOT_TOO_LARGE": "Whole-file backing snapshot exceeds 1 MiB; narrowing rows alone cannot fix this limit.",
             "SOURCE_CHANGED_DURING_READ": "File changed during the read; wait for a stable revision and read once more.",
             "SOURCE_ENCODING_UNSUPPORTED": "Source is not supported lossless UTF-8 text; do not guess its bytes.",
+            "SOURCE_BARE_CR_UNSUPPORTED": "Source contains a bare CR rather than LF/CRLF; do not guess editable line coordinates.",
             "SOURCE_STAT_UNAVAILABLE": "Source metadata could not be verified; check the local file before retrying.",
             "SOURCE_EMPTY_OR_NO_ROWS": "No numbered source rows were delivered; do not invent an F-ref.",
         }
