@@ -33,6 +33,7 @@ type collectManifestProbe struct {
 		Truncated   *bool                `json:"truncated"`
 		Type        string               `json:"type"`
 		LineProof   *nativeLineReadProof `json:"line_proof"`
+		NoProofReason string `json:"uce_no_proof_reason"`
 		Snapshot    *struct {
 			ArchivePath string `json:"archive_path"`
 			Size        int64  `json:"size"`
@@ -103,6 +104,13 @@ func withUCECatalog(observed, catalog string) string {
 // diagnostics. Never expose source bytes, ZIP paths or arbitrary local errors.
 type agentUCEProofRejection struct { reasons []string }
 func (e *agentUCEProofRejection) Error() string { return "UCE source proof verification rejected: "+strings.Join(e.reasons,"; ") }
+func agentUCENativeNoProofReason(code,fallback string)string{
+ switch code{
+ case "SOURCE_REDACTED","SOURCE_SNAPSHOT_TOO_LARGE","SOURCE_CHANGED_DURING_READ","SOURCE_ENCODING_UNSUPPORTED","SOURCE_BARE_CR_UNSUPPORTED","SOURCE_STAT_UNAVAILABLE","SOURCE_EMPTY_OR_NO_ROWS","REPORT_REDACTED","REPORT_TOO_LARGE","SNAPSHOT_BUDGET_EXHAUSTED","REPORT_TRUNCATED","SNAPSHOT_MISSING","LINE_PROOF_MISSING":
+  return code
+ default:return fallback
+ }
+}
 func (e *agentUCEProofRejection) add(action int,code string) {
  if len(e.reasons)>=8{return}
  if action>0{code=fmt.Sprintf("action %d: %s",action,code)}
@@ -332,13 +340,13 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 	for _, report := range m.Reports {
 		switch report.Type{case "file","range","head","tail":default:continue}
 		if report.Truncated == nil || *report.Truncated || report.Action < 1 {
-			rejected.add(report.Action,"REPORT_TRUNCATED_OR_METADATA_INVALID");continue
+			rejected.add(report.Action,agentUCENativeNoProofReason(report.NoProofReason,"REPORT_TRUNCATED_OR_METADATA_INVALID"));continue
 		}
 		if report.LineProof == nil {
-			rejected.add(report.Action,"LINE_PROOF_MISSING");continue
+			rejected.add(report.Action,agentUCENativeNoProofReason(report.NoProofReason,"LINE_PROOF_MISSING"));continue
 		}
 		if report.Snapshot == nil {
-			rejected.add(report.Action,"SNAPSHOT_MISSING");continue
+			rejected.add(report.Action,agentUCENativeNoProofReason(report.NoProofReason,"SNAPSHOT_MISSING"));continue
 		}
 		if report.ArchivePath != fmt.Sprintf("reports/%03d_%s.md", report.Action, report.Type) {
 			rejected.add(report.Action,"REPORT_PATH_MISMATCH");continue
