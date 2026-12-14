@@ -66,6 +66,20 @@ class AgentUCESourceSafety(unittest.TestCase):
         self.assertNotIn("fixture-secret", redacted)
         self.assertNotIn("fixture-secret", collect._redact_text(mask.replace(r'\\s*)\"[^\"]*\""', '"fixture-secret"')))
 
+    def test_numbered_java_source_uses_physical_lines(self):
+        source = "class Example {\r\n<<<<<<< HEAD\r\n  int x = 1;\f // \u2028 text\r\n=======\r\n  int x = 2;\r\n>>>>>>> develop\r\n}\r\n"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / "Example.java").write_bytes(source.encode())
+            proof = {}
+            report = collect._line_reader_action(root, {
+                "type": "range", "path": "Example.java", "start_line": 2, "end_line": 6,
+            }, {}, proof=proof)
+            self.assertEqual(proof["total_lines"], 7)
+            self.assertEqual(proof["_uce_raw"], source.encode())
+            self.assertIn("3:   int x = 1;\f // \u2028 text\n4: =======", report)
+            self.assertEqual(len(report.split("\n")), 15)
+
     def test_missing_source_proof_explains_fixed_snapshot_limit(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
