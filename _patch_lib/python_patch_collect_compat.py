@@ -392,6 +392,13 @@ class ResultBuilder:
     def __init__(self, root: Path, request_data: dict, request_member: str):
         self.root = root
         self.request_data = request_data
+        # Only the host-created native Agent worker receives this override.
+        # Never read a masking preference from model-controlled COLLECT JSON.
+        self.mask_sensitive_source = not (
+            os.environ.get("TASKDECK_AGENT_MASK_SOURCE") == "0"
+            and bool(request_data.get("actions"))
+            and all(a.get("type") in {"file", "range", "head", "tail"} for a in request_data["actions"])
+        )
         self.project_identity = ensure_project_identity(root)
         self.request_member = request_member
         self.limits = request_data["limits"]
@@ -551,9 +558,10 @@ class ResultBuilder:
     def add_report(self, index: int, kind: str, title: str, text: str, *, line_proof: dict | None = None) -> None:
         # Private bytes from the same authoritative read, never a second source read.
         snapshot = line_proof.pop('_uce_raw', None) if line_proof is not None else None
+        unmasked = line_proof.pop("_owner_unmasked_source", False) if line_proof is not None else False
         original = text if line_proof else None
         proof_reason = (line_proof or {}).get("uce_no_proof_reason", "")
-        redacted = _redact_text(text)
+        redacted = text if unmasked and not self.mask_sensitive_source else _redact_text(text)
         if line_proof is not None and redacted != text and not proof_reason:
             proof_reason = "REPORT_REDACTED"
         if redacted != text:
@@ -1823,7 +1831,7 @@ def _tree_action(root: Path, action: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dict | None = None) -> tuple[str, Path, str]:
+def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dict | None = None, mask_sensitive_source: bool = True) -> tuple[str, Path, str]:
     rel, src = _resolve_exact_file(root, raw)
     before = src.stat()
     size = before.st_size
@@ -1834,6 +1842,15 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
     if b"\x00" in raw_bytes[:65536]:
         raise ValueError(f"text reader refuses binary/NUL-containing file: {rel}")
     text = raw_bytes.decode("utf-8", errors="replace")
+    # Keep sensitive file types, private keys, and already-masked evidence
+    # protected even under the owner opt-out for ordinary project source.
+    protected = (src.name.lower() in SENSITIVE_BASENAMES
+                 or src.suffix.lower() in SENSITIVE_NAME_SUFFIXES
+                 or ("-----BEGIN " in text and "PRIVATE KEY-----" in text)
+                 or "<REDACTED" in text or "[REDACTED]" in text)
+    unmasked = not mask_sensitive_source and not protected
+    if revision is not None and unmasked:
+        revision["_owner_unmasked_source"] = True
     # Optional proof uses the bytes already read by the native reader. No
     # second read, unbounded hashing, or claim about sensitive/redacted text.
     if revision is not None and len(raw_bytes) > 1024 * 1024:
@@ -1842,10 +1859,7 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
         try:
             after = src.stat()
             stamp = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-            sensitive = (src.name.lower() in SENSITIVE_BASENAMES
-                         or src.suffix.lower() in SENSITIVE_NAME_SUFFIXES
-                         or "<REDACTED" in text or "[REDACTED]" in text
-                         or _redact_text(text) != text)
+            sensitive = protected or (not unmasked and _redact_text(text) != text)
             if sensitive:
                 revision["uce_no_proof_reason"] = "SOURCE_REDACTED"
             elif stamp(before) != stamp(after) or len(raw_bytes) != before.st_size:
@@ -1874,8 +1888,8 @@ def _uce_physical_rows(text: str) -> list[str]:
     return text.split("\n")
 
 
-def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict | None = None) -> str:
-    rel, _src, text = _read_text_file_bounded(root, action["path"], limits, revision=proof)
+def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict | None = None, mask_sensitive_source: bool = True) -> str:
+    rel, _src, text = _read_text_file_bounded(root, action["path"], limits, revision=proof, mask_sensitive_source=mask_sensitive_source)
     rows = _uce_physical_rows(text)
     kind = action["type"]
     total = len(rows)
@@ -2504,7 +2518,7 @@ def _run_request(root: Path, request_zip: Path) -> tuple[Path, Path, int, str]:
                         builder.mark_incomplete(action=index, kind=kind, reasons=list(result.get("reasons") or []))
                 elif kind in {"file", "range", "head", "tail"}:
                     line_proof: dict = {}
-                    report = _line_reader_action(root, action, request_data["limits"], proof=line_proof)
+                    report = _line_reader_action(root, action, request_data["limits"], proof=line_proof, mask_sensitive_source=builder.mask_sensitive_source)
                     builder.add_report(index, kind, title, report, line_proof=line_proof)
                 elif kind == "symbol":
                     builder.add_report(index, kind, title, _symbol_action(root, action, request_data["limits"]))
