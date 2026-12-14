@@ -165,7 +165,11 @@ func redactAIContextAssignments(input string) string {
   rhs:=input[m[6]:m[7]]
   tail,_,_:=strings.Cut(input[m[1]:],"\n")
   tail=strings.TrimSpace(tail)
-  if aiSafeRuntimeCredentialValue.MatchString(rhs)&&!strings.ContainsAny(input[m[4]:m[5]],"\r\n")&&(tail==""||strings.HasPrefix(tail,"#")){
+  // This exact Java replaceAll pattern contains regex syntax, not a token.
+  // Other credential matches, including on the same line, remain protected.
+  if strings.HasSuffix(input[:m[0]], `replaceAll("(?m)(\\b`)&&rhs==`\\s*)\"[^\"]*\""`{
+   out.WriteString(input[m[0]:m[1]])
+  }else if aiSafeRuntimeCredentialValue.MatchString(rhs)&&!strings.ContainsAny(input[m[4]:m[5]],"\r\n")&&(tail==""||strings.HasPrefix(tail,"#")){
    out.WriteString(input[m[0]:m[1]])
   }else if rhs=="<REDACTED>"||rhs=="[REDACTED]"{
    // An existing native mask is not source evidence; keep its spelling
