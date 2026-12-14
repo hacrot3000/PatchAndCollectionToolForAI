@@ -43,12 +43,15 @@ func validNativeSHA256(s string)bool{
 
 // Validate the optional native manifest proof against the exact numbered
 // report bytes. It is not a request-side hint or permission to reuse a read.
-func validateNativeLineReport(raw []byte,kind string,p nativeLineReadProof)(nativeLineReadProof,bool){
+// Literal marker allowance is only for UCE, whose caller additionally compares
+// every numbered row with the exact immutable source snapshot and delivered bytes.
+func validateNativeLineReport(raw []byte,kind string,p nativeLineReadProof,literalMarkers ...bool)(nativeLineReadProof,bool){
  var none nativeLineReadProof
  if len(raw)==0||len(raw)>nativeFullFileReportBudget||!utf8.Valid(raw)||!validNativeSHA256(p.SourceRevisionSHA256)||!validNativeSHA256(p.ReportSHA256){return none,false}
  switch kind{case "file","range","head","tail":default:return none,false}
  body:=string(raw)
- if strings.ContainsAny(body,"\x00\r\uFFFD")||strings.Contains(body,"<REDACTED")||strings.Contains(body,"[TRUNCATED")||strings.Contains(body,"[PARTIAL RESULT"){return none,false}
+ if strings.ContainsAny(body,"\x00\r\uFFFD"){return none,false}
+ if !(len(literalMarkers)>0&&literalMarkers[0])&&(strings.Contains(body,"<REDACTED")||strings.Contains(body,"[TRUNCATED")||strings.Contains(body,"[PARTIAL RESULT")){return none,false}
  if agentchat.ValidateTaskAutoCheck(&agentchat.TaskAutoCheck{Kind:"full_file_read",CallID:"native-report",Path:p.Path})!=nil{return none,false}
  if p.StartLine<1||p.EndLine<p.StartLine||p.TotalLines<p.EndLine||p.TotalLines>1<<30{return none,false}
  count:=p.EndLine-p.StartLine+1
