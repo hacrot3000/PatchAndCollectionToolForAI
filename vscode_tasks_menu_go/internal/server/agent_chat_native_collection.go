@@ -355,6 +355,12 @@ func agentNativeCollectionObservation(root string, identity patchtool.ProjectIde
 				outcome["uce_coverage_status"] = "UNSEEN_TRUNCATED"
 				outcome["uce_next"] = "No new F/H/Q authority from this clipped observation. Use a narrower native COLLECT file/range/head/tail/search action for the required path and lines; do not repeat the same broad request. Full ZIP/TXT stays in native History."
 			}
+			// The warning also travels on INCOMPLETE results that never
+			// reach UCE registration; redaction is not a syntax diagnostic.
+			if agentUCEToolEnabled() && agentUCETextHasRedaction(excerpt) {
+				outcome["uce_coverage_status"] = "SOURCE_REDACTED"
+				outcome["uce_next"] = agentUCEHiddenSourceAdvice
+			}
 			// Retain full-file and UCE no-truncation gates. CLP20 line
 			// novelty uses exact native ZIP reports only when all their
 			// bytes survived the companion excerpt.
