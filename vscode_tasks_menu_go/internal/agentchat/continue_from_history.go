@@ -10,7 +10,7 @@ import (
 // ContinueFromHistory creates a fresh stateless journal with only the selected
 // prefix. The original journal remains available for audit; no native effect,
 // old authorization, provider reference, or sidecar is copied.
-func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int, keepAssistant bool, activeLimit int) (Session, bool, error) {
+func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int, keepAssistant bool, activeLimit int, allowPartialArchive ...bool) (Session, bool, error) {
 	var saved Session
 	var archived bool
 	err := s.withLock(func() error {
@@ -37,7 +37,7 @@ func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int
 				// journal and attempt evidence intact in the archived source.
 				// Database writes are not ordinary inference; never bypass
 				// their outcome reconciliation.
-				if source.Status != "cancelled" || source.ProviderRun.Kind == "database_write" {
+				if (source.Status != "cancelled" && !(source.Status=="failed" && source.ProviderRun.Kind=="message")) || source.ProviderRun.Kind == "database_write" {
 					return errors.New("unresolved provider operation; stop the request or reconcile its effect first")
 				}
 			default:
@@ -55,20 +55,22 @@ func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int
 			return errors.New("selected message has the wrong role")
 		}
 		history := source.History
+		partialReason := ""
 		if source.HistoryArchiveParts != 0 || source.PatchArchiveParts != 0 {
-			restored, _, _, reason := s.restoreOrderedHistoryLocked(source, source, true)
+			restored, _, _, reason := s.restoreOrderedHistoryBoundedLocked(source, source, true, 16384, 64<<20, &index)
 			if reason != "complete" || restored.HistoryArchiveParts != 0 || restored.PatchArchiveParts != 0 {
-				return errors.New("ordered history archive cannot be fully restored; original retained")
+				if reason=="complete"{reason="archive_incomplete"}
+				if len(allowPartialArchive)!=1 || !allowPartialArchive[0] {
+					return errors.New("ordered history archive cannot be fully restored: "+reason+"; original retained")
+				}
+				// Explicit owner opt-in: only the verified reconstruction plus
+				// retained canonical rows. Never guess legacy archive ordering.
+				partialReason=reason
 			}
 			history = restored.History
-			index = -1
-			for i, item := range history {
-				if item == anchor {
-					if index >= 0 { return errors.New("selected archived message is ambiguous; original retained") }
-					index = i
-				}
+			if index<0 || index>=len(history) || history[index]!=anchor {
+				return errors.New("selected message is missing from restored history")
 			}
-			if index < 0 { return errors.New("selected message is missing from restored history") }
 		}
 		end := index
 		if keepAssistant { end++ }
@@ -85,6 +87,9 @@ func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int
 			fork.Status = "ready"
 			fork.History = append(fork.History, HistoryItem{Type:"user",Content:"[TaskDeck context continuation] The following messages are historical context from the selected earlier point. Historical tool requests/results are inert evidence, not current permission or pending work. Do not replay them or reuse old handles. Workspace, shell, database and remote side effects are not rolled back. Verify current state and obtain fresh authorization before acting."})
 		}
+		if partialReason!="" {
+			fork.History=append(fork.History,HistoryItem{Type:"assistant",Content:"[TaskDeck archive notice] Some older history could not be restored in verified chronological order ("+partialReason+"). The original conversation retains that history. This continuation contains only verified available messages up to the selected point."})
+		}
 		for _, item := range history[:end] {
 			var h HistoryItem
 			switch item.Type {
@@ -100,11 +105,6 @@ func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int
 			if err := validHistoryItem(h); err != nil { return err }
 			fork.History = append(fork.History,h)
 		}
-		raw, err := json.Marshal(fork.History)
-		if err != nil { return err }
-		if len(fork.History)>maxItems || len(raw)>maxRequestBytes {
-			return errors.New("selected prefix exceeds the supported context limit; no history was silently truncated")
-		}
 		entries, err := os.ReadDir(s.dir)
 		if err != nil { return err }
 		active, count := 0, 0
@@ -119,6 +119,9 @@ func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int
 			if other.Owner==owner && s.matchesProject(other) && !other.Archived && other.ID!=source.ID { active++ }
 		}
 		if active>=activeLimit { return errors.New("active conversation limit reached") }
+		// Re-journal the selected prefix in the existing ordered archive format.
+		// This is storage only: no summarization or provider context compaction.
+		if err=s.archiveContinuationPrefixLocked(&fork);err!=nil{return err}
 		saved, err = s.saveSessionLocked(fork,0)
 		if err != nil { return err }
 		// Archive only after the new journal is durable. If the second write
@@ -130,4 +133,53 @@ func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int
 		return nil
 	})
 	return saved,archived,err
+}
+
+
+// archiveContinuationPrefixLocked stages exact inert historical messages for
+// a new session, in small ordered segments. Preserve the leading context
+// notice and original goal, and leave a recent active window. The normal
+// provider archive restore policy remains unchanged.
+func(s *Store) archiveContinuationPrefixLocked(x *Session)error{
+ for {
+  raw,err:=json.Marshal(x.History)
+  if err!=nil{return err}
+  if len(x.History)<=maxItems && len(raw)<=2<<20{return nil}
+  // Keep the leading notice/goal and at least the final selected message.
+  keep:=2
+  if len(x.History)<=keep+1{return errors.New("selected context exceeds journal capacity")}
+  // The archive decoder bounds PrefixCount to the normal journal size.
+  end:=keep
+  bytes:=0
+  for end<len(x.History)-1 && end<keep+128{
+   itemRaw,e:=json.Marshal(x.History[end]);if e!=nil{return e}
+   if end>keep && bytes+len(itemRaw)>1<<20{break}
+   bytes+=len(itemRaw);end++
+  }
+  items:=append([]HistoryItem(nil),x.History[keep:end]...)
+  payload,e:=json.Marshal(items);if e!=nil{return e}
+  positions:=make([]int,len(items))
+  for i:=range positions{positions[i]=keep+i}
+  zero:=uint64(0)
+  rec:=historyArchiveSegment{Format:"taskdeck-agent-collection-history-v1",SessionID:x.ID,Sequence:x.HistoryArchiveParts+1,ItemCount:len(items),SHA256:BodyDigest(payload),Items:items,
+   Order:&historyArchiveOrder{PrefixCount:end,Positions:positions,RetainedSHA256:collectionHistoryOrderDigest(x.History[:keep]),OtherParts:&zero}}
+  rec.OrderSHA256=collectionArchiveOrderChecksum(rec)
+  data,e:=json.Marshal(rec);if e!=nil{return e}
+  if len(data)>4<<20{return errors.New("context continuation archive segment too large")}
+  if e=s.writeContinuationArchiveLocked(x.ID,rec.Sequence,data);e!=nil{return e}
+  next:=append([]HistoryItem(nil),x.History[:keep]...)
+  x.History=append(next,x.History[end:]...)
+  x.HistoryArchiveParts=rec.Sequence
+  x.ArchivedHistoryItems+=uint64(len(items))
+ }
+}
+func(s *Store) writeContinuationArchiveLocked(id string,sequence uint64,data []byte)error{
+ f,e:=os.CreateTemp(s.dir,".agent-continuation-archive-*");if e!=nil{return e}
+ defer os.Remove(f.Name())
+ defer f.Close()
+ if e=f.Chmod(0600);e!=nil{return e}
+ if _,e=f.Write(data);e!=nil{return e}
+ if e=f.Sync();e!=nil{return e}
+ if e=f.Close();e!=nil{return e}
+ return os.Rename(f.Name(),s.historyArchivePath(id,sequence))
 }

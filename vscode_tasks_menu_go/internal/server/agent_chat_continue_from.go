@@ -19,6 +19,7 @@ func (s *Server) agentChatContinueFromAPI(w http.ResponseWriter,r *http.Request,
 		HistoryIndex *int `json:"history_index"`
 		KeepAssistant bool `json:"keep_assistant"`
 		Confirm bool `json:"confirm"`
+		AllowPartialArchive bool `json:"allow_partial_archive"`
 	}
 	dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,4096))
 	dec.DisallowUnknownFields()
@@ -57,7 +58,7 @@ func (s *Server) agentChatContinueFromAPI(w http.ResponseWriter,r *http.Request,
 		for _,item:=range source.History{if item.OriginRunID==run.Spec.RunID{found=true;break}}
 		if !found{http.Error(w,"separate run history is not synchronized with this conversation; original retained",409);return}
 	}
-	fork,archived,err:=store.ContinueFromHistory(id,owner,req.ExpectedRevision,*req.HistoryIndex,req.KeepAssistant,agentSessionLimit)
+	fork,archived,err:=store.ContinueFromHistory(id,owner,req.ExpectedRevision,*req.HistoryIndex,req.KeepAssistant,agentSessionLimit,req.AllowPartialArchive)
 	if errors.Is(err,agentchat.ErrNotFound){http.Error(w,"conversation not found",404);return}
 	if err!=nil{http.Error(w,err.Error(),409);return}
 	if archived{agentDatabaseGrants.Clear(agentDBScope(source))}

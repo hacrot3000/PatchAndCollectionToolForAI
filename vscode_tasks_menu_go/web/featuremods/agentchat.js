@@ -2586,7 +2586,7 @@ async function agentStopAndContinueFrom({id,index,item,keepAssistant},deps){
   if(!deps.isCurrent())throw Error('Conversation changed; context continuation stopped.');
  };
  const matches=session=>session?.id===id&&JSON.stringify(session.history?.[index])===JSON.stringify(item);
- let stopRequested=false;
+ let stopRequested=false,allowPartialArchive=false;
  for(let attempt=0;attempt<60;attempt++){
   assertCurrent();
   const {session}=await deps.fetch(path,{cache:'no-store'});
@@ -2609,10 +2609,15 @@ async function agentStopAndContinueFrom({id,index,item,keepAssistant},deps){
    try{
     return await deps.fetch(path+'/continue-from',{
      method:'POST',headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({expected_revision:session.revision,history_index:index,keep_assistant:keepAssistant,confirm:true})
+     body:JSON.stringify({expected_revision:session.revision,history_index:index,keep_assistant:keepAssistant,confirm:true,allow_partial_archive:allowPartialArchive})
     });
    }catch(error){
     const message=String(error?.message||error).trim();
+    if(Number(error?.httpStatus)===409&&!allowPartialArchive&&message.startsWith('ordered history archive cannot be fully restored:')){
+     if(!deps.confirmPartial?.(message))throw error;
+     allowPartialArchive=true;
+     continue;
+    }
     // Only these server-side pre-admission refusals prove no fork was made.
     if(Number(error?.httpStatus)!==409||![
      'conversation busy; stop or reconcile active work first',
@@ -2654,11 +2659,14 @@ function agentContinueFromControl(session,item,node,keepAssistant){
     isCurrent:()=>agentActive===session.id,
     isBusy:()=>agentSessionBusy(session.id),
     notice:message=>{if(agentActive===session.id)setAgentStatusNotice(message);},
+    confirmPartial:reason=>window.confirm(reason+'\n\nContinue using only the verified available history before this message? The complete original is retained for audit. Some older context may be missing.'),
     wait:ms=>new Promise(resolve=>setTimeout(resolve,ms))
    });
    await loadAgentSessions();
    if(agentActive===session.id)await selectAgentSession(result.session.id);
    if(result.source_archived!==true)setAgentStatusNotice('Context restored in a new conversation. The original could not be archived; archive it manually.');
+   else if(result.session?.history?.some(h=>h.content?.startsWith('[TaskDeck archive notice]')))setAgentStatusNotice('Context restored with available verified history. Some older archive history was unavailable; original retained.');
+   else setAgentStatusNotice('Context restored. Continue working in the new conversation.');
   }catch(error){if(agentActive===session.id)showAgentError(error);}
   finally{agentContextContinuations.delete(session.id);action.disabled=false;}
  });

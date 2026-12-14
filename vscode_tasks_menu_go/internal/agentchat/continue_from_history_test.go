@@ -69,7 +69,7 @@ func TestContinueFromHistoryCancelledProviderDelivery(t *testing.T) {
 		{"cancelled_unknown","cancelled","unknown","message",true},
 		{"cancelled_blocked","cancelled","blocked","message",true},
 		{"cancelled_rejected","cancelled","rejected","message",true},
-		{"failed_unknown","failed","unknown","message",false},
+		{"failed_unknown","failed","unknown","message",true},
 		{"cancelled_database_unknown","cancelled","unknown","database_write",false},
 		{"cancelled_sending","cancelled","sending","message",false},
 		{"active_unknown","requesting_ai","unknown","message",false},
@@ -97,4 +97,52 @@ func TestContinueFromHistoryCancelledProviderDelivery(t *testing.T) {
 			if err!=nil||!old.Archived||old.Status!=tc.status||old.ProviderRun==nil||old.ProviderRun.Phase!=tc.phase||old.ProviderRun.ID!="abandoned-run"{t.Fatalf("original provider evidence changed: %v",err)}
 		})
 	}
+}
+
+
+func TestContinueFromHistoryLongOrderedArchive(t *testing.T){
+ store,e:=NewStore(filepath.Join(t.TempDir(),"state"));if e!=nil{t.Fatal(e)}
+ source,e:=NewSession("local",t.TempDir(),"project","provider","model",Stateless);if e!=nil{t.Fatal(e)}
+ source.History=[]HistoryItem{{Type:"user",Content:"original goal"}}
+ for i:=0;i<1400;i++{
+  source.History=append(source.History,HistoryItem{Type:"assistant",Content:"prior evidence"})
+  if len(source.History)>maxItems{
+   source,e=store.Save(source,source.Revision);if e!=nil{t.Fatal(e)}
+  }
+ }
+ // Force several normal archive batches, keeping a duplicate response
+ // on each side of the chosen anchor to exercise positional mapping.
+ source.History=append(source.History,HistoryItem{Type:"assistant",Content:"duplicate answer"},HistoryItem{Type:"user",Content:"discard me"},HistoryItem{Type:"assistant",Content:"duplicate answer"})
+ source.Status="completed"
+ source,e=store.Save(source,source.Revision);if e!=nil{t.Fatal(e)}
+ anchor:=len(source.History)-3
+ if source.ArchivedHistoryItems==0{t.Fatal("fixture did not archive")}
+ for _,keep:=range []bool{true,false}{
+  fresh,e:=store.Get(source.ID,source.Owner);if e!=nil{t.Fatal(e)}
+  idx:=anchor;if !keep{idx++}
+  fork,archived,e:=store.ContinueFromHistory(fresh.ID,fresh.Owner,fresh.Revision,idx,keep,32)
+  if e!=nil{t.Fatal(e)}
+  if !archived||fork.ArchivedHistoryItems==0||len(fork.History)>maxItems{t.Fatal("long prefix not journaled")}
+  var restored Session
+  var reason string
+  e=store.withLock(func()error{
+   restored,_,_,reason=store.restoreOrderedHistoryBoundedLocked(fork,fork,true,16384,64<<20,nil);return nil
+  });if e!=nil||reason!="complete"{t.Fatalf("restore: %v %s",e,reason)}
+  if len(restored.History)!=1403{t.Fatalf("lost history: %d",len(restored.History))}
+  if restored.History[len(restored.History)-1].Content!="duplicate answer"{t.Fatal("wrong anchor")}
+  for _,h:=range restored.History{if h.Content=="discard me"{t.Fatal("suffix leaked")}}
+ }
+}
+
+func TestContinueFromHistoryUnverifiableArchiveRequiresConsent(t *testing.T){
+ store,e:=NewStore(filepath.Join(t.TempDir(),"state"));if e!=nil{t.Fatal(e)}
+ source,e:=NewSession("local",t.TempDir(),"project","provider","model",Stateless);if e!=nil{t.Fatal(e)}
+ source.Status="completed"
+ source.History=[]HistoryItem{{Type:"user",Content:"goal"},{Type:"assistant",Content:"keep"},{Type:"user",Content:"discard"}}
+ source.HistoryArchiveParts=1;source.ArchivedHistoryItems=10
+ source,e=store.Save(source,0);if e!=nil{t.Fatal(e)}
+ if _,_,e=store.ContinueFromHistory(source.ID,source.Owner,source.Revision,1,true,32);e==nil||!strings.Contains(e.Error(),"archive_unavailable"){t.Fatalf("expected archive refusal: %v",e)}
+ fork,archived,e:=store.ContinueFromHistory(source.ID,source.Owner,source.Revision,1,true,32,true)
+ if e!=nil{t.Fatal(e)}
+ if !archived||len(fork.History)!=4||!strings.HasPrefix(fork.History[1].Content,"[TaskDeck archive notice]")||fork.History[3].Content!="keep"{t.Fatalf("invalid partial prefix: %+v",fork.History)}
 }

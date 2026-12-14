@@ -62,3 +62,18 @@ test('a non-retryable native or database conflict is shown immediately',async()=
  await assert.rejects(ctx.continueFrom(input,f.deps),/database write outcome/);
  assert.equal(f.calls.filter(c=>c.method==='POST').length,1);
 });
+
+
+test('incomplete archive requires explicit confirmation before retrying',async()=>{
+ const f=fixture({reads:[snapshot(5,'cancelled','unknown'),snapshot(5,'cancelled','unknown')],posts:[conflict('ordered history archive cannot be fully restored: legacy_order_unavailable; original retained'),{session:{id:'fork'}}]});
+ let asked=0;f.deps.confirmPartial=reason=>{asked++;assert.match(reason,/legacy_order_unavailable/);return true;};
+ await ctx.continueFrom(input,f.deps);
+ assert.equal(asked,1);
+ assert.deepEqual(f.calls.filter(c=>c.method==='POST').map(c=>c.body.allow_partial_archive),[false,true]);
+});
+test('declined partial archive does not retry or create a fork',async()=>{
+ const f=fixture({reads:[snapshot(5,'cancelled','unknown')],posts:[conflict('ordered history archive cannot be fully restored: archive_unavailable; original retained')]});
+ f.deps.confirmPartial=()=>false;
+ await assert.rejects(ctx.continueFrom(input,f.deps),/archive_unavailable/);
+ assert.equal(f.calls.filter(c=>c.method==='POST').length,1);
+});
