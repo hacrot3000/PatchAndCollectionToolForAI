@@ -61,7 +61,7 @@ func (s *Server) agentChatContinueFromAPI(w http.ResponseWriter,r *http.Request,
 	fork,archived,err:=store.ContinueFromHistory(id,owner,req.ExpectedRevision,*req.HistoryIndex,req.KeepAssistant,agentSessionLimit,req.AllowPartialArchive)
 	if errors.Is(err,agentchat.ErrNotFound){http.Error(w,"conversation not found",404);return}
 	if err!=nil{http.Error(w,err.Error(),409);return}
-	if archived{agentDatabaseGrants.Clear(agentDBScope(source))}
+	if archived{agentDatabaseGrants.Clear(agentDBScope(source));s.cerStandingClear(owner,id)}
 	w.Header().Set("Cache-Control","no-store")
 	writeJSON(w,201,map[string]any{"session":fork,"source_id":id,"source_archived":archived,"execution_enabled":false})
 }

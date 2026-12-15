@@ -181,3 +181,31 @@ func TestProviderRunPayloadMatchesSerializerLimit(t *testing.T){
   })
  }
 }
+
+func TestRetireTerminalPreparedCollectionAllowsNewPayloadWithoutReplay(t *testing.T){
+ store,err:=NewStore(filepath.Join(t.TempDir(),"private","agent"));if err!=nil{t.Fatal(err)}
+ x,err:=NewSession("local","/workspace","project-id","provider","model",Stateless);if err!=nil{t.Fatal(err)}
+ x.History=[]HistoryItem{{Type:"user",Content:"original objective"},{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"read-1",Arguments:"{}"},{Type:"function_call_output",CallID:"read-1",Content:"verified local observation"}}
+ x,err=store.Save(x,0);if err!=nil{t.Fatal(err)}
+ payload:=bytes.Repeat([]byte("x"),2461958)
+ now:=time.Now().UTC()
+ x.Status="requesting_ai"
+ x.ProviderRun=&ProviderRun{ID:"read-prepared",Kind:"collection",Phase:"prepared",CallID:"read-1",PayloadSHA256:ProviderPayloadDigest(payload),CreatedAt:now,UpdatedAt:now}
+ if err=store.StageProviderPayload(x,payload);err!=nil{t.Fatal(err)}
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if _,err=store.RetireTerminalPreparedCollection(x.ID,"local",x.Revision);!errors.Is(err,ErrInvalidSession){t.Fatalf("live prepared retired: %v",err)}
+ if _,got,err:=store.PreparedProviderPayload(x.ID,"local");err!=nil||!bytes.Equal(got,payload){t.Fatal("live payload changed")}
+ x.Status="failed"
+ x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+ if _,err=store.RetireTerminalPreparedCollection(x.ID,"other",x.Revision);!errors.Is(err,ErrNotFound){t.Fatalf("wrong owner: %v",err)}
+ if _,err=store.RetireTerminalPreparedCollection(x.ID,"local",x.Revision-1);!errors.Is(err,ErrStaleRevision){t.Fatalf("stale retirement: %v",err)}
+ next:=x
+ next.Status="requesting_ai"
+ next.ProviderRun=&ProviderRun{ID:"new-message",Kind:"message",Phase:"prepared",PayloadSHA256:ProviderPayloadDigest(payload),CreatedAt:now,UpdatedAt:now}
+ if err=store.StageProviderPayload(next,payload);!errors.Is(err,ErrInvalidSession){t.Fatalf("terminal prepared overwritten without retirement: %v",err)}
+ saved,err:=store.RetireTerminalPreparedCollection(x.ID,"local",x.Revision);if err!=nil{t.Fatal(err)}
+ if saved.ProviderRun.Phase!="blocked"||saved.ProviderRun.ID!="read-prepared"||saved.Status!="failed"||len(saved.History)!=3||saved.History[2].Content!="verified local observation"{t.Fatal("retirement lost canonical evidence")}
+ if _,_,err=store.PreparedProviderPayload(x.ID,"local");!errors.Is(err,ErrInvalidSession){t.Fatalf("retired payload still replayable: %v",err)}
+ next.Revision=saved.Revision
+ if err=store.StageProviderPayload(next,payload);err!=nil{t.Fatalf("new payload not accepted: %v",err)}
+}

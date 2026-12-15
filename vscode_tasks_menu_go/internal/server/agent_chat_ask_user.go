@@ -54,19 +54,57 @@ func(s *Server) agentChatAnswerUserAPI(w http.ResponseWriter,r *http.Request,id,
   if !req.ConfirmExecution||req.Cancelled||!agentchat.ValidCollectCommandApproval(*req.CommandApproval){
    http.Error(w,"explicit valid standing command authorization required",403);return
   }
+  if _,encodeErr:=agentchat.EncodeAskUserResultWithCommandApproval(questions,req.Answers,false,req.CommandApproval);encodeErr!=nil{
+   http.Error(w,"invalid answer or standing command approval; check the selected answer and exact command",400);return
+  }
   x,err=store.CommitAskUserCommandApproval(id,owner,s.agentOwnerWorkspace(),identity.ID,callID,req.ArgumentsSHA256,req.ExpectedRevision,req.AutomationRevision,req.Answers,*req.CommandApproval)
  }else{
   result,encodeErr:=agentchat.EncodeAskUserResult(questions,req.Answers,req.Cancelled)
   if encodeErr!=nil{http.Error(w,encodeErr.Error(),400);return}
-  x.ToolCalls[idx].Status="done";x.ToolCalls[idx].Result=result
-  x.AppendEvent("user_questions_answered","waiting_tool",callID,"")
-  x,err=store.Save(x,x.Revision)
+  x,err=s.saveOrdinaryQuestionnaireAnswer(store,x,callID,req.ArgumentsSHA256,result)
  }
- if err!=nil{http.Error(w,"cannot save user answers; no answer was sent",409);return}
+ if err!=nil{
+  // Expose only the safe classifier, never the submitted answer, raw
+  // filesystem error, provider data or private journal content.
+  code:=agentchat.ProviderResponseSaveErrorCode(err)
+  s.recordAgentDebugEvent(owner,id,callID,"response_storage","questionnaire.answer_save_failed",code,"Local questionnaire journal: "+code)
+  http.Error(w,agentQuestionnaireSaveError(err,req.CommandApproval!=nil),409);return
+ }
  idx=-1;for i,c:=range x.ToolCalls{if c.CallID==callID{idx=i;break}}
  if idx<0{http.Error(w,"saved questionnaire missing; no answer was sent",409);return}
  res,err:=s.agentDeliverToolResult(s.agentServerContext(),store,x,idx,true)
  if err!=nil{writeAgentContinueError(w,err);return}
  w.Header().Set("Cache-Control","no-store")
  writeJSON(w,200,map[string]any{"session_id":id,"revision":res.Session.Revision,"status":res.Session.Status,"answer":res.Result.Text,"tool_calls":res.Result.Calls})
+}
+
+
+// Retry only an ordinary local answer after a definite CAS conflict.
+// Re-read the exact pending questionnaire under the same owner turn lease;
+// never rebase a standing grant, replay provider egress or retry an
+// uncertain journal commit. The encoded answer remains byte-identical.
+func(s *Server) saveOrdinaryQuestionnaireAnswer(store *agentchat.Store,x agentchat.Session,callID,digest,result string)(agentchat.Session,error){
+ original:=x
+ for attempt:=0;attempt<3;attempt++{
+  if x.ID!=original.ID||x.Owner!=original.Owner||x.Workspace!=original.Workspace||x.ProjectID!=original.ProjectID||x.Archived||x.Status!="waiting_tool"||
+   x.ProviderRun==nil||original.ProviderRun==nil||x.ProviderRun.ID!=original.ProviderRun.ID||x.ProviderRun.Phase!="completed"||
+   !agentFeedbackCallIsCurrent(x,callID){return agentchat.Session{},agentchat.ErrStaleRevision}
+  idx:=-1
+  for i,c:=range x.ToolCalls{if c.CallID==callID{idx=i;break}}
+  if idx<0||x.ToolCalls[idx].Status!="pending"||x.ToolCalls[idx].ArgumentsSHA256!=digest||!agentchat.ValidAskUserRecord(x.ToolCalls[idx],x.History){return agentchat.Session{},agentchat.ErrStaleRevision}
+  x.ToolCalls[idx].Status="done";x.ToolCalls[idx].Result=result
+  x.AppendEvent("user_questions_answered","waiting_tool",callID,"")
+  saved,err:=store.Save(x,x.Revision)
+  if !errors.Is(err,agentchat.ErrStaleRevision){return saved,err}
+  if attempt==2{return agentchat.Session{},err}
+  x,err=store.Get(original.ID,original.Owner);if err!=nil{return agentchat.Session{},err}
+ }
+ return agentchat.Session{},agentchat.ErrStaleRevision
+}
+
+func agentQuestionnaireSaveError(err error,approval bool)string{
+ code:=agentchat.ProviderResponseSaveErrorCode(err)
+ if errors.Is(err,agentchat.ErrJournalDurabilityUnknown){return "User answer journal commit is unconfirmed ("+code+"); no provider request was started by this action. Refresh to check saved answers before retrying."}
+ if errors.Is(err,agentchat.ErrStaleRevision)&&approval{return "Cannot save user answers ("+code+"); no answer was sent. Conversation or Automation settings changed. Refresh and confirm the standing approval again."}
+ return "Cannot save user answers ("+code+"); no answer was sent. Refresh conversation and retry the same pending questionnaire."
 }

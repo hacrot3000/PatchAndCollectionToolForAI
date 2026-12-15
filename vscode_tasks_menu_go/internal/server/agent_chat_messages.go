@@ -453,6 +453,21 @@ func (s *Server) agentChatAuthorizedMessage(w http.ResponseWriter, r *http.Reque
 		}
 		msg = agentCollectionResumeInstruction
 	}
+	// Legacy terminal failures could retain a PREPARED read continuation.
+	// A fresh explicit owner Send may retire that unsent intent first, but
+	// must not overwrite a live PREPARED payload or replay a native tool.
+	_, autoPlan := r.Context().Value(planContinuationContextKey{}).(string)
+	_, autoText := r.Context().Value(standaloneContinuationContextKey{}).(string)
+	if session.ProviderRun!=nil && session.ProviderRun.Kind=="collection" && session.ProviderRun.Phase=="prepared" &&
+		(session.Status=="failed"||session.Status=="cancelled") && !admitPending && queueID=="" &&
+		!manualReceiptResend && !resumeCollection && !autoResumeCollection && !autoResumePatchFeedback &&
+		!autoRecoveredCollection && !autoResumeRejectedMessage && !autoPlan && !autoText && len(runRecords)==0 {
+		session,err=store.RetireTerminalPreparedCollection(id,owner,session.Revision)
+		if err!=nil {
+			http.Error(w,"cannot retire failed unsent Collection continuation; reconcile local journal before sending: "+agentPreparedFailureCode(err),409)
+			return
+		}
+	}
 	// Send itself authorizes a new request, not replay of an old delivery.
 	newAfterCollection := !resumeCollection && agentchat.HasUnknownCollectionDelivery(session)
 	if newAfterCollection && !agentchat.CanSendAfterUnknownCollection(session) {

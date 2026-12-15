@@ -117,15 +117,22 @@ func testCERAutoBatch(t *testing.T,runMode,cancel bool){
  if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&pending)!=nil||pending.LiveConsole!=nil{t.Fatal("pending block exposed live tail",w.Code,w.Body)}
  if calls.Load()!=1{t.Fatal("console inspection contacted provider")}
 
+ // Standing permission belongs to the conversation, even if the current
+ // batch was started by the ordinary one-shot Execute & auto-send button.
+ grant:=commandrequest.Entry{Scope:commandrequest.Scope{Owner:"local",ProjectID:"fixture",Workspace:s.Workspace,Generation:"g",SessionID:id,CallID:"another",TargetRevision:"v",TargetLabel:"SSH: fixture"},Block:commandrequest.Block{Target:commandrequest.Target{Type:"ssh",ProfileID:"fixture"}}}
+ if err:=s.cerStandingSet(grant,true);err!=nil{t.Fatal(err)}
+ defer s.cerStandingClear("local",id)
  cancelReq:=func(token string)string{
   w:=invokeAI(t,handler,http.MethodPost,endpoint+"-cancel",map[string]any{"batch_id":token,"arguments_sha256":v.Digest,"confirm_cancel":true})
   if w.Code!=200{t.Fatalf("cancel %d %s",w.Code,w.Body)}
-  var data map[string]string;if json.Unmarshal(w.Body.Bytes(),&data)!=nil{t.Fatal("invalid cancel reply")}
-  return data["auto_batch_phase"]
+  var data struct{Phase string `json:"auto_batch_phase"`;Revoked bool `json:"auto_execute_revoked"`}
+  if json.Unmarshal(w.Body.Bytes(),&data)!=nil{t.Fatal("invalid cancel reply")}
+  if token==batchID&&!data.Revoked{t.Fatal("valid cancellation did not revoke standing permission")}
+  return data.Phase
  }
- if cancelReq("wrong-auto-batch-token")!="not_active"{t.Fatal("stale cancel accepted")}
+ if cancelReq("wrong-auto-batch-token")!="not_active"||!s.cerStandingAllowed(grant){t.Fatal("wrong active token changed permission")}
  if cancel{
-  if cancelReq(batchID)!="cancelled"{t.Fatal("cancel refused")}
+  if cancelReq(batchID)!="cancelled"||s.cerStandingAllowed(grant){t.Fatal("cancel refused or permission retained")}
   if _,err=os.Stat(finished);!os.IsNotExist(err){t.Fatal("current block finished before release")}
   if calls.Load()!=1{t.Fatal("sent prematurely")}
  }
@@ -146,4 +153,5 @@ func testCERAutoBatch(t *testing.T,runMode,cancel bool){
   if _,err=os.Stat(second);err!=nil||calls.Load()!=2{t.Fatal("completed batch did not send exactly once",err,calls.Load())}
  }
  if phase:=cancelReq(batchID);phase!="not_active"&&phase!="too_late"{t.Fatal("late cancellation incorrectly accepted",phase)}
+ if s.cerStandingAllowed(grant){t.Fatal("late cancellation retained future permission")}
 }

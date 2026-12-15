@@ -247,6 +247,8 @@ type Session struct {
 	CollectCommandApprovals []CollectCommandRule `json:"collect_command_approvals,omitempty"`
 	// Nil preserves automatic read-only Collection for existing sessions.
 	AutoCollection *bool `json:"auto_collection,omitempty"`
+	// Owner-only opt-out for native source masking. Nil is safe default ON.
+	MaskSensitiveData *bool `json:"mask_sensitive_data,omitempty"`
 	// Local-owner opt-in for unfinished conversations without a Task plan.
 	AutoContinueText bool `json:"auto_continue_text,omitempty"`
 	// Independent owner preferences generation; does not invalidate an admitted turn CAS.
@@ -1246,6 +1248,7 @@ func (x *Session) RefreshAutomation(latest Session) {
 	x.StandingCollectAll = latest.StandingCollectAll
 	x.CollectCommandApprovals = latest.CollectCommandApprovals
 	x.AutoCollection = latest.AutoCollection
+	x.MaskSensitiveData = latest.MaskSensitiveData
 	x.AutoFeedback = latest.AutoFeedback
 	x.AutoFeedbackPersistent = latest.AutoFeedbackPersistent
 	x.AutoFeedbackUntil = latest.AutoFeedbackUntil
@@ -1299,6 +1302,8 @@ func (s *Store) updateAutomation(id, owner, workspace string, observedRevision u
 			x.AutoPatch = enabled
 		case "collection":
 			x.AutoCollection = &enabled
+		case "mask_sensitive_data":
+			x.MaskSensitiveData = &enabled
 		case "command_request":
 			x.CommandRequestEnabled = enabled
 		case "collect_execute":

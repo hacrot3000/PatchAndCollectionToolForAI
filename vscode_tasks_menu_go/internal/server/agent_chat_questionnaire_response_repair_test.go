@@ -74,3 +74,38 @@ func TestQuestionnaireResponseCheckpointRepairBeforeAndAfterParking(t *testing.T
   })
  }
 }
+
+
+func TestQuestionnaireSaveErrorReportsSafeCause(t *testing.T){
+ for _,tc:=range []struct{err error;approval bool;want string}{
+  {agentchat.ErrStaleRevision,true,"revision_conflict"},
+  {agentchat.ErrSessionSizeLimit,false,"session_size_limit"},
+  {agentchat.ErrJournalDurabilityUnknown,false,"journal commit is unconfirmed"},
+  {agentchat.ErrInvalidSession,false,"invalid_session_projection"},
+ }{
+  got:=agentQuestionnaireSaveError(tc.err,tc.approval)
+  if !strings.Contains(got,tc.want){t.Fatalf("missing diagnostic: %s",got)}
+  if tc.approval&&!strings.Contains(got,"confirm the standing approval again"){t.Fatal("stale grant was not fenced")}
+ }
+}
+func TestOrdinaryQuestionnaireAnswerRebasesOnlyPendingCall(t *testing.T){
+ s,id:=newAgentConversationFixture(t,"stateless")
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
+  return agentchat.ResponsesResult{ResponseID:"question-answer-rebase",Calls:[]agentchat.FunctionCall{{CallID:"question-rebase",Name:agentchat.AskUserToolName,Arguments:responseRepairQuestions}}},nil
+ }
+ w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":"Ask me","expected_revision":1,"confirm_external":true,"request_id":"question-rebase-fixture"})
+ if w.Code!=200{t.Fatalf("question setup: %d %s",w.Code,w.Body)}
+ store,err:=s.agentChatStore();if err!=nil{t.Fatal(err)}
+ old,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ fresh,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ fresh.AppendEvent("question_fixture","waiting_tool","","revision changed")
+ fresh,err=store.Save(fresh,fresh.Revision);if err!=nil{t.Fatal(err)}
+ q,err:=agentchat.ParseAskUser(responseRepairQuestions);if err!=nil{t.Fatal(err)}
+ result,err:=agentchat.EncodeAskUserResult(q,[]agentchat.AskUserAnswer{{QuestionID:"notes",Text:"Tiếng Việt"}},false);if err!=nil{t.Fatal(err)}
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){t.Fatal("local answer persistence contacted provider");return agentchat.ResponsesResult{},nil}
+ digest:=agentchat.BodyDigest([]byte(responseRepairQuestions))
+ saved,err:=s.saveOrdinaryQuestionnaireAnswer(store,old,"question-rebase",digest,result)
+ if err!=nil||saved.Revision!=fresh.Revision+1||saved.ToolCalls[0].Status!="done"||saved.ToolCalls[0].Result!=result{t.Fatalf("answer not rebased: %v",err)}
+ stale,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+ if _,err=s.saveOrdinaryQuestionnaireAnswer(store,stale,"question-rebase",digest,result);err==nil{t.Fatal("already answered call accepted")}
+}

@@ -326,6 +326,9 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			} else {
 				result.Content=agentUCECollectWithoutCatalog(result.Content,refErr)
 				history[len(history)-1]=result
+				if diagnostic,ok:=refErr.(*agentUCEProofRejection);ok{
+					s.recordAgentDebugEvent(e.owner,run.Spec.ConversationID,call.CallID,"uce_coverage","catalog.unavailable","SOURCE_PROOF_UNAVAILABLE",diagnostic.Error())
+				}
 			}
 		}
 	}

@@ -357,6 +357,7 @@ func (s *Server) agentRunItemAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	switch segments[1] {
 	case "stop":
+		if current,ok:=manager.Get(segments[0]);ok{s.cerStandingClear(owner,current.Spec.ConversationID)}
 		if err := manager.Stop(r.Context(), segments[0]); err != nil {
 			http.Error(w, "cannot stop Agent Run", 409)
 			return

@@ -598,8 +598,12 @@ const autoPatch=agentButton('Auto apply Patch: OFF',()=>toggleAgentAutomation('p
 const commandRequestToggle=agentButton('Command execution request: OFF',()=>toggleAgentAutomation('command_request').catch(showAgentError));
 const autoExecuteCollection=agentButton('Auto execute COLLECT commands: OFF',()=>toggleAgentAutomation('collect_execute').catch(showAgentError));
 const autoCollection=agentButton('Auto Collection: ON',()=>toggleAgentAutomation('collection').catch(showAgentError));
+const maskSensitiveData=agentButton('Mask sensitive data: ON',()=>toggleAgentAutomation('mask_sensitive_data').catch(showAgentError));
 const databasePermissions=agentButton('Database Permissions',()=>showAgentDatabasePermissions().catch(showAgentError));
 databasePermissions.disabled=true;
+const commandExecutionPermissions=agentButton('Command Execution Permissions',()=>showAgentCommandExecutionPermissions().catch(showAgentError));
+commandExecutionPermissions.disabled=true;
+commandExecutionPermissions.title='Review and revoke automatic shell execution permissions for this conversation.';
 const retryMenu=agentEl('div','agentchat-retry-submenu');
 const aiRetry=agentButton('AI retry: OFF',()=>toggleAgentRetryMenu());
 aiRetry.title='Choose the AI provider retry policy. Retries are 10 seconds apart. Use Stop request to cancel; Native Patch is never automatically rerun.';
@@ -669,7 +673,7 @@ function makeAgentHeaderGroup(label,items){
  return group;
 }
 const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,rename,archive,deleteChat,privateStorage,refresh]);
-const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,autoExecuteCollection,commandRequestToggle,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
+const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,maskSensitiveData,autoExecuteCollection,commandRequestToggle,commandExecutionPermissions,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
 const toolsGroup=makeAgentHeaderGroup('Tools',[attachButton,preview,planButton,agentTaskPlanButton,agentHandoffButton]);
 const layoutGroup=makeAgentHeaderGroup('Layout',[dockPositionButton,autoHideButton]);
 const agentHeaderGroups=[conversationGroup,automationGroup,toolsGroup,layoutGroup];
@@ -1479,14 +1483,24 @@ function renderAgentQuestionnaire(session,item,record,box){
   cancelQuestions.disabled=sending;
   for(const b of commandButtons)b.disabled=submit.disabled||Boolean(b.commandInvalid?.());
  };
+ // A cached questionnaire row may survive a metadata refresh. Bind
+ // standing consent to the rendered revision; never silently upgrade it.
+ const reviewedRevision=session.revision,reviewedAutomationRevision=session.automation_revision||0;
  const send=async (cancelled,approval=null)=>{
   if(sending||agentActive!==session.id||agentSessionBusy(session.id)||(!cancelled&&!validateSize()))return;
+  if(approval&&typeof agentCurrentSession!=='undefined'&&agentCurrentSession?.id===session.id&&
+   (agentCurrentSession.revision!==reviewedRevision||(agentCurrentSession.automation_revision||0)!==reviewedAutomationRevision)){
+   error.textContent='Conversation or Automation settings changed. Review and confirm the standing approval again.';
+   try{await selectAgentSession(session.id);}catch{}
+   setAgentStatusNotice('Questionnaire: '+error.textContent);
+   return;
+  }
   sending=true;update();error.textContent='';
   const answers=cancelled?[]:currentAnswers();
   markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
   try{
    await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/answer',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm_external:true,arguments_sha256:record.arguments_sha256,cancelled,answers,...(approval?{command_approval:approval,confirm_execution:true,expected_revision:session.revision,automation_revision:session.automation_revision||0}:{})})
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm_external:true,arguments_sha256:record.arguments_sha256,cancelled,answers,...(approval?{command_approval:approval,confirm_execution:true,expected_revision:reviewedRevision,automation_revision:reviewedAutomationRevision}:{})})
    });
    agentQuestionDrafts.delete(key);
    if(agentActive===session.id)await selectAgentSession(session.id);
@@ -1713,6 +1727,53 @@ function renderAgentDatabasePermission(session,item,record,box){
  if(!draft.autoStarted&&!draft.busy){draft.autoStarted=true;Promise.resolve().then(()=>{if(isCurrent())return reviewRequest();draft.autoStarted=false;});}
  return box;
 }
+async function showAgentCommandExecutionPermissions(){
+ const id=agentActive;if(!id)return;
+ const endpoint='/api/agent/sessions/'+encodeURIComponent(id)+'/command-execution-permissions';
+ const panel=agentEl('dialog','agentchat-questions');
+ const content=agentEl('div','agentchat-question-summary');
+ const error=agentEl('p','agentchat-info');
+ let busy=false;
+ const close=agentButton('Close',()=>panel.close());
+ panel.append(agentEl('strong','','Command Execution Permissions · current conversation'),
+  agentEl('p','','Automatic script execution and result sending. Revoking does not terminate a script already admitted. Restart clears these grants.'),content,error,close);
+ document.body.append(panel);
+ panel.addEventListener('close',()=>panel.remove(),{once:true});
+ function draw(data){
+  if(!panel.isConnected)return;
+  content.replaceChildren();
+  const grants=Array.isArray(data.grants)?data.grants:[];
+  if(!grants.length)content.append(agentEl('p','','No active automatic command permissions.'));
+  for(const grant of grants){
+   const row=agentEl('div','agentchat-question-choice');
+   row.append(agentEl('span','',String(grant.target_label||grant.profile_id||'LOCAL')),
+    agentButton('Revoke',()=>revoke({grant_id:grant.id})));
+   content.append(row);
+  }
+  if(grants.length)content.append(agentButton('Revoke all',()=>revoke({all:true})));
+  content.append(agentButton('Refresh',()=>load()));
+ }
+ async function load(){
+  if(busy)return;
+  busy=true;error.textContent='';
+  for(const b of content.querySelectorAll('button'))b.disabled=true;
+  try{draw(await agentApp.jsonFetch(endpoint));}
+  catch(e){error.textContent=String(e?.message||e);if(!content.children.length)content.append(agentButton('Refresh',()=>load()));}
+  finally{busy=false;for(const b of content.querySelectorAll('button'))b.disabled=false;}
+ }
+ async function revoke(body){
+  if(busy)return;
+  busy=true;error.textContent='';
+  for(const b of content.querySelectorAll('button'))b.disabled=true;
+  try{
+   const data=await agentApp.jsonFetch(endpoint,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   agentRefreshCERPermissions(id);
+   draw(data);
+  }catch(e){error.textContent='Revocation not confirmed: '+String(e?.message||e);}
+  finally{busy=false;for(const b of content.querySelectorAll('button'))b.disabled=false;}
+ }
+ panel.showModal();await load();
+}
 async function showAgentDatabasePermissions(){
  const id=agentActive;if(!id)return;
  const endpoint='/api/agent/sessions/'+encodeURIComponent(id)+'/database-permissions';
@@ -1823,6 +1884,12 @@ function renderAgentAutomationPermission(session,item,record,box){
 // CER is a distinct owner-review tool. Never interpret arbitrary Markdown
 // as a command and never use native PATCH controls for these blocks.
 const agentCommandRequestDrafts=new Map();
+const agentCERPermissionRefreshers=new Map();
+function agentRefreshCERPermissions(id){
+ for(const [key,entry] of agentCERPermissionRefreshers){
+  if(entry.id===id&&!entry.refresh())agentCERPermissionRefreshers.delete(key);
+ }
+}
 // Presentation-only snapshots from the exact CER card; never grant execution
 // or provider authority. Canonical session status wins after admission.
 const agentCERLivePhases=new Map();
@@ -1862,6 +1929,18 @@ function agentFocusCommandReview(session,key,box,run){
  };
  if(typeof requestAnimationFrame==='function')requestAnimationFrame(focus);else focus();
 }
+function agentCERReviewStatus(current){
+ const blocked=(current.blocks||[]).find(v=>v.status==='pending'&&v.execution_block_reason);
+ if(blocked){
+  if(blocked.execution_block_reason==='target_unavailable')return 'Command blocked · '+(blocked.current_target_label||blocked.target_label||'Execution target unavailable')+' · request a corrected target.';
+  if(blocked.execution_block_reason==='target_changed')return 'Command blocked · execution target changed · request a fresh proposal.';
+  if(blocked.execution_block_reason==='execution_disabled')return 'Command blocked · execution is disabled.';
+ }
+ return current.auto_execute_ready?'Automatic command execution authorized · waiting for worker…':current.ready_to_send?'Command results ready to send to AI.':'Waiting for command execution review.';
+}
+function agentCERTargetRepairNote(blocks){
+ return 'Execution refused before launch. No script in this request was executed. '+blocks.filter(v=>['target_unavailable','target_changed'].includes(v.execution_block_reason)).map(v=>v.block.id+': '+(v.current_target_label||v.target_label||v.execution_block_reason)+' ('+v.execution_block_reason+').').join(' ')+' Use the exact current SSH profile ID from the advertised catalog for the owner-requested target. If no matching profile exists, ask the owner. Do not guess an ID, silently switch to LOCAL or assume execution succeeded. Submit a new corrected command request.';
+}
 function renderAgentCommandRequest(session,item,record,box,run=null){
  const key=agentCommandReviewKey(session,item,run);
  const endpoint=(run?'/api/agent/runs/'+encodeURIComponent(run.spec.run_id):'/api/agent/sessions/'+encodeURIComponent(session.id))+'/tools/'+encodeURIComponent(item.call_id)+'/command-request';
@@ -1878,6 +1957,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    box.append(agentButton('Send previously reviewed results',()=>continueAgentTool(session,item.call_id).catch(showAgentError)));
   }
   agentCommandRequestDrafts.delete(key);
+  agentCERPermissionRefreshers.delete(key);
   agentCERLivePhases.delete(key);
   return box;
  }
@@ -1909,12 +1989,12 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(sent||!box.isConnected||generation!==loadGeneration)return;
    if(pollFailures)notice.textContent=executionPending?'Executing approved script(s).':'';
    pollFailures=0;showLive(current);
-   if(executionPending||current.auto_batch_id||current.blocks.some(v=>v.status==='running')){if(!busy){state=current;draw();}schedulePoll();}
+   if(executionPending||current.auto_batch_id||current.auto_execute_ready||current.blocks.some(v=>v.status==='running')){if(!busy){state=current;draw();}schedulePoll();}
    else if(!busy){state=current;draw();}
   }catch(e){
    if(sent||!box.isConnected||generation!==loadGeneration)return;
    const phase=lastLive?.auto_batch_phase;
-   const active=executionPending||busy||localBatch||lastLive?.auto_batch_id||state?.auto_batch_id||lastLive?.blocks?.some(v=>v.status==='running')||state?.blocks?.some(v=>v.status==='running');
+   const active=executionPending||busy||localBatch||lastLive?.auto_batch_id||state?.auto_batch_id||lastLive?.auto_execute_ready||state?.auto_execute_ready||lastLive?.blocks?.some(v=>v.status==='running')||state?.blocks?.some(v=>v.status==='running');
    // A failed status GET is not evidence of a failed script. Keep the last
    // confirmed progress and retry only reads, never the execution POST.
    pollFailures=Math.min(pollFailures+1,8);
@@ -1946,9 +2026,13 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(autoControl){autoControl.textContent='Cancelling auto-send…';autoControl.disabled=true;}
   try{
    const result=await agentApp.jsonFetch(endpoint+'-cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch_id:id,arguments_sha256:current?.arguments_sha256||localBatch?.digest,confirm_cancel:true})});
-   if(result.auto_batch_phase==='cancelled'){cancelPhase='cancelled';notice.textContent='Auto-send cancelled. The current command will finish; remaining blocks will not execute.';}
-   else if(result.auto_batch_phase==='too_late'){cancelPhase='too_late';notice.textContent='Results are already being sent; cancellation is too late.';}
-   else if(result.auto_batch_phase==='not_active'&&!localBatch){cancelPhase='too_late';notice.textContent='Batch already finished; cancellation had no effect.';}
+   const revoked=result.auto_execute_revoked===true;
+   const suffix=revoked?' All automatic command execution permissions for this conversation revoked.':'';
+   if(result.auto_batch_phase==='cancelled'){cancelPhase='cancelled';notice.textContent='Auto-send cancelled. The current command will finish; remaining blocks will not execute.'+suffix;}
+   else if(result.auto_batch_phase==='too_late'){cancelPhase='too_late';notice.textContent='Results are already being sent; cancellation is too late.'+suffix;}
+   else if(result.auto_batch_phase==='not_active'&&!localBatch){cancelPhase='too_late';notice.textContent='Batch already finished or no longer active.'+suffix;}
+   else if(revoked)notice.textContent='Automatic command execution permissions revoked; waiting for cancellation confirmation.';
+   if(revoked)agentRefreshCERPermissions(session.id);
   }catch(e){notice.textContent='Cancel request failed: '+String(e?.message||e);cancelWanted=false;}
   finally{cancelBusy=false;syncAutoControl(current);if(localBatch||current?.auto_batch_id)schedulePoll();}
  }
@@ -1966,7 +2050,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   const blocks=current.blocks||[];
   const v=blocks.find(v=>v.status==='running');
   if(liveConsoleID&&!blocks.some(b=>b.block.id===liveConsoleID&&b.status==='running'))liveConsoleID='';
-  if(!executionPending&&!autoIdentity(current)&&!v){setCERPhase(current.ready_to_send?'Command results ready to send to AI.':'Waiting for command execution review.');return;}
+  if(!executionPending&&!autoIdentity(current)&&!v){setCERPhase(agentCERReviewStatus(current));return;}
   // This snapshot is read from the server while the execute POST is still
   // outstanding. Never infer that a pending block has already started.
   const phase=autoIdentity(current)?autoPhase(current):'running';
@@ -2018,7 +2102,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
  async function action(a){
   if(busy||sent||!state||state.auto_batch_id||agentActive!==session.id||(!run&&agentSessionBusy(session.id)))return;
   busy=true;loadGeneration++;
-  const auto=a.action==='execute_all_send';
+  const auto=a.action==='execute_all_send'||a.action==='allow_auto_execute';
   if(auto){localBatch={id:a.batch_id,digest:state.arguments_sha256};cancelWanted=false;cancelPhase='';cancelTarget='';}
   executionPending=a.action==='execute'||a.action==='execute_all'||auto;
   if(executionPending)schedulePoll();
@@ -2027,7 +2111,16 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   notice.textContent=a.action.startsWith('execute')?'Executing approved script(s).':'Saving review…';
   if(executionPending)showLive(state);
   try{
-   if(a.action==='send'){
+   if(a.action==='send'||a.action==='reject_target_send'){
+    if(a.action==='reject_target_send'){
+     // This is a user-authorized rejection, not a retry or execution.
+     // Require the entire original batch to remain pristine and pending.
+     const blocks=state.blocks||[];
+     if(state.sealed||!blocks.length||blocks.some(v=>v.status!=='pending')||!blocks.some(v=>['target_unavailable','target_changed'].includes(v.execution_block_reason)))throw Error('Command request changed; refresh before rejecting.');
+     const reason=agentCERTargetRepairNote(blocks);
+     state=await request({action:'reject_all',note:reason});
+     a.note=[reason,a.note].filter(Boolean).join('\n\n');
+    }
     // One explicit Send click, one immutable outbound note. The preview
     // endpoint is an internal preparation step, not a second UI action.
     if(a.finalize){
@@ -2070,18 +2163,18 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    if(a.action==='review_console')draft.reviews.delete(a.block_id);
    if(a.action==='ack_unknown')draft.unknownNotes.delete(a.block_id);
    executionPending=false;loadGeneration++;busy=false;draw();
-   if(wasCancelled)notice.textContent='Auto-send cancelled. Results retained for manual Send.';
+   if(wasCancelled)notice.textContent='Auto-send cancelled. Results retained for manual Send. Automatic command permissions are revoked in local mode.';
    // Only an explicitly executed batch requests a jump. Background polls,
    // editing and refreshing must continue preserving the reading position.
    if(a.action==='execute_all'&&agentActive===session.id&&!state.blocks?.some(v=>v.status==='running'))agentScrollToLatest(session.id);
   }catch(e){
    if(auto){localBatch=null;cancelWanted=false;cancelPhase='';}
    notice.textContent=String(e?.message||e);
-   if(a.action==='send'||auto)setCERPhase('Command request status unresolved · refresh to reconcile.',true);
+   if(a.action==='send'||a.action==='reject_target_send'||auto)setCERPhase('Command request status unresolved · refresh to reconcile.',true);
    try{state=await agentApp.jsonFetch(endpoint);busy=false;draw();notice.textContent=String(e?.message||e);}
    catch{body.replaceChildren(agentButton('Refresh request',()=>load()));}
-   if((a.action==='send'||auto)&&agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
-  }finally{busy=false;executionPending=false;localBatch=null;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(!sent&&(state?.auto_batch_id||state?.blocks?.some(v=>v.status==='running')))schedulePoll();}
+   if((a.action==='send'||a.action==='reject_target_send'||auto)&&agentActive===session.id){try{if(run)await agentRunUI?.refresh();else await selectAgentSession(session.id);}catch{}}
+  }finally{busy=false;executionPending=false;localBatch=null;if(pollTimer!==null){clearTimeout(pollTimer);pollTimer=null;}if(!sent&&(state?.auto_batch_id||state?.auto_execute_ready||state?.blocks?.some(v=>v.status==='running')))schedulePoll();}
  }
  function draw(){
   if(!state||sent)return;
@@ -2091,7 +2184,7 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   if(state.workspace_generation_changed)body.append(agentEl('p','agentchat-info','Workspace changed since review. Execution and editing are disabled. Reject pending blocks and review only the historical results.'));
   const blocks=state.blocks||[],pending=blocks.filter(v=>v.status==='pending'),running=blocks.some(v=>v.status==='running');
   const single=blocks.length===1;
-  let singleField=null,singleControls=null,singleReject=null;
+  let singleField=null,singleControls=null,singleReject=null,singleAutoGrant=null;
   showLive(state);
   for(const v of blocks){
    const b=v.block,field=agentEl('fieldset','agentchat-question');
@@ -2127,10 +2220,24 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
     const changed=()=>{draft.scripts.set(b.id,{value:script.value,stopOnError:stopOnError.checked});script.dataset.cerDirty=String(dirty());save.disabled=!dirty()||running||state.workspace_generation_changed;execute.disabled=dirty()||!v.can_execute||running;};
     script.addEventListener('input',changed);stopOnError.addEventListener('input',changed);stopOnError.addEventListener('change',changed);
     stopOnError.dataset.cerPolicy=b.id;
-    const reject=agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:''}));
+    const reject=agentButton('Reject',()=>action({action:'reject',block_id:b.id,note:v.execution_block_reason?('Not executed: '+v.execution_block_reason+' · '+(v.current_target_label||v.target_label||'')):''}));
     controls.append(save,execute);
+    if(v.can_allow_auto_execute){
+     const name=String(v.auto_execute_target||v.target_label);
+     const grant=agentButton((v.auto_execute_allowed?'Revoke auto execute for ':'Allow auto execute for ')+name,()=>{
+      if(v.auto_execute_allowed)return action({action:'revoke_auto_execute',block_id:b.id});
+      if(dirty()||running||[...body.querySelectorAll('[data-cer-review-dirty]')].some(n=>n.dataset.cerReviewDirty==='true')||[...body.querySelectorAll('textarea[data-cer-script]')].some(n=>n.dataset.cerDirty==='true'))return;
+      if(!window.confirm('Allow future AI-requested scripts to execute automatically on '+v.target_label+' in this conversation, without reviewing each script? Captured results may be sent to the AI automatically. This can modify files and services. Mixed-target batches wait until every target is allowed. Permission ends on Stop, disabling command requests, archiving, or TaskDeck restart. Continue?'))return;
+      const id=globalThis.crypto?.randomUUID?.()||('grant-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'0000000000000000');
+      return action({action:'allow_auto_execute',block_id:b.id,review_digest:v.review_digest,batch_id:id,confirm_execution:true,confirm_external:true,note:draft.note});
+     });
+     grant.title=v.auto_execute_allowed?'Revoke standing permission for this exact target':'Allow automatic execution and sending results for this target in this conversation until revoked or restart';
+     const updateGrant=()=>{grant.disabled=running||(!v.auto_execute_allowed&&(dirty()||!v.can_execute));};
+     updateGrant();script.addEventListener('input',updateGrant);stopOnError.addEventListener('change',updateGrant);
+     if(single)singleAutoGrant=grant;else controls.append(grant);
+    }
     if(single)singleReject=reject;else controls.append(reject);
-    if(!v.can_execute)field.append(agentEl('p','agentchat-info','Execution disabled, target unavailable or changed. Reject and request a fresh proposal.'));
+    if(!v.can_execute)field.append(agentEl('p','agentchat-info',v.execution_block_reason==='target_unavailable'?'Execution target unavailable. No script was started. Request a corrected target from the AI.':v.execution_block_reason==='target_changed'?'Execution target changed since the original review. Request a fresh proposal.':v.execution_block_reason==='execution_disabled'?'Command execution is disabled. Check Automation settings.':'Execution disabled, target unavailable or changed. Reject and request a fresh proposal.'));
     if(v.current_target_label)field.append(agentEl('p','agentchat-info','Current target (not approved): '+v.current_target_label));
    }
    if(v.status==='unknown'&&!v.unknown_acknowledged&&!state.sealed){
@@ -2225,6 +2332,15 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
    for(const el of body.querySelectorAll('input,textarea,select')){el.addEventListener('input',updateAuto);el.addEventListener('change',updateAuto);}
    batch.append(autoControl);
   }
+  if(!state.sealed&&blocks.length&&pending.length===blocks.length&&pending.some(v=>['target_unavailable','target_changed'].includes(v.execution_block_reason))){
+   const repair=agentButton('Reject & request corrected target',()=>{
+    if(busy||sent||state.auto_batch_id||!window.confirm('Reject all unexecuted blocks and send the target error to the AI so it can propose a corrected request? No script will be executed.'))return;
+    return action({action:'reject_target_send',note:draft.note,confirm_historical_scope:!!state.workspace_generation_changed});
+   });
+   repair.dataset.cerOutbound='true';
+   batch.append(repair);
+  }
+  if(singleAutoGrant)batch.append(singleAutoGrant);
   if(singleReject)batch.append(singleReject);
   if(rejectAll)batch.append(rejectAll);
   batch.append(agentButton('Refresh request',()=>load()));
@@ -2248,8 +2364,14 @@ function renderAgentCommandRequest(session,item,record,box,run=null){
   notes.addEventListener('input',()=>{draft.note=notes.value;});
   reviewContainer.append(send);
   if(state.auto_batch_id){for(const b of body.querySelectorAll('button'))if(b.dataset.cerLiveToggle!=='true')b.disabled=true;for(const el of body.querySelectorAll('input,textarea,select'))el.disabled=true;syncAutoControl();}
-  if((running||state.auto_batch_id)&&!busy)schedulePoll();
+  if((running||state.auto_batch_id||state.auto_execute_ready)&&!busy)schedulePoll();
  }
+ agentCERPermissionRefreshers.set(key,{id:session.id,refresh:()=>{
+  if(sent||!box.isConnected)return false;
+  if(busy||pollInFlight||cancelBusy)schedulePoll(0);else void load();
+  return true;
+ }});
+ if(agentCERPermissionRefreshers.size>256)agentCERPermissionRefreshers.delete(agentCERPermissionRefreshers.keys().next().value);
  load();
  return box;
 }
@@ -2488,6 +2610,7 @@ function renderAgentTool(session,item){
 function agentHistoryItemEqual(a,b){
  return a?.type===b?.type && a?.content===b?.content &&
   a?.call_id===b?.call_id && a?.name===b?.name && a?.arguments===b?.arguments && a?.user_request_id===b?.user_request_id &&
+  a?.historical_context===b?.historical_context && a?.historical_tool_name===b?.historical_tool_name &&
   a?.seq===b?.seq && a?.kind===b?.kind && a?.status===b?.status && a?.detail===b?.detail &&
   a?.provider_id===b?.provider_id && a?.model_id===b?.model_id &&
   a?.request_effort===b?.request_effort && a?.request_context===b?.request_context &&
@@ -2511,8 +2634,10 @@ function agentTokenBadgePart(text,reported){
  return {text,kind:reported?'reported':'estimated'};
 }
 function agentRequestBadgeParts(item,session){
- const providerID=String(item?.provider_id||session?.provider_id||'');
- const modelID=String(item?.model_id||session?.model_id||'');
+ // Historical provenance is not the new conversation's provider identity.
+ if(item?.historical_context&&!item.provider_id&&!item.model_id)return [];
+ const providerID=String(item?.provider_id||(item?.historical_context?'':session?.provider_id)||'');
+ const modelID=String(item?.model_id||(item?.historical_context?'':session?.model_id)||'');
  if(!providerID&&!modelID)return [];
  const provider=agentProviders.find(entry=>entry.id===providerID);
  const parts=[{text:provider?.name||providerID||'Unknown provider'}];
@@ -2637,10 +2762,18 @@ async function agentStopAndContinueFrom({id,index,item,keepAssistant},deps){
 }
 // The current canonical revision and exact history item are checked again at
 // click time, because retained rows can outlive a background status refresh.
+// Both labels intentionally use the same context-fork operation.
+// Use the canonical journal, not the currently visible history page.
+function agentContextActionLabel(history,index,keepAssistant){
+ if(index<0||index>=history.length)return '';
+ if(!keepAssistant)return 'Discard from here';
+ return index===history.length-1?'Start new conversation from here':'Continue from here';
+}
 function agentContinueFromControl(session,item,node,keepAssistant){
- const index=(session.history||[]).indexOf(item);
- if(index<0)return node;
- const label=keepAssistant?'Continue from here':'Discard from here';
+ const history=session.history||[];
+ const index=history.indexOf(item);
+ const label=agentContextActionLabel(history,index,keepAssistant);
+ if(!label)return node;
  const action=agentButton(label,async()=>{
   const current=agentCurrentSession;
   if(!current||current.id!==session.id||agentActive!==session.id)return;
@@ -2649,7 +2782,10 @@ function agentContinueFromControl(session,item,node,keepAssistant){
    setAgentStatusNotice('Conversation changed. Refresh and select the message again.');return;
   }
   if(agentContextContinuations.has(session.id))return;
-  const detail=keepAssistant?'Keep this response and all earlier context. Discard everything after it from the new conversation.':'Discard this message and everything after it from the new conversation.';
+  const currentLabel=agentContextActionLabel(current.history||[],index,keepAssistant);
+  const detail=currentLabel==='Start new conversation from here'?
+   'Start a new conversation with all current history through this response.':
+   keepAssistant?'Keep this response and all earlier context. Discard everything after it from the new conversation.':'Discard this message and everything after it from the new conversation.';
   if(!window.confirm(detail+' If an AI request is still active, stop it and automatically continue from this point. The original will be archived for audit. Existing file, shell and database changes are not undone. Old execution permissions and automation are not copied. Continue?'))return;
   agentContextContinuations.add(session.id);
   action.disabled=true;
@@ -2670,11 +2806,80 @@ function agentContinueFromControl(session,item,node,keepAssistant){
   }catch(error){if(agentActive===session.id)showAgentError(error);}
   finally{agentContextContinuations.delete(session.id);action.disabled=false;}
  });
- action.title=keepAssistant?'Stop active AI request if needed and continue in a fresh context ending with this response':'Stop active AI request if needed and continue without this message or its descendants';
+ action.title=label==='Start new conversation from here'?
+  'Start a fresh conversation with the complete current history':
+  keepAssistant?'Stop active AI request if needed and continue in a fresh context ending with this response':'Stop active AI request if needed and continue without this message or its descendants';
  const controls=agentEl('div','agentchat-question-actions');
  controls.append(action);node.append(controls);return node;
 }
+// Compatibility with conversations created by the first Continue/Discard
+// implementation. Never parse arbitrary live assistant output as a tool card.
+function agentHistoricalToolParts(session,item){
+ if(item?.type!=='assistant')return null;
+ const history=session?.history||[];
+ const isContinuation=history.some(h=>h.type==='user'&&String(h.content||'').startsWith('[TaskDeck context continuation]'));
+ if(!item.historical_context&&!isContinuation)return null;
+ const raw=String(item.content||'');
+ const request='[Historical tool request; do not execute]\n';
+ const result='[Historical tool result; verify current state]\n';
+ if(raw.startsWith(request)){
+  const at=raw.indexOf('\n',request.length);
+  if(at<0)return null;
+  const name=raw.slice(request.length,at);
+  const payload=raw.slice(at+1);
+  if(!/^[A-Za-z0-9_]{1,128}$/.test(name))return null;
+  try{JSON.parse(payload);}catch{return null;}
+  return {kind:'request',name,payload};
+ }
+ if(raw.startsWith(result)){
+  let name=item.historical_tool_name||'';
+  // Legacy output rows lack a call ID/name. Only infer from the immediate
+  // preceding historical request; otherwise use the neutral receipt label.
+  const at=history.indexOf(item);
+  if(!name&&at>0){
+   const previous=history[at-1];
+   if(previous?.type==='assistant'&&String(previous.content||'').startsWith(request)){
+    const parsed=agentHistoricalToolParts(session,previous);
+    if(parsed?.kind==='request')name=parsed.name;
+   }
+  }
+  return {kind:'result',name,payload:raw.slice(result.length)};
+ }
+ return null;
+}
+function agentHistoricalToolRow(session,item,parts){
+ const name=parts.name;
+ const labels={
+  taskdeck_collect_workspace:'Collection',
+  taskdeck_edit:'UCE compact edit',
+  taskdeck_submit_patch:'Native Patch',
+  taskdeck_request_command_execution:'Command execution',
+  taskdeck_ask_user:'User questionnaire',
+  taskdeck_automation_permission:'Automation permission',
+  taskdeck_database_permission:'Database permission',
+  taskdeck_database_execute:'Database write',
+  taskdeck_ai_manifest:'AI Manifest'
+ };
+ const label=labels[name]||name||'Tool';
+ const box=agentEl('div','agentchat-bubble tool');
+ let state='historical '+(parts.kind==='request'?'request':'result');
+ if(parts.kind==='result'){
+  try{
+   const result=JSON.parse(parts.payload);
+   const status=String(result?.status||result?.s||'').toUpperCase();
+   if(['PASS','INCOMPLETE','FAILED','REJECTED','UNKNOWN','ERROR','GRANTED','DENIED'].includes(status))state+=' · '+status;
+  }catch{}
+ }
+ box.append(agentEl('strong','',label+' · '+state));
+ box.append(agentToolIO(parts.kind==='request'?'Inspect historical request (read-only)':'Historical result · view contents',parts.payload));
+ // No active review, execute, resend or Continue/Discard controls.
+ // Code rendering, not Markdown, preserves JSON and underscores.
+ if(item.provider_id||item.model_id)return agentProviderBadge(box,item,session);
+ return box;
+}
 function agentHistoryRow(session,item,callNames){
+ const historical=agentHistoricalToolParts(session,item);
+ if(historical)return agentHistoricalToolRow(session,item,historical);
  if(item.type==='activity_event'){
   const name=item.kind==='collect_failed'?(item.detail==='database_write_unconfirmed'?'Database write unconfirmed · verify before further writes':'Collection failed'):
    item.kind==='collect_request_rejected'?'Collection request rejected':
@@ -3012,7 +3217,17 @@ function agentStopProgressPoll(sessionID){
 // The retained transcript compares only the changed native tool card's
 // canonical evidence. Restore this helper independently of live activity UI.
 function agentToolRenderVersion(item,records,outputs,session){
- if(item.type!=='function_call')return agentReceiptResendMatches(session,item)?'resend:'+JSON.stringify(session.receipt_resend):'';
+ if(item.type!=='function_call'){
+  const resend=agentReceiptResendMatches(session,item)?'resend:'+JSON.stringify(session.receipt_resend):'';
+  if(item.type==='assistant'||item.type==='user'){
+   const history=session.history||[];
+   const index=history.indexOf(item);
+   // Refresh the formerly last response when a later message arrives,
+   // even when the response bytes are identical and its DOM row is cached.
+   return resend+':context:'+index+':'+agentContextActionLabel(history,index,item.type==='assistant');
+  }
+  return resend;
+ }
  if(item.name==='taskdeck_collect_workspace'||item.name==='taskdeck_database_execute'){
   const output=outputs.get(item.call_id);
   return 'collect:'+String(output?.content||'');
@@ -3020,7 +3235,7 @@ function agentToolRenderVersion(item,records,outputs,session){
  const record=records.get(item.call_id);
  return ((item.name==='taskdeck_ask_user'||item.name==='taskdeck_database_permission')?'questionnaire:'+session.status+':':'patch:')+JSON.stringify(record||null)+':output:'+Boolean(outputs.get(item.call_id))+
   (record&&!record.feedback_sent?':feedback:'+agentFeedbackEnabled(session)+':'+JSON.stringify(session?.auto_feedback_diagnostic||null):'')+
-  (item.name==='taskdeck_database_permission'&&record?.status==='pending'?':review-revision:'+session.revision:'');
+  ((item.name==='taskdeck_database_permission'||item.name==='taskdeck_ask_user')&&record?.status==='pending'?':review-revision:'+session.revision+':automation-revision:'+(session.automation_revision||0):'');
 }
 // Auto-follow recent activity without stealing scroll when the user reads history.
 // Being at the bottom of an older page is not being at the end of the chat.
@@ -5028,6 +5243,7 @@ function renderAgentAutomationControls(session){
  commandRequestToggle.setAttribute('aria-pressed',String(Boolean(session?.command_request_enabled)));
  autoPatch.disabled=!exists;autoExecuteCollection.disabled=!exists||Boolean(session?.archived)||agentApp.sharedMode;autoCollection.disabled=!exists;autoFeedback.disabled=!exists;
  databasePermissions.disabled=!exists||Boolean(session?.archived)||agentApp.sharedMode;
+ commandExecutionPermissions.disabled=!exists||agentApp.sharedMode;
  autoContinueText.disabled=!exists||(Boolean(session?.task_plan)&&!session?.auto_continue_text);
  aiRetry.disabled=!exists;
  const retryMode=session?.retry_mode||'off';
@@ -5049,6 +5265,10 @@ function renderAgentAutomationControls(session){
 
  autoCollection.textContent='Auto Collection: '+(session?.auto_collection===false?'OFF':'ON');
  autoCollection.setAttribute('aria-pressed',String(session?.auto_collection!==false));
+ maskSensitiveData.disabled=!exists||Boolean(session?.archived)||Boolean(agentApp.sharedMode);
+ maskSensitiveData.textContent='Mask sensitive data: '+(session?.mask_sensitive_data===false&&!agentApp.sharedMode?'OFF':'ON');
+ maskSensitiveData.setAttribute('aria-pressed',String(session?.mask_sensitive_data!==false||Boolean(agentApp.sharedMode)));
+ maskSensitiveData.title='Owner-only. Masks sensitive values in new numbered COLLECT source reads. OFF can disclose embedded credentials to the AI provider. Command and database output remain protected.';
  renderAgentFeedbackControl(session);
  autoContinueText.textContent='Auto continue (no plan): '+(session?.auto_continue_text?'ON':'OFF');
  autoContinueText.setAttribute('aria-pressed',String(Boolean(session?.auto_continue_text)));
@@ -5088,7 +5308,7 @@ function queueAgentAutomationWrite(action){
 function toggleAgentAutomation(option){
  // Capture the user's intended setting from the visible control, not from
  // a later GET which may already reflect an intervening successful write.
- const control={patch:autoPatch,collect_execute:autoExecuteCollection,command_request:commandRequestToggle,collection:autoCollection,continue:autoContinueText,feedback:autoFeedback}[option];
+ const control={patch:autoPatch,collect_execute:autoExecuteCollection,command_request:commandRequestToggle,collection:autoCollection,mask_sensitive_data:maskSensitiveData,continue:autoContinueText,feedback:autoFeedback}[option];
  const enabled=control.getAttribute('aria-pressed')!=='true';
  return queueAgentAutomationWrite(id=>writeAgentAutomation(id,option,enabled));
 }
@@ -5100,10 +5320,12 @@ async function writeAgentAutomation(id,option,enabled){
   option==='command_request'?Boolean(session.command_request_enabled):
   option==='collect_execute'?Boolean(session.auto_execute_collection||session.collect_command_approvals?.length):
   option==='collection'?session.auto_collection!==false:
+  option==='mask_sensitive_data'?session.mask_sensitive_data!==false:
   option==='continue'?Boolean(session.auto_continue_text):
   agentFeedbackEnabled(session);
  if(typeof enabled!=='boolean')throw new Error('Missing explicit automation preference.');
  if(current===enabled){if(agentActive===id)await selectAgentSession(id);return;}
+ if(option==='mask_sensitive_data'&&!enabled&&!window.confirm('Disable sensitive data masking for new numbered source reads in this conversation? Embedded passwords and tokens in ordinary source code may be sent to the AI provider. Re-enabling does not erase previously shared content. Continue?'))return;
  if(option==='command_request'&&enabled&&!window.confirm('Allow AI to propose shell commands for manual review in this conversation? Each script still requires explicit Execute approval, and results require separate Send.'))return;
  if(option==='collect_execute'&&enabled&&!window.confirm('Allow eligible local COLLECT commands in this conversation? Scripts may modify files, databases or other systems. This does not enable automatic PATCH. Continue?'))return;
  if(option==='continue'&&enabled&&session.task_plan)
@@ -5116,7 +5338,7 @@ async function writeAgentAutomation(id,option,enabled){
   method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({option,enabled,expected_revision:session.revision,
    confirm_execution:(option==='patch'||option==='collect_execute'||option==='command_request')&&enabled,
-   confirm_external:(option==='feedback'||option==='continue')&&enabled}),
+   confirm_external:((option==='feedback'||option==='continue')&&enabled)||(option==='mask_sensitive_data'&&!enabled)}),
  });
  if(agentActive!==session.id)return;
  const latest=await selectAgentSession(session.id);
@@ -5124,7 +5346,7 @@ async function writeAgentAutomation(id,option,enabled){
  if(latest)renderAgentAutomationControls(latest);
  else if(agentCurrentSession?.id===id&&Number(result.session?.automation_revision||0)>=Number(agentCurrentSession.automation_revision||0))renderAgentAutomationControls(result.session);
  setAgentStatusNotice((option==='patch'?'Automatic native Patch approval':option==='collect_execute'?'Automatic COLLECT command execution':
-  option==='command_request'?'Reviewed command requests':option==='collection'?'Read-only Collection':option==='continue'?'Unfinished conversation continuation':'Automatic provider feedback')+
+  option==='command_request'?'Reviewed command requests':option==='mask_sensitive_data'?'Sensitive source masking':option==='collection'?'Read-only Collection':option==='continue'?'Unfinished conversation continuation':'Automatic provider feedback')+
   (enabled?' enabled for this conversation.':' disabled for this conversation.')+
   (option==='feedback'&&enabled?' Enabled until you turn it off.':'')+
   ' Applies to subsequent work; already admitted work is not cancelled.');

@@ -149,12 +149,48 @@ func (s *Server) aiSettingsAPI(w http.ResponseWriter,r *http.Request){
  w.Header().Set("Cache-Control","no-store")
  json.NewEncoder(w).Encode(c)
 }
+// The collector and provider scrubber must agree about exact, nonliteral
+// runtime expressions. Do not turn executable source into fake credentials.
+// Only simple numeric generators and named environment lookups qualify.
+var aiCredentialAssignment = regexp.MustCompile(`(?i)(api[_-]?key|password|passwd|pwd|token|secret)(\s*[:=]\s*)((?:secrets\.token_(?:hex|urlsafe|bytes)|os\.(?:getenv|environ\.get))\((?:[^()"'\\\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*')*\)|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\s,;]+)`)
+var aiSafeRuntimeCredentialValue = regexp.MustCompile(`^(?:secrets\.token_(?:hex|urlsafe|bytes)\([0-9]{0,4}\)|os\.(?:getenv|environ\.get)\((?:"[A-Z_][A-Z0-9_]{0,127}"|'[A-Z_][A-Z0-9_]{0,127}')\)|os\.environ\[(?:"[A-Z_][A-Z0-9_]{0,127}"|'[A-Z_][A-Z0-9_]{0,127}')\])$`)
+
+func redactAIContextAssignments(input string) string {
+ matches:=aiCredentialAssignment.FindAllStringSubmatchIndex(input,-1)
+ if len(matches)==0{return input}
+ var out strings.Builder
+ pos:=0
+ for _,m:=range matches{
+  out.WriteString(input[pos:m[0]])
+  rhs:=input[m[6]:m[7]]
+  tail,_,_:=strings.Cut(input[m[1]:],"\n")
+  tail=strings.TrimSpace(tail)
+  // This exact Java replaceAll pattern contains regex syntax, not a token.
+  // Other credential matches, including on the same line, remain protected.
+  if strings.HasSuffix(input[:m[0]], `replaceAll("(?m)(\\b`)&&rhs==`\\s*)\"[^\"]*\""`{
+   out.WriteString(input[m[0]:m[1]])
+  }else if aiSafeRuntimeCredentialValue.MatchString(rhs)&&!strings.ContainsAny(input[m[4]:m[5]],"\r\n")&&(tail==""||strings.HasPrefix(tail,"#")){
+   out.WriteString(input[m[0]:m[1]])
+  }else if rhs=="<REDACTED>"||rhs=="[REDACTED]"{
+   // An existing native mask is not source evidence; keep its spelling
+   // instead of introducing a second, different apparent source line.
+   out.WriteString(input[m[0]:m[1]])
+  }else{
+   out.WriteString(input[m[2]:m[3]])
+   out.WriteString("=[REDACTED]")
+  }
+  pos=m[1]
+ }
+ out.WriteString(input[pos:])
+ return out.String()
+}
+
 func scrubAIContext(input string,limit int) string {
  input=strings.ReplaceAll(input,"\x00","")
  input=regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`).ReplaceAllString(input,"")
  // Conservative redaction of common credential formats before any external request.
  input=regexp.MustCompile(`(?i)(authorization\s*:\s*bearer\s+)[^\s"']+`).ReplaceAllString(input,"${1}[REDACTED]")
- input=regexp.MustCompile(`(?i)(api[_-]?key|password|token|secret)\s*[:=]\s*[^\s,;]+`).ReplaceAllString(input,"${1}=[REDACTED]")
+ input=redactAIContextAssignments(input)
  input=regexp.MustCompile(`(?s)-----BEGIN (?:OPENSSH |RSA |EC |)PRIVATE KEY-----.*?-----END (?:OPENSSH |RSA |EC |)PRIVATE KEY-----`).ReplaceAllString(input,"[REDACTED PRIVATE KEY]")
  if len(input)>limit {input=input[:limit]+"\n[TRUNCATED]"}
  return input

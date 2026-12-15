@@ -33,6 +33,8 @@ type collectManifestProbe struct {
 		Truncated   *bool                `json:"truncated"`
 		Type        string               `json:"type"`
 		LineProof   *nativeLineReadProof `json:"line_proof"`
+		NoProofReason string `json:"uce_no_proof_reason"`
+		SourceMasking string `json:"source_masking"`
 		Snapshot    *struct {
 			ArchivePath string `json:"archive_path"`
 			Size        int64  `json:"size"`
@@ -40,6 +42,35 @@ type collectManifestProbe struct {
 			LocalOnly   bool   `json:"local_only"`
 		} `json:"uce_snapshot"`
 	} `json:"reports"`
+}
+
+// Preserve a source-free redaction explanation on canonical and compact wire.
+const agentUCEHiddenSourceAdvice = "Some COLLECT source was masked or withheld by TaskDeck. [REDACTED] and <REDACTED> are display placeholders, not disk bytes or syntax errors. Do not copy, reconstruct, or edit masked rows, guess F-refs, or repeat the same read. Use only delivered F/H/Q refs within their verified coverage; continue other files or ask the owner for a targeted repair."
+
+func agentUCETextHasRedaction(excerpt string)bool{
+ return strings.Contains(excerpt,"[UCE SOURCE REDACTED]")||strings.Contains(excerpt,"[REDACTED]")||strings.Contains(excerpt,"<REDACTED")||strings.Contains(excerpt,"[REDACTED PRIVATE KEY]")
+}
+
+// In OFF mode, literal marker strings inside numbered source are not
+// redaction diagnostics. Trust explicit generated footer lines instead;
+// exact snapshot/report verification remains mandatory for edit authority.
+func agentUCETextHasRedactionForMode(excerpt string,unmasked bool)bool{
+ if !unmasked{return agentUCETextHasRedaction(excerpt)}
+ for _,line:=range strings.Split(excerpt,"\n"){
+  if strings.HasPrefix(line,"[UCE SOURCE REDACTED]"){return true}
+ }
+ return false
+}
+func agentUCEObservationHasRedaction(body map[string]json.RawMessage)bool{
+ var excerpt string
+ return json.Unmarshal(body["text_excerpt"],&excerpt)==nil&&agentUCETextHasRedactionForMode(excerpt,string(body["source_masking"])=="\"OFF\"")
+}
+
+const agentUCEMissingProofAdvice = "Native COLLECT includes an explicit [UCE SOURCE PROOF UNAVAILABLE] reason. Follow that reason for the affected path: retry only for a changed source or smaller report/batch, not a fixed snapshot or encoding limit. Git conflict markers alone do not prevent numbered source proof. Git diff/status is not an F-ref; use a native file/range read for each unmerged path. Reuse only actual delivered refs; do not guess references or infer a syntax error."
+
+func agentUCEObservationHasMissingProof(body map[string]json.RawMessage)bool{
+ var excerpt string
+ return json.Unmarshal(body["text_excerpt"],&excerpt)==nil&&strings.Contains(excerpt,"[UCE SOURCE PROOF UNAVAILABLE]")
 }
 
 // UCE catalogs are part of the same JSON tool observation. Appending free text
@@ -62,6 +93,13 @@ func withUCECatalog(observed, catalog string) string {
 		body["uce_coverage_status"],_=json.Marshal("PARTIAL_CATALOG")
 		body["uce_next"],_=json.Marshal("Clipped observation: use only the explicitly returned F/H/Q and their verified rows after delivery; omitted rows remain unseen. For missing rows request one narrower native COLLECT; never assume whole-file coverage.")
 	}
+	if agentUCEObservationHasRedaction(body){
+		body["uce_coverage_status"],_=json.Marshal("PARTIAL_REDACTED_CATALOG")
+		body["uce_next"],_=json.Marshal(agentUCEHiddenSourceAdvice)
+	}else if agentUCEObservationHasMissingProof(body){
+		body["uce_coverage_status"],_=json.Marshal("PARTIAL_SOURCE_PROOF")
+		body["uce_next"],_=json.Marshal(agentUCEMissingProofAdvice)
+	}
 	out, err := json.Marshal(body)
 	if err != nil {
 		return observed
@@ -73,6 +111,22 @@ func withUCECatalog(observed, catalog string) string {
 // the real receipt and use the existing compact g/h advisory fields; never
 // create a reference, fake a delivery binding or alter PASS. Apply only
 // when the producer did not return a catalog.
+// Only fixed verifier codes and manifest action indices enter provider
+// diagnostics. Never expose source bytes, ZIP paths or arbitrary local errors.
+type agentUCEProofRejection struct { reasons []string }
+func (e *agentUCEProofRejection) Error() string { return "UCE source proof verification rejected: "+strings.Join(e.reasons,"; ") }
+func agentUCENativeNoProofReason(code,fallback string)string{
+ switch code{
+ case "SOURCE_REDACTED","SOURCE_PROTECTED_FILE_TYPE","SOURCE_PRIVATE_KEY","SOURCE_SNAPSHOT_TOO_LARGE","SOURCE_CHANGED_DURING_READ","SOURCE_ENCODING_UNSUPPORTED","SOURCE_BARE_CR_UNSUPPORTED","SOURCE_STAT_UNAVAILABLE","SOURCE_EMPTY_OR_NO_ROWS","REPORT_REDACTED","REPORT_TOO_LARGE","SNAPSHOT_BUDGET_EXHAUSTED","REPORT_TRUNCATED","SNAPSHOT_MISSING","LINE_PROOF_MISSING":
+  return code
+ default:return fallback
+ }
+}
+func (e *agentUCEProofRejection) add(action int,code string) {
+ if len(e.reasons)>=8{return}
+ if action>0{code=fmt.Sprintf("action %d: %s",action,code)}
+ e.reasons=append(e.reasons,code)
+}
 func agentUCECollectWithoutCatalog(observed string,projectionErr error)string{
  var body map[string]json.RawMessage
  if json.Unmarshal([]byte(observed),&body)!=nil||body==nil||
@@ -88,6 +142,27 @@ func agentUCECollectWithoutCatalog(observed string,projectionErr error)string{
  if projectionErr!=nil{
   status="CATALOG_UNAVAILABLE"
   advice="Native COLLECT succeeded, but TaskDeck could not build or bind its UCE catalog. Do not guess refs or repeat the same EDIT/COLLECT. Reuse another already verified current ref if it covers the edit; otherwise report the local catalog failure for diagnosis."
+ }
+ if agentUCEObservationHasRedaction(body){
+  status="SOURCE_REDACTED"
+  advice=agentUCEHiddenSourceAdvice
+ }else if agentUCEObservationHasMissingProof(body){
+  status="SOURCE_PROOF_UNAVAILABLE"
+  advice=agentUCEMissingProofAdvice
+ }
+ if rejected,ok:=projectionErr.(*agentUCEProofRejection);ok&&len(rejected.reasons)>0{
+  if status=="CATALOG_UNAVAILABLE"{status="SOURCE_PROOF_UNAVAILABLE"}
+  advice+=" Verification: "+strings.Join(rejected.reasons,"; ")+"."
+  switch{
+  case strings.Contains(rejected.Error(),"REPORT_NOT_DELIVERED")||strings.Contains(rejected.Error(),"PACK_SOURCE_NOT_DELIVERED"):
+   advice+=" If clipped, request a smaller numbered range; otherwise inspect the native ZIP/TXT delivery pipeline."
+  case strings.Contains(rejected.Error(),"SOURCE_CHANGED_DURING_READ"):
+   advice+=" Retry once after the file revision is stable."
+  case strings.Contains(rejected.Error(),"REPORT_TOO_LARGE")||strings.Contains(rejected.Error(),"REPORT_TRUNCATED")||strings.Contains(rejected.Error(),"SNAPSHOT_BUDGET_EXHAUSTED"):
+   advice+=" Narrow the report or collect one file per request."
+  default:
+   advice+=" Inspect the stated local verification failure; do not repeat an unchanged read."
+  }
  }
  body["uce_coverage_status"],_=json.Marshal(status)
  body["uce_next"],_=json.Marshal(advice)
@@ -169,7 +244,11 @@ func uceReportMatchesSource(report, source []byte, proof nativeLineReadProof) bo
 		return false
 	}
 	numbered := strings.Split(string(report), "\n")
-	if len(numbered) != proof.EndLine-proof.StartLine+11 {
+	// The native report has ten framing lines including the terminal split
+	// element. Express this in terms of the inclusive row count so the
+	// independent shape and snapshot validators cannot be misread.
+	count := proof.EndLine-proof.StartLine+1
+	if len(numbered) != count+10 {
 		return false
 	}
 	width := len(fmt.Sprint(proof.EndLine))
@@ -194,6 +273,7 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		ResultZip string `json:"result_zip"`
 		Verified  bool   `json:"evidence_verified"`
 		Excerpt   string `json:"text_excerpt"`
+		SourceMasking string `json:"source_masking"`
 		Truncated *bool  `json:"text_excerpt_truncated"`
 	}
 	if json.Unmarshal([]byte(observed), &receipt) != nil || receipt.Source != "native_patch_tool_collect" || receipt.Status != "PASS" || !receipt.Verified || receipt.ResultZip != resultZip || receipt.Truncated == nil || receipt.Excerpt == "" {
@@ -251,13 +331,17 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 	}
 	sources := map[string]evidence{}
 	conflicted := map[string]bool{}
+	rejected := &agentUCEProofRejection{}
 	// Pack entries are source snapshots only if their exact bytes were shown.
 	for _, item := range m.Files {
-		if item.Generated || item.Truncated || item.ArchivePath != "files/"+item.Path || !validNativeSHA256(item.SHA256) || item.Size < 0 || item.Size > 8<<20 {
+		if item.Generated {continue}
+		if item.Truncated || item.ArchivePath != "files/"+item.Path || !validNativeSHA256(item.SHA256) || item.Size < 0 || item.Size > 8<<20 {
+			rejected.add(0,"PACK_SOURCE_METADATA_OR_LIMIT")
 			continue
 		}
 		data, ok := read(item.ArchivePath, 8<<20)
 		if !ok || int64(len(data)) != item.Size || uce.DigestString(string(data)) != item.SHA256 || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+			rejected.add(0,"PACK_SOURCE_BYTES_UNVERIFIED")
 			continue
 		}
 		if uceNativeCompanionContains(receipt.Excerpt, item.ArchivePath, item.SHA256, data) {
@@ -270,33 +354,52 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 				continue
 			}
 			sources[item.Path] = evidence{data, uce.Coverage{ProofVersion: 1, Full: true, Digest: item.SHA256}}
+		}else{
+			rejected.add(0,"PACK_SOURCE_NOT_DELIVERED")
 		}
 	}
 	// Numbered line reports may authorize only the exact shown line range.
 	for _, report := range m.Reports {
-		if report.Truncated == nil || *report.Truncated || report.LineProof == nil || report.Snapshot == nil || report.Action < 1 {
-			continue
+		switch report.Type{case "file","range","head","tail":default:continue}
+		if report.Truncated == nil || *report.Truncated || report.Action < 1 {
+			rejected.add(report.Action,agentUCENativeNoProofReason(report.NoProofReason,"REPORT_TRUNCATED_OR_METADATA_INVALID"));continue
+		}
+		if report.LineProof == nil {
+			reason:=agentUCENativeNoProofReason(report.NoProofReason,"LINE_PROOF_MISSING")
+			if report.SourceMasking=="ON"||report.SourceMasking=="OFF"{reason+=" (worker masking="+report.SourceMasking+")"}
+			rejected.add(report.Action,reason);continue
+		}
+		if report.Snapshot == nil {
+			reason:=agentUCENativeNoProofReason(report.NoProofReason,"SNAPSHOT_MISSING")
+			if report.SourceMasking=="ON"||report.SourceMasking=="OFF"{reason+=" (worker masking="+report.SourceMasking+")"}
+			rejected.add(report.Action,reason);continue
 		}
 		if report.ArchivePath != fmt.Sprintf("reports/%03d_%s.md", report.Action, report.Type) {
-			continue
+			rejected.add(report.Action,"REPORT_PATH_MISMATCH");continue
 		}
 		meta := report.Snapshot
 		if !meta.LocalOnly || meta.ArchivePath != fmt.Sprintf("uce_snapshots/%03d.raw", report.Action) || meta.SHA256 != report.LineProof.SourceRevisionSHA256 || meta.Size < 0 || meta.Size > 1<<20 {
-			continue
+			rejected.add(report.Action,"SNAPSHOT_METADATA_MISMATCH");continue
 		}
 		body, ok := read(report.ArchivePath, nativeFullFileReportBudget)
 		if !ok {
-			continue
+			rejected.add(report.Action,"REPORT_BYTES_UNAVAILABLE");continue
 		}
 		proof := *report.LineProof
 		proof.ActionIndex = report.Action
-		proof, ok = validateNativeLineReport(body, report.Type, proof)
-		if !ok || !uceNativeCompanionContains(receipt.Excerpt, report.ArchivePath, proof.ReportSHA256, body) {
-			continue
+		proof, ok = validateNativeLineReport(body, report.Type, proof,receipt.SourceMasking=="OFF"&&report.SourceMasking=="OFF")
+		if !ok {
+			rejected.add(report.Action,"REPORT_FORMAT_OR_DIGEST_MISMATCH");continue
+		}
+		if !uceNativeCompanionContains(receipt.Excerpt, report.ArchivePath, proof.ReportSHA256, body) {
+			rejected.add(report.Action,"REPORT_NOT_DELIVERED");continue
 		}
 		data, ok := read(meta.ArchivePath, 1<<20)
-		if !ok || int64(len(data)) != meta.Size || uce.DigestString(string(data)) != meta.SHA256 || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) || !uceReportMatchesSource(body, data, proof) {
-			continue
+		if !ok || int64(len(data)) != meta.Size || uce.DigestString(string(data)) != meta.SHA256 || !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
+			rejected.add(report.Action,"SNAPSHOT_BYTES_UNVERIFIED");continue
+		}
+		if !uceReportMatchesSource(body,data,proof) {
+			rejected.add(report.Action,"REPORT_SNAPSHOT_ROWS_MISMATCH");continue
 		}
 		if conflicted[proof.Path] {
 			continue
@@ -304,6 +407,7 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 		previous, exists := sources[proof.Path]
 		if exists && previous.coverage.Digest != meta.SHA256 {
 			// Conflicting revisions must not union coverage. Keep no authority.
+			rejected.add(report.Action,"SOURCE_REVISION_CONFLICT")
 			delete(sources, proof.Path)
 			conflicted[proof.Path] = true
 			continue
@@ -438,11 +542,12 @@ func (s *Server) agentProjectUCECollectRefs(owner, sessionID string, identity pa
 	}
 	text := strings.TrimSpace(catalog.String())
 	if len(catalogRefs) == 0 {
+		if len(rejected.reasons)>0{return "",rejected}
 		return "", nil
 	}
 	final := withUCECatalog(observed, text)
 	if len(text) > 64<<10 || len(final) > 512<<10 {
-		return "", nil
+		rejected.add(0,"CATALOG_OUTPUT_LIMIT");return "",rejected
 	}
 	bindings := []uce.ObservationBinding{{ObservationSHA256: uce.DigestString(final), CatalogSHA256: uce.DigestString(text)}}
 	if compact, ok := agentchat.CompactNativeCollectionObservation(final); ok {

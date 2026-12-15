@@ -90,19 +90,13 @@ func (s *Store) ContinueFromHistory(id, owner string, expected uint64, index int
 		if partialReason!="" {
 			fork.History=append(fork.History,HistoryItem{Type:"assistant",Content:"[TaskDeck archive notice] Some older history could not be restored in verified chronological order ("+partialReason+"). The original conversation retains that history. This continuation contains only verified available messages up to the selected point."})
 		}
+		names:=make(map[string]string)
 		for _, item := range history[:end] {
-			var h HistoryItem
-			switch item.Type {
-			case "user","assistant":
-				h = HistoryItem{Type:item.Type,Content:item.Content}
-			case "function_call":
-				h = HistoryItem{Type:"assistant",Content:"[Historical tool request; do not execute]\n"+item.Name+"\n"+item.Arguments}
-			case "function_call_output":
-				h = HistoryItem{Type:"assistant",Content:"[Historical tool result; verify current state]\n"+item.Content}
-			default:
-				return errors.New("unsupported history item; original retained")
-			}
-			if err := validHistoryItem(h); err != nil { return err }
+			if item.Type=="function_call"{names[item.CallID]=item.Name}
+		}
+		for _, item := range history[:end] {
+			h,err:=continuationHistoryItem(item,names)
+			if err != nil { return err }
 			fork.History = append(fork.History,h)
 		}
 		entries, err := os.ReadDir(s.dir)
@@ -182,4 +176,34 @@ func(s *Store) writeContinuationArchiveLocked(id string,sequence uint64,data []b
  if e=f.Sync();e!=nil{return e}
  if e=f.Close();e!=nil{return e}
  return os.Rename(f.Name(),s.historyArchivePath(id,sequence))
+}
+
+
+// Copy display/provenance metadata without copying active request identities,
+// old run bindings, or executable tool calls. Historical JSON stays byte
+// exact. The original remains the authoritative execution ledger.
+func continuationHistoryItem(item HistoryItem,names map[string]string)(HistoryItem,error){
+ h:=item
+ h.HistoricalContext=true
+ h.OriginRunID=""
+ h.ParentTurnID=""
+ h.ExcludedPendingRunIDs=""
+ h.UserRequestID=""
+ h.CallID=""
+ h.Name=""
+ h.Arguments=""
+ switch item.Type{
+ case "user","assistant":
+  // Already-continued conversations retain their local display metadata.
+ case "function_call":
+  h.Type="assistant"
+  h.HistoricalToolName=item.Name
+  h.Content="[Historical tool request; do not execute]\n"+item.Name+"\n"+item.Arguments
+ case "function_call_output":
+  h.Type="assistant"
+  h.HistoricalToolName=names[item.CallID]
+  h.Content="[Historical tool result; verify current state]\n"+item.Content
+ default:return HistoryItem{},errors.New("unsupported history item; original retained")
+ }
+ return h,validHistoryItem(h)
 }

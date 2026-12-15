@@ -174,3 +174,74 @@ func TestAgentUCEEscalationDoesNotConfuseReferenceOrSourceSyntax(t *testing.T){
   if !strings.Contains(got,tc.want)||strings.Contains(got,tc.unwanted){t.Fatal(got)}
  }
 }
+
+func TestAgentSourceAwareRedactionKeepsRuntimeCode(t *testing.T){
+ for _,line:=range []string{
+  "    token = secrets.token_hex(8)",
+  "    token = secrets.token_urlsafe(32) # runtime",
+  "password = os.getenv(\"DB_PASSWORD\")",
+  "api_key = os.environ['API_KEY']",
+  "token = os.environ.get(\"APP_TOKEN\")",
+ }{
+  source:="before\n"+line+"\nafter\n"
+  if got:=scrubAIContext(source,4096);got!=source{t.Fatalf("runtime expression changed: %q",got)}
+ }
+ for _,tc:=range []struct{source,secret string}{
+  {"password=fixture-secret","fixture-secret"},
+  {"token=\"fixture-token\"","fixture-token"},
+  {"password=\"fixture secret with spaces\"","fixture secret with spaces"},
+  {"token = os.getenv(\"APP_TOKEN\", \"fixture-fallback\")","fixture-fallback"},
+  {"Authorization: Bearer fixture-bearer","fixture-bearer"},
+  {"passwd=fixture-pass","fixture-pass"},
+ }{
+  got:=scrubAIContext(tc.source,4096)
+  if got==tc.source||!strings.Contains(got,"[REDACTED]"){t.Fatalf("no masking: %q",tc.source)}
+  if strings.Contains(got,tc.secret){t.Fatalf("credential leaked: %q",got)}
+ }
+ masked:="token = <REDACTED>\n"
+ if got:=scrubAIContext(masked,4096);got!=masked{t.Fatal("native mask spelling changed",got)}
+}
+
+func TestAgentUCEHiddenSourceAdviceSurvivesCompactProjection(t *testing.T){
+ for _,marker:=range []string{"[REDACTED]","<REDACTED>","[UCE SOURCE REDACTED]"}{
+  src:=map[string]any{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,"text_excerpt":"Path: fixture.py\n1: "+marker,"text_excerpt_truncated":false}
+  raw,_:=json.Marshal(src)
+  for _,catalog:=range []string{"","UCE refs (immutable; delivered coverage only):\nFn1 other.py seen=1:2"}{
+   got:=agentUCECollectWithoutCatalog(string(raw),nil)
+   want:="SOURCE_REDACTED"
+   if catalog!=""{got=withUCECatalog(string(raw),catalog);want="PARTIAL_REDACTED_CATALOG"}
+   var body map[string]any
+   if json.Unmarshal([]byte(got),&body)!=nil||body["uce_coverage_status"]!=want||body["uce_next"]!=agentUCEHiddenSourceAdvice{t.Fatal(got)}
+   if catalog!=""&&body["uce_catalog"]!=catalog{t.Fatal("valid unrelated catalog lost")}
+   compact,ok:=agentchat.CompactNativeCollectionObservation(got)
+   var wire map[string]any
+   if !ok||json.Unmarshal([]byte(compact),&wire)!=nil||wire["g"]!=want||wire["h"]!=agentUCEHiddenSourceAdvice{t.Fatal(compact)}
+  }
+ }
+}
+
+func TestAgentJavaSanitizerConflictPreservesExactSource(t *testing.T){
+ mask:=`    cleaned = cleaned.replaceAll("(?m)(\\btoken:\\s*)\"[^\"]*\"", "$1\"<redacted>\"");`
+ source:="class Example {\n<<<<<<< HEAD\n    int a = 1;\n=======\n    int a = 2;\n>>>>>>> develop\n"+mask+"\n}\n"
+ if got:=scrubAIContext(source,4096);got!=source{t.Fatal("Java sanitizer or conflict was altered",got)}
+ numbered:="7: "+mask+"\n"
+ if got:=scrubAIContext(numbered,4096);got!=numbered{t.Fatal("numbered source altered",got)}
+ sameLine:=mask+" String token = \"fixture-secret\";"
+ got:=scrubAIContext(sameLine,4096)
+ if !strings.Contains(got,mask)||strings.Contains(got,"fixture-secret")||!strings.Contains(got,"[REDACTED]"){t.Fatal("adjacent credential was not independently masked",got)}
+}
+
+func TestAgentSourceProofLimitAdviceSurvivesWire(t *testing.T){
+ src:=map[string]any{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,"text_excerpt":"[UCE SOURCE PROOF UNAVAILABLE] SOURCE_SNAPSHOT_TOO_LARGE.","text_excerpt_truncated":false}
+ raw,_:=json.Marshal(src)
+ for _,catalog:=range []string{"","UCE refs (immutable; delivered coverage only):\nFn1 other.java seen=1:2"}{
+  got:=agentUCECollectWithoutCatalog(string(raw),nil)
+  want:="SOURCE_PROOF_UNAVAILABLE"
+  if catalog!=""{got=withUCECatalog(string(raw),catalog);want="PARTIAL_SOURCE_PROOF"}
+  var body map[string]any
+  if json.Unmarshal([]byte(got),&body)!=nil||body["uce_coverage_status"]!=want||body["uce_next"]!=agentUCEMissingProofAdvice{t.Fatal(got)}
+  compact,ok:=agentchat.CompactNativeCollectionObservation(got)
+  var wire map[string]any
+  if !ok||json.Unmarshal([]byte(compact),&wire)!=nil||wire["g"]!=want||wire["h"]!=agentUCEMissingProofAdvice{t.Fatal(compact)}
+ }
+}

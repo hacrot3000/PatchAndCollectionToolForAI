@@ -146,3 +146,16 @@ func TestContinueFromHistoryUnverifiableArchiveRequiresConsent(t *testing.T){
  if e!=nil{t.Fatal(e)}
  if !archived||len(fork.History)!=4||!strings.HasPrefix(fork.History[1].Content,"[TaskDeck archive notice]")||fork.History[3].Content!="keep"{t.Fatalf("invalid partial prefix: %+v",fork.History)}
 }
+
+
+func TestContinuationHistoryPreservesPresentationMetadataOnly(t *testing.T){
+ source:=HistoryItem{Type:"function_call",CallID:"old-call",Name:"taskdeck_collect_workspace",Arguments:`{"c":"read path_with_underscores.py 1:2"}`,OriginRunID:"old-run",ParentTurnID:"old-turn",ProviderID:"original-provider",ModelID:"original-model",RequestAt:"2026-12-11T00:00:00Z",RequestInputTokens:123,RequestInputReported:true}
+ h,e:=continuationHistoryItem(source,nil);if e!=nil{t.Fatal(e)}
+ if !h.HistoricalContext||h.HistoricalToolName!=source.Name||h.Type!="assistant"||h.CallID!=""||h.Name!=""||h.Arguments!=""||h.OriginRunID!=""||h.ParentTurnID!=""||h.ProviderID!=source.ProviderID||h.ModelID!=source.ModelID||h.RequestInputTokens!=123||!h.RequestInputReported||!strings.HasSuffix(h.Content,source.Arguments){t.Fatalf("incorrect historical row: %+v",h)}
+ result:=HistoryItem{Type:"function_call_output",CallID:"old-call",Content:`{"status":"PASS","text_excerpt":"a_b"}`}
+ out,e:=continuationHistoryItem(result,map[string]string{"old-call":source.Name});if e!=nil{t.Fatal(e)}
+ if out.HistoricalToolName!=source.Name||!strings.HasSuffix(out.Content,result.Content)||out.CallID!=""{t.Fatalf("incorrect historical output: %+v",out)}
+ wire,e:=encodeHistory([]HistoryItem{h,out},2);if e!=nil{t.Fatal(e)}
+ for _,row:=range wire{if row["role"]!="assistant"||row["call_id"]!=""||row["historical_tool_name"]!=""{t.Fatalf("local metadata leaked onto wire: %+v",row)}}
+ user,e:=continuationHistoryItem(HistoryItem{Type:"user",Content:"hello",UserRequestID:"old-request",ModelID:"old-model"},nil);if e!=nil||user.UserRequestID!=""||user.ModelID!="old-model"{t.Fatalf("incorrect user metadata: %+v %v",user,e)}
+}

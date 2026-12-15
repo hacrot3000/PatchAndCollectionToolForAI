@@ -146,6 +146,40 @@ func (s *Store) PreparedProviderPayload(id,owner string)(Session,[]byte,error){
  return x,payload,nil
 }
 
+// RetireTerminalPreparedCollection releases only an already failed/cancelled
+// read-only continuation that never crossed the durable SENDING boundary.
+// The caller holds the conversation turn lease and has an explicit new owner
+// message. Do not overwrite its sidecar before the canonical BLOCKED save.
+// No native receipt, prior request, history item or attempt is replayed.
+func (s *Store) RetireTerminalPreparedCollection(id,owner string,expectedRevision uint64)(Session,error){
+ var saved Session
+ err:=s.withLock(func()error{
+  x,e:=s.readLocked(id);if e!=nil{return e}
+  if x.Owner!=owner||!s.matchesProject(x){return ErrNotFound}
+  if x.Revision!=expectedRevision{return ErrStaleRevision}
+  run:=x.ProviderRun
+  if x.Archived||x.PendingUserTurn!=nil||(x.Status!="failed"&&x.Status!="cancelled")||
+   run==nil||run.Kind!="collection"||run.Phase!="prepared"||run.UsageRecorded||HasUnresolvedWork(x){return ErrInvalidSession}
+  for _,call:=range x.ToolCalls{
+   if call.FeedbackStatus=="prepared"||call.FeedbackStatus=="sending"||call.FeedbackStatus=="unknown"{return ErrInvalidSession}
+  }
+  // A matching outbound attempt would contradict PREPARED. Fail closed
+  // rather than discarding conflicting or damaged audit evidence.
+  audit,e:=s.readProviderAttemptsLocked(id)
+  if e!=nil&&!os.IsNotExist(e){return e}
+  if e==nil&&audit.RunID==run.ID{return ErrInvalidSession}
+  run.Phase="blocked"
+  run.UpdatedAt=time.Now().UTC()
+  x.PreviousResponseID=""
+  x.ConversationID=""
+  x.AppendEvent("provider_prepared_retired",x.Status,run.CallID,run.ID)
+  saved,e=s.saveSessionLocked(x,expectedRevision)
+  return e
+ })
+ if err!=nil{return Session{},err}
+ return saved,nil
+}
+
 // DeleteProviderPayload is a best-effort cleanup. A provider payload is not an
 // execution receipt and is never needed for a sending/unknown/completed run.
 func (s *Store) DeleteProviderPayload(id string) error{

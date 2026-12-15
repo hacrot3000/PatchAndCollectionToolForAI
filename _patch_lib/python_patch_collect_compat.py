@@ -58,7 +58,10 @@ SENSITIVE_NAME_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"}
 SENSITIVE_BASENAMES = {".env", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "credentials", "credentials.json", "secrets.json"}
 SECRET_PATTERNS = [
     re.compile(r"(?i)(authorization\s*:\s*bearer\s+)[^\s'\"]+"),
-    re.compile(r"(?i)((?:password|passwd|pwd|token|secret|api[_-]?key)\s*[=:]\s*)[^\s,;]+"),
+    # Keep a quoted value or a simple runtime call together. A literal
+    # fallback after a comma and a quoted password containing spaces must
+    # not leak merely because the legacy token scanner stopped early.
+    re.compile(r"""(?i)((?:password|passwd|pwd|token|secret|api[_-]?key)\s*[=:]\s*)(?:(?:secrets\.token_(?:hex|urlsafe|bytes)|os\.(?:getenv|environ\.get))\((?:[^()"'\\\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*')*\)|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\s,;]+)"""),
 ]
 
 # v6.19.2 database profiles are operator-local configuration and form a hard
@@ -105,10 +108,42 @@ def _safe_id(value: object) -> str:
     return text[:96] or "collect"
 
 
+# Exempt only exact nonliteral runtime expressions; arbitrary expressions,
+# quoted credentials, defaults and concatenations remain protected.
+_SAFE_RUNTIME_CREDENTIAL_VALUE = re.compile(
+    r"""(?:secrets\.token_(?:hex|urlsafe|bytes)\([0-9]{0,4}\)|os\.(?:getenv|environ\.get)\((?:"[A-Z_][A-Z0-9_]{0,127}"|'[A-Z_][A-Z0-9_]{0,127}')\)|os\.environ\[(?:"[A-Z_][A-Z0-9_]{0,127}"|'[A-Z_][A-Z0-9_]{0,127}')\])"""
+)
+
+
+def _is_java_log_mask_pattern(text: str, match: re.Match) -> bool:
+    """Recognize the exact escaped regex grammar, not arbitrary Java strings.
+
+    E.g. replaceAll("(?m)(\\btoken:\\s*)\"[^\"]*\"", ...).
+    The matched RHS contains only regex syntax, no credential value.
+    Inspect only the matched expression; other matches on the line are
+    still redacted independently. Works on raw and numbered source rows.
+    """
+    rhs = match.group(0)[len(match.group(1)):]
+    prefix = text[max(0, match.start() - 64):match.start()]
+    return (
+        prefix.endswith(r'replaceAll("(?m)(\\b')
+        and rhs == r'\\s*)\"[^\"]*\""'
+    )
+
+
 def _redact_text(text: str) -> str:
     out = text
-    for pattern in SECRET_PATTERNS:
-        out = pattern.sub(lambda m: m.group(1) + "<REDACTED>", out)
+    for index, pattern in enumerate(SECRET_PATTERNS):
+        def replace(match):
+            value = match.group(0)[len(match.group(1)):]
+            if index == 1 and _is_java_log_mask_pattern(out, match):
+                return match.group(0)
+            if index == 1 and _SAFE_RUNTIME_CREDENTIAL_VALUE.fullmatch(value):
+                tail = out[match.end():].split("\n", 1)[0].strip()
+                if "\n" not in match.group(1) and "\r" not in match.group(1) and (not tail or tail.startswith("#")):
+                    return match.group(0)
+            return match.group(1) + "<REDACTED>"
+        out = pattern.sub(replace, out)
     out = re.sub(
         r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
         "<REDACTED_PRIVATE_KEY>",
@@ -130,7 +165,7 @@ def _sensitive_file_reasons(rel: str, src: Path) -> list[str]:
                 reasons.append("private key marker")
             elif b"\x00" not in raw:
                 text = raw.decode("utf-8", errors="ignore")
-                if any(p.search(text) for p in SECRET_PATTERNS):
+                if _redact_text(text) != text:
                     reasons.append("credential/token-like text")
     except OSError:
         pass
@@ -357,6 +392,13 @@ class ResultBuilder:
     def __init__(self, root: Path, request_data: dict, request_member: str):
         self.root = root
         self.request_data = request_data
+        # Only the host-created native Agent worker receives this override.
+        # Never read a masking preference from model-controlled COLLECT JSON.
+        self.mask_sensitive_source = not (
+            os.environ.get("TASKDECK_AGENT_MASK_SOURCE") == "0"
+            and bool(request_data.get("actions"))
+            and all(a.get("type") in {"file", "range", "head", "tail"} for a in request_data["actions"])
+        )
         self.project_identity = ensure_project_identity(root)
         self.request_member = request_member
         self.limits = request_data["limits"]
@@ -516,20 +558,46 @@ class ResultBuilder:
     def add_report(self, index: int, kind: str, title: str, text: str, *, line_proof: dict | None = None) -> None:
         # Private bytes from the same authoritative read, never a second source read.
         snapshot = line_proof.pop('_uce_raw', None) if line_proof is not None else None
+        unmasked = line_proof.pop("_owner_unmasked_source", False) if line_proof is not None else False
         original = text if line_proof else None
-        text = _redact_text(text)
+        proof_reason = (line_proof or {}).get("uce_no_proof_reason", "")
+        redacted = text if unmasked and not self.mask_sensitive_source else _redact_text(text)
+        if line_proof is not None and redacted != text and not proof_reason:
+            proof_reason = "REPORT_REDACTED"
+        if redacted != text:
+            redacted += ("\n[UCE SOURCE REDACTED] Credential-like values were masked in this report. "
+                         "Markers are not original source; never copy them into an edit or infer syntax errors from them. "
+                         "Use only verified unmasked source with a delivered F/H/Q reference.\n")
+        text = redacted
         raw = text.encode("utf-8", errors="replace")
+        # The numbered report can be readable while its backing snapshot
+        # cannot be retained. Explain the exact budget, rather than letting
+        # the agent assume a syntax/sensitivity issue and retry blindly.
+        if line_proof and "start_line" in line_proof and original == text:
+            reason = ""
+            if len(raw) > 96 * 1024:
+                reason = "REPORT_TOO_LARGE: use a narrower numbered range (96 KiB report limit)."
+            elif isinstance(snapshot, bytes) and self.uce_snapshot_bytes + len(snapshot) > min(4 * 1024 * 1024, self.limits["max_total_bytes"]):
+                reason = "SNAPSHOT_BUDGET_EXHAUSTED: collect this file separately (aggregate snapshot limit)."
+            if reason:
+                proof_reason = reason.split(":", 1)[0]
+                text += "\n[UCE SOURCE PROOF UNAVAILABLE] " + reason + "\n"
+                raw = text.encode("utf-8", errors="replace")
         remaining = self.limits["max_report_bytes"] - self.report_bytes
         if remaining <= 0:
             self.mark_incomplete(action=index,kind=kind,reasons=[f"report omitted because max_report_bytes={self.limits['max_report_bytes']} was exhausted"])
             return
         # Any report truncation means evidence was intentionally omitted.  Keep
         # the report/result ZIP, but do not advertise the collection as complete.
-        truncated = "[TRUNCATED" in text or "[PARTIAL RESULT" in text
+        # A complete numbered report has independently verified rows. Its
+        # source may literally assert the collector's truncation markers.
+        # Only generated report markers are diagnostic, not source literals.
+        exact_numbered = bool(line_proof and "start_line" in line_proof and isinstance(snapshot, bytes) and original == text)
+        truncated = not exact_numbered and ("[TRUNCATED" in text or "[PARTIAL RESULT" in text)
         reasons=[]
-        if "[TRUNCATED" in text:
+        if not exact_numbered and "[TRUNCATED" in text:
             reasons.append(f"{kind} report/action limit omitted additional evidence")
-        if "[PARTIAL RESULT" in text:
+        if not exact_numbered and "[PARTIAL RESULT" in text:
             reasons.append(f"{kind} report contains bounded partial evidence")
         if len(raw) > remaining:
             raw = raw[:remaining]
@@ -541,6 +609,8 @@ class ResultBuilder:
         self.zf.writestr(arcname, raw)
         self.report_bytes += len(raw)
         report = {"action": index, "type": kind, "title": title, "archive_path": arcname, "truncated": truncated}
+        if line_proof is not None:
+            report["source_masking"] = "OFF" if unmasked and not self.mask_sensitive_source else "ON"
         if (line_proof and "start_line" in line_proof and not truncated
                 and original == text and len(raw) <= 96 * 1024):
             report["line_proof"] = {**line_proof, "report_sha256": hashlib.sha256(raw).hexdigest()}
@@ -554,6 +624,12 @@ class ResultBuilder:
                 self.uce_snapshot_bytes += len(snapshot)
                 report["uce_snapshot"] = {"archive_path": snapshot_member, "size": len(snapshot),
                                           "sha256": line_proof["source_revision_sha256"], "local_only": True}
+        if line_proof is not None and "uce_snapshot" not in report:
+            if truncated:
+                proof_reason = "REPORT_TRUNCATED"
+            report["uce_no_proof_reason"] = proof_reason or (
+                "SNAPSHOT_MISSING" if "line_proof" in report else "LINE_PROOF_MISSING"
+            )
         self.reports.append(report)
         if reasons:
             self.mark_incomplete(action=index,kind=kind,reasons=list(dict.fromkeys(reasons)))
@@ -1761,7 +1837,7 @@ def _tree_action(root: Path, action: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dict | None = None) -> tuple[str, Path, str]:
+def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dict | None = None, mask_sensitive_source: bool = True) -> tuple[str, Path, str]:
     rel, src = _resolve_exact_file(root, raw)
     before = src.stat()
     size = before.st_size
@@ -1772,27 +1848,66 @@ def _read_text_file_bounded(root: Path, raw: str, limits: dict, *, revision: dic
     if b"\x00" in raw_bytes[:65536]:
         raise ValueError(f"text reader refuses binary/NUL-containing file: {rel}")
     text = raw_bytes.decode("utf-8", errors="replace")
+    # A marker in the actual file bytes is not evidence of a redaction
+    # performed by this collection. Tests often assert literal placeholders
+    # or contain PEM regexes. Keep credential-file types and actual PEM
+    # header lines protected, but do not block ordinary source in OFF mode
+    # merely because it mentions those strings.
+    protected_type = (src.name.lower() in SENSITIVE_BASENAMES
+                      or src.suffix.lower() in SENSITIVE_NAME_SUFFIXES)
+    protected_key = bool(re.search(
+        r"(?mi)^[ \t]*-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[ \t]*\r?$", text
+    ))
+    protected = protected_type or protected_key
+    unmasked = not mask_sensitive_source and not protected
+    if revision is not None and unmasked:
+        revision["_owner_unmasked_source"] = True
     # Optional proof uses the bytes already read by the native reader. No
     # second read, unbounded hashing, or claim about sensitive/redacted text.
-    if revision is not None and len(raw_bytes) <= 1024 * 1024:
+    if revision is not None and protected:
+        revision["uce_no_proof_reason"] = "SOURCE_PROTECTED_FILE_TYPE" if protected_type else "SOURCE_PRIVATE_KEY"
+    elif revision is not None and len(raw_bytes) > 1024 * 1024:
+        revision["uce_no_proof_reason"] = "SOURCE_SNAPSHOT_TOO_LARGE"
+    elif revision is not None:
         try:
             after = src.stat()
             stamp = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-            if (stamp(before) == stamp(after) and len(raw_bytes) == before.st_size
-                    and src.name.lower() not in SENSITIVE_BASENAMES
-                    and src.suffix.lower() not in SENSITIVE_NAME_SUFFIXES
-                    and "\x00" not in text and "\ufffd" not in text
-                    and "<REDACTED" not in text and _redact_text(text) == text):
+            if not unmasked and _redact_text(text) != text:
+                revision["uce_no_proof_reason"] = "SOURCE_REDACTED"
+            elif stamp(before) != stamp(after) or len(raw_bytes) != before.st_size:
+                revision["uce_no_proof_reason"] = "SOURCE_CHANGED_DURING_READ"
+            elif "\x00" in text or "\ufffd" in text:
+                revision["uce_no_proof_reason"] = "SOURCE_ENCODING_UNSUPPORTED"
+            elif "\r" in text.replace("\r\n", "\n"):
+                revision["uce_no_proof_reason"] = "SOURCE_BARE_CR_UNSUPPORTED"
+            else:
                 revision["source_revision_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
                 revision["_uce_raw"] = raw_bytes
         except OSError:
-            pass  # Missing proof is UNKNOWN, never a collection failure.
+            revision["uce_no_proof_reason"] = "SOURCE_STAT_UNAVAILABLE"
     return rel, src, text
 
 
-def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict | None = None) -> str:
-    rel, _src, text = _read_text_file_bounded(root, action["path"], limits, revision=proof)
-    rows = text.splitlines()
+def _uce_physical_rows(text: str) -> list[str]:
+    # Match Go UCE splitLines and uceSourceRows. Python splitlines() also
+    # treats form feed, VT, NEL and Unicode paragraph/line separators as
+    # line endings; that can shift edit coordinates even for valid Java.
+    text = text.replace("\r\n", "\n")
+    if not text:
+        return []
+    if text.endswith("\n"):
+        text = text[:-1]
+    return text.split("\n")
+
+
+def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict | None = None, mask_sensitive_source: bool = True) -> str:
+    rel, _src, text = _read_text_file_bounded(root, action["path"], limits, revision=proof, mask_sensitive_source=mask_sensitive_source)
+    # Do not expose arbitrary slices of a protected file in an opt-out
+    # request: a selected range could contain key material without headers.
+    if not mask_sensitive_source and proof is not None and proof.get("uce_no_proof_reason") in {"SOURCE_PROTECTED_FILE_TYPE", "SOURCE_PRIVATE_KEY"}:
+        return ("[UCE SOURCE PROOF UNAVAILABLE] " + proof["uce_no_proof_reason"]
+                + ". Protected credential file; content withheld even with source masking OFF.\n")
+    rows = _uce_physical_rows(text)
     kind = action["type"]
     total = len(rows)
     if kind == "head":
@@ -1813,6 +1928,25 @@ def _line_reader_action(root: Path, action: dict, limits: dict, *, proof: dict |
     lines += ["```", ""]
     if proof is not None and "source_revision_sha256" in proof and total and end >= start:
         proof.update(path=rel, total_lines=total, start_line=start, end_line=end)
+    elif proof is not None and proof.get("uce_no_proof_reason") == "SOURCE_REDACTED":
+        lines += ["[UCE SOURCE REDACTED] This file contains sensitive or masked content "
+                  "(possibly outside the selected rows); no editable source proof is issued. "
+                  "Do not interpret redaction markers as disk bytes, guess F-refs, or repeat this read. "
+                  "Continue with other verified files, or ask the owner for a safe targeted repair.", ""]
+    elif proof is not None:
+        reason = proof.get("uce_no_proof_reason", "SOURCE_EMPTY_OR_NO_ROWS")
+        guidance = {
+            "SOURCE_PROTECTED_FILE_TYPE": "Protected credential filename/type; no editable snapshot.",
+            "SOURCE_PRIVATE_KEY": "PEM private-key header detected; no editable snapshot.",
+            "SOURCE_SNAPSHOT_TOO_LARGE": "Whole-file backing snapshot exceeds 1 MiB; narrowing rows alone cannot fix this limit.",
+            "SOURCE_CHANGED_DURING_READ": "File changed during the read; wait for a stable revision and read once more.",
+            "SOURCE_ENCODING_UNSUPPORTED": "Source is not supported lossless UTF-8 text; do not guess its bytes.",
+            "SOURCE_BARE_CR_UNSUPPORTED": "Source contains a bare CR rather than LF/CRLF; do not guess editable line coordinates.",
+            "SOURCE_STAT_UNAVAILABLE": "Source metadata could not be verified; check the local file before retrying.",
+            "SOURCE_EMPTY_OR_NO_ROWS": "No numbered source rows were delivered; do not invent an F-ref.",
+        }
+        lines += [f"[UCE SOURCE PROOF UNAVAILABLE] {reason}. "
+                  + guidance.get(reason, "No verified reference can be issued."), ""]
     return "\n".join(lines) + "\n"
 
 
@@ -2403,7 +2537,7 @@ def _run_request(root: Path, request_zip: Path) -> tuple[Path, Path, int, str]:
                         builder.mark_incomplete(action=index, kind=kind, reasons=list(result.get("reasons") or []))
                 elif kind in {"file", "range", "head", "tail"}:
                     line_proof: dict = {}
-                    report = _line_reader_action(root, action, request_data["limits"], proof=line_proof)
+                    report = _line_reader_action(root, action, request_data["limits"], proof=line_proof, mask_sensitive_source=builder.mask_sensitive_source)
                     builder.add_report(index, kind, title, report, line_proof=line_proof)
                 elif kind == "symbol":
                     builder.add_report(index, kind, title, _symbol_action(root, action, request_data["limits"]))

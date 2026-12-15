@@ -9,6 +9,7 @@ import (
  "path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/commandrequest"
@@ -211,4 +212,21 @@ func TestCommandRequestReviewUnknownSSHFailure(t *testing.T){
  if json.Unmarshal([]byte(result),&preview)!=nil||preview.Digest==""{t.Fatal("missing preview")}
  post(map[string]any{"action":"send","note":"SSH failed","submission_digest":preview.Digest,"confirm_external":true},200)
  if calls!=2{t.Fatal("failure was not delivered exactly once")}
+}
+
+
+func TestCERUnavailableProfileView(t *testing.T){
+ s:=&Server{Workspace:t.TempDir()}
+ base:=commandrequest.Scope{Owner:"local",ProjectID:"p",Workspace:s.Workspace,Generation:"g",SessionID:"session",CallID:"call"}
+ req,err:=commandrequest.Parse(cerFixture);if err!=nil{t.Fatal(err)}
+ req.Blocks=req.Blocks[:1];req.Blocks[0].Target=commandrequest.Target{Type:"ssh",ProfileID:"missing-profile-fixture"}
+ target:=s.commandRequestResolve(base,req.Blocks[0])
+ if target.Available{t.Fatal("unexpected profile")}
+ l,err:=commandrequest.NewLedger(req,[]commandrequest.Scope{target.Scope});if err!=nil{t.Fatal(err)}
+ j:=agentchat.CommandRequestJournal{Ledger:*l}
+ v:=s.commandRequestViewEnabled(base,j,true)
+ rows:=v["blocks"].([]commandRequestBlockView)
+ if len(rows)!=1||rows[0].CanExecute||rows[0].CanAllowAutoExecute||rows[0].ExecutionBlockReason!="target_unavailable"{t.Fatalf("incorrect blocked state: %+v",rows)}
+ if err=l.Reject(req.Blocks[0].ID,target.Scope,l.Revision,"Target unavailable; no execution",time.Now());err!=nil{t.Fatal(err)}
+ if _,err=l.Preview("request corrected target");err!=nil{t.Fatal("rejected request cannot be sent",err)}
 }
