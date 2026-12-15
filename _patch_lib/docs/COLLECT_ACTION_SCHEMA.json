@@ -588,6 +588,11 @@
           "diff_staged",
           "diff_refs",
           "diff_ref_worktree",
+          "tags",
+          "remote_branches",
+          "rev_parse",
+          "ls_files",
+          "merge_base",
           "switch"
         ],
         "forbidden_mutations": [
@@ -731,6 +736,11 @@
               "diff_staged",
               "diff_refs",
               "diff_ref_worktree",
+              "tags",
+              "remote_branches",
+              "rev_parse",
+              "ls_files",
+              "merge_base",
               "switch"
             ]
           },

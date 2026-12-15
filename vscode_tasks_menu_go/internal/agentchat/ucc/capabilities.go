@@ -37,7 +37,7 @@ func DefaultCapabilities() []CapabilityEntry {
 		{NativeType: "search", Verbs: []string{"search", "search-r", "search_files", "content"}, Notes: "query on next line; search-r defaults to regex"},
 		{NativeType: "find", Verbs: []string{"find"}, Notes: "patterns and collect flag"},
 		{NativeType: "command", Verbs: []string{"cmd", "command"}, Notes: "argv tail; execution=run for local command (script for strict existing script) with native execution grant; tail=1..10000 and grep=literal filter console; timeout=1..120 read / 1..1800 run/script; bytes=1024..65536; transport/profile_name/cwd/timeout/bytes options; native authority"},
-		{NativeType: "git", Verbs: []string{"git"}, Notes: "status/current_branch/branches/log/diff_worktree/diff_staged; parameterized operations use ext native objects"},
+		{NativeType: "git", Verbs: []string{"git"}, Notes: "status/current_branch/branches/remote_branches/tags/rev_parse/ls_files/log/diff_worktree/diff_staged; merge_base and parameterized operations use ext native objects"},
 		{NativeType: "database_select", Verbs: []string{"db", "database_select"}, Notes: "db + single-line native SELECT AST JSON; see DatabaseSelectExample"},
 		{NativeType: "overview", Verbs: []string{"overview"}},
 		{NativeType: "ls", Verbs: []string{"ls"}},
@@ -68,7 +68,7 @@ func CompactCatalog() string {
 }
 
 const GitReadExample = "ext {\"type\":\"git\",\"operations\":[{\"op\":\"show\",\"ref\":\"HEAD\"},{\"op\":\"diff_refs\",\"from\":\"main\",\"to\":\"known-feature\"}]}"
-const GitGuidance = "Git: git status log diff_worktree for simple reads. show/diff_ref_worktree require ref; diff_refs requires from and to. Use ext native git operations objects for these and nested repo/path filters. Example: " + GitReadExample + ". switch is state-changing; only explicit existing local branch and native approval/guards; never infer branch. No raw Git argv."
+const GitGuidance = "Git: git status log diff_worktree tags remote_branches rev_parse ls_files for simple local reads. rev_parse defaults to HEAD; ls_files lists tracked files. show/diff_ref_worktree require ref; diff_refs/merge_base require from and to. remote_branches reads local tracking refs only (no network). Use ext native git operations objects for these and nested repo/path filters. Example: " + GitReadExample + ". switch is state-changing; only explicit existing local branch and native approval/guards; never infer branch. No raw Git argv."
 
 const DecompileExample = `ext {"type":"decompile","path":"known-binary","name":"known-symbol","match":"exact"}`
 const DecompileGuidance = "Decompile/IDA/Ghidra: use dec path name, dec path addr=0x1234, or ext native action with source/path and name/symbol or address. match=exact|contains|regex. Preserve original action type, verified binary and selector; example: " + DecompileExample

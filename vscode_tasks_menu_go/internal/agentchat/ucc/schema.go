@@ -175,7 +175,8 @@ func validateCommandRoute(action map[string]any,line,index int)error{
 func allowedGitOperation(op string) bool {
 	switch op {
 	case "status", "current_branch", "branches", "log", "show", "diff_worktree",
-		"diff_staged", "diff_refs", "diff_ref_worktree", "switch":
+		"diff_staged", "diff_refs", "diff_ref_worktree", "switch",
+		"tags", "remote_branches", "rev_parse", "ls_files", "merge_base":
 		return true
 	default:
 		return false
@@ -379,13 +380,14 @@ func asInt(value any) (int, bool) {
   }
   if len(ops)==0{return bad("git.operations must be a non-empty array")}
   allowed:=map[string][]string{
-   "status":{},"current_branch":{},"branches":{},
+   "status":{},"current_branch":{},"branches":{},"tags":{},"remote_branches":{},
+   "rev_parse":{"ref"},"ls_files":{"paths"},"merge_base":{"from","to"},
    "log":{"ref","max_entries","paths"},"show":{"ref","paths"},
    "diff_worktree":{"paths","stat_only"},"diff_staged":{"paths","stat_only"},
    "diff_refs":{"from","to","paths","stat_only"},"diff_ref_worktree":{"ref","paths","stat_only"},
    "switch":{"branch"},
   }
-  required:=map[string][]string{"show":{"ref"},"diff_refs":{"from","to"},"diff_ref_worktree":{"ref"},"switch":{"branch"}}
+  required:=map[string][]string{"show":{"ref"},"diff_refs":{"from","to"},"diff_ref_worktree":{"ref"},"switch":{"branch"},"merge_base":{"from","to"}}
   for j,m:=range ops{
    label:=fmt.Sprintf("git.operations[%d]",j+1)
    raw,ok:=m["op"].(string);if !ok{return bad(label+".op must be a string")}

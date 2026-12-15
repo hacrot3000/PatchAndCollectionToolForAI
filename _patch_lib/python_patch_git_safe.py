@@ -24,6 +24,7 @@ except ImportError:
 ALLOWED_OPERATIONS = frozenset({
     "status", "current_branch", "branches", "log", "show",
     "diff_worktree", "diff_staged", "diff_refs", "diff_ref_worktree", "switch",
+    "tags", "remote_branches", "rev_parse", "ls_files", "merge_base",
 })
 MUTATING_OPERATIONS = frozenset({
     "add", "commit", "merge", "rebase", "reset", "push", "pull", "cherry-pick", "checkout",
@@ -161,6 +162,11 @@ def validate_git_action(action: dict[str, Any], *, schema_git_sections: list[str
             "status": {"op"},
             "current_branch": {"op"},
             "branches": {"op"},
+            "tags": {"op"},
+            "remote_branches": {"op"},
+            "rev_parse": {"op", "ref"},
+            "ls_files": {"op", "paths"},
+            "merge_base": {"op", "from", "to"},
             "log": {"op", "ref", "max_entries", "paths"},
             "show": {"op", "ref", "paths"},
             "diff_worktree": {"op", "paths", "stat_only"},
@@ -186,9 +192,9 @@ def validate_git_action(action: dict[str, Any], *, schema_git_sections: list[str
             if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 500:
                 raise GitSafeError(f"{label}.max_entries must be an integer from 1 to 500")
             item["max_entries"] = n
-        elif op == "show":
-            item["ref"] = _safe_ref(raw.get("ref"), f"{label}.ref")
-        elif op == "diff_refs":
+        elif op in {"show", "rev_parse"}:
+            item["ref"] = _safe_ref(raw.get("ref", "HEAD") if op == "rev_parse" else raw.get("ref"), f"{label}.ref")
+        elif op in {"diff_refs", "merge_base"}:
             item["from"] = _safe_ref(raw.get("from"), f"{label}.from")
             item["to"] = _safe_ref(raw.get("to"), f"{label}.to")
         elif op == "diff_ref_worktree":
@@ -235,8 +241,13 @@ def _repo_path(root: Path, rel: str) -> Path:
 
 
 def _env() -> dict[str, str]:
-    env = dict(os.environ)
-    env.update({"GIT_PAGER": "cat", "PAGER": "cat", "GIT_OPTIONAL_LOCKS": "0", "TERM": "dumb"})
+    # Ignore inherited repository/index/command/config redirection. Git
+    # operations are always scoped to the selected worktree. No protocol
+    # (including lazy object fetch from a partial clone) is permitted.
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update({"GIT_PAGER": "cat", "PAGER": "cat", "GIT_OPTIONAL_LOCKS": "0", "TERM": "dumb",
+                "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1",
+                "GIT_ALLOW_PROTOCOL": "", "GIT_LITERAL_PATHSPECS": "1"})
     return env
 
 
@@ -256,6 +267,8 @@ def _run(repo: Path, args: list[str], *, timeout: int = 30, capture_limit: int =
         "git",
         "-c", "core.fsmonitor=false",
         "-c", "core.hooksPath=/dev/null",
+        "-c", "core.untrackedCache=false",
+        "-c", "submodule.recurse=false",
         "-c", "color.ui=false",
         "-c", "color.diff=false",
         "-c", "color.status=false",
@@ -348,19 +361,17 @@ def _split_nul(text: str) -> list[str]:
 
 
 def _configured_external_filters(repo: Path) -> list[str]:
-    cp = _run(repo, ["config", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"])
+    cp = _run(repo, ["config", "--null", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"])
     if cp.returncode == 1:
         return []
-    if cp.returncode != 0:
-        raise GitSafeError("switch refused: cannot audit Git filter configuration")
+    if cp.returncode != 0 or cp.stdout_truncated or cp.stderr_truncated:
+        raise GitSafeError("cannot audit Git filter configuration")
     names: list[str] = []
-    for raw in cp.stdout.splitlines():
-        raw = raw.strip()
-        if not raw:
-            continue
-        key = raw.split(None, 1)[0]
-        if _FILTER_CONFIG_RE.match(key):
-            names.append(key)
+    for raw in _split_nul(cp.stdout):
+        key = raw.split("\n", 1)[0]
+        if not key:
+            raise GitSafeError("invalid Git filter configuration record")
+        names.append(key)
     return sorted(set(names))
 
 
@@ -429,13 +440,30 @@ def _assert_switch_has_no_external_filter_execution(repo: Path, branch: str) -> 
 def _execute_git_operation_detailed(repo: Path, op: dict[str, Any]) -> GitOperationResult:
     kind = str(op["op"])
     paths = list(op.get("paths") or [])
-    path_tail = ["--", *paths] if paths else []
+    # End revision parsing explicitly, even with no paths. Worktree
+    # inspection can invoke clean/process filters; reject before execution
+    # rather than return a silently incorrect unfiltered diff.
+    path_tail = ["--", *paths]
+    if kind in {"status", "diff_worktree", "diff_ref_worktree"} and _configured_external_filters(repo):
+        raise GitSafeError("worktree inspection refused: executable Git filters configured; use reviewed execution")
     if kind == "status":
-        cp = _run(repo, ["status", "--short", "--branch", "--untracked-files=all"])
+        cp = _run(repo, ["status", "--short", "--branch", "--untracked-files=all", "--ignore-submodules=dirty"])
     elif kind == "current_branch":
         cp = _run(repo, ["symbolic-ref", "--quiet", "--short", "HEAD"])
     elif kind == "branches":
         cp = _run(repo, ["for-each-ref", "--format=%(refname:short)%09%(objectname:short)%09%(HEAD)", "refs/heads/"])
+    elif kind in {"tags", "remote_branches"}:
+        namespace = "refs/tags/" if kind == "tags" else "refs/remotes/"
+        cp = _run(repo, ["for-each-ref", "--format=%(refname:short)%09%(objectname)", namespace])
+    elif kind == "rev_parse":
+        _verify_ref(repo, op["ref"])
+        cp = _run(repo, ["rev-parse", "--verify", "--end-of-options", op["ref"] + "^{commit}"])
+    elif kind == "ls_files":
+        cp = _run(repo, ["ls-files", "--cached", *path_tail])
+    elif kind == "merge_base":
+        _verify_ref(repo, op["from"])
+        _verify_ref(repo, op["to"])
+        cp = _run(repo, ["merge-base", op["from"], op["to"]])
     elif kind == "log":
         _verify_ref(repo, op["ref"])
         cp = _run(
@@ -452,7 +480,7 @@ def _execute_git_operation_detailed(repo: Path, op: dict[str, Any]) -> GitOperat
             timeout=60,
         )
     elif kind == "diff_worktree":
-        cp = _run(repo, [*_diff_args(stat_only=bool(op.get("stat_only"))), *path_tail], timeout=60)
+        cp = _run(repo, [*_diff_args(stat_only=bool(op.get("stat_only"))), "--ignore-submodules=dirty", *path_tail], timeout=60)
     elif kind == "diff_staged":
         cp = _run(repo, [*_diff_args(cached=True, stat_only=bool(op.get("stat_only"))), *path_tail], timeout=60)
     elif kind == "diff_refs":
@@ -461,7 +489,7 @@ def _execute_git_operation_detailed(repo: Path, op: dict[str, Any]) -> GitOperat
         cp = _run(repo, [*_diff_args(stat_only=bool(op.get("stat_only"))), op["from"], op["to"], *path_tail], timeout=60)
     elif kind == "diff_ref_worktree":
         _verify_ref(repo, op["ref"])
-        cp = _run(repo, [*_diff_args(stat_only=bool(op.get("stat_only"))), op["ref"], *path_tail], timeout=60)
+        cp = _run(repo, [*_diff_args(stat_only=bool(op.get("stat_only"))), "--ignore-submodules=dirty", op["ref"], *path_tail], timeout=60)
     elif kind == "switch":
         branch = op["branch"]
         exists = _run(repo, ["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"])

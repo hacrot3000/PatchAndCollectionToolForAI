@@ -23,6 +23,11 @@ Python Patch Tool exposes Git only through a fixed COLLECT action allowlist. It 
 - `status`
 - `current_branch`
 - `branches`
+- `remote_branches` — locally stored remote-tracking refs, no fetch
+- `tags` — local tag refs and object IDs
+- `rev_parse` — exact commit ID for a ref (default HEAD)
+- `ls_files` — tracked paths from the index; optional literal repository-relative paths
+- `merge_base` — common ancestor of two exact commit refs (`from`, `to`)
 - `log` — exact safe ref, bounded entry count, optional project-relative paths
 - `show` — exact safe ref, optional project-relative paths
 - `diff_worktree`
@@ -31,7 +36,7 @@ Python Patch Tool exposes Git only through a fixed COLLECT action allowlist. It 
 - `diff_ref_worktree` — ref versus current worktree
 - `switch` — only an already-existing **local** branch and only when index/worktree/untracked state is clean
 
-Diff/show execution disables external diff/textconv helpers. Git pager and optional locking are disabled for collection. Hooks are disabled with `core.hooksPath=/dev/null`. Color output is disabled and report text is sanitized so ANSI/control characters or Markdown fence content from a repository cannot corrupt the generated report.
+Git is local-only. No network protocols, inherited Git repository/index overrides, prompts, or lazy fetch are allowed. Worktree status/diff conservatively reject repositories with executable clean/smudge/process filters instead of running them. They ignore dirty nested submodule worktrees (gitlink changes remain visible); inspect an explicit nested repository separately. Diff/show execution disables external diff/textconv helpers. Git pager and optional locking are disabled for collection. Hooks are disabled with `core.hooksPath=/dev/null`. Color output is disabled and report text is sanitized so ANSI/control characters or Markdown fence content from a repository cannot corrupt the generated report.
 
 Git stdout/stderr is bounded while the subprocess is running rather than only after capture. If an operation fails, is rejected, times out, or exceeds the capture budget, successful earlier evidence is retained and the containing COLLECT result is marked `INCOMPLETE` instead of being reported as a clean PASS.
 

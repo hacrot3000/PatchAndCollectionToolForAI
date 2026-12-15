@@ -28,6 +28,11 @@ for action in [
     {'type':'git','operations':[{'op':'add'}]},
     {'type':'git','operations':[{'op':'commit'}]},
     {'type':'git','operations':[{'op':'merge'}]},
+    {'type':'git','operations':[{'op':'fetch'}]},
+    {'type':'git','operations':[{'op':'tag'}]},
+    {'type':'git','operations':[{'op':'rev_parse','ref':'--help'}]},
+    {'type':'git','operations':[{'op':'ls_files','paths':['../outside']}]},
+    {'type':'git','operations':[{'op':'merge_base','from':'HEAD'}]},
     {'type':'git','operations':[{'op':'status','argv':['status']}]},
     {'type':'git','operations':[{'op':'status','command':'git status'}]},
     {'type':'git','raw_git':'status','operations':[{'op':'status'}]},
@@ -66,6 +71,30 @@ if shutil.which('git'):
         report=run_git_operations(project,validate_git_action(action))
         for token in ['# Git safe operations','## 1. status','## 7. diff_staged','feature']:
             assert token in report,token
+        # Extra read operations use structured parameters, not raw argv.
+        subprocess.run(['git','tag','fixture-tag'],cwd=repo,check=True)
+        subprocess.run(['git','update-ref','refs/remotes/origin/feature',feature_sha],cwd=repo,check=True)
+        head=subprocess.run(['git','rev-parse','HEAD'],cwd=repo,text=True,capture_output=True,check=True).stdout.strip()
+        index_before=(repo/'.git'/'index').read_bytes()
+        extra={'type':'git','repo':'projects/m3-client','operations':[
+            {'op':'tags'},{'op':'remote_branches'},{'op':'rev_parse'},
+            {'op':'ls_files'},{'op':'merge_base','from':base_branch,'to':'feature'},
+        ]}
+        from python_patch_git_safe import run_git_operations_result
+        extra_result=run_git_operations_result(project,validate_request_data({'actions':[extra]})['actions'][0])
+        assert not extra_result['incomplete'],extra_result
+        for token in ['fixture-tag','origin/feature',head,'a.txt','staged.txt']:
+            assert token in extra_result['report'],token
+        assert (repo/'.git'/'index').read_bytes()==index_before
+        assert subprocess.run(['git','rev-parse','HEAD'],cwd=repo,text=True,capture_output=True,check=True).stdout.strip()==head
+        # A configured clean filter is not invoked by automatic worktree reads.
+        subprocess.run(['git','config','filter.fixture.clean','touch FILTER_RAN'],cwd=repo,check=True)
+        (repo/'.gitattributes').write_text('a.txt filter=fixture\n')
+        blocked=run_git_operations_result(project,{'type':'git','repo':'projects/m3-client','operations':[{'op':'status'},{'op':'diff_worktree'}]})
+        assert blocked['incomplete'] and 'executable Git filters' in blocked['report']
+        assert not (repo/'FILTER_RAN').exists()
+        subprocess.run(['git','config','--remove-section','filter.fixture'],cwd=repo,check=True)
+        (repo/'.gitattributes').unlink()
         # switch refuses all local/untracked/index changes.
         try:
             from python_patch_git_safe import execute_git_operation
