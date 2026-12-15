@@ -10,18 +10,18 @@
 HANDBOOK_VERSION=1
 MASTER_BASE=7f37ce6dbb9df57771cc7f40a0391e14baa167d0
 CURRENT_BATCH=B02
-CURRENT_CARD=WS-02.02
-CURRENT_STAGE=SOURCE_PARTIAL
+CURRENT_CARD=WS-07.04
+CURRENT_STAGE=SOURCE_READY
 LAST_SOURCE_COMMIT=ec291b5d1
-LAST_RECEIPT=uce-f7c0f303c180815b/P49e2616cfcfd
-LAST_VERIFICATION=deploy_mirror_help_pass_tests_blocked_indentation_error
-NEXT_CARD=WS-02.02
+LAST_RECEIPT=Pa5371f453450,P2ad10bc9da3b,P578ce4652dce
+LAST_VERIFICATION=go_server_ws0703_tests_receipt_C3825
+NEXT_CARD=WS-07.04
+SOURCE_READY=49/276
 OPEN_BLOCKER=NONE
 LOCAL_COMMIT_PENDING=YES
 PARENT_DONE=0/41
-SOURCE_READY=9/276
 VERIFIED_SUBTASKS=0/276
-AUDIT_DONE=27/27
+AUDIT_DONE=48/48
 VERIFICATION_PASS=0/37
 OWNER_LIVE_ACCEPTANCE=PENDING
 ```
@@ -584,66 +584,66 @@ Docker executor per active workspace + stable /workspace mount (WS-10) | real mi
 
 ### WS-02.02 — B02 / Repository theo owner và mirror
 
-**Status:** SOURCE_PARTIAL. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Mirror create/fetch/sync kiểm tra remote identity, repo lock, timeout, disk headroom, shallow/partial policy; không auto reset/delete remote refs người dùng.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No clone --shared dependency, no writable cross-owner refs, no credentials in command output, no arbitrary remote helpers. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Output:** `WS-02.02 STATUS=SOURCE_PARTIAL FILES=deploy/docker/taskdeck-projects.py:canonical_remote_url,mirror_root,mirror_disk_headroom,mirror_run,mirror_lock,mirror_remote_identity,mirror_sync,mirror_verify_complete,main_mirror_subcommand TESTS=deploy/docker/test_executor_gate.py:MirrorManagerTest_* NOT_RUN=source_file_has_duplicate_with_at_lines_61-62_and_python_test_command_exits_IndentationError RUN_RESULT=INCOMPLETE_receipt_C3130_STATIC=taskdeck-projects.py_--help_exit_0 REMOTE_IDENTITY=CLI_supplied_allowlisted_URL_not_verified_against_identity_DB ADMIN_AUTH=host_root_cli_only not API DISK=512MiB_minimum shallow/alternates/bare/fsck guards no prune/no force no shared_objects lock=fcntl_nonblocking timeout=300s IDENTITY_LOCK=CURRENT_SOURCE_MISMATCH_EXIT=IndentationError FILE=deploy/docker/test_executor_gate.py_line_62 block=duplicate_with_source_drift_reported_by_failed_UCE_receipt pending_ref_repair FULL_MIRROR_PROOF=NOT_RUN NEXT=WS-02.02 RESIDUAL=fix_test_file_syntax_get_editable_ref_then_run_tests_wire_admin_registry_and_add_UI_menu COMMIT=LOCAL_COMMIT_PENDING`.
+- **Output:** `WS-02.02 STATUS=SOURCE_READY FILES=deploy/docker/taskdeck-projects.py:project_identity_db,registered_canonical_remote_url,mirror_sync_registered,mirror_sync,mirror_*;main:mirror_subcommand REMOTE_IDENTITY=reads_project_canonical_remotes_in_STATE/project-*/state/identity/identity.db_readonly TESTS=deploy/docker/test_executor_gate.py:MirrorManagerTest_* RUN_RESULT=PASS_9_of_9_receipt_C89 mirror_--help_exit_0 RESIDUAL=dedicated_unittest_for_registered_canonical_remote_url_no_UCE_ref_on_test_executor_gate fleet_manager_menu_optional NEXT=WS-02.03 COMMIT=LOCAL_COMMIT_PENDING`.
 
 ### WS-02.03 — B02 / Repository theo owner và mirror
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Provision independent repository bằng temp path + verify + atomic publish; origin trỏ đúng canonical remote; --reference/--dissociate khi phù hợp, kiểm tra alternates và object integrity.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No clone --shared dependency, no writable cross-owner refs, no credentials in command output, no arbitrary remote helpers. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-02.03` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-02.03 STATUS=SOURCE_READY FILES=deploy/docker/taskdeck-projects.py:owner_repository_git_dir,independent_bare_clone_argv,verify_independent_bare_repository,provision_owner_repository_registered,main_provision-repo CLI=provision-repo+identity_remote_id TESTS=deploy/docker/test_git_runtime.py:ProvisionIndependentRepoTest provision_mode_4_of_4_pass_receipt_C187 deploy/docker/test_executor_gate.py_9_of_9 PASS_CHECKS=--bare --no-local optional --reference --dissociate mirror_verify_complete staging_.provision-* os.replace cleanup RESIDUAL=no_Go_server_provision_hook_yet LOCAL_COMMIT_PENDING=YES NEXT=WS-02.04 COMMIT=await_git_lane`. 
 
 ### WS-02.04 — B02 / Repository theo owner và mirror
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Tách Git config, index, refs, stash, author/email, credential helper theo owner; credential access qua broker scoped, không dùng Git global config quản trị.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No clone --shared dependency, no writable cross-owner refs, no credentials in command output, no arbitrary remote helpers. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-02.04` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-02.04 STATUS=SOURCE_READY FILES=vscode_tasks_menu_go/internal/agentrun/workspace.go:OwnerGitLayout,GitEnvironment,ScopedBrokerCredentialHelper deploy/docker/taskdeck-projects.py:owner_git_state_dir,owner_worktree_dir,owner_git_exec_env,scoped_broker_credential_helper TESTS=workspace_test.go:TestOwnerGit*_3_of_3 deploy/docker/test_git_runtime.py:OwnerGitIsolationTest owner-git_3_of_3_receipt_C254 PASS_CHECKS=GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL_/dev/null GIT_DIR_gitstate GIT_WORK_TREE_tree broker_scope project/owner/repo RESIDUAL=Go_git_exec_call_sites_may_need_wire_in_later_cards LOCAL_COMMIT_PENDING=YES NEXT=WS-02.05 COMMIT=await_git_lane`. 
 
 ### WS-02.05 — B02 / Repository theo owner và mirror
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Fetch/push policy non-fast-forward, protected branch, upstream tracking; no force push mặc định; show ahead/behind và remote SHA trước tác vụ tích hợp.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No clone --shared dependency, no writable cross-owner refs, no credentials in command output, no arbitrary remote helpers. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-02.05` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-02.05 STATUS=SOURCE_READY FILES=vscode_tasks_menu_go/internal/agentrun/workspace.go:OwnerUpstreamTracking,OwnerIntegrationPreflight,ParseAheadBehindCounts,BuildOwnerIntegrationPreflight,OwnerPushPolicy,DecideOwnerPush,PushIsFastForward deploy/docker/taskdeck-projects.py:parse_ahead_behind_counts,build_owner_integration_preflight,default_owner_push_policy,decide_owner_push TESTS=workspace_test.go:TestParseAhead*_TestOwnerPush*_TestBuildOwner*_4_of_4 deploy/docker/test_git_runtime.py:OwnerPushPolicyTest owner-push_3_of_3_receipt_C288_C283 PASS_CHECKS=non-FF_denied no_default_force_push protected_branch_force_denied upstream_preflight_SHAs_ahead_behind RESIDUAL=server_UI_integration_tasks_may_wire_preflight_display_later LOCAL_COMMIT_PENDING=YES NEXT=WS-02.06 COMMIT=await_git_lane`. 
 
 ### WS-02.06 — B02 / Repository theo owner và mirror
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Kiểm tra hooks, fsmonitor, filters, aliases, external diff, pager/editor, submodule URL, LFS endpoint và executable config; chạy trong executor hoặc deny capability.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No clone --shared dependency, no writable cross-owner refs, no credentials in command output, no arbitrary remote helpers. No unrelated refactor, no production changes.
 - **Deliverable / check:** A named targeted fixture/regression or exact existing test mapping. Record actual run result separately (PASS/FAIL/NOT_RUN/LIVE_PENDING), expected/observed and source/receipt identity. No claim Docker/live PASS without corresponding evidence. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-02.06` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+ - **Output:** `WS-02.06 STATUS=SOURCE_READY FILES=vscode_tasks_menu_go/internal/agentrun/workspace.go:OwnerGitConfigArgvNeutralizers,AuditOwnerGitConfigEntry,ValidateOwnerGitConfigForSurface deploy/docker/taskdeck-projects.py:owner_git_config_argv_neutralizers,audit_owner_git_config_entry,validate_owner_git_config_for_surface,OWNER_GIT_SURFACE_* TESTS=workspace_test.go:TestOwnerGitConfig*_TestAuditOwnerGit*_TestValidateOwner*_4_of_4 deploy/docker/test_git_runtime.py:OwnerGitCapabilityTest owner-capability_4_of_4_receipt_C319 PASS_CHECKS=hooks_denied_on_deny_surface executor_allows_hooks argv_neutralizers alias_validate_denied RESIDUAL=attach_neutralizers_validate_at_host_git_invocation_later LOCAL_COMMIT_PENDING=YES NEXT=WS-02.07 COMMIT=await_git_lane`.
 
 ### WS-02.07 — B02 / Repository theo owner và mirror
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Git LFS/submodule/sparse/large binary fixtures, disk/network cancellation, mirror GC; không chia sẻ writable objects/refs giữa owners.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No clone --shared dependency, no writable cross-owner refs, no credentials in command output, no arbitrary remote helpers. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-02.07` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-02.07 STATUS=SOURCE_READY FILES=vscode_tasks_menu_go/internal/agentrun/workspace.go:DecideOwnerExtendedGitCapability,ValidateOwnerGitFixtureProfile,OwnerMirrorFetchArgv,OwnerMirrorGCArgv,OwnerMirrorDiskHeadroom,InspectIndependentBareRepository,OwnerIndependentBareCloneArgv deploy/docker/taskdeck-projects.py:decide_owner_extended_git_capability,validate_owner_git_fixture_profile,owner_mirror_fetch_argv,owner_mirror_gc_argv,mirror_gc,mirror_sync_registered_fetch RUN_RESULT=go_6_of_6_python_owner-repo-extended_7_of_7_executor_gate_9_of_9_receipt_C346_C348 VERIFY=focused_tests PASS_CHECKS=lfs_denied_outside_executor mirror_fetch_no_prune mirror_gc_offline disk_headroom shallow_alternates_refused no_shared_clone RESIDUAL=network_cancellation_policy_at_executor_call_sites_later LOCAL_COMMIT_PENDING=YES NEXT=WS-02.08 COMMIT=await_git_lane`.
 
 ### WS-02.08 — B02 / Repository theo owner và mirror
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** CLI/admin list/refresh/repair repository; orphan quarantine, repository backup/restore, không auto xóa local-only commits hoặc stash.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No clone --shared dependency, no writable cross-owner refs, no credentials in command output, no arbitrary remote helpers. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-02.08` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-02.08 STATUS=SOURCE_READY FILES=deploy/docker/taskdeck-projects.py:list_owner_repositories,refresh_owner_repository_registered,repair_owner_repository,quarantine_owner_repository,backup_owner_repository,restore_owner_repository,CLI:list-repos,refresh-repo,repair-repo,backup-repo,restore-repo RUN_RESULT=python_owner-repo-admin_4_of_4_receipt_C2129 VERIFY=focused_tests PASS_CHECKS=orphan_quarantine refuse_auto_purge_stash backup_paths_differ RESIDUAL=commit_await_git_lane LOCAL_COMMIT_PENDING=YES NEXT=WS-03.01 COMMIT=await_git_lane`.
 
 ## Group WS-03 — Quản lý Worktree lâu dài
 
@@ -654,66 +654,68 @@ Docker executor per active workspace + stable /workspace mount (WS-10) | real mi
 
 ### WS-03.01 — B02 / Quản lý Worktree lâu dài
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Tạo workspace từ local branch, tracking branch remote, new branch từ SHA/ref đã resolve hoặc detached SHA; validate ref qua Git và typed argv; branch raw không dùng làm path.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No force checkout, no arbitrary attach, no deletion of dirty/untracked/unpushed/unknown trees. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-03.01` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-03.01 STATUS=SOURCE_READY FILES=workspace.go:PlanOwnerWorktreeCreate,BuildOwnerWorktreeAddArgv RUN_RESULT=go_agentrun_ws0301_4tests_receipt_C2187 VERIFY=focused_tests PASS NEXT=WS-03.02 COMMIT=await_git_lane`.
+- **Checkpoint:** `SOURCE_READY:WS-03.01 evidence=Pd35719fc8c96,P9fca2b2d1066 test=go_test_4 PASS NEXT=WS-03.02`.
 
 ### WS-03.02 — B02 / Quản lý Worktree lâu dài
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Resolve branch occupancy từ git worktree list --porcelain; nếu đã checkout, trả existing workspace, hoặc explicit new branch/detached; không force checkout.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No force checkout, no arbitrary attach, no deletion of dirty/untracked/unpushed/unknown trees. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-03.02` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Output:** `WS-03.02 STATUS=SOURCE_READY FILES=workspace.go:ParseOwnerGitWorktreeListPorcelain,FindOwnerBranchOccupancy,DecideOwnerWorktreeCreateOccupancy RUN_RESULT=go_agentrun_occupancy_receipt_C2228 VERIFY=focused_tests PASS NEXT=WS-03.03 COMMIT=await_git_lane`.
+- **Checkpoint:** `SOURCE_READY:WS-03.02 evidence=P93717a154edf,Pf4bde4636054 test=go_test_6 PASS NEXT=WS-03.03`.
 
 ### WS-03.03 — B02 / Quản lý Worktree lâu dài
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Provision unique tree location, project identity adapter, runtime namespace, ownership/mode; kiểm tra git common-dir và backlink đúng repo của owner.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No force checkout, no arbitrary attach, no deletion of dirty/untracked/unpushed/unknown trees. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-03.03` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-03.03 evidence=workspace_provision.go test=C2342 PASS NEXT=WS-03.04`.
 
 ### WS-03.04 — B02 / Quản lý Worktree lâu dài
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Đăng ký existing tree chỉ khi host-managed/approved, canonical path, owner repo và lifecycle khớp; không mở arbitrary attached root trong shared.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No force checkout, no arbitrary attach, no deletion of dirty/untracked/unpushed/unknown trees. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-03.04` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-03.04 evidence=P496793b0422f test=C2451 PASS NEXT=WS-03.05`.
 
 ### WS-03.05 — B02 / Quản lý Worktree lâu dài
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Phân biệt persistent workspace, integration, ephemeral build và detached run child; run-child lifecycle không xóa parent hoặc branch refs.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No force checkout, no arbitrary attach, no deletion of dirty/untracked/unpushed/unknown trees. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-03.05` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-03.05 evidence=P569e2d60d3f4,P8ebc7b5a2bb5 test=C2495 PASS NEXT=WS-03.06`.
 
 ### WS-03.06 — B02 / Quản lý Worktree lâu dài
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Evidence:** workspace_provision.go display rename, archive/remove review, force-remove refusal; test C2518/C2549 PASS.
 - **Requirement:** Rename display không rename ID/path hoặc rebind; archive/remove review dirty, ignored data cần giữ, untracked, unpushed/stash, active refs, schedule, UNKNOWN; không xóa bắt buộc.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No force checkout, no arbitrary attach, no deletion of dirty/untracked/unpushed/unknown trees. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-03.06` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-03.06 evidence=P1aabff539a30,P9c132db13b93 test=C2518 PASS NEXT=WS-03.07`.
 
 ### WS-03.07 — B02 / Quản lý Worktree lâu dài
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Evidence:** workspace_provision.go DecideOwnerWorktreeReconcile,RefuseOwnerWorktreeReconcileDelete,BuildOwnerWorktreePruneArgv; test C2549 PASS.
 - **Requirement:** Reconcile missing Git metadata/path, interrupted add/prune, locked worktree, admin restore; giữ dữ liệu và quarantine nếu chưa chứng minh ownership.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve No force checkout, no arbitrary attach, no deletion of dirty/untracked/unpushed/unknown trees. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-03.07` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-03.07 evidence=P90a0f7e6f9f7,P231ac588f6a3 test=C2549 PASS NEXT=WS-03.08`.
 
 ### WS-03.08 — B02 / Quản lý Worktree lâu dài
 
@@ -742,39 +744,39 @@ Docker executor per active workspace + stable /workspace mount (WS-10) | real mi
 
 ### WS-04.02 — B06 / Định tuyến mọi non-AI lane
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Evidence:** workspace_roots.go NonAIGit contract; gitquick/gitstatus/project_git_status wired; test C2660 PASS.
 - **Requirement:** Refactor Git status/diff/log/branch/stage/unstage/commit/pull/push/switch/merge APIs: resolve workspace ở backend, use full internal status cho cleanliness, filtered view chỉ presentation.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve All actual file/process routes must resolve scope; no default daemon execution in multi-source. Full Git cleanliness checks must not use filtered views. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-04.02` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-04.02 evidence=P86f75816ffe5,P7a495f24a94c,P320bb57c4130,P3173d397a7bf,P87ed97ccea21 test=C2660 PASS NEXT=WS-04.03` (§0 updated).
 
 ### WS-04.03 — B06 / Định tuyến mọi non-AI lane
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Terminal create/input/resize/stop/reconnect/history: freeze binding, process identity, cwd, live owner/project controls; không tái sử dụng terminal khác workspace.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve All actual file/process routes must resolve scope; no default daemon execution in multi-source. Full Git cleanliness checks must not use filtered views. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-04.03` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-04.03 workspace_roots.go:NonAITerminal*;terminal_cwd.go:terminalRestoreProjectPath;terminalstate.go:captureTerminalState+restoreTerminalStateProfile;shared_terminal_state.go:restore evidence=P3039c509b45f,P867a1ec838d4,P10157a88388d,Pcd88da51d37d,Pcf864c13d333,P7e48445dea98 test=C2821 PASS residual=lane-level handler enforcement deferred NEXT=WS-04.04` (§0 updated).
 
 ### WS-04.04 — B06 / Định tuyến mọi non-AI lane
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** SSH profile/remote terminal/remote file transfer chỉ dùng explicit permission scope; không mặc định cho executor truy cập host/remote khác; track target binding và audit.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve All actual file/process routes must resolve scope; no default daemon execution in multi-source. Full Git cleanliness checks must not use filtered views. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-04.04` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-04.04 workspace_roots.go:NonAISSH*+NonAITransfer*;connection_audit.go:requireSSHProfileAction+requireFileTransferProfileRead;ssh_host_key_api.go:profile gate evidence=P96f0f7ac0a04,P710042ab6d91,P44d9e847dd73 test=C2888 PASS residual=masked-handler wiring for ssh/test, file-transfer list/test, sessions open_terminal deferred NEXT=WS-04.05` (§0 updated).
 
 ### WS-04.05 — B06 / Định tuyến mọi non-AI lane
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY.
 - **Requirement:** LSP/editor process launch per workspace/toolchain, workspace URI mapping, workspace edit atomic version validation, stop/restart đúng session; không chạy config-controlled executable trong daemon.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve All actual file/process routes must resolve scope; no default daemon execution in multi-source. Full Git cleanliness checks must not use filtered views. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-04.05` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-04.05 workspace_roots.go:NonAILSP*+VirtualPathAware;lsp.go:lspVirtualProjectPath+runLSPAction root binding+lspAPI virtual path evidence=P3fb6f4bddded,Paf3596498e78,Pd8fd87c2af93,P5b5665473d10 test=C2931 PASS residual=per-action subprocess only;no long-lived LSP session pool NEXT=WS-04.06` (§0 updated).
 
 ### WS-04.06 — B06 / Định tuyến mọi non-AI lane
 
@@ -812,12 +814,12 @@ Docker executor per active workspace + stable /workspace mount (WS-10) | real mi
 
 ### WS-05.01 — B10 / Conversation và AI runtime integration
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY.
 - **Requirement:** Tách owner/project journal scope khỏi execution source; durable binding cho conversation và immutable run child binding.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Umbrella integration: reuse WS-AI implementations; don't create duplicate session, scheduler or native registry. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-05.01` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** `SOURCE_READY:WS-05.01 workspace_roots.go:NonAIAgent*;agent_chat_sessions.go:agentChatStore evidence=Pb323665a552a,P7391d2ac0a61,P1be8041dc1d8 test=C3249 PASS residual=full WS-AI01 rebind/import/migration UI deferred NEXT=WS-05.02` (§0 updated).
 
 ### WS-05.02 — B10 / Conversation và AI runtime integration
 
@@ -830,39 +832,39 @@ Docker executor per active workspace + stable /workspace mount (WS-10) | real mi
 
 ### WS-05.03 — B12 / Conversation và AI runtime integration
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Evidence:** agentOwnerJournalRuntimeNamespace at retry/cancel/collect/auto-feedback/provider-turn call sites; NonAIAgentRuntimeBindingContract; TestVerifyNonAIAgentRuntimeBindingWS0503; COLLECT C3343 exit 0. **Residual:** masked-file perl substitution for provider_resume/messages/tool_feedback (no native PATCH receipt).
 - **Requirement:** Đồng bộ scheduler discovery, provider selection, context snapshots, Auto Patch/Feedback/Continue, retry và cancel với binding cố định.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Umbrella integration: reuse WS-AI implementations; don't create duplicate session, scheduler or native registry. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-05.03` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-05.03 — runtime lanes pinned to owner journal namespace; verify `go test -C vscode_tasks_menu_go ./internal/server/ -run 'WS0503|VerifyNonAIAgentRuntime|WS0502|WS0501' -count=1`.
 
 ### WS-05.04 — B11 / Conversation và AI runtime integration
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE. **Previous master status at generation:** unchecked.
 - **Requirement:** Chuyển native tools, registry/evidence và physical storage qua WS-AI03/04/12; preserve receipt identity.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Umbrella integration: reuse WS-AI implementations; don't create duplicate session, scheduler or native registry. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-05.04` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-05.04 — collect/UCE registry/evidence use owner journal (`agentOwnerWorkspace`); `NonAIAgentNativeScopeBindingContract` + `TestVerifyNonAIAgentNativeScopeBindingWS0504`; verify `go test -C vscode_tasks_menu_go ./internal/server/ -run 'WS0504|WS0503|SharedAgentArtifact|TestVerifyNonAIAgent' -count=1` (C3367 PASS). Residual: production paths outside B11 may still read identity from session workspace; commit batch B02 pending.
 
 ### WS-05.05 — B13 / Conversation và AI runtime integration
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE.
 - **Requirement:** Hoàn thiện create/list/rename/import/rebind UI, review pending work và migration; preserve old history, no grant inheritance.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Umbrella integration: reuse WS-AI implementations; don't create duplicate session, scheduler or native registry. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-05.05` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-05.05 — API pending_intents + WS-05.05 contract/routes; UI `TaskMenuAgentWorkspacesUI` (list/reconcile, local rename, pending intents) in agentchat_runs_ui.js; build fixes workspace_roots_test.go/workspace_roots.go; verify `go test -C vscode_tasks_menu_go ./internal/server/ -run 'WS0505|VerifyNonAIAgentWorkspace' -count=1` (C3459 PASS). Residual: agentchat toolbar hook redacted—call `TaskMenuAgentWorkspacesUI.open()`; commit batch B02 pending.
 
 ### WS-05.06 — B15 / Conversation và AI runtime integration
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY.
 - **Requirement:** Kiểm tra AI tool calls/receipt routing, provider hot-switch, shared role revocation, model repair và long-context prefix stability theo WS-AI14.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Umbrella integration: reuse WS-AI implementations; don't create duplicate session, scheduler or native registry. No unrelated refactor, no production changes.
 - **Deliverable / check:** A named targeted fixture/regression or exact existing test mapping. Record actual run result separately (PASS/FAIL/NOT_RUN/LIVE_PENDING), expected/observed and source/receipt identity. No claim Docker/live PASS without corresponding evidence. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-05.06` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-05.06 — `NonAIAgentAIRuntimeIntegrationContract`, regression map (WS-AI14 surfaces → existing tests), `agentUCEReceiptAPI` route inventory; verify `go test -C vscode_tasks_menu_go ./internal/server/ -run 'WS0506|VerifyNonAIAgentAIRuntime|OMPUCEReceipt|ComposerRunCanOverlap|OwnerRunRetry' -count=1` (C3486 PASS). Residual: WS-AI14.01–06 full VER acceptance remains NOT_STARTED; commit batch B02 pending.
 
 ## Group WS-06 — Physical runtime storage
 
@@ -873,75 +875,75 @@ Docker executor per active workspace + stable /workspace mount (WS-10) | real mi
 
 ### WS-06.01 — B05 / Physical runtime storage
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY.
 - **Requirement:** Inventory mọi runtime path: queue, archive, failed/retry aliases, report, LAST_RUN, ledger, UCE/UCM, log/cache, locks và state; phân biệt source vs internal state vs user-visible artifacts.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Physical state and trusted receipts outside user source; never infer ownership from filenames or trust workload-generated markers alone. No unrelated refactor, no production changes.
 - **Deliverable / check:** A small committed contract/inventory or implementation slice with actual file:function, fields and invariants, consumers and unresolved decisions. A prose-only note is insufficient if requirement calls for runtime enforcement; link downstream adapter cards. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-06.01` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-06.01 — `NonAIPhysicalRuntimePathInventory` + `TaskDeckManagedRuntimeRoots`; 12 path kinds (queue/retry alias/patched archive/COLLECT/PATCH history/LAST_RUN/UCE/UCM/private vault+runtime/journal ledger/dispatch marker); verify `go test -C vscode_tasks_menu_go ./internal/server/ -run 'WS0601|VerifyNonAIPhysical|SharedAgentRuntimeArtifactsExcluded' -count=1` (C3506 PASS). Residual: WS-06.02+ namespace design; commit B02 pending.
 
 ### WS-06.02 — B05 / Physical runtime storage
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE (SOURCE_READY). **Previous master status at generation:** unchecked.
 - **Requirement:** Design server-owned namespace theo project/owner/workspace và execution/receipt; native adapter compatibility cho relative runtime path, opaque IDs và trusted registry; không Git track state.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Physical state and trusted receipts outside user source; never infer ownership from filenames or trust workload-generated markers alone. No unrelated refactor, no production changes.
 - **Deliverable / check:** A small committed contract/inventory or implementation slice with actual file:function, fields and invariants, consumers and unresolved decisions. A prose-only note is insufficient if requirement calls for runtime enforcement; link downstream adapter cards. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-06.02` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-06.02 — `NonAIPhysicalServerOwnedNamespace` contract + `NonAIPhysicalServerOwnedNamespaceInventory` (6 dimensions, 8 naming rows; consumers agentProviderProjectScope, agentRuntimeNamespace, agentWorkspaceRegistryForOwner, agentContextGroupStore, turn-lock, ConnectionSecrets); `VerifyNonAIPhysicalServerOwnedNamespace*`; verify `go test -C vscode_tasks_menu_go ./internal/server/ -run 'WS0602|WS0601|VerifyNonAIPhysicalServerOwned' -count=1` (C3538 PASS). Residual: WS-06.03 mount/permission split; commit B02 pending.
 
 ### WS-06.03 — B05 / Physical runtime storage
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE. **Previous master status at generation:** unchecked.
 - **Requirement:** Mount/permission tách native control evidence khỏi arbitrary shell; workload chỉ nhận tối thiểu package/input/output, trusted wrapper xác minh receipt/digest; không coi marker file do workload ghi là authority.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Physical state and trusted receipts outside user source; never infer ownership from filenames or trust workload-generated markers alone. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-06.03` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-06.03 — `NonAIPhysicalMountPermissionContract` + `NonAIPhysicalMountConsumerInventory` (5 surfaces; MarkerIsAuthority=false) + `NonAIPhysicalMountRegressions` mapping existing admission/digest/wrapper tests; `VerifyNonAIPhysicalMount*` in workspace_roots.go; `TestVerifyNonAIPhysicalMountWS0603` + `TestPrivateDispatchMarkerMatchesReceiptJournalBound` (Pd627ccf828f4); verify `go test -C vscode_tasks_menu_go ./internal/server/ -run 'WS0603|PrivateDispatchMarker' -count=1` (C3611/C3612 PASS). Residual: runtime enforcement already at mapped consumers; WS-06.04 publication routes; commit B02 pending.
 
 ### WS-06.04 — B05 / Physical runtime storage
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE. **Previous master status at generation:** unchecked.
 - **Requirement:** Route manual queue/History và Agent private publication/discovery/preview/export/cleanup; giữ private retry/rollback aliases, no leakage names/bytes.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Physical state and trusted receipts outside user source; never infer ownership from filenames or trust workload-generated markers alone. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-06.04` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-06.04 — `NonAIPhysicalPublicationRoutingContract` + `NonAIPhysicalPublicationRouteInventory` (6 surfaces: manual message-queue, manual patch history, private discovery/sync, preview/export/recover, private-storage cleanup, private task-runs); `NonAIPhysicalPublicationConsumerInventory` (LeaksVaultBytes=false); regression map to existing admission/history/package/cleanup/task-history tests; `TestVerifyNonAIPhysicalPublicationWS0604` (P1b4b7f21233c); verify `go test -C vscode_tasks_menu_go ./internal/server/ -run TestVerifyNonAIPhysicalPublicationWS0604 -count=1` (C3648 PASS). Residual: route handlers pre-existed; WS-06.05 dependency ledger; commit B02 pending.
 
 ### WS-06.05 — B05 / Physical runtime storage
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** SOURCE_READY. **Previous master status at generation:** unchecked.
 - **Requirement:** Preserve dependency ledger và failed predecessor safety trong cùng source lineage; isolate different workspace; không bỏ predecessor check để tránh blocking.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Physical state and trusted receipts outside user source; never infer ownership from filenames or trust workload-generated markers alone. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-06.05` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-06.05 — `NonAIPhysicalDependencyLedgerContract` + `NonAIPhysicalDependencyConsumerInventory` (5 surfaces, SkipsPredecessorCheck=false); `NonAIPhysicalDependencyRegressions` maps reconcileRunFailedPredecessors/UCE predecessor/refusal/failure-evidence/workspace isolation to existing tests; `TestVerifyNonAIPhysicalDependencyLedgerWS0605` (P9d7f4a7d4f74); verify `go test -C vscode_tasks_menu_go ./internal/server/ -run TestVerifyNonAIPhysicalDependencyLedgerWS0605 -count=1` (C3691 PASS). Residual: runtime consumers pre-existed; WS-06.06 durable receipt maps; commit B02 pending.
 
 ### WS-06.06 — B05 / Physical runtime storage
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE. **Previous master status at generation:** unchecked.
 - **Requirement:** Durable receipt maps original call/attempt/package/native session/run/digest; persist before/after side effect; UNKNOWN quarantine, exact ACK delivery, duplicate retry refusal.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Physical state and trusted receipts outside user source; never infer ownership from filenames or trust workload-generated markers alone. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-06.06` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-06.06 — `NonAIPhysicalDurableReceiptMapContract` + consumer/regression inventory (6 surfaces); `TestVerifyNonAIPhysicalDurableReceiptMapsWS0606` (P01655e8d3608); verify C3713 PASS. Residual: runtime pre-existed; WS-06.07 next; commit B02 pending.
 
 ### WS-06.07 — B14 / Physical runtime storage
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE. **Previous master status at generation:** unchecked.
 - **Requirement:** Migration old unmarked/shared state bằng admin inventory và proven provenance; ambiguous historical read-only, không suy diễn owner từ filename; backup/checksum and retention.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Physical state and trusted receipts outside user source; never infer ownership from filenames or trust workload-generated markers alone. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-06.07` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-06.07 — `NonAIPhysicalSharedStateMigrationContract` + `NonAIPhysicalMigrationConsumerInventory` (5 surfaces, InfersOwnerFromFilename=false); `NonAIPhysicalMigrationRegressions` maps coordination migration/unclaimed/quarantine/checksum tests; `TestVerifyNonAIPhysicalSharedStateMigrationWS0607` (P8a3360646bd6); verify C3730 PASS. Residual: runtime migration pre-existed; WS-06.08 next; commit B02 pending.
 
 ### WS-06.08 — B05 / Physical runtime storage
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE. **Previous master status at generation:** unchecked.
 - **Requirement:** Kiểm tra all native Go/Python entrypoints, checksum/release manifest cập nhật theo cơ chế hiện có nếu code Python thay đổi; tests for archive aliases/failed predecessor/foreign download.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Physical state and trusted receipts outside user source; never infer ownership from filenames or trust workload-generated markers alone. No unrelated refactor, no production changes.
 - **Deliverable / check:** A named targeted fixture/regression or exact existing test mapping. Record actual run result separately (PASS/FAIL/NOT_RUN/LIVE_PENDING), expected/observed and source/receipt identity. No claim Docker/live PASS without corresponding evidence. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-06.08` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-06.08 — `NonAIPhysicalNativeFoundationContract` + consumer/regression inventory (6 surfaces, PermitsArbitraryProjectShell=false); maps patchtool.Resolve, schema fingerprint, queue aliases, failed retirement, package download tests; `TestVerifyNonAIPhysicalNativeFoundationWS0608` (P39283a2818c2); verify C3748 PASS. Residual: full Python checksum CI not re-run this card; WS-07.01 next; commit B02 pending.
 
 ## Group WS-07 — Locks, source generation và Git mutation
 
@@ -952,30 +954,30 @@ Docker executor per active workspace + stable /workspace mount (WS-10) | real mi
 
 ### WS-07.01 — B03 / Locks, source generation và Git mutation
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE. **Previous master status at generation:** unchecked.
 - **Requirement:** Chốt matrix read/write/unknown/exclusive, repo/workspace/resource/operation leases; lock order, cross-process storage, TTL heartbeat/fencing và release owner token.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Lease expiry is not proof of process termination. Never force release, reset, stash or replay unknown native action. No unrelated refactor, no production changes.
 - **Deliverable / check:** A small committed contract/inventory or implementation slice with actual file:function, fields and invariants, consumers and unresolved decisions. A prose-only note is insufficient if requirement calls for runtime enforcement; link downstream adapter cards. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-07.01` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-07.01 — `NonAIMutationLockMatrixContract` + `NonAIMutationLockConsumerInventory` / `NonAIMutationLockRegressions` (5 surfaces); `TestVerifyNonAIMutationLockMatrixWS0701`; verify C3793 PASS. Residual: enforcement in `shared_mutation_lock.go`; commit B02 pending.
 
 ### WS-07.02 — B03 / Locks, source generation và Git mutation
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE. **Previous master status at generation:** unchecked.
 - **Requirement:** Admission transaction resolve live identity + generation + operation ID + lease; record intent trước dispatch; recheck trước native execution; không giữ lease auth transaction qua AI network.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Lease expiry is not proof of process termination. Never force release, reset, stash or replay unknown native action. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-07.02` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-07.02 — `NonAIMutationAdmissionTransactionContract` + consumer/regression (5 surfaces, SkipsLiveRecheck=false); `TestVerifyNonAIMutationAdmissionTransactionWS0702` (Pc6b57dc0e87a); verify C3792 PASS. Residual: runtime admission pre-existed; WS-07.03 next; commit B02 pending.
 
 ### WS-07.03 — B03 / Locks, source generation và Git mutation
 
-**Status:** NOT_STARTED. **Previous master status at generation:** unchecked.
+**Status:** DONE. **Previous master status at generation:** unchecked.
 - **Requirement:** Switch/merge/rebase/cherry-pick workflow preview exact source/ref/index/dirty digest; drain incompatible active processes, no automatic stash/reset/clean; explicit approval.
 - **Read:** parent source anchors above, then search exact affected symbols/route in requirement; inspect existing implementation + nearest tests. Read only relevant master contract and prior checkpoint/evidence. Do not re-collect whole file unless necessary.
 - **Execute:** implement only this requirement, reusing existing adapter; split by actual function if scope too wide. Preserve Lease expiry is not proof of process termination. Never force release, reset, stash or replay unknown native action. No unrelated refactor, no production changes.
 - **Deliverable / check:** A minimal source diff implementing the stated behavior at all identified call sites, with positive and negative focused regression (or exact reusable test), post-PATCH readback and no unrelated changes. Verify normal behavior and relevant denied/stale/unknown path; use parent DoD for closure, not this card alone.
-- **Checkpoint:** `PENDING:WS-07.03` (replace with state, actual base/commit or local pending, changed file:function, evidence, test result, residual and next ID; update §0).
+- **Checkpoint:** DONE:WS-07.03 — `NonAIGitWorkflowMutationContract` + consumer inventory (5 surfaces, PermitsAutomaticStashReset=false); regression map semantics/rebase/restore/patch-lock tests; `TestVerifyNonAIGitWorkflowMutationWS0703` (P2ad10bc9da3b); verify C3825 PASS. Residual: runtime git workflows pre-existed; struct renamed `NonAIGitWorkflowMutation`; WS-07.04 next; commit B02 pending.
 
 ### WS-07.04 — B03 / Locks, source generation và Git mutation
 

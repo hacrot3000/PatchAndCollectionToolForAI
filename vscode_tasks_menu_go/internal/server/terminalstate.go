@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -27,6 +28,7 @@ type terminalStateItem struct {
 	TargetType       string `json:"target_type,omitempty"`
 	Title            string `json:"title,omitempty"`
 	BroadcastGroupID string `json:"broadcast_group_id,omitempty"`
+	WorkspaceRootID  string `json:"workspace_root_id,omitempty"`
 }
 
 type terminalSplitState struct {
@@ -166,6 +168,7 @@ func normalizeProjectTerminalState(value projectTerminalState) projectTerminalSt
 			TargetType: normalizeTerminalTargetType(item.TargetType),
 			Title: session.NormalizeTitle(item.Title),
 			BroadcastGroupID: groupID,
+			WorkspaceRootID: normalizeTerminalWorkspaceRootID(item.WorkspaceRootID),
 		})
 		if len(out.Terminals) == projectTerminalMaxTabs {
 			break
@@ -403,6 +406,7 @@ func (s *Server) captureTerminalState(req terminalSnapshotRequest) (projectTermi
 			Cwd: cwd,
 			Title: session.NormalizeTitle(meta.Title),
 			BroadcastGroupID: groupID,
+			WorkspaceRootID: normalizeTerminalWorkspaceRootID(meta.WorkspaceRootID),
 		})
 		if len(value.Terminals) == projectTerminalMaxTabs {
 			break
@@ -488,7 +492,16 @@ func (s *Server) restoreTerminalStateProfile(profile string) (terminalRestoreRes
 	}
 	specs := make([]restoreTerminalSpec, 0, len(value.Terminals))
 	for _, item := range value.Terminals {
-		spec, warning, err := terminalRestoreExecution(s.Workspace, item.Cwd)
+		projectPath, warning, pathErr := s.terminalRestoreProjectPath(item)
+		if pathErr != nil {
+			var skip terminalRestoreSkipError
+			if errors.As(pathErr, &skip) {
+				specs = append(specs, restoreTerminalSpec{skipped: true, warning: warning})
+				continue
+			}
+			return terminalRestoreResponse{}, pathErr
+		}
+		spec, err := s.workspaceTerminalExecutionAtProjectPath(projectPath)
 		if err != nil {
 			return terminalRestoreResponse{}, err
 		}
@@ -498,6 +511,12 @@ func (s *Server) restoreTerminalStateProfile(profile string) (terminalRestoreRes
 	sessionIDRemap := make(map[string]string, len(specs))
 	savedItems := append([]terminalStateItem(nil), value.Terminals...)
 	for i, item := range specs {
+		if item.skipped {
+			if item.warning != "" {
+				resp.Warnings = append(resp.Warnings, item.warning)
+			}
+			continue
+		}
 		saved := savedItems[i]
 		meta, err := s.Sessions.Start(item.spec)
 		if err != nil {
@@ -603,6 +622,7 @@ func (s *Server) RestoreProjectTerminalsForStartup() (int, []string, error) {
 type restoreTerminalSpec struct {
 	spec    tasks.Execution
 	warning string
+	skipped bool
 }
 
 func terminalRestoreExecution(workspace, savedCwd string) (tasks.Execution, string, error) {

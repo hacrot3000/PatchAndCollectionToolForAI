@@ -14,3 +14,7 @@ func (s *Server) agentRuntimeNamespace(localWorkspace string) string {
 	}
 	return "taskdeck-runtime:"+scope
 }
+
+func (s *Server) agentOwnerJournalRuntimeNamespace() string {
+	return s.agentRuntimeNamespace(s.agentOwnerWorkspace())
+}

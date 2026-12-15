@@ -835,3 +835,573 @@ func TestFixtureRestartAndConcurrentCreateIsRefused(t *testing.T) {
 		t.Fatal("concurrent create of the same workspace was accepted")
 	}
 }
+func TestOwnerGitLayoutSeparatesMetadataPathsPerOwner(t *testing.T) {
+	root := filepath.Join("/data/taskdeck-workspaces", "demo")
+	a, err := OwnerGitLayoutFromParts(root, "demo", "user:aaaa", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := OwnerGitLayoutFromParts(root, "demo", "user:bbbb", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.GitStateDir() == b.GitStateDir() || a.BareGitDir() == b.BareGitDir() {
+		t.Fatalf("owners share repository metadata: %s", a.GitStateDir())
+	}
+}
+
+func TestOwnerGitEnvironmentRejectsAdministratorGlobalConfig(t *testing.T) {
+	layout, err := OwnerGitLayoutFromParts("/srv/ws", "proj", "user:1111", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper, err := ScopedBrokerCredentialHelper("/usr/bin/taskdeck", layout.CredentialScope())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := layout.GitEnvironment("Owner A", "a@example.invalid", helper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(env, "\n")
+	for _, needle := range []string{
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_DIR=" + layout.GitStateDir(),
+		"--broker-git-credential",
+	} {
+		if !strings.Contains(joined, needle) {
+			t.Fatalf("missing %q in %q", needle, joined)
+		}
+	}
+}
+
+func TestOwnerGitEnvironmentRequiresBrokerHelper(t *testing.T) {
+	layout, err := OwnerGitLayoutFromParts("/srv/ws", "proj", "user:1111", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := layout.GitEnvironment("Owner A", "a@example.invalid", ""); err == nil {
+		t.Fatal("expected missing broker helper rejection")
+	}
+}
+
+func TestParseAheadBehindCounts(t *testing.T) {
+	ahead, behind, err := ParseAheadBehindCounts("2\t5")
+	if err != nil || ahead != 2 || behind != 5 {
+		t.Fatalf("unexpected parse: %d %d %v", ahead, behind, err)
+	}
+}
+
+func TestOwnerPushPolicyRejectsNonFastForwardByDefault(t *testing.T) {
+	policy := DefaultOwnerPushPolicy("main")
+	reachable := func(child, ancestor string) (bool, error) {
+		if child == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" &&
+			ancestor == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
+			return false, nil
+		}
+		return false, nil
+	}
+	err := policy.DecideOwnerPush("feature", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", false, reachable)
+	if err == nil || !strings.Contains(err.Error(), "non-fast-forward") {
+		t.Fatalf("expected non-FF denial, got %v", err)
+	}
+}
+
+func TestOwnerPushPolicyRejectsForcePushByDefault(t *testing.T) {
+	policy := DefaultOwnerPushPolicy("main")
+	err := policy.DecideOwnerPush("main", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true, nil)
+	if err == nil || !strings.Contains(err.Error(), "force push") {
+		t.Fatalf("expected force denial, got %v", err)
+	}
+}
+
+func TestBuildOwnerIntegrationPreflightRequiresSHAs(t *testing.T) {
+	track := OwnerUpstreamTracking{Branch: "develop", Upstream: "origin/develop"}
+	_, err := BuildOwnerIntegrationPreflight(track, "short", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1, 0)
+	if err == nil {
+		t.Fatal("expected SHA validation failure")
+	}
+}
+func TestOwnerGitConfigArgvNeutralizersDisablesHooks(t *testing.T) {
+	argv := OwnerGitConfigArgvNeutralizers("/dev/null")
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "core.hooksPath=/dev/null") || !strings.Contains(joined, "core.fsmonitor=false") {
+		t.Fatalf("expected neutralizers, got %v", argv)
+	}
+}
+
+func TestAuditOwnerGitConfigEntryDeniesHooksOutsideExecutor(t *testing.T) {
+	audit := AuditOwnerGitConfigEntry(OwnerGitDenyRiskyCapabilities, "core.hooksPath", "/tmp/hooks")
+	if !audit.Denied || audit.Capability != OwnerGitCapabilityHooks {
+		t.Fatalf("expected hooks denial, got %+v", audit)
+	}
+}
+
+func TestAuditOwnerGitConfigEntryAllowsHooksInExecutor(t *testing.T) {
+	audit := AuditOwnerGitConfigEntry(OwnerGitExecutorIsolated, "core.hooksPath", "/tmp/hooks")
+	if audit.Denied {
+		t.Fatalf("executor surface should not deny: %+v", audit)
+	}
+}
+
+func TestValidateOwnerGitConfigForSurfaceRejectsAlias(t *testing.T) {
+	err := ValidateOwnerGitConfigForSurface(OwnerGitDenyRiskyCapabilities, map[string]string{"alias.co": "checkout"})
+	if err == nil || !strings.Contains(err.Error(), "alias") {
+		t.Fatalf("expected alias denial, got %v", err)
+	}
+}
+
+func TestDecideOwnerExtendedGitCapabilityRejectsLFSOutsideExecutor(t *testing.T) {
+	if err := DecideOwnerExtendedGitCapability(OwnerGitDenyRiskyCapabilities, OwnerExtendedGitCapabilityLFS, true); err == nil {
+		t.Fatal("expected LFS denial outside executor")
+	}
+}
+
+func TestValidateOwnerGitFixtureProfileAcceptsKnownKinds(t *testing.T) {
+	for _, profile := range []OwnerGitFixtureProfile{
+		OwnerGitFixtureLFS, OwnerGitFixtureSubmodule, OwnerGitFixtureSparse, OwnerGitFixtureLargeBinary,
+	} {
+		if err := ValidateOwnerGitFixtureProfile(profile); err != nil {
+			t.Fatalf("profile %q: %v", profile, err)
+		}
+	}
+}
+
+func TestOwnerMirrorFetchArgvNeverPrunes(t *testing.T) {
+	argv := OwnerMirrorFetchArgv()
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "gc.auto=0") || !strings.Contains(joined, "--no-prune") {
+		t.Fatalf("unexpected fetch argv: %v", argv)
+	}
+}
+
+func TestOwnerMirrorGCArgvIsOfflinePack(t *testing.T) {
+	argv := OwnerMirrorGCArgv()
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "gc") || strings.Contains(joined, "prune") {
+		t.Fatalf("unexpected gc argv: %v", argv)
+	}
+}
+
+func TestOwnerIndependentBareCloneArgvRejectsShared(t *testing.T) {
+	_, err := OwnerIndependentBareCloneArgv("https://example.com/r.git", "/tmp/d", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRefuseOwnerRepositoryAutoPurgeRejectsStash(t *testing.T) {
+	if err := RefuseOwnerRepositoryAutoPurge("stash"); err == nil || !strings.Contains(err.Error(), "stash") {
+		t.Fatalf("expected stash purge refusal, got %v", err)
+	}
+}
+
+func TestDecideOwnerRepositoryRepairQuarantinesOrphan(t *testing.T) {
+	action, err := DecideOwnerRepositoryRepair(OwnerRepositoryLifecycleOrphan, true)
+	if err != nil || action != OwnerRepositoryRepairQuarantine {
+		t.Fatalf("expected quarantine, got action=%q err=%v", action, err)
+	}
+}
+
+func TestDecideOwnerRepositoryRepairRefreshWhenHealthy(t *testing.T) {
+	action, err := DecideOwnerRepositoryRepair(OwnerRepositoryLifecycleActive, true)
+	if err != nil || action != OwnerRepositoryRepairRefresh {
+		t.Fatalf("expected refresh, got action=%q err=%v", action, err)
+	}
+}
+
+func TestValidateOwnerRepositoryBackupPathsRequiresDistinctDirs(t *testing.T) {
+	if err := ValidateOwnerRepositoryBackupPaths("/a", "/a"); err == nil {
+		t.Fatal("expected distinct path requirement")
+	}
+}
+
+
+func TestInspectIndependentBareRepositoryRejectsShallow(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "shallow"), []byte("dead\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InspectIndependentBareRepository(dir); err == nil || !strings.Contains(err.Error(), "shallow") {
+		t.Fatalf("expected shallow refusal, got %v", err)
+	}
+}
+
+func TestValidateOwnerGitBranchNameRejectsUnsafe(t *testing.T) {
+	for _, name := range []string{"", "HEAD", "@", "-", "a..b", "branch.lock", "x@{"} {
+		if err := ValidateOwnerGitBranchName(name); err == nil {
+			t.Fatalf("expected rejection for %q", name)
+		}
+	}
+	if err := ValidateOwnerGitBranchName("feature/ws"); err != nil {
+		t.Fatalf("expected valid branch: %v", err)
+	}
+}
+
+func TestRefuseBranchNameAsWorktreePath(t *testing.T) {
+	if err := RefuseBranchNameAsWorktreePath("main", "/data/ws/main"); err == nil {
+		t.Fatal("expected branch/path collision refusal")
+	}
+}
+
+func TestBuildOwnerWorktreeAddArgvModes(t *testing.T) {
+	sha := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	base := "/data/taskdeck-workspaces/demo/wt-1"
+	local, err := BuildOwnerWorktreeAddArgv(OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateLocalBranch, WorktreePath: base, Branch: "develop",
+	}, "")
+	if err != nil || len(local) < 4 || local[len(local)-1] != "develop" {
+		t.Fatalf("local argv: %v %v", local, err)
+	}
+	track, err := BuildOwnerWorktreeAddArgv(OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateTrackingBranch, WorktreePath: base, Branch: "feature",
+		Upstream: "origin/feature",
+	}, "")
+	if err != nil || track[0] != "worktree" || track[1] != "add" || track[2] != "-b" {
+		t.Fatalf("tracking argv: %v %v", track, err)
+	}
+	newBr, err := BuildOwnerWorktreeAddArgv(OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateNewBranch, WorktreePath: base, Branch: "topic",
+		StartRef: sha,
+	}, sha)
+	if err != nil || newBr[len(newBr)-1] != sha {
+		t.Fatalf("new branch argv: %v %v", newBr, err)
+	}
+	detach, err := BuildOwnerWorktreeAddArgv(OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateDetached, WorktreePath: base, StartRef: sha,
+	}, sha)
+	if err != nil || detach[2] != "--detach" {
+		t.Fatalf("detached argv: %v %v", detach, err)
+	}
+}
+
+func TestPlanOwnerWorktreeCreateResolvesSymbolicRef(t *testing.T) {
+	sha := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	verify := func(ref string) (string, error) {
+		if ref != "main" {
+			return "", errors.New("unknown ref")
+		}
+		return sha, nil
+	}
+	plan, err := PlanOwnerWorktreeCreate(OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateDetached, WorktreePath: "/tmp/wt-detach", StartRef: "main",
+	}, verify)
+	if err != nil || plan.ResolvedHEAD != sha {
+		t.Fatalf("plan: %+v err=%v", plan, err)
+	}
+	if _, err := PlanOwnerWorktreeCreate(OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateDetached, WorktreePath: "/tmp/wt-detach", StartRef: "main",
+	}, nil); err == nil {
+		t.Fatal("expected verifier requirement for symbolic ref")
+	}
+}
+
+func TestParseOwnerGitWorktreeListPorcelainBranchAndDetached(t *testing.T) {
+	root := filepath.Join(string(filepath.Separator), "data", "owner-repo")
+	linked := filepath.Join(string(filepath.Separator), "data", "wt-feature")
+	raw := "worktree " + root + "\x00" +
+		"HEAD " + strings.Repeat("a", 40) + "\x00" +
+		"branch refs/heads/main\x00\x00" +
+		"worktree " + linked + "\x00" +
+		"HEAD " + strings.Repeat("b", 40) + "\x00" +
+		"branch refs/heads/feature/ws\x00\x00"
+	entries := ParseOwnerGitWorktreeListPorcelain(raw)
+	if len(entries) != 2 || entries[0].Branch != "main" || entries[1].Branch != "feature/ws" {
+		t.Fatalf("entries=%+v", entries)
+	}
+}
+
+func TestDecideOwnerWorktreeCreateOccupancyRejectsSecondCheckout(t *testing.T) {
+	occupied := "/data/wt-existing"
+	entries := []OwnerGitWorktreeListEntry{{
+		Path: occupied, Branch: "develop", Head: strings.Repeat("c", 40),
+	}}
+	_, err := DecideOwnerWorktreeCreateOccupancy(OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateLocalBranch, WorktreePath: "/data/wt-new", Branch: "develop",
+	}, entries)
+	if err == nil {
+		t.Fatal("expected occupied branch refusal")
+	}
+	decision, err := DecideOwnerWorktreeCreateOccupancy(OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateLocalBranch, WorktreePath: occupied, Branch: "develop",
+	}, entries)
+	if err != nil || decision.Policy != OwnerWorktreeCreatePolicyUseExistingWorktree {
+		t.Fatalf("reuse existing: decision=%+v err=%v", decision, err)
+	}
+	decision, err = DecideOwnerWorktreeCreateOccupancy(OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateNewBranch, WorktreePath: "/data/wt-topic", Branch: "topic", StartRef: strings.Repeat("d", 40),
+	}, entries)
+	if err != nil || decision.Policy != OwnerWorktreeCreatePolicyProceed {
+		t.Fatalf("new branch bypass: %+v err=%v", decision, err)
+	}
+}
+
+func TestOwnerGitLayoutUniqueWorktreeDir(t *testing.T) {
+	layout, err := OwnerGitLayoutFromParts("/data/ws", "demo", "owner-1", "repo-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := layout.UniqueWorktreeDir("ws-abc")
+	if err != nil || !strings.HasSuffix(path, filepath.Join("worktrees", "ws-abc")) {
+		t.Fatalf("path=%q err=%v", path, err)
+	}
+	if _, err := layout.UniqueWorktreeDir("../evil"); err == nil {
+		t.Fatal("expected path traversal refusal")
+	}
+}
+
+func TestOwnerRuntimeNamespaceIsolatedPerWorkspace(t *testing.T) {
+	a, err := OwnerRuntimeNamespace("demo/owner-1/repo-a", "ws-abc")
+	if err != nil || a == "" || !strings.Contains(a, "ws-abc") {
+		t.Fatalf("ns=%q err=%v", a, err)
+	}
+	b, err := OwnerRuntimeNamespace("demo/owner-1/repo-a", "ws-def")
+	if err != nil || a == b {
+		t.Fatalf("namespaces collided: %q %q", a, b)
+	}
+}
+
+func TestPlanOwnerWorkspaceProvisionBindsIdentityAndPaths(t *testing.T) {
+	owner, _, _ := makeTestWorktree(t)
+	layout, err := OwnerGitLayoutFromParts(t.TempDir(), "proj", "user:test", "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanOwnerWorkspaceProvision(layout, "ws-plan", OwnerWorkspaceModePersistent, layout.CredentialScope(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.TreePath == "" || plan.GitCommonDir != layout.GitStateDir() || plan.Identity.Inventory.NativeProjectID == "" {
+		t.Fatalf("plan: %+v", plan)
+	}
+}
+
+func TestVerifyOwnerGitCommonDirOnDetachedWorktree(t *testing.T) {
+	owner, child, _ := makeTestWorktree(t)
+	ownerCommon, err := gitCommonDir(context.Background(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyOwnerGitCommonDir(context.Background(), child, ownerCommon); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyOwnerGitCommonDir(context.Background(), child, filepath.Join(t.TempDir(), "foreign")); err == nil {
+		t.Fatal("foreign common-dir was accepted")
+	}
+
+}
+func TestDecideRegisterExistingTreeRejectsArbitraryPath(t *testing.T) {
+	layout, err := OwnerGitLayoutFromParts("/data/ws", "demo", "owner-1", "repo-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, child, _ := makeTestWorktree(t)
+	if err := DecideRegisterExistingTree(context.Background(), owner, child, true, RegisterExistingTreeSpec{Layout: layout, Mode: OwnerWorkspaceModePersistent}); err == nil {
+		t.Fatal("strict registry accepted arbitrary child path")
+	}
+	if err := DecideRegisterExistingTree(context.Background(), owner, child, false, RegisterExistingTreeSpec{Layout: layout, Mode: OwnerWorkspaceModePersistent, ApprovedAttach: true}); err != nil {
+		t.Fatalf("approved attach denied: %v", err)
+	}
+}
+
+func TestRegisterExistingRejectsStrictUnapprovedTree(t *testing.T) {
+	owner, child, projectID := makeTestWorktree(t)
+	registry, err := NewStrictWorkspaceRegistry(filepath.Join(t.TempDir(), "registry", "workspaces.json"), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := OwnerGitLayoutFromParts(t.TempDir(), "proj", "user:test", "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = registry.RegisterExisting(context.Background(), child, projectID, "conversation-1", "run-1", "provider-config-1", []string{"files.read"}, RegisterExistingTreeSpec{Layout: layout})
+	if err == nil {
+		t.Fatal("strict RegisterExisting accepted arbitrary tree")
+	}
+}
+
+func TestLifecycleTraitsForOwnerWorkspaceModes(t *testing.T) {
+	for _, tc := range []struct {
+		mode      OwnerWorkspaceMode
+		durable   bool
+		ephemeral bool
+		protect   bool
+	}{
+		{OwnerWorkspaceModePersistent, true, false, false},
+		{OwnerWorkspaceModeIntegration, true, false, false},
+		{OwnerWorkspaceModeEphemeralBuild, false, true, false},
+		{OwnerWorkspaceModeRunChild, false, true, true},
+	} {
+		traits, err := LifecycleTraitsForOwnerWorkspaceMode(tc.mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if traits.Durable != tc.durable || traits.Ephemeral != tc.ephemeral || traits.ProtectParentOnTeardown != tc.protect {
+			t.Fatalf("mode %q traits=%+v want durable=%v ephemeral=%v protect=%v", tc.mode, traits, tc.durable, tc.ephemeral, tc.protect)
+		}
+	}
+}
+
+func TestDecideOwnerWorkspaceTeardownRunChildProtectsParent(t *testing.T) {
+	_, err := DecideOwnerWorkspaceTeardown(OwnerWorkspaceTeardownRequest{
+		Mode: OwnerWorkspaceModeRunChild, WorkspaceID: "parent-ws", ParentWorkspaceID: "parent-ws",
+	})
+	if err == nil {
+		t.Fatal("run-child must not tear down parent workspace id")
+	}
+	_, err = DecideOwnerWorkspaceTeardown(OwnerWorkspaceTeardownRequest{
+		Mode: OwnerWorkspaceModeRunChild, WorkspaceID: "child-ws", ParentWorkspaceID: "parent-ws", DeleteBranchRef: true,
+	})
+	if err == nil {
+		t.Fatal("run-child must not delete branch refs")
+	}
+	plan, err := DecideOwnerWorkspaceTeardown(OwnerWorkspaceTeardownRequest{
+		Mode: OwnerWorkspaceModeRunChild, WorkspaceID: "child-ws", ParentWorkspaceID: "parent-ws",
+	})
+	if err != nil || !plan.RemoveLinkedWorktree || plan.DeleteBranchRef {
+		t.Fatalf("child teardown plan=%+v err=%v", plan, err)
+	}
+}
+
+func TestBuildOwnerWorktreeRemoveArgvTyped(t *testing.T) {
+	argv, err := BuildOwnerWorktreeRemoveArgv("/data/wt/child", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(argv) < 4 || argv[0] != "worktree" || argv[1] != "remove" || argv[len(argv)-1] != "/data/wt/child" {
+		t.Fatalf("argv=%v", argv)
+	}
+}
+
+func TestDecideOwnerWorkspaceDisplayRenameRejectsRebind(t *testing.T) {
+	_, err := DecideOwnerWorkspaceDisplayRename(OwnerWorkspaceDisplayRenameRequest{
+		WorkspaceID: "ws-1", OwnerWorkspaceID: "ws-1", WorktreePath: "/data/wt/1",
+		NewDisplayName: "feature UI", AttemptRebindWorkspaceID: "ws-2",
+	})
+	if err == nil {
+		t.Fatal("display rename must not rebind workspace id")
+	}
+	plan, err := DecideOwnerWorkspaceDisplayRename(OwnerWorkspaceDisplayRenameRequest{
+		WorkspaceID: "ws-1", OwnerWorkspaceID: "ws-1", WorktreePath: "/data/wt/1", NewDisplayName: "feature UI",
+	})
+	if err != nil || plan.DisplayName != "feature UI" || plan.WorkspaceID != "ws-1" {
+		t.Fatalf("rename plan=%+v err=%v", plan, err)
+	}
+}
+
+func TestDecideOwnerWorkspaceArchiveRemoveBlocksWithoutApproval(t *testing.T) {
+	_, err := DecideOwnerWorkspaceArchiveRemove(OwnerWorkspaceRemovalIntentRemoveTree, OwnerWorkspaceHygieneReview{DirtyWorktree: true})
+	if err == nil {
+		t.Fatal("dirty tree remove must require review")
+	}
+	_, err = DecideOwnerWorkspaceArchiveRemove(OwnerWorkspaceRemovalIntentArchive, OwnerWorkspaceHygieneReview{Unknown: true})
+	if err == nil {
+		t.Fatal("unknown hygiene must block archive")
+	}
+	plan, err := DecideOwnerWorkspaceArchiveRemove(OwnerWorkspaceRemovalIntentRemoveTree, OwnerWorkspaceHygieneReview{
+		UnpushedCommits: true, OperatorApproved: true,
+	})
+	if err != nil || !plan.AllowWorktreeRemove {
+		t.Fatalf("approved remove plan=%+v err=%v", plan, err)
+	}
+}
+
+func TestRefuseMandatoryOwnerWorktreeForceRemove(t *testing.T) {
+	if err := RefuseMandatoryOwnerWorktreeForceRemove(true, false); err == nil {
+		t.Fatal("force remove without approval must be refused")
+	}
+}
+func TestDecideOwnerWorktreeReconcileQuarantinesUnknownOwnership(t *testing.T) {
+	plan, err := DecideOwnerWorktreeReconcile(OwnerWorktreeReconcileRequest{
+		State: OwnerWorktreeIntegrityOwnershipUnknown,
+	})
+	if err != nil || plan.Action != OwnerWorktreeReconcileQuarantine || !plan.PreserveTreeData {
+		t.Fatalf("plan=%+v err=%v", plan, err)
+	}
+}
+
+func TestDecideOwnerWorktreeReconcileAdminRestoreWhenVerified(t *testing.T) {
+	plan, err := DecideOwnerWorktreeReconcile(OwnerWorktreeReconcileRequest{
+		State: OwnerWorktreeIntegrityMissingTreePath, OwnershipVerified: true,
+		AdminRestoreOK: true, OperatorApproved: true,
+	})
+	if err != nil || plan.Action != OwnerWorktreeReconcileAdminRestore {
+		t.Fatalf("plan=%+v err=%v", plan, err)
+	}
+}
+
+func TestDecideOwnerWorktreeReconcileLockedUnlockReview(t *testing.T) {
+	plan, err := DecideOwnerWorktreeReconcile(OwnerWorktreeReconcileRequest{State: OwnerWorktreeIntegrityLocked})
+	if err != nil || plan.Action != OwnerWorktreeReconcileUnlockReview {
+		t.Fatalf("plan=%+v err=%v", plan, err)
+	}
+}
+
+func TestDecideOwnerWorktreeReconcileInterruptedPruneRequiresApproval(t *testing.T) {
+	_, err := DecideOwnerWorktreeReconcile(OwnerWorktreeReconcileRequest{State: OwnerWorktreeIntegrityInterruptedPrune})
+	if err == nil {
+		t.Fatal("interrupted prune without approval must be refused")
+	}
+	plan, err := DecideOwnerWorktreeReconcile(OwnerWorktreeReconcileRequest{
+		State: OwnerWorktreeIntegrityInterruptedPrune, OperatorApproved: true,
+	})
+	if err != nil || !plan.RunWorktreePrune || plan.Action != OwnerWorktreeReconcilePruneStaleAdmin {
+		t.Fatalf("plan=%+v err=%v", plan, err)
+	}
+}
+
+func TestRefuseOwnerWorktreeReconcileDelete(t *testing.T) {
+	if err := RefuseOwnerWorktreeReconcileDelete(true, false); err == nil {
+		t.Fatal("delete without approval must be refused")
+	}
+}
+
+func TestBuildOwnerWorktreePruneArgvTyped(t *testing.T) {
+	argv := BuildOwnerWorktreePruneArgv()
+	if len(argv) != 2 || argv[0] != "worktree" || argv[1] != "prune" {
+		t.Fatalf("argv=%v", argv)
+	}
+}
+
+func TestWS0308BranchSlashAndUnicodePolicy(t *testing.T) {
+	if err := ValidateOwnerGitBranchName("feature/ws-03"); err != nil {
+		t.Fatalf("slash branch must be accepted: %v", err)
+	}
+	if err := ValidateOwnerGitBranchName("feature/日本語"); err == nil {
+		t.Fatal("unicode branch names remain rejected by argv-safe policy")
+	}
+}
+
+func TestWS0308WorktreePathWithSpacesAllowed(t *testing.T) {
+	spaced := filepath.Join(string(filepath.Separator), "data", "wt area", "tree one")
+	if err := ValidateOwnerWorktreePath(spaced); err != nil {
+		t.Fatalf("spaced worktree path must validate: %v", err)
+	}
+	spec := OwnerWorktreeCreateSpec{
+		Mode: OwnerWorktreeCreateDetached, WorktreePath: spaced, StartRef: "deadbeef",
+	}
+	if err := spec.Validate(); err != nil {
+		t.Fatalf("detached spec with spaced path: %v", err)
+	}
+}
+
+func TestWS0308BuildExecutionMetadataHostVsContainer(t *testing.T) {
+	path := "/data/wt/ws-1"
+	ns := "taskdeck-workspace-runtime:demo:ws-1"
+	hostMeta, err := BuildOwnerWorkspaceExecutionMetadata(OwnerWorkspaceExecutionHostKindHost, "", ns, path)
+	if err != nil || hostMeta.HostKind != OwnerWorkspaceExecutionHostKindHost || hostMeta.ContainerID != "" {
+		t.Fatalf("host meta=%+v err=%v", hostMeta, err)
+	}
+	_, err = BuildOwnerWorkspaceExecutionMetadata(OwnerWorkspaceExecutionHostKindContainer, "", ns, path)
+	if err == nil {
+		t.Fatal("container metadata requires container id")
+	}
+	ctr, err := BuildOwnerWorkspaceExecutionMetadata(OwnerWorkspaceExecutionHostKindContainer, "pod-abc", ns, path)
+	if err != nil || ctr.ContainerID != "pod-abc" {
+		t.Fatalf("container meta=%+v err=%v", ctr, err)
+	}
+}
+

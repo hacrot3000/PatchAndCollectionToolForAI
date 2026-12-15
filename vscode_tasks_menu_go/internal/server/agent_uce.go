@@ -76,7 +76,7 @@ func (s *Server) agentValidateUCEAdmission(owner, sessionID, callID string, prop
 	if err != nil {
 		return "", err
 	}
-	pkg, err := uce.Compile(uce.CompileOptions{Identity: identity, PatchID: "uce-" + shortUCE(digest), ProposalID: digest, CallID: callID, Resolved: res, CheckCommand: checkSpec})
+	pkg, err := uce.Compile(uce.CompileOptions{Identity: identity, PatchID: "uce-" + shortUCE(digest), ProposalID: digest, CallID: callID, Resolved: res, CheckCommand: checkSpec, PreviousFailure: proposal.PreviousFailure})
 	if err != nil {
 		return "", err
 	}
@@ -127,11 +127,11 @@ func (s *Server) agentUCERegistry(owner, sessionID string) (*uce.Registry, uce.R
 // same verified snapshot. RunID/ProviderID are provenance, not permission
 // boundaries for an already owner/session/workspace-bound F handle.
 func (s *Server) agentUCERegistryLookupScope(owner, sessionID string) (uce.RegistryScope, error) {
-	identity, err := patchtool.ReadProjectIdentity(s.Workspace)
+	identity, err := s.agentOwnerJournalProjectIdentity()
 	if err != nil {
 		return uce.RegistryScope{}, err
 	}
-	abs, err := filepath.Abs(s.Workspace)
+	abs, err := filepath.Abs(s.agentOwnerWorkspace())
 	if err != nil {
 		return uce.RegistryScope{}, err
 	}
@@ -283,7 +283,7 @@ func (s *Server) agentQueueUCE(ctx context.Context, owner, sessionID, callID, na
 		return agentUCEResult{}, err
 	}
 	pkg, err := uce.Compile(uce.CompileOptions{
-		Identity: identity, PatchID: patchID, ProposalID: digest, CallID: callID, Resolved: res, CheckCommand: checkSpec,
+		Identity: identity, PatchID: patchID, ProposalID: digest, CallID: callID, Resolved: res, CheckCommand: checkSpec, PreviousFailure: proposal.PreviousFailure,
 	})
 	if err != nil {
 		return agentUCEResult{}, err

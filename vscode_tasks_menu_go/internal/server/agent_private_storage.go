@@ -13,7 +13,6 @@ import (
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/identity"
- "bletonfc/vscode_tasks_menu/internal/patchtool"
  "bletonfc/vscode_tasks_menu/internal/session"
 )
 
@@ -128,7 +127,7 @@ func(s *Server) agentPrivateStorageAPI(w http.ResponseWriter,r *http.Request,id 
  store,e:=s.agentChatStore();if e!=nil{http.Error(w,"journal unavailable",503);return}
  x,e:=store.Get(id,owner)
  if e!=nil||x.Workspace!=s.agentOwnerWorkspace(){http.Error(w,"conversation not found",404);return}
- project,e:=patchtool.ReadProjectIdentity(s.Workspace)
+ project,e:=s.agentOwnerJournalProjectIdentity()
  if e!=nil||project.ID!=x.ProjectID{http.Error(w,"project identity mismatch",409);return}
  if r.Method==http.MethodPost&&x.Revision!=req.ExpectedRevision{http.Error(w,"conversation changed; preview again",409);return}
  v:=s.privateTempInventory(r.Context(),x)

@@ -8,7 +8,6 @@ import (
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentchat/uce"
-	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
 // Add a new snapshot reference only from the approved archive and verified
@@ -21,7 +20,7 @@ func (s *Server) agentPrepareUCEPostState(owner, sessionID string, call agentcha
 	if !agentUCEToolEnabled() || call.Status != "done" || call.FeedbackSent || call.FeedbackStatus != "" || call.RunID == "" || call.TextFallback {
 		return original
 	}
-	identity, err := patchtool.ReadProjectIdentity(s.Workspace)
+	identity, err := s.agentOwnerJournalProjectIdentity()
 	if err != nil {
 		return original
 	}

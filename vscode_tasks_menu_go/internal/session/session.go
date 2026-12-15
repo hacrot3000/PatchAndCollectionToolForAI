@@ -27,6 +27,7 @@ type Metadata struct {
 	Kind            string `json:"kind,omitempty"`
 	OwnerUserID     string `json:"owner_user_id,omitempty"`
 	ProjectID       string `json:"project_id,omitempty"`
+	WorkspaceRootID  string `json:"workspace_root_id,omitempty"`
 	Label           string `json:"label"`
 	Title           string `json:"title,omitempty"`
 	CommandPreview  string `json:"command_preview"`
@@ -158,7 +159,7 @@ func (m *Manager) Start(spec tasks.Execution) (Metadata, error) {
 		launch: cloneSessionExecution(spec),
 		meta: Metadata{
 			ID: id, TaskID: spec.TaskID, Kind: spec.SessionKind,
-			OwnerUserID: spec.OwnerUserID, ProjectID: spec.ProjectID,
+			OwnerUserID: spec.OwnerUserID, ProjectID: spec.ProjectID, WorkspaceRootID: spec.WorkspaceRootID,
 			Label: spec.Label, CommandPreview: spec.Preview, CommandSHA256: executionCommandSHA256(spec), TestRunner: nativeTestRunner(spec), Cwd: spec.Cwd,
 			TargetType: spec.TargetType, TargetProfileID: spec.TargetProfileID,
 			Status: "running", StartedAt: time.Now().Format(time.RFC3339),

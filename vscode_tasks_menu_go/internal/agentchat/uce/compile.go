@@ -31,7 +31,8 @@ type CompileOptions struct {
 	ProposalID   string
 	CallID       string
 	Resolved     *Resolution
-	CheckCommand *CommandSpec
+	CheckCommand    *CommandSpec
+	PreviousFailure *PreviousFailureDecl
 }
 
 // Compile maps resolved operations to OPS kinds supported by the native
@@ -179,6 +180,16 @@ func Compile(opts CompileOptions) (*NativePackage, error) {
 	}
 	if postPatch != nil {
 		manifest["post_patch"] = postPatch
+	}
+	if opts.PreviousFailure != nil {
+		prev := map[string]any{"action": opts.PreviousFailure.Action, "reason": opts.PreviousFailure.Reason}
+		if opts.PreviousFailure.PatchFile != "" {
+			prev["patch_file"] = opts.PreviousFailure.PatchFile
+		}
+		if opts.PreviousFailure.PatchID != "" {
+			prev["patch_id"] = opts.PreviousFailure.PatchID
+		}
+		manifest["batch"] = map[string]any{"previous_failure": prev}
 	}
 	opsDoc := map[string]any{"protocol": ContractVersion, "ops": ops}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")

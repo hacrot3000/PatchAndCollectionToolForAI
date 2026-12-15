@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
 	"bletonfc/vscode_tasks_menu/internal/identity"
+	"bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
 // agentLiveWorkspaceResolver resolves a workspace binding for the live
@@ -98,4 +101,75 @@ func (s *Server) agentRequireLiveWorkspaceBinding(ctx context.Context, spec agen
 		return "", errors.New("workspace executor root is unavailable")
 	}
 	return outcome.Executor.ExecutionRoot, nil
+}
+
+// WS-05.02 — shared execution workspace resolver (Legacy / Unified / TaskPlan / Coordination).
+
+type agentExecutionScopeMode string
+
+const (
+	agentExecutionLegacy       agentExecutionScopeMode = "legacy"
+	agentExecutionUnifiedRun   agentExecutionScopeMode = "unified_run"
+	agentExecutionTaskPlan     agentExecutionScopeMode = "task_plan"
+	agentExecutionCoordination agentExecutionScopeMode = "coordination"
+)
+
+type agentExecutionScope struct {
+	Mode          agentExecutionScopeMode
+	OwnerJournal  string
+	ExecutionRoot string
+}
+
+func (s *Server) agentOwnerJournalProjectIdentity() (patchtool.ProjectIdentity, error) {
+	return patchtool.ReadProjectIdentity(s.agentOwnerWorkspace())
+}
+
+func (s *Server) agentExecutionProjectIdentity(executionRoot string) (patchtool.ProjectIdentity, error) {
+	if strings.TrimSpace(executionRoot) == "" {
+		return patchtool.ProjectIdentity{}, errors.New("execution workspace required")
+	}
+	return patchtool.ReadProjectIdentity(executionRoot)
+}
+
+func (s *Server) agentLegacyExecutionScope(session agentchat.Session) agentExecutionScope {
+	owner := s.agentOwnerWorkspace()
+	root := owner
+	if session.Workspace != "" && filepath.Clean(session.Workspace) == filepath.Clean(owner) {
+		root = session.Workspace
+	}
+	return agentExecutionScope{Mode: agentExecutionLegacy, OwnerJournal: owner, ExecutionRoot: root}
+}
+
+func (s *Server) agentUnifiedExecutionScope(ctx context.Context, owner string, spec agentchat.RunSpec) (agentExecutionScope, error) {
+	inputs, err := s.ResolveAgentRunInputs(agentrun.WithPrincipalOwner(ctx, owner), spec)
+	if err != nil {
+		return agentExecutionScope{}, err
+	}
+	return agentExecutionScope{
+		Mode: agentExecutionUnifiedRun, OwnerJournal: inputs.OwnerWorkspacePath,
+		ExecutionRoot: inputs.ExecutionWorkspacePath,
+	}, nil
+}
+
+func (s *Server) agentTaskPlanExecutionScope(session agentchat.Session) agentExecutionScope {
+	scope := s.agentLegacyExecutionScope(session)
+	scope.Mode = agentExecutionTaskPlan
+	return scope
+}
+
+func (s *Server) agentCoordinationExecutionScope() agentExecutionScope {
+	owner := s.agentOwnerWorkspace()
+	return agentExecutionScope{Mode: agentExecutionCoordination, OwnerJournal: owner, ExecutionRoot: owner}
+}
+
+func agentExecutionAdmissionRejectsUIFallback(s *Server, session agentchat.Session) bool {
+	if s == nil {
+		return true
+	}
+	owner := filepath.Clean(s.agentOwnerWorkspace())
+	journal := filepath.Clean(session.Workspace)
+	if owner == "" {
+		return false
+	}
+	return journal != owner
 }

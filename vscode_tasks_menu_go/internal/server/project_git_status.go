@@ -73,12 +73,8 @@ func (s *Server) projectGitStatus(w http.ResponseWriter, r *http.Request) {
 			errorsByRepo[repo.ID] = runErr.Error()
 			continue
 		}
-        changes:=parseGitStatusZ(out)
-        if s.Config.SharedServerEnabled {
-            // Project Explorer status has its own Git query. Apply the same
-            // managed-state and rename-source policy as /api/git/status.
-            changes=filterManagedGitStatusChanges(changes)
-        }
+        changes := parseGitStatusZ(out)
+        changes = FilterGitChangesForPresentation(changes, s.Config.SharedServerEnabled)
 		for _, change := range changes {
 			status := projectGitStatusCode(change)
 			if status == "" {

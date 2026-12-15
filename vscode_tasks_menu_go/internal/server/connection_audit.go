@@ -3,6 +3,8 @@ package server
 import (
 	"net/http"
 	"strings"
+
+	"bletonfc/vscode_tasks_menu/internal/identity"
 )
 
 type ConnectionAuditEvent struct {
@@ -53,3 +55,12 @@ func (s *Server) auditConnection(r *http.Request, event ConnectionAuditEvent) {
 		)
 	}
 }
+
+func (s *Server) requireSSHProfileAction(w http.ResponseWriter, r *http.Request, action, profileID string) bool {
+	return s.requireSharedActionPermission(w, r, identity.PermissionSSHUse, action, NonAISSHProfileBindingResource(profileID))
+}
+
+func (s *Server) requireFileTransferProfileRead(w http.ResponseWriter, r *http.Request, action, profileID string) bool {
+	return s.requireSharedActionPermission(w, r, identity.PermissionTransferRead, action, NonAIFileTransferProfileBindingResource(profileID))
+}
+

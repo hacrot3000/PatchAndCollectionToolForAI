@@ -14,8 +14,9 @@ import (
 )
 
 type projectArchiveExtractRequest struct {
-	Path string `json:"path"`
+	Path        string `json:"path"`
 	Destination string `json:"destination"`
+	Confirmed   bool   `json:"confirmed,omitempty"`
 }
 
 func extractedArchiveFileMode(mode os.FileMode) os.FileMode {
@@ -195,6 +196,14 @@ func (s *Server) projectArchiveExtract(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
+	if WorkspaceMutationPathsCrossAttachedRoots(req.Path, req.Destination) && !req.Confirmed {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": false, "action": "archive_extract",
+			"error": "cross-workspace archive extract requires explicit confirmation",
+			"failure_code": "cross_workspace_confirmation_required",
+		})
+		return
+	}
 	lease, ok := s.acquireSharedMutation(w, r, "file.archive.extract", destRel)
 	if !ok {
 		return
@@ -227,6 +236,11 @@ func (s *Server) projectArchiveExtract(w http.ResponseWriter, r *http.Request) {
 	}
 	success = true
 	s.invalidateProjectCompletionIndexes()
-	s.auditSharedSuccess(r, "file.archive.extract", "directory", destRel, map[string]any{"source": req.Path, "format": format})
+	s.auditSharedSuccess(r, "file.archive.extract", "directory", destRel, map[string]any{
+		"source": req.Path, "format": format,
+		"cross_workspace": WorkspaceMutationPathsCrossAttachedRoots(req.Path, req.Destination),
+		"source_root": WorkspaceBindingRootIDForRequest(req.Path),
+		"destination_root": WorkspaceBindingRootIDForRequest(req.Destination),
+	})
 	writeJSON(w, http.StatusCreated, map[string]any{"path": destRel, "format": format})
 }

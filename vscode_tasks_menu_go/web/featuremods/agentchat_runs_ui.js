@@ -481,3 +481,69 @@
  }
  root.TaskMenuAgentRunsUI={create,formatPrompt,decodePayload};
 })(globalThis);
+(function(root){
+ "use strict";
+ const ALIAS_KEY="taskdeck.agent.workspace.aliases";
+ function readAliases(){try{return JSON.parse(root.localStorage?.getItem(ALIAS_KEY)||"{}");}catch(e){return {};}}
+ function writeAliases(map){try{root.localStorage?.setItem(ALIAS_KEY,JSON.stringify(map));}catch(e){}}
+ function el(tag,cls,text){const node=root.document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;}
+ function ensureStyle(){
+  if(root.document.getElementById("agent-workspaces-ui-style"))return;
+  const style=root.document.createElement("style");style.id="agent-workspaces-ui-style";
+  style.textContent=".agent-ws-backdrop{display:none;position:fixed;inset:0;z-index:17900;background:rgba(0,0,0,.65);justify-content:center;align-items:flex-start;padding:4vh 10px}.agent-ws-backdrop.open{display:flex}.agent-ws-dialog{width:min(760px,96vw);max-height:88vh;display:flex;flex-direction:column;gap:8px;padding:12px;background:#171e29;border:1px solid #52647b;border-radius:9px;color:#edf5ff}.agent-ws-list{overflow:auto;display:flex;flex-direction:column;gap:6px;flex:1}.agent-ws-card{border:1px solid #3c4d62;border-radius:6px;padding:8px;font-size:12px;display:grid;gap:4px}.agent-ws-toolbar{display:flex;gap:6px;flex-wrap:wrap}.agent-ws-pending{border-left:3px solid #d6a94b;padding:4px 6px;font-size:11px}.agent-ws-status{font-size:11px;opacity:.85}";
+  root.document.head.append(style);
+ }
+ function create(options){
+  const jsonFetch=options.jsonFetch;
+  if(typeof jsonFetch!=="function")throw new Error("Workspaces UI requires jsonFetch");
+  ensureStyle();
+  const backdrop=el("div","agent-ws-backdrop");
+  const dialog=el("section","agent-ws-dialog");
+  dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");dialog.setAttribute("aria-label","Agent workspaces");
+  const status=el("p","agent-ws-status","");
+  const list=el("div","agent-ws-list");
+  const reloadBtn=el("button","","Reload");reloadBtn.type="button";
+  const closeBtn=el("button","","Close");closeBtn.type="button";
+  const toolbar=el("div","agent-ws-toolbar");toolbar.append(reloadBtn,closeBtn);
+  dialog.append(el("h2","","Execution workspaces"),el("p","","Review registry bindings and pending intents. Display rename is browser-local only; rebind/import never copies automation grants."),toolbar,status,list);
+  backdrop.append(dialog);root.document.body.append(backdrop);
+  function report(err){status.textContent=String(err&&err.message||err);if(options.onError)options.onError(err);}
+  async function refresh(){
+   status.textContent="Loading…";
+   const data=await jsonFetch("/api/agent/runs/workspaces?limit=50",{cache:"no-store"});
+   const aliases=readAliases();
+   const pending=Array.isArray(data.pending_intents)?data.pending_intents:[];
+   list.replaceChildren();
+   for(const ws of data.workspaces||[]){
+    const card=el("div","agent-ws-card");
+    card.append(el("strong","",aliases[ws.workspace_id]||ws.workspace_id));
+    card.append(el("div","",String(ws.lifecycle_status||"unknown")+" · id "+ws.workspace_id));
+    const rename=el("input");rename.value=aliases[ws.workspace_id]||"";rename.placeholder="Local label";
+    rename.onchange=function(){const next=readAliases();const label=String(rename.value||"").trim().slice(0,80);if(label)next[ws.workspace_id]=label;else delete next[ws.workspace_id];writeAliases(next);};
+    card.append(rename);
+    const row=el("div","agent-ws-toolbar");
+    const reconcile=el("button","","Reconcile");reconcile.type="button";
+    reconcile.onclick=async function(){await jsonFetch("/api/agent/runs/workspaces/"+encodeURIComponent(ws.workspace_id),{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});await refresh();};
+    row.append(reconcile);card.append(row);
+    const intents=pending.filter(function(item){return item.workspace_id===ws.workspace_id;});
+    if(intents.length)card.append(el("div","agent-ws-pending","Pending: "+intents.map(function(i){return i.kind+"/"+i.state;}).join(", ")));
+    list.append(card);
+   }
+   status.textContent="Loaded "+(data.workspaces&&data.workspaces.length||0)+" workspace(s). Grants are not inherited across rebind.";
+  }
+  reloadBtn.onclick=function(){refresh().catch(report);};
+  closeBtn.onclick=function(){backdrop.classList.remove("open");};
+  backdrop.onclick=function(ev){if(ev.target===backdrop)backdrop.classList.remove("open");};
+  return {element:backdrop,open:async function(){backdrop.classList.add("open");await refresh().catch(report);},close:function(){backdrop.classList.remove("open");},refresh:refresh};
+ }
+ root.TaskMenuAgentWorkspacesUI={create:create};
+ root.addEventListener("DOMContentLoaded",function(){
+  const app=root.TaskMenuApp;
+  if(!app||!app.jsonFetch)return;
+  var panel=null;
+  root.TaskMenuAgentWorkspacesUI.open=async function(){
+   if(!panel)panel=create({jsonFetch:function(){return app.jsonFetch.apply(app,arguments);},onError:function(e){if(app.showError)app.showError(e);}});
+   return panel.open();
+  };
+ });
+})(globalThis);

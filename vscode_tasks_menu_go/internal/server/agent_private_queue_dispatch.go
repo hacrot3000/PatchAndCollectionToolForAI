@@ -10,7 +10,6 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
- "bletonfc/vscode_tasks_menu/internal/patchtool"
  "bletonfc/vscode_tasks_menu/internal/session"
 )
 
@@ -26,7 +25,7 @@ func(s *Server) agentPrepareNativeQueue(r *http.Request,store *agentchat.Store,x
  if e:=s.agentNativeQueueAdmission(ctx,x.Owner);e!=nil{return e}
  fresh,e:=store.Get(x.ID,x.Owner)
  if e!=nil||fresh.Revision!=x.Revision||fresh.Workspace!=x.Workspace||fresh.ProjectID!=x.ProjectID{return errors.New("private staged receipt revision changed")}
- project,e:=patchtool.ReadProjectIdentity(s.Workspace)
+ project,e:=s.agentOwnerJournalProjectIdentity()
  if e!=nil||project.ID!=fresh.ProjectID{return errors.New("private staged project mismatch")}
  var call *agentchat.ToolCallRecord
  for n:=range fresh.ToolCalls{

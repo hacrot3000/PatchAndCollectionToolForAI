@@ -4,7 +4,6 @@ import (
  "encoding/json"
  "io"
  "net/http"
- "bletonfc/vscode_tasks_menu/internal/patchtool"
  "bletonfc/vscode_tasks_menu/internal/identity"
 )
 
@@ -31,7 +30,7 @@ func(s *Server) agentAutomationPermissionDecisionAPI(w http.ResponseWriter,r *ht
  store,err:=s.agentChatStore();if err!=nil{http.Error(w,"session storage unavailable",500);return}
  x,err:=store.Get(id,owner)
  if err!=nil||!agentFeedbackCallIsCurrent(x,callID){http.Error(w,"permission request is no longer current",409);return}
- project,err:=patchtool.ReadProjectIdentity(s.Workspace)
+ project,err:=s.agentOwnerJournalProjectIdentity()
  if err!=nil||project.ID!=x.ProjectID{http.Error(w,"project identity drift",409);return}
  x,err=store.CommitAutomationPermission(id,owner,s.agentOwnerWorkspace(),project.ID,callID,req.ArgumentsSHA256,req.ExpectedRevision,req.AutomationRevision,req.Selected,req.OwnerReason)
  if err!=nil{http.Error(w,"decision not committed: invalid selection or stale request; refresh conversation",409);return}

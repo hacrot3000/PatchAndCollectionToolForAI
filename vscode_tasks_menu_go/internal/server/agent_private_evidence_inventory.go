@@ -43,18 +43,51 @@ func(v *privateEvidenceInventory) addFile(category,path string,max int64)bool{
  v.add(category,st.Size());return true
 }
 
+// privateDispatchMarkerMatchesReceipt reports whether an on-disk dispatch marker
+// matches the journal-bound tool call. A marker never proves execution started.
+func privateDispatchMarkerMatchesReceipt(path string, c agentchat.ToolCallRecord) bool {
+	st, e := os.Lstat(path)
+	if os.IsNotExist(e) {
+		return false
+	}
+	if e != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || st.Size() < 1 || st.Size() > 4096 {
+		return false
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return false
+	}
+	defer f.Close()
+	opened, e := f.Stat()
+	if e != nil || !os.SameFile(st, opened) || opened.Size() != st.Size() {
+		return false
+	}
+	raw, e := io.ReadAll(io.LimitReader(f, 4097))
+	var marker struct {
+		Version       int
+		CallID        string
+		PackageSHA256 string
+		Revision      uint64
+		At            time.Time
+	}
+	if e != nil || int64(len(raw)) != st.Size() || json.Unmarshal(raw, &marker) != nil || marker.Version != 1 ||
+		marker.CallID != c.CallID || marker.PackageSHA256 != c.PackageSHA256 || marker.Revision == 0 || marker.At.IsZero() {
+		return false
+	}
+	return true
+}
+
 // Count an exact, immutable dispatch marker only after matching its
 // conversation receipt. A marker never proves execution started.
-func(v *privateEvidenceInventory) dispatch(path string,c agentchat.ToolCallRecord){
- st,e:=os.Lstat(path)
- if os.IsNotExist(e){return}
- if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()<1||st.Size()>4096{v.Incomplete=true;return}
- f,e:=os.Open(path);if e!=nil{v.Incomplete=true;return};defer f.Close()
- opened,e:=f.Stat();if e!=nil||!os.SameFile(st,opened)||opened.Size()!=st.Size(){v.Incomplete=true;return}
- raw,e:=io.ReadAll(io.LimitReader(f,4097))
- var marker struct{Version int;CallID,PackageSHA256 string;Revision uint64;At time.Time}
- if e!=nil||int64(len(raw))!=st.Size()||json.Unmarshal(raw,&marker)!=nil||marker.Version!=1||marker.CallID!=c.CallID||marker.PackageSHA256!=c.PackageSHA256||marker.Revision==0||marker.At.IsZero(){v.Incomplete=true;return}
- v.add("dispatch_claim",st.Size())
+func (v *privateEvidenceInventory) dispatch(path string, c agentchat.ToolCallRecord) {
+	if !privateDispatchMarkerMatchesReceipt(path, c) {
+		if st, err := os.Lstat(path); err == nil && st.Mode().IsRegular() {
+			v.Incomplete = true
+		}
+		return
+	}
+	st, _ := os.Lstat(path)
+	v.add("dispatch_claim", st.Size())
 }
 
 // Read only under the exact conversation turn lease. ArchivedPatchHistory

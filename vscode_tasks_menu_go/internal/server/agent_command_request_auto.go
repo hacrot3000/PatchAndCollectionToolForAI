@@ -28,7 +28,7 @@ var cerAutoBatches=struct{
 var cerAutoID=regexp.MustCompile("^[A-Za-z0-9_-]{16,128}$")
 var errCERAutoCancelled=errors.New("automatic command batch cancelled")
 func(s *Server) cerAutoKey(owner,lane,id,call string)cerAutoKey{
- return cerAutoKey{s.agentRuntimeNamespace(s.Workspace),owner,lane,id,call}
+ return cerAutoKey{s.agentOwnerJournalRuntimeNamespace(),owner,lane,id,call}
 }
 func(s *Server) cerAutoScopeKey(scope commandrequest.Scope)cerAutoKey{
  if scope.RunID!=""{return s.cerAutoKey(scope.Owner,"run",scope.RunID,scope.CallID)}

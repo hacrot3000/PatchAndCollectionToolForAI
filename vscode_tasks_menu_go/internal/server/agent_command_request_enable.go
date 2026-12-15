@@ -2,10 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
-	"bletonfc/vscode_tasks_menu/internal/patchtool"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
 	"bletonfc/vscode_tasks_menu/internal/commandrequest"
@@ -16,10 +16,10 @@ import (
 // persisted calls when the opt-in is removed, but no new execution is allowed.
 func(s *Server) commandRequestEnabled(x agentchat.Session)bool{
 	if !x.CommandRequestEnabled{return false}
-	if s.Config.SharedServerEnabled{return x.Workspace==s.Workspace&&x.Workspace==s.agentOwnerWorkspace()&&!s.agentConversationRequiresRunContinuation(x.Owner,x.ID)&&s.sharedCEREnabled(x,x.Workspace)}
+	if s.Config.SharedServerEnabled{return filepath.Clean(x.Workspace)==filepath.Clean(s.agentOwnerWorkspace())&&!s.agentConversationRequiresRunContinuation(x.Owner,x.ID)&&s.sharedCEREnabled(x,s.agentOwnerWorkspace())}
 	return (runtime.GOOS=="linux"||runtime.GOOS=="darwin")&&
 		x.Owner=="local"&&!s.Config.SharedServerEnabled&&!x.Archived&&
-		x.Workspace==s.Workspace&&x.Workspace==s.agentOwnerWorkspace()&&
+		filepath.Clean(x.Workspace)==filepath.Clean(s.agentOwnerWorkspace())&&
 		!s.agentConversationRequiresRunContinuation(x.Owner,x.ID)
 }
 
@@ -35,9 +35,9 @@ func(s *Server) commandRequestConfigure(x agentchat.Session,c *agentchat.Request
 	if !s.commandRequestEnabled(x)||agentchat.StandaloneStatusCheckTurn(x){return}
 	for _,it:=range c.Next{if it.Type=="user"&&agentchat.IsStandaloneStatusCheckMessage(it.Content){return}}
 	c.EnableCommandRequestTool=tools
-	if s.Config.SharedServerEnabled{c.CommandRequestTargets=s.sharedCERCatalog(x,x.Workspace)}else{c.CommandRequestTargets=s.commandRequestCatalog()}
+	if s.Config.SharedServerEnabled{c.CommandRequestTargets=s.sharedCERCatalog(x,s.agentOwnerWorkspace())}else{c.CommandRequestTargets=s.commandRequestCatalog()}
 	if !tools{
-		if project,err:=patchtool.ReadProjectIdentity(x.Workspace);err==nil&&project.ID==x.ProjectID{
+		if project,err:=s.agentOwnerJournalProjectIdentity();err==nil&&project.ID==x.ProjectID{
 			c.Instructions+="\n"+commandrequest.TextGuidance(commandrequest.TextProject{Key:project.Key,ID:project.ID},c.CommandRequestTargets)+"\n"
 		}
 	}

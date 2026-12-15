@@ -205,7 +205,16 @@ type Proposal struct {
 	Guards   []string    `json:"guards,omitempty"`
 	Revision *Ref        `json:"revision,omitempty"`
 	Command  *Operation  `json:"command,omitempty"`
-	Check    *Operation  `json:"check,omitempty"`
+	Check           *Operation          `json:"check,omitempty"`
+	PreviousFailure *PreviousFailureDecl `json:"previous_failure,omitempty"`
+}
+
+// PreviousFailureDecl declares how a successor handles an unresolved failed PATCH.
+type PreviousFailureDecl struct {
+	Action    string `json:"action"`
+	PatchFile string `json:"patch_file,omitempty"`
+	PatchID   string `json:"patch_id,omitempty"`
+	Reason    string `json:"reason"`
 }
 
 // CommandSpec is the server-resolved, owner-approved profile used for a native

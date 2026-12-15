@@ -121,6 +121,20 @@ func Parse(raw string) (*Proposal, error) {
 			}
 			continue
 		}
+		if tokens[0] == "batch" {
+			if nested != nil || composeOpen || p.Revision != nil || p.Command != nil {
+				return nil, newError(CodeSyntax, lineNo, "batch", "batch metadata must be outside operation blocks")
+			}
+			if p.PreviousFailure != nil {
+				return nil, newError(CodeSyntax, lineNo, "batch", "duplicate batch declaration")
+			}
+			decl, err := parseBatchPreviousFailure(tokens[1:], quoted[1:], lineNo)
+			if err != nil {
+				return nil, err
+			}
+			p.PreviousFailure = decl
+			continue
+		}
 		kind := OpKind(tokens[0])
 		if isTerminator(kind) {
 			if nested == nil && !composeOpen {
@@ -822,6 +836,46 @@ func validateRelativePath(raw string, lineNo int) (string, error) {
 		}
 	}
 	return raw, nil
+}
+func parseBatchPreviousFailure(tokens []string, quoted []bool, lineNo int) (*PreviousFailureDecl, error) {
+	if len(tokens) < 2 || tokens[0] != "previous_failure" {
+		return nil, newError(CodeSyntax, lineNo, "batch", "batch requires previous_failure declaration")
+	}
+	if len(tokens) < 3 {
+		return nil, newError(CodeSyntax, lineNo, "batch", "previous_failure requires action")
+	}
+	switch tokens[1] {
+	case "delete", "retry_before", "run_after", "block":
+	default:
+		return nil, newError(CodeSyntax, lineNo, "batch", "invalid previous_failure action")
+	}
+	decl := &PreviousFailureDecl{Action: tokens[1]}
+	for i := 2; i < len(tokens); i++ {
+		if i+1 >= len(tokens) {
+			return nil, newError(CodeSyntax, lineNo, "batch", "previous_failure field requires quoted value")
+		}
+		if !quoted[i+1] {
+			return nil, newError(CodeSyntax, lineNo, "batch", "previous_failure values must be quoted")
+		}
+		switch tokens[i] {
+		case "patch_file":
+			decl.PatchFile = tokens[i+1]
+		case "patch_id":
+			decl.PatchID = tokens[i+1]
+		case "reason":
+			decl.Reason = strings.TrimSpace(tokens[i+1])
+		default:
+			return nil, newError(CodeSyntax, lineNo, "batch", "unknown previous_failure field")
+		}
+		i++
+	}
+	if decl.Reason == "" {
+		return nil, newError(CodeSyntax, lineNo, "batch", "previous_failure reason is required")
+	}
+	if decl.PatchFile == "" && decl.PatchID == "" {
+		return nil, newError(CodeSyntax, lineNo, "batch", "previous_failure requires patch_file and/or patch_id")
+	}
+	return decl, nil
 }
 
 // Validate rejects structurally ambiguous proposals that parsed successfully,

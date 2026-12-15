@@ -223,7 +223,7 @@ func quoteGitDisplayArg(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
-func (s *Server) startGitCommandJob(repo gitRepository, action string, args []string, timeout time.Duration) (*gitJob, error) {
+func (s *Server) startGitCommandJob(repo gitRepository, action string, args []string, timeout time.Duration, afterFinish ...func()) (*gitJob, error) {
 	if !gitAsyncActionAllowed(action) {
 		return nil, fmt.Errorf("Git action %s does not support background jobs", action)
 	}
@@ -237,7 +237,12 @@ func (s *Server) startGitCommandJob(repo gitRepository, action string, args []st
 		StartedAt: time.Now(), cancel: cancel,
 	}
 	s.registerGitJob(job)
-	go s.runGitCommandJob(ctx, repo, job, gitAsyncArgs(action, args))
+	go func() {
+		if len(afterFinish) > 0 && afterFinish[0] != nil {
+			defer afterFinish[0]()
+		}
+		s.runGitCommandJob(ctx, repo, job, gitAsyncArgs(action, args))
+	}()
 	return job, nil
 }
 

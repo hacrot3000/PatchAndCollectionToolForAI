@@ -150,21 +150,11 @@ func (s *Server) gitCompactStatus(ctx context.Context, repo gitRepository) gitSt
 	}
 	lines := strings.Split(strings.TrimRight(out, "\r\n"), "\n")
 	branch, ahead, behind := "", 0, 0
-	changed := 0
 	if len(lines) > 0 && strings.HasPrefix(lines[0], "## ") {
 		branch, ahead, behind = parseGitBranchHeader(lines[0])
-		for _, line := range lines[1:] {
-			if strings.TrimSpace(line) != "" {
-				changed++
-			}
-		}
-	} else {
-		for _, line := range lines {
-			if strings.TrimSpace(line) != "" {
-				changed++
-			}
-		}
 	}
+	shared := s.Config.SharedServerEnabled
+	changed := CountGitChangesForPresentation(out, shared)
 	head := ""
 	if headOut, _, _, headErr := s.runGit(ctx, 3*time.Second, "rev-parse", "--short=8", "HEAD"); headErr == nil {
 		head = strings.TrimSpace(headOut)

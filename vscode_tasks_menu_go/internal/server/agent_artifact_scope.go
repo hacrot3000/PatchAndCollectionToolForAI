@@ -30,7 +30,7 @@ func(s *Server) agentArtifactOwnerScope(owner string)(string,error){
 func(s *Server) agentNativePatchEvidenceMetadataAllowed(owner,id string,meta session.Metadata)bool{
  if !s.Config.SharedServerEnabled{return true}
  user,ok:=strings.CutPrefix(owner,"user:")
- if !ok||user==""||id==""||meta.ID!=id||meta.OwnerUserID!=user||!strings.EqualFold(meta.Kind,"patch")||meta.Cwd==""||filepath.Clean(meta.Cwd)!=filepath.Clean(s.Workspace){return false}
+ if !ok||user==""||id==""||meta.ID!=id||meta.OwnerUserID!=user||!strings.EqualFold(meta.Kind,"patch")||meta.Cwd==""||filepath.Clean(meta.Cwd)!=filepath.Clean(s.agentOwnerWorkspace()){return false}
  project,err:=s.agentSharedIdentityProjectID()
  return err==nil&&project!=""&&meta.ProjectID==project
 }

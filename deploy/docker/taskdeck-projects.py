@@ -13,6 +13,9 @@ if True:  # Keep the CLI definitions together; no work runs on import.
  import stat
  import subprocess
  import sys
+ import secrets
+ import shutil
+ import sqlite3
  import tempfile
  import time
  from urllib.parse import urlsplit
@@ -265,6 +268,9 @@ if True:  # Keep the CLI definitions together; no work runs on import.
  MIRROR_MAX_FREE_BYTES = 64 * 1024 * 1024 * 1024
  SCP_REMOTE = re.compile(r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+$')
 
+ WORKSPACE_ROOT = Path('/data/taskdeck-workspaces')
+ OWNER_ID = re.compile(r'^(?:local|user:[0-9a-fA-F-]{36})$')
+ REPO_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$')
 
  def canonical_remote_url(value):
      """Accept only an allowlisted Git transport for a canonical remote.
@@ -289,8 +295,8 @@ if True:  # Keep the CLI definitions together; no work runs on import.
      u = urlsplit(url)
      if not u.scheme:
          raise ValueError('canonical remote URL must not be a local file path')
-     if u.opaque or u.fragment or u.query:
-         raise ValueError('canonical remote URL must not carry opaque, query or fragment parts')
+     if u.fragment or u.query:
+         raise ValueError('canonical remote URL must not carry query or fragment parts')
      if u.scheme == 'https':
          if u.username is not None or u.password is not None:
              raise ValueError('canonical remote URL must not embed credentials')
@@ -313,6 +319,44 @@ if True:  # Keep the CLI definitions together; no work runs on import.
      return url
 
 
+ def project_identity_db(project):
+     """Return the read-only identity database path of one hosted project."""
+     if not NAME.fullmatch(project):
+         raise ValueError('invalid project name')
+     path = STATE / ('project-' + project) / 'state' / 'identity' / 'identity.db'
+     if not path.is_file():
+         raise ValueError(f'{project}: identity database is missing; bootstrap the project first')
+     return path
+ 
+ 
+ def registered_canonical_remote_url(project, remote_id):
+     """Resolve one administrator-registered canonical remote URL from the identity store."""
+     remote_id = remote_id.strip()
+     if not remote_id or len(remote_id) > 128 or any(c in remote_id for c in '\r\n\x00'):
+         raise ValueError('Git remote name is invalid')
+     db_path = project_identity_db(project)
+     try:
+         conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+     except sqlite3.Error as exc:
+         raise ValueError('canonical remote registry unavailable') from exc
+     try:
+         row = conn.execute(
+             'SELECT remote_url FROM project_canonical_remotes WHERE project_id = ? AND remote_id = ?',
+             (project, remote_id),
+         ).fetchone()
+     except sqlite3.Error as exc:
+         raise ValueError('canonical remote registry unavailable') from exc
+     finally:
+         conn.close()
+     if row is None:
+         raise ValueError(f'Git remote {remote_id!r} is not a registered canonical remote of this project')
+     return canonical_remote_url(row[0])
+ 
+ 
+ def mirror_sync_registered(project, remote_id):
+     """Create or fetch a host mirror using the identity-registered canonical remote."""
+     mirror_sync(project, registered_canonical_remote_url(project, remote_id))
+ 
  def mirror_root(project):
      """Return the host mirror directory of one project.
 
@@ -410,8 +454,7 @@ if True:  # Keep the CLI definitions together; no work runs on import.
          mirror_disk_headroom(root)
          # The fetch never prunes and never resets a ref, so a remote ref the
          # user depends on is never deleted by a host mirror sync.
-         mirror_run('git', '-C', str(mirror), '-c', 'gc.auto=0', 'fetch',
-                    '--no-prune', '--tags', 'origin')
+         mirror_run('git', '-C', str(mirror), *owner_mirror_fetch_argv())
          mirror_verify_complete(mirror)
          print(f'{project}: mirror fetched', flush=True)
      finally:
@@ -436,6 +479,458 @@ if True:  # Keep the CLI definitions together; no work runs on import.
      # A partial clone leaves an incomplete pack; the connectivity check
      # proves every advertised ref still resolves to a present object.
      mirror_run('git', '-C', str(mirror), 'fsck', '--connectivity-only', '--no-progress')
+
+ def owner_repository_git_dir(project, owner_id, repo_id):
+     """Return the published bare Git directory for one owner repository."""
+     if not NAME.fullmatch(project):
+         raise ValueError('invalid project name')
+     if not OWNER_ID.fullmatch(owner_id):
+         raise ValueError('invalid owner id')
+     if not REPO_ID.fullmatch(repo_id):
+         raise ValueError('invalid repository id')
+     return WORKSPACE_ROOT / project / 'repos' / owner_id / repo_id / 'repo.git'
+
+
+ def owner_git_state_dir(project, owner_id, repo_id):
+     """Per-owner Git metadata directory (config, refs, index, stash)."""
+     return owner_repository_git_dir(project, owner_id, repo_id).parent / 'gitstate'
+
+
+ def owner_worktree_dir(project, owner_id, repo_id):
+     """Checkout root paired with owner_git_state_dir."""
+     return owner_repository_git_dir(project, owner_id, repo_id).parent / 'tree'
+
+
+ def scoped_broker_credential_helper(executable, scope):
+     """Build credential.helper scoped to project/owner/repo; no admin globals."""
+     import shlex
+     if not executable or not scope or any(c.isspace() for c in scope):
+         raise ValueError('invalid broker credential scope')
+     return '!{} --broker-git-credential --scope={}'.format(
+         shlex.quote(executable), shlex.quote(scope))
+
+
+ def owner_git_exec_env(project, owner_id, repo_id, author_name, author_email, broker_executable):
+     """Environment for Git commands with per-owner metadata and broker credentials."""
+     if not author_name or not author_email:
+         raise ValueError('owner author identity is required')
+     if not broker_executable:
+         raise ValueError('scoped broker credential executable is required')
+     scope = '{}/{}/{}'.format(project, owner_id, repo_id)
+     git_dir = owner_git_state_dir(project, owner_id, repo_id)
+     work_tree = owner_worktree_dir(project, owner_id, repo_id)
+     helper = scoped_broker_credential_helper(broker_executable, scope)
+     base = {
+         'GIT_CONFIG_NOSYSTEM': '1',
+         'GIT_CONFIG_GLOBAL': '/dev/null',
+         'GIT_DIR': str(git_dir),
+         'GIT_WORK_TREE': str(work_tree),
+         'TASKDECK_GIT_CREDENTIAL_SCOPE': scope,
+     }
+     count = len(base)
+     pairs = [
+         ('user.name', author_name),
+         ('user.email', author_email),
+         ('credential.helper', ''),
+         ('credential.helper', helper),
+     ]
+     env = dict(os.environ)
+     env.update(base)
+     env['GIT_CONFIG_COUNT'] = str(count + len(pairs))
+     for i, (key, value) in enumerate(pairs):
+         env['GIT_CONFIG_KEY_{}'.format(count + i)] = key
+         env['GIT_CONFIG_VALUE_{}'.format(count + i)] = value
+     return env
+
+
+ def parse_ahead_behind_counts(output):
+     """Parse git rev-list --left-right --count tab-separated output."""
+     text = (output or '').strip()
+     if not text:
+         raise ValueError('ahead/behind counts are required')
+     parts = text.split()
+     if len(parts) != 2:
+         raise ValueError('unexpected ahead/behind payload')
+     ahead, behind = (int(parts[0]), int(parts[1]))
+     if ahead < 0 or behind < 0:
+         raise ValueError('ahead/behind counts cannot be negative')
+     return ahead, behind
+
+
+ def build_owner_integration_preflight(branch, upstream, local_sha, remote_sha, ahead, behind):
+     """Summarize upstream state before merge, rebase, or push."""
+     if not branch or not upstream:
+         raise ValueError('branch and upstream tracking are required')
+     local_sha = (local_sha or '').strip()
+     remote_sha = (remote_sha or '').strip()
+     if len(local_sha) != 40 or len(remote_sha) != 40:
+         raise ValueError('local and remote commit SHAs are required')
+     return {
+         'branch': branch, 'upstream': upstream,
+         'local_sha': local_sha, 'remote_sha': remote_sha,
+         'ahead': int(ahead), 'behind': int(behind),
+     }
+
+
+ def default_owner_push_policy(protected_branches=()):
+     """Per-owner push policy: no force push unless explicitly enabled."""
+     protected = {name.strip() for name in protected_branches if name and name.strip()}
+     return {'allow_force_push': False, 'protected_branches': protected}
+
+
+ def decide_owner_push(policy, branch, local_head, remote_head, force_requested, is_ancestor):
+     """Deny non-fast-forward and default force pushes; protect configured branches."""
+     branch = (branch or '').strip()
+     if not branch:
+         raise ValueError('branch is required')
+     if force_requested:
+         if not policy.get('allow_force_push'):
+             raise ValueError('force push is not allowed by default')
+         if branch in policy.get('protected_branches', ()):
+             raise ValueError('force push to protected branch is denied')
+         return
+     if not local_head or not remote_head:
+         raise ValueError('local and remote heads are required')
+     if local_head == remote_head:
+         return
+     if not is_ancestor(local_head, remote_head):
+         raise ValueError('non-fast-forward push denied')
+
+ def owner_git_config_argv_neutralizers(dev_null='/dev/null'):
+     """Git -c overrides that disable repo hooks, monitors, filters and external tools."""
+     dev_null = (dev_null or '').strip() or '/dev/null'
+     return [
+         '-c', 'core.hooksPath=' + dev_null,
+         '-c', 'core.fsmonitor=false',
+         '-c', 'core.untrackedCache=false',
+         '-c', 'diff.external=',
+         '-c', 'core.pager=cat',
+         '-c', 'sequence.editor=',
+         '-c', 'filter.lfs.process=',
+         '-c', 'filter.lfs.smudge=',
+         '-c', 'filter.lfs.clean=',
+     ]
+
+
+ def _owner_git_capability_for_key(key):
+     key = (key or '').strip().lower()
+     if key == 'core.hookspath' or key.startswith('hooks.'):
+         return 'hooks'
+     if key == 'core.fsmonitor' or key.startswith('fsmonitor.'):
+         return 'fsmonitor'
+     if key.startswith('filter.'):
+         return 'filter'
+     if key.startswith('alias.'):
+         return 'alias'
+     if key in ('diff.external', 'diff.tool') or key.startswith('difftool.'):
+         return 'diff_external'
+     if key == 'core.pager' or key.startswith('pager.'):
+         return 'pager'
+     if key in ('core.editor', 'sequence.editor'):
+         return 'editor'
+     if key.startswith('submodule.') and 'url' in key:
+         return 'submodule_url'
+     if key.startswith('lfs.'):
+         return 'lfs_endpoint'
+     if key.endswith('.command') or key.endswith('.helper'):
+         return 'executable_config'
+     return ''
+
+
+ def _owner_git_capability_active(value):
+     value = (value or '').strip()
+     if not value:
+         return False
+     return value.lower() != 'false'
+
+
+ OWNER_GIT_SURFACE_DENY = 'deny'
+ OWNER_GIT_SURFACE_EXECUTOR = 'executor'
+
+
+ def audit_owner_git_config_entry(surface, key, value):
+     """Classify one config entry for owner isolation policy."""
+     cap = _owner_git_capability_for_key(key)
+     audit = {
+         'capability': cap,
+         'config_key': (key or '').strip().lower(),
+         'config_value': (value or '').strip(),
+         'surface': surface,
+         'denied': False,
+         'reason': '',
+     }
+     if not cap or surface == OWNER_GIT_SURFACE_EXECUTOR:
+         return audit
+     if not _owner_git_capability_active(value):
+         return audit
+     if cap == 'pager' and (value or '').strip().lower() == 'cat':
+         return audit
+     audit['denied'] = True
+     audit['reason'] = 'capability must run in executor or remain disabled'
+     return audit
+
+
+ def validate_owner_git_config_for_surface(surface, entries):
+     """Refuse active risky capabilities outside an isolated executor."""
+     for key, value in entries.items():
+         audit = audit_owner_git_config_entry(surface, key, value)
+         if audit['denied']:
+             raise ValueError('{} ({}): {}'.format(
+                 audit['capability'], audit['config_key'], audit['reason']))
+
+ def decide_owner_extended_git_capability(surface, capability, enabled):
+     """Refuse LFS/submodule/sparse/large-binary work outside an isolated executor."""
+     if not enabled:
+         return
+     if surface == OWNER_GIT_SURFACE_EXECUTOR:
+         return
+     raise ValueError(
+         '{} requires an isolated executor or must remain disabled'.format(capability))
+
+
+ def owner_mirror_disk_headroom_bytes(free_bytes):
+     """Refuse mirror operations when free bytes fall below the fleet minimum."""
+     if int(free_bytes) < MIRROR_MIN_FREE_BYTES:
+         raise ValueError(
+             'insufficient free space for mirror operation ({} bytes)'.format(free_bytes))
+
+
+ def owner_mirror_fetch_argv():
+     """Fetch argv that disables auto-gc and never prunes remote refs."""
+     return ['-c', 'gc.auto=0', 'fetch', '--no-prune', '--tags', 'origin']
+
+
+ def owner_mirror_gc_argv():
+     """Offline mirror GC argv (no remote prune)."""
+     return ['-c', 'gc.auto=1', 'gc', '--quiet']
+
+
+ def mirror_gc(mirror):
+     """Run offline GC on a verified host mirror."""
+     mirror = Path(mirror)
+     mirror_verify_complete(mirror)
+     mirror_run('git', '-C', str(mirror), *owner_mirror_gc_argv())
+
+
+ OWNER_GIT_FIXTURE_PROFILES = frozenset((
+     'lfs_pointer', 'submodule_commit', 'sparse_checkout', 'large_binary_blob',
+ ))
+
+
+ def validate_owner_git_fixture_profile(profile):
+     profile = (profile or '').strip()
+     if profile not in OWNER_GIT_FIXTURE_PROFILES:
+         raise ValueError('unknown git fixture profile: {}'.format(profile))
+
+
+ def independent_bare_clone_argv(remote, dest, mirror=None):
+     """Build a git clone --bare argv; --reference/--dissociate only for a verified mirror."""
+     remote = canonical_remote_url(remote)
+     argv = ['git', 'clone', '--bare', '--no-local']
+     if mirror is not None:
+         mirror = Path(mirror)
+         mirror_verify_complete(mirror)
+         argv.extend(['--reference', str(mirror), '--dissociate'])
+     argv.extend(['--', remote, str(dest)])
+     if '--shared' in argv:
+         raise ValueError('clone must not share writable objects across owners')
+     return argv
+
+
+ def verify_independent_bare_repository(git_dir, remote):
+     """Refuse a published owner repository with the wrong origin or unsafe object graph."""
+     mirror_remote_identity(Path(git_dir), canonical_remote_url(remote))
+     mirror_verify_complete(Path(git_dir))
+
+
+ def provision_owner_repository_registered(project, owner_id, repo_id, remote_id):
+     """Provision one owner repository via staging, verification, and atomic publish."""
+     remote = registered_canonical_remote_url(project, remote_id)
+     published = owner_repository_git_dir(project, owner_id, repo_id)
+     if published.exists():
+         raise ValueError(f'{published}: owner repository already provisioned')
+     parent = published.parent
+     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+     trusted_dir(WORKSPACE_ROOT / project, private=True)
+     mirror_disk_headroom(parent)
+     mirror_path = mirror_root(project) / 'mirror.git'
+     reference = mirror_path if mirror_path.is_dir() and (mirror_path / 'HEAD').exists() else None
+     staging = parent / ('.provision-' + secrets.token_hex(8))
+     try:
+         mirror_run(*independent_bare_clone_argv(remote, staging, reference))
+         mirror_run('git', '-C', str(staging), 'remote', 'set-url', 'origin', remote)
+         verify_independent_bare_repository(staging, remote)
+         os.replace(staging, published)
+         trusted_dir(published, private=True)
+         print(f'{project}: independent repository published for {owner_id}/{repo_id}', flush=True)
+     except Exception:
+         shutil.rmtree(staging, ignore_errors=True)
+         raise
+
+ OWNER_REPOSITORY_LIFECYCLE_ACTIVE = 'active'
+ OWNER_REPOSITORY_LIFECYCLE_QUARANTINED = 'quarantined'
+ OWNER_REPOSITORY_LIFECYCLE_ORPHAN = 'orphan'
+ OWNER_REPOSITORY_REPAIR_REFRESH = 'refresh'
+ OWNER_REPOSITORY_REPAIR_QUARANTINE = 'quarantine'
+
+
+ def parse_owner_repository_lifecycle(value):
+     text = (value or '').strip().lower()
+     allowed = (OWNER_REPOSITORY_LIFECYCLE_ACTIVE, OWNER_REPOSITORY_LIFECYCLE_QUARANTINED,
+                OWNER_REPOSITORY_LIFECYCLE_ORPHAN)
+     if text not in allowed:
+         raise ValueError('unknown owner repository lifecycle: {}'.format(value))
+     return text
+
+
+ def refuse_owner_repository_auto_purge(operation):
+     op = (operation or '').strip().lower()
+     if op in ('local_commits', 'stash', 'reflog', 'gc_prune_unreachable'):
+         raise ValueError('auto purge of {} is not allowed'.format(op))
+
+
+ def decide_owner_repository_repair(lifecycle, verify_ok):
+     lifecycle = parse_owner_repository_lifecycle(lifecycle)
+     if lifecycle == OWNER_REPOSITORY_LIFECYCLE_ORPHAN:
+         return OWNER_REPOSITORY_REPAIR_QUARANTINE
+     if lifecycle == OWNER_REPOSITORY_LIFECYCLE_QUARANTINED:
+         raise ValueError('repository is quarantined; manual review required')
+     if not verify_ok:
+         return OWNER_REPOSITORY_REPAIR_QUARANTINE
+     return OWNER_REPOSITORY_REPAIR_REFRESH
+
+
+ def validate_owner_repository_backup_paths(source_dir, dest_dir):
+     source_dir = (source_dir or '').strip()
+     dest_dir = (dest_dir or '').strip()
+     if not source_dir or not dest_dir:
+         raise ValueError('backup source and destination are required')
+     if os.path.abspath(source_dir) == os.path.abspath(dest_dir):
+         raise ValueError('backup destination must differ from source')
+
+
+ def owner_repository_root(project, owner_id, repo_id):
+     return owner_repository_git_dir(project, owner_id, repo_id).parent
+
+
+ def owner_repository_quarantine_dir(project):
+     if not NAME.fullmatch(project):
+         raise ValueError('invalid project name')
+     root = WORKSPACE_ROOT / project / 'repos-quarantine'
+     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+     trusted_dir(WORKSPACE_ROOT / project, private=True)
+     return root
+
+
+ def detect_owner_repository_lifecycle(repo_root):
+     repo_root = Path(repo_root)
+     if (repo_root / '.quarantined').exists():
+         return OWNER_REPOSITORY_LIFECYCLE_QUARANTINED
+     git_dir = repo_root / 'repo.git'
+     if not git_dir.is_dir() or not (git_dir / 'HEAD').exists():
+         return OWNER_REPOSITORY_LIFECYCLE_ORPHAN
+     return OWNER_REPOSITORY_LIFECYCLE_ACTIVE
+
+
+ def list_owner_repositories(project):
+     if not NAME.fullmatch(project):
+         raise ValueError('invalid project name')
+     repos_root = WORKSPACE_ROOT / project / 'repos'
+     if not repos_root.is_dir():
+         return []
+     rows = []
+     for owner_dir in sorted(repos_root.iterdir()):
+         if not owner_dir.is_dir() or not OWNER_ID.fullmatch(owner_dir.name):
+             continue
+         for repo_dir in sorted(owner_dir.iterdir()):
+             if not repo_dir.is_dir() or not REPO_ID.fullmatch(repo_dir.name):
+                 continue
+             lifecycle = detect_owner_repository_lifecycle(repo_dir)
+             rows.append({
+                 'owner_id': owner_dir.name,
+                 'repo_id': repo_dir.name,
+                 'lifecycle': lifecycle,
+                 'git_dir': str(repo_dir / 'repo.git'),
+             })
+     return rows
+
+
+ def refresh_owner_repository_registered(project, owner_id, repo_id, remote_id):
+     remote = registered_canonical_remote_url(project, remote_id)
+     published = owner_repository_git_dir(project, owner_id, repo_id)
+     if not published.is_dir():
+         raise ValueError('{}: owner repository is not provisioned'.format(published))
+     verify_independent_bare_repository(published, remote)
+     mirror_disk_headroom(published.parent)
+     mirror_run('git', '-C', str(published), 'remote', 'set-url', 'origin', remote)
+     mirror_run('git', '-C', str(published), *owner_mirror_fetch_argv())
+     verify_independent_bare_repository(published, remote)
+     print('{}: repository refreshed for {}/{}'.format(project, owner_id, repo_id), flush=True)
+
+
+ def quarantine_owner_repository(project, owner_id, repo_id, reason):
+     reason = (reason or '').strip() or 'repair required'
+     root = owner_repository_root(project, owner_id, repo_id)
+     if not root.exists():
+         raise ValueError('{}: owner repository path is missing'.format(root))
+     dest_parent = owner_repository_quarantine_dir(project)
+     token = secrets.token_hex(8)
+     safe_owner = owner_id.replace(':', '_')
+     dest = dest_parent / ('{}__{}__{}'.format(safe_owner, repo_id, token))
+     shutil.move(str(root), str(dest))
+     (dest / '.quarantined').write_text(reason + '\n', encoding='utf-8')
+     print('{}: quarantined {}/{} at {}'.format(project, owner_id, repo_id, dest), flush=True)
+     return dest
+
+
+ def repair_owner_repository(project, owner_id, repo_id):
+     root = owner_repository_root(project, owner_id, repo_id)
+     lifecycle = detect_owner_repository_lifecycle(root)
+     verify_ok = True
+     if lifecycle == OWNER_REPOSITORY_LIFECYCLE_ORPHAN:
+         verify_ok = False
+     else:
+         try:
+             mirror_verify_complete(root / 'repo.git')
+         except ValueError:
+             verify_ok = False
+     action = decide_owner_repository_repair(lifecycle, verify_ok)
+     if action == OWNER_REPOSITORY_REPAIR_QUARANTINE:
+         quarantine_owner_repository(project, owner_id, repo_id, 'integrity verification failed')
+         return action
+     print('{}: repository {}/{} verified'.format(project, owner_id, repo_id), flush=True)
+     return action
+
+
+ def backup_owner_repository(project, owner_id, repo_id, dest):
+     dest = Path(dest)
+     if dest.exists():
+         raise ValueError('{}: backup destination already exists'.format(dest))
+     root = owner_repository_root(project, owner_id, repo_id)
+     validate_owner_repository_backup_paths(str(root), str(dest))
+     if detect_owner_repository_lifecycle(root) == OWNER_REPOSITORY_LIFECYCLE_ORPHAN:
+         raise ValueError('{}: cannot backup an orphan repository layout'.format(root))
+     shutil.copytree(root, dest, symlinks=False)
+     print('{}: backed up {}/{} to {}'.format(project, owner_id, repo_id, dest), flush=True)
+
+
+ def restore_owner_repository(project, owner_id, repo_id, src, force=False):
+     src = Path(src)
+     if not src.is_dir():
+         raise ValueError('{}: backup source is missing'.format(src))
+     published = owner_repository_root(project, owner_id, repo_id)
+     if published.exists() and not force:
+         raise ValueError('{}: owner repository already exists; pass force to quarantine first'.format(published))
+     validate_owner_repository_backup_paths(str(src), str(published))
+     if published.exists():
+         quarantine_owner_repository(project, owner_id, repo_id, 'replaced by restore')
+         published = owner_repository_root(project, owner_id, repo_id)
+     parent = published.parent
+     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+     shutil.copytree(src, published, symlinks=False)
+     trusted_dir(published, private=True)
+     print('{}: restored {}/{} from {}'.format(project, owner_id, repo_id, src), flush=True)
+
 
  def main():
      ap = argparse.ArgumentParser(description=__doc__)
@@ -466,7 +961,39 @@ if True:  # Keep the CLI definitions together; no work runs on import.
      m = sub.add_parser('mirror')
      m.add_argument('project')
      m.add_argument('--remote', required=True,
-                    help='canonical HTTPS or SSH remote registered by an administrator')
+                      help='registered Git remote id from the project identity database (not a raw URL)')
+     pr = sub.add_parser('provision-repo')
+     pr.add_argument('project')
+     pr.add_argument('--owner', required=True)
+     pr.add_argument('--repo', default='default')
+     pr.add_argument('--remote', required=True,
+                      help='registered Git remote id from the project identity database (not a raw URL)')
+     lor = sub.add_parser('list-repos')
+     lor.add_argument('project')
+     rfr = sub.add_parser('refresh-repo')
+     rfr.add_argument('project')
+     rfr.add_argument('--owner', required=True)
+     rfr.add_argument('--repo', default='default')
+     rfr.add_argument('--remote', required=True,
+                      help='registered Git remote id from the project identity database (not a raw URL)')
+     rpr = sub.add_parser('repair-repo')
+     rpr.add_argument('project')
+     rpr.add_argument('--owner', required=True)
+     rpr.add_argument('--repo', default='default')
+     bkr = sub.add_parser('backup-repo')
+     bkr.add_argument('project')
+     bkr.add_argument('--owner', required=True)
+     bkr.add_argument('--repo', default='default')
+     bkr.add_argument('--dest', required=True,
+                      help='backup destination directory on the host')
+     rsr = sub.add_parser('restore-repo')
+     rsr.add_argument('project')
+     rsr.add_argument('--owner', required=True)
+     rsr.add_argument('--repo', default='default')
+     rsr.add_argument('--src', required=True,
+                      help='backup source directory on the host')
+     rsr.add_argument('--force', action='store_true',
+                      help='quarantine an existing repository before restore')
      args = ap.parse_args()
      if args.op in ('sync', 'update') and not args.trusted_execution:
          ap.error('deployment refused: this image has no isolated executor; do not expose it to users with untrusted terminal/task/Patch access')
@@ -490,7 +1017,26 @@ if True:  # Keep the CLI definitions together; no work runs on import.
                  raise ValueError(f'{name}: no managed container')
              docker('container', *(['stop'] if args.op == 'stop' else ['logs', '--tail=100']), container_name(name))
          if args.op == 'mirror':
-             mirror_sync(name, args.remote)
+             mirror_sync_registered(name, args.remote)
+             return
+         if args.op == 'provision-repo':
+             provision_owner_repository_registered(name, args.owner, args.repo, args.remote)
+             return
+         if args.op == 'list-repos':
+             for row in list_owner_repositories(name):
+                 print('{owner_id}\t{repo_id}\t{lifecycle}'.format(**row), flush=True)
+             return
+         if args.op == 'refresh-repo':
+             refresh_owner_repository_registered(name, args.owner, args.repo, args.remote)
+             return
+         if args.op == 'repair-repo':
+             repair_owner_repository(name, args.owner, args.repo)
+             return
+         if args.op == 'backup-repo':
+             backup_owner_repository(name, args.owner, args.repo, args.dest)
+             return
+         if args.op == 'restore-repo':
+             restore_owner_repository(name, args.owner, args.repo, args.src, force=args.force)
              return
          names = list(projects())
          if name is not None and name not in names:

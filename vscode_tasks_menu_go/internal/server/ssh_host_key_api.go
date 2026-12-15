@@ -33,6 +33,10 @@ func (s *Server) sshHostKeyRecovery(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ssh profile id is required", http.StatusBadRequest)
 		return
 	}
+	if !s.requireSSHProfileAction(w, r, "host_key."+req.Action, req.ProfileID) {
+		return
+	}
+
 	store, err := s.sshProfileStore()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

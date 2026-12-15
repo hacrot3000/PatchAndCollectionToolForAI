@@ -10,7 +10,6 @@ import (
  "bletonfc/vscode_tasks_menu/internal/dbadapter"
  "bletonfc/vscode_tasks_menu/internal/dbmysql"
  "bletonfc/vscode_tasks_menu/internal/dbsession"
- "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
 // A server-produced review projection; the transport result never becomes
@@ -48,7 +47,7 @@ func(s *Server) agentDBDiscoverDeleteEffectsLocked(ctx context.Context,x agentch
  store,err:=s.agentChatStore();if err!=nil{return fail()}
  current,err:=store.Get(x.ID,x.Owner)
  if err!=nil||current.Revision!=x.Revision||current.ProjectID!=x.ProjectID||current.Workspace!=x.Workspace||current.Archived{return fail()}
- identity,err:=patchtool.ReadProjectIdentity(s.Workspace);if err!=nil||identity.ID!=x.ProjectID{return fail()}
+ identity,err:=s.agentOwnerJournalProjectIdentity();if err!=nil||identity.ID!=x.ProjectID{return fail()}
  resolved,err:=s.agentDBResolve(current,selector,catalog);if err!=nil{return fail()}
  defer resolved.clear()
  verified:=false
@@ -67,7 +66,7 @@ func(s *Server) agentDBDiscoverDeleteEffectsLocked(ctx context.Context,x agentch
  if fresh.Target!=resolved.Target||opCtx.Err()!=nil{return fail()}
  latest,err:=store.Get(x.ID,x.Owner)
  if err!=nil||latest.Revision!=x.Revision||latest.Archived||latest.ProjectID!=x.ProjectID||latest.Workspace!=x.Workspace{return fail()}
- identity,err=patchtool.ReadProjectIdentity(s.Workspace);if err!=nil||identity.ID!=x.ProjectID{return fail()}
+ identity,err=s.agentOwnerJournalProjectIdentity();if err!=nil||identity.ID!=x.ProjectID{return fail()}
  review,err:=agentDBProjectDeleteEffects(result,catalog,source);if err!=nil{return fail()}
  if len(review.Effects)==0{
   // Retire any previously observed graph. A direct-only permission

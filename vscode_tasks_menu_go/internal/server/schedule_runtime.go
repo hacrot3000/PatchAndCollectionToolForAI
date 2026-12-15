@@ -448,7 +448,10 @@ func (s *Server) scheduleExecuteAttempt(ctx context.Context,run scheduleRun,c sc
   }
   if err==nil{spec,err=tasks.ResolveWorkflowExecution(workflow,selected.Label,root.Path,nil)}
   if err!=nil{fmt.Fprintln(writer,err);logfile.Close();return -1,err.Error(),""}
- }else{
+	}else{
+	 denied,denyErr:=s.NonAITaskScheduleCommandBackendDenied()
+	 if denyErr!=nil{fmt.Fprintln(writer,denyErr);logfile.Close();return -1,denyErr.Error(),""}
+	 if denied{msg:="scheduled command targets are disabled until workspace binding is migrated (multi-source)";fmt.Fprintln(writer,msg);logfile.Close();return -1,msg,""}
   shell:="/bin/bash";args:=[]string{"-c",c.Command}
   if runtime.GOOS=="windows"{shell="cmd.exe";args=[]string{"/C",c.Command}}
   spec=tasks.Execution{Command:shell,Args:args,Cwd:s.Workspace,Preview:c.Command}

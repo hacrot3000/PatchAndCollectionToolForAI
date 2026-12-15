@@ -112,7 +112,10 @@ func (s *Server) executeRemoteE2EEPing(
  // TaskDeck-local password session owns this authenticated channel.
  // A badly typed but authenticated record permanently poisons the E2EE key.
  request,err:=remotetransport.OpenRemoteAction(channel,frame)
- if err!=nil{return nil,remotetransport.ErrRemoteActionDenied}
+	if err!=nil{return nil,remotetransport.ErrRemoteActionDenied}
+	if err:=s.enforceRemoteE2EESessionScope(session,request.Operation,request.BindingDigest);err!=nil{
+		return nil,err
+	}
  // Page cursor is host-owned, and serialized across authenticated task
  // requests; Close() never takes taskPageMu and remains nonblocking.
  paging:=request.Operation==remotetransport.RemoteActionTasksPreview ||
@@ -580,7 +583,7 @@ func (s *Server) executeRemoteE2EEPing(
  case remotetransport.RemoteActionSessionPing:
   sealed,err=remotetransport.SealRemoteActionPingResult(channel,request.RequestID)
  case remotetransport.RemoteActionSessionFeatures:
-  sealed,err=remotetransport.SealRemoteActionFeaturesResult(channel,request.RequestID,features)
+		sealed,err=remotetransport.SealRemoteActionFeaturesResultWithScope(channel,request.RequestID,features,s.remoteE2EEFeaturesScopeBinding(session))
  case remotetransport.RemoteActionTerminalOpen,remotetransport.RemoteActionTerminalPoll,
   remotetransport.RemoteActionTerminalWrite,remotetransport.RemoteActionTerminalResize,
   remotetransport.RemoteActionTerminalClose:

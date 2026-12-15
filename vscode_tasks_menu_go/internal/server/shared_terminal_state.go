@@ -198,16 +198,22 @@ func (s *Server) restoreSharedTerminalState(principal identity.Principal,profile
             resp.Warnings=append(resp.Warnings,"remote or legacy terminal must be reopened explicitly")
             continue
         }
-        cwd:=strings.TrimSpace(saved.Cwd)
-        relative,err:=filepath.Rel(s.Workspace,cwd)
-        if err!=nil||relative==".."||strings.HasPrefix(relative,".."+string(filepath.Separator)){
-            resp.Warnings=append(resp.Warnings,"saved terminal outside project workspace was skipped")
-            continue
+        projectPath,warning,pathErr:=s.terminalRestoreProjectPath(saved)
+        if pathErr!=nil{
+            var skip terminalRestoreSkipError
+            if errors.As(pathErr,&skip){
+                resp.Warnings=append(resp.Warnings,warning)
+                continue
+            }
+            return terminalRestoreResponse{},pathErr
         }
-        spec,err:=s.workspaceTerminalExecutionAtProjectPath(relative)
+        spec,err:=s.workspaceTerminalExecutionAtProjectPath(projectPath)
         if err!=nil{
             resp.Warnings=append(resp.Warnings,"saved terminal directory is unavailable; skipped")
             continue
+        }
+        if warning!=""{
+            resp.Warnings=append(resp.Warnings,warning)
         }
         stampSharedSession(principal,&spec,tasks.SessionKindTerminal)
         meta,err:=s.Sessions.Start(spec)

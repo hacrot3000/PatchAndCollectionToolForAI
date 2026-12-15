@@ -43,6 +43,9 @@ func sharedManagedResolvedPath(root, resolved string) bool {
 // pathspecs (all paths minus exclusions), not parsing human diff output.
 // These rules intentionally do not exclude ordinary nested source e.g. src/uce.
 var taskDeckManagedRuntimeRoots = []string{"uce","ucm","patchs","artifacts/patch_tool","artifacts/patch_tool_code_collections"}
+func TaskDeckManagedRuntimeRoots() []string {
+	return append([]string(nil), taskDeckManagedRuntimeRoots...)
+}
 
 func sharedManagedGitExclusions() []string {
  out := []string{

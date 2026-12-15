@@ -226,15 +226,12 @@ func (s *Server) gitChanges(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	out, _, truncated, err := s.runGit(r.Context(), 4*time.Second, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	out, _, truncated, err := s.runGit(r.Context(), 4*time.Second, GitPorcelainArgsForAudience(GitStatusAudiencePresentation)...)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	changes := parseGitStatusZ(out)
-    if s.Config.SharedServerEnabled {
-        changes=filterManagedGitStatusChanges(changes)
-    }
+	changes := FilterGitChangesForPresentation(parseGitStatusZ(out), s.Config.SharedServerEnabled)
 	payload := map[string]any{"changes": changes, "truncated": truncated}
 	for _, change := range changes {
 		if change.Conflicted {
@@ -910,11 +907,11 @@ func (s *Server) gitAheadBehind(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gitWorktreeClean(ctx context.Context) (bool, error) {
-	out, _, _, err := s.runGit(ctx, 4*time.Second, "status", "--porcelain=v1", "--untracked-files=normal")
+	out, _, _, err := s.runGit(ctx, 4*time.Second, GitPorcelainArgsForAudience(GitStatusAudienceCleanliness)...)
 	if err != nil {
 		return false, err
 	}
-	return strings.TrimSpace(out) == "", nil
+	return GitWorktreeCleanFromPorcelain(out), nil
 }
 
 var stashRefPattern = regexp.MustCompile(`^stash@\{[0-9]+\}$`)
@@ -1137,6 +1134,20 @@ func (s *Server) gitAction(w http.ResponseWriter, r *http.Request) {
 	case "force_delete_branch":
 		if !s.requireSharedActionPermission(w, r, identity.PermissionGitForceDelete, action, "git") { return }
 	}
+	var gitMutationLease sharedMutationLease
+	var gitAsyncMutationLeaseHeld bool
+	if NonAIGitActionRequiresScopedLease(action) {
+		lease, ok := s.acquireSharedMutation(w, r, NonAIGitScopedLeaseOperation(action), "git")
+		if !ok {
+			return
+		}
+		gitMutationLease = lease
+	}
+	defer func() {
+		if !gitAsyncMutationLeaseHeld && gitMutationLease.token != "" {
+			s.releaseSharedMutation(gitMutationLease)
+		}
+	}()
 	args := []string{}
 	timeout := 20 * time.Second
 	switch action {
@@ -1670,11 +1681,18 @@ func (s *Server) gitAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Git repository context unavailable", http.StatusConflict)
 			return
 		}
-		job, err := s.startGitCommandJob(repo, action, args, timeout)
+		var afterJobFinish func()
+		if gitMutationLease.token != "" {
+			afterJobFinish = func() { s.releaseSharedMutation(gitMutationLease) }
+		}
+		job, err := s.startGitCommandJob(repo, action, args, timeout, afterJobFinish)
 		if err != nil {
 			s.auditGitAction(r, action, req, "error", nil)
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "action": action, "error": err.Error()})
 			return
+		}
+		if afterJobFinish != nil {
+			gitAsyncMutationLeaseHeld = true
 		}
 		s.auditGitAction(r, action, req, "success", map[string]any{"job_id": job.ID, "state": "running"})
 		writeJSON(w, http.StatusAccepted, map[string]any{

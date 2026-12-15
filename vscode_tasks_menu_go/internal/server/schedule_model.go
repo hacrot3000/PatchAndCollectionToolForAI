@@ -242,7 +242,12 @@ func (s *Server) validateSchedule(def scheduleDefinition,store scheduleStore)err
   if len(refs)>0{return errors.New("unattended task cannot use interactive secret grants")}
   if _,err=tasks.ResolveWorkflowExecution(workflow,selected.Label,root.Path,nil);err!=nil{return fmt.Errorf("schedule task resolution: %w",err)}
  }
- if def.Target=="command"&&(strings.TrimSpace(def.Command)==""||len(def.Command)>16384){return errors.New("command required (max 16 KiB)")}
+	if def.Target=="command"&&(strings.TrimSpace(def.Command)==""||len(def.Command)>16384){return errors.New("command required (max 16 KiB)")}
+	if def.Target=="command"{
+	 denied,err:=s.NonAITaskScheduleCommandBackendDenied()
+	 if err!=nil{return err}
+	 if denied{return errors.New("scheduled command targets are disabled until workspace binding is migrated (multi-source)")}
+	}
  if def.WorkingDirectory!=""{
   root:=filepath.Join(s.Workspace,def.WorkingDirectory)
   real,err:=canonicalExistingPath(root)

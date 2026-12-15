@@ -14,7 +14,6 @@ import (
  "bletonfc/vscode_tasks_menu/internal/agentchat"
  "bletonfc/vscode_tasks_menu/internal/agentchat/uce"
  "bletonfc/vscode_tasks_menu/internal/identity"
- "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
 const agentPackageDownloadMax int64=2<<20
@@ -74,7 +73,7 @@ func(s *Server) agentChatPackageDownloadAPI(w http.ResponseWriter,r *http.Reques
  store,e:=s.agentChatStore();if e!=nil{http.Error(w,"journal unavailable",503);return}
  x,e:=store.Get(id,owner)
  if e!=nil||x.Workspace!=s.agentOwnerWorkspace(){http.Error(w,"package not found",404);return}
- project,e:=patchtool.ReadProjectIdentity(s.Workspace)
+ project,e:=s.agentOwnerJournalProjectIdentity()
  if e!=nil||project.ID!=x.ProjectID{http.Error(w,"package not found",404);return}
  var record *agentchat.ToolCallRecord
  for i:=range x.ToolCalls{if x.ToolCalls[i].CallID==callID{if record!=nil{http.Error(w,"package not found",404);return};record=&x.ToolCalls[i]}}

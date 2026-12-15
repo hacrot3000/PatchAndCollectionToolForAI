@@ -1,12 +1,13 @@
 package remotetransport
 
 import (
- "bytes"
- "encoding/hex"
- "encoding/json"
- "errors"
- "io"
- "unicode/utf8"
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"unicode/utf8"
 )
 
 // RemoteActionProtocol is NOT a general-purpose HTTP/terminal/file RPC.
@@ -36,6 +37,22 @@ const RemoteActionTasksInspect = "tasks.inspect"
 // Host-opted-in bounded task execution; no client-selected shell or arguments.
 const RemoteActionTasksRun = "tasks.run"
 
+type RemoteWorkspaceScope struct {
+	WorkspaceRootID   string
+	BindingGeneration uint64
+	BindingDigest     string
+	MultiSource       bool
+}
+
+func validRemoteBindingDigestHex(value string) bool {
+	value = strings.TrimSpace(strings.ToLower(value))
+	if len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
 const maxRemoteActionPlaintext = 512
 var ErrInvalidRemoteAction = errors.New("invalid authenticated TaskDeck action envelope")
 
@@ -48,9 +65,10 @@ type RemoteAction struct {
  Message string // bounded subject for git.commit, never a command
  TerminalInput string // bounded PTY input, never URL, path or environment
  FileIndex int // one-based index of a verified Git Status snapshot
- Snapshot string // expected E2EE status; host requires a fresh exact match
- Cols int // terminal.resize only
- Rows int // terminal.resize only
+	Snapshot string // expected E2EE status; host requires a fresh exact match
+	BindingDigest string // session.features scope negotiation; 64-char lowercase hex
+	Cols int // terminal.resize only
+	Rows int // terminal.resize only
 }
 type remoteActionWire struct {
  Type string `json:"type"`
@@ -62,9 +80,10 @@ type remoteActionWire struct {
  Message string `json:"message,omitempty"`
  TerminalInput string `json:"terminal_input,omitempty"`
  FileIndex int `json:"file_index,omitempty"`
- Snapshot string `json:"snapshot,omitempty"`
- Cols int `json:"cols,omitempty"`
- Rows int `json:"rows,omitempty"`
+	Snapshot string `json:"snapshot,omitempty"`
+	BindingDigest string `json:"binding_digest,omitempty"`
+	Cols int `json:"cols,omitempty"`
+	Rows int `json:"rows,omitempty"`
 }
 type remoteActionResultWire struct {
  Type string `json:"type"`
@@ -186,8 +205,20 @@ func ValidRemoteTaskPromptValue(value string)bool{
 
 func validateActionRequest(clear []byte) (RemoteAction,error){
  var denied RemoteAction
- // The only accepted file selection contains an index and an expected
- // status snapshot. No caller path, repo URL or Git argument is possible.
+	// Optional workspace-scope negotiation on session.features only.
+	if fields, err := decodeActionObject(clear, "type", "request_id", "operation", "binding_digest"); err == nil {
+		var typ, id, op, digest string
+		if json.Unmarshal(fields["type"], &typ) != nil ||
+			json.Unmarshal(fields["request_id"], &id) != nil ||
+			json.Unmarshal(fields["operation"], &op) != nil ||
+			json.Unmarshal(fields["binding_digest"], &digest) != nil ||
+			typ != RemoteActionProtocol || !validActionID(id) || op != RemoteActionSessionFeatures ||
+			!validRemoteBindingDigestHex(digest) {
+			return denied, ErrInvalidRemoteAction
+		}
+		return RemoteAction{RequestID: id, Operation: op, BindingDigest: digest}, nil
+	}
+	// The only accepted file selection contains an index and an expected
  if fields,err:=decodeActionObject(clear,"type","request_id","operation","file_index");err==nil{
   var typ,id,op string
   var index int
@@ -314,9 +345,9 @@ func SealRemoteAction(ch *Channel,action RemoteAction)([]byte,error){
   (action.TerminalInput!=""&&!ValidRemoteTerminalInput(action.TerminalInput)) ||
   (action.Operation==RemoteActionTerminalResize)!=((action.Cols!=0)||(action.Rows!=0)) ||
   ((action.Cols!=0||action.Rows!=0)&&!ValidRemoteTerminalSize(action.Cols,action.Rows)) ||
-  (action.Message!=""&&!ValidRemoteGitCommitMessage(action.Message)) ||
-  (action.Text!="" && (!remoteTaskInputOperation(action.Operation) ||
-   action.Choice!=0 || !ValidRemoteTaskPromptValue(action.Text))) {
+	(action.Message!=""&&!ValidRemoteGitCommitMessage(action.Message)) ||
+	(action.BindingDigest!="" && (action.Operation!=RemoteActionSessionFeatures || !validRemoteBindingDigestHex(action.BindingDigest))) ||
+	(action.Text!="" && (!remoteTaskInputOperation(action.Operation) || !ValidRemoteTaskPromptValue(action.Text))) {
   return nil,ErrInvalidRemoteAction
  }
  var buffer bytes.Buffer
@@ -327,8 +358,9 @@ func SealRemoteAction(ch *Channel,action RemoteAction)([]byte,error){
   Operation:action.Operation,TaskID:action.TaskID,Choice:action.Choice,
   Text:action.Text,Message:action.Message,
   TerminalInput:action.TerminalInput,Cols:action.Cols,Rows:action.Rows,
-  FileIndex:action.FileIndex,Snapshot:action.Snapshot,
- })
+		FileIndex:action.FileIndex,Snapshot:action.Snapshot,
+		BindingDigest:action.BindingDigest,
+	})
  if err!=nil{return nil,ErrInvalidRemoteAction}
  raw:=bytes.TrimSuffix(buffer.Bytes(),[]byte{10})
  if len(raw)>maxRemoteActionPlaintext{return nil,ErrInvalidRemoteAction}
@@ -386,4 +418,71 @@ func OpenRemoteActionPingResult(ch *Channel,frame []byte,wantID string)error{
  }
  if err!=nil {ch.Close();return ErrInvalidRemoteAction}
  return nil
+}
+
+type remoteFeaturesScopeWire struct {
+	Type                   string `json:"type"`
+	RequestID              string `json:"request_id"`
+	SessionPing            bool   `json:"session_ping"`
+	ProjectInfo            bool   `json:"project_info"`
+	FilesRoot              bool   `json:"files_root,omitempty"`
+	TasksPreview           bool   `json:"tasks_preview"`
+	TaskRun                bool   `json:"task_run"`
+	TaskLong               bool   `json:"task_long,omitempty"`
+	GitStatus              bool   `json:"git_status"`
+	GitLog                 bool   `json:"git_log,omitempty"`
+	GitBranches            bool   `json:"git_branches,omitempty"`
+	GitBranchCreate        bool   `json:"git_new,omitempty"`
+	GitDiff                bool   `json:"git_diff,omitempty"`
+	GitPatch               bool   `json:"git_patch,omitempty"`
+	GitPull                bool   `json:"git_pull,omitempty"`
+	GitFetch               bool   `json:"git_fetch,omitempty"`
+	GitStageTracked        bool   `json:"git_stage_tracked,omitempty"`
+	GitUnstageAll          bool   `json:"git_unstage_all,omitempty"`
+	GitStageFile           bool   `json:"git_stage_file,omitempty"`
+	GitUnstageFile         bool   `json:"git_unstage_file,omitempty"`
+	GitCommit              bool   `json:"git_commit,omitempty"`
+	GitPush                bool   `json:"git_push,omitempty"`
+	Terminal               bool   `json:"terminal,omitempty"`
+	RemoteControlAvailable bool   `json:"remote_control_available"`
+	WorkspaceRootID        string `json:"workspace_root_id,omitempty"`
+	BindingGeneration      uint64 `json:"binding_generation,omitempty"`
+	BindingDigest          string `json:"binding_digest,omitempty"`
+	MultiSourceWorkspace   bool   `json:"multi_source_workspace,omitempty"`
+}
+
+func SealRemoteActionFeaturesResultWithScope(
+	ch *Channel, id string, capabilities RemoteFeatures, scope RemoteWorkspaceScope,
+) ([]byte, error) {
+	if ch == nil || !ch.Established() || !validActionID(id) {
+		return nil, ErrInvalidRemoteAction
+	}
+	rootID := scope.WorkspaceRootID
+	if rootID == "" {
+		rootID = "primary"
+	}
+	digest := scope.BindingDigest
+	if digest != "" && !validRemoteBindingDigestHex(digest) {
+		return nil, ErrInvalidRemoteAction
+	}
+	clear, err := json.Marshal(remoteFeaturesScopeWire{
+		Type: RemoteFeaturesResultProtocol, RequestID: id,
+		SessionPing: capabilities.SessionPing, ProjectInfo: capabilities.ProjectInfo,
+		FilesRoot: capabilities.FilesRoot, TasksPreview: capabilities.TasksPreview,
+		TaskRun: capabilities.TaskRun, TaskLong: capabilities.TaskLong,
+		GitStatus: capabilities.GitStatus, GitLog: capabilities.GitLog,
+		GitBranches: capabilities.GitBranches, GitBranchCreate: capabilities.GitBranchCreate,
+		GitDiff: capabilities.GitDiff, GitPatch: capabilities.GitPatch,
+		GitPull: capabilities.GitPull, GitFetch: capabilities.GitFetch,
+		GitStageTracked: capabilities.GitStageTracked, GitUnstageAll: capabilities.GitUnstageAll,
+		GitStageFile: capabilities.GitStageFile, GitUnstageFile: capabilities.GitUnstageFile,
+		GitCommit: capabilities.GitCommit, GitPush: capabilities.GitPush,
+		Terminal: capabilities.Terminal, RemoteControlAvailable: false,
+		WorkspaceRootID: rootID, BindingGeneration: scope.BindingGeneration,
+		BindingDigest: digest, MultiSourceWorkspace: scope.MultiSource,
+	})
+	if err != nil || len(clear) > maxRemoteActionPlaintext {
+		return nil, ErrInvalidRemoteAction
+	}
+	return ch.Seal(clear)
 }

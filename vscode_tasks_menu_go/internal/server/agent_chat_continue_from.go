@@ -39,7 +39,7 @@ func (s *Server) agentChatContinueFromAPI(w http.ResponseWriter,r *http.Request,
 	if source.Revision!=req.ExpectedRevision{http.Error(w,"conversation changed; refresh and select the message again",409);return}
 	// The local turn must have actually released its request registration.
 	// UNKNOWN remote inference delivery is not a reason to reuse or replay it.
-	if agentRequestActive(s.agentRuntimeNamespace(s.Workspace),owner,id){
+	if agentRequestActive(s.agentOwnerJournalRuntimeNamespace(),owner,id){
 		http.Error(w,"provider request is still stopping; retry when local cancellation finishes",409);return
 	}
 	if agentDBUnconfirmedSinceOwnerMessage(source){

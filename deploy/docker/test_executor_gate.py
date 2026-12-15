@@ -1,6 +1,7 @@
 """Regression tests for the untrusted-executor deployment gate."""
 import contextlib
 import io
+import tempfile
 from pathlib import Path
 import runpy
 import sys
@@ -59,7 +60,6 @@ class DeploymentGateTest(unittest.TestCase):
                  mock.patch('os.geteuid', return_value=0), \
                  mock.patch.object(glob['fcntl'], 'flock'):
                 with self.assertRaisesRegex(RuntimeError, 'fixture build failed'):
-                with self.assertRaisesRegex(RuntimeError, 'fixture build failed'):
                     module['main']()
 
 
@@ -106,7 +106,7 @@ class MirrorManagerTest(unittest.TestCase):
                 return 'true'
             return ''
 
-        glob['run'] = fake_run
+        glob['mirror_run'] = fake_run
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'mirror.git'
             root.mkdir()
@@ -136,7 +136,7 @@ class MirrorManagerTest(unittest.TestCase):
                 return 'true'
             return ''
 
-        glob['run'] = fake_run
+        glob['mirror_run'] = fake_run
         with tempfile.TemporaryDirectory() as tmp:
             glob['mirror_root'] = lambda project: Path(tmp)
             glob['mirror_lock'] = lambda path: open(Path(tmp) / '.lock', 'a')

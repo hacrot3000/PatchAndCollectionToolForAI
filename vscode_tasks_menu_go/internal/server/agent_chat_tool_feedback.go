@@ -466,7 +466,7 @@ func (s *Server) agentDeliverToolResult(ctx context.Context, store *agentchat.St
 	defer continuationCancel()
 	stopHeartbeat := startAgentProviderHeartbeat(continuationCtx, store, owner, x.ID)
 	defer stopHeartbeat()
-	releaseRequest := registerAgentRequest(agentRequestKey(s.agentRuntimeNamespace(s.Workspace), owner, x.ID), continuationCancel)
+	releaseRequest := registerAgentRequest(agentRequestKey(s.agentOwnerJournalRuntimeNamespace(), owner, x.ID), continuationCancel)
 	defer releaseRequest()
 	activeKey := string(secret)
 	result, err, _, switched := s.agentChatBoundCall(continuationCtx, &x, &p, &model, &activeKey, &toolAvailable, payload)

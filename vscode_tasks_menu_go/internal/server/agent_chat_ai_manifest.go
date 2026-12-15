@@ -163,9 +163,9 @@ func (s *Server) agentNoteManifestAttempt(store *agentchat.Store,owner,id,runID,
  if err!=nil||x.ProviderID!=providerID||x.ModelID!=modelFromAgentPayload(wire){return}
  doc,name,ok:=agentManifestWireObservation(x,runID,wire)
  if !ok{return}
- identity,err:=patchtool.ReadProjectIdentity(s.Workspace)
+ identity,err:=s.agentOwnerJournalProjectIdentity()
  if err!=nil||identity.ID!=x.ProjectID{return}
- agentNoteManifest(s.Workspace,id,providerID,x.ModelID,identity,name,status,doc)
+ agentNoteManifest(s.agentOwnerWorkspace(),id,providerID,x.ModelID,identity,name,status,doc)
 }
 
 

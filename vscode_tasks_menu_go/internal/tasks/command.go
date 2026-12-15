@@ -25,6 +25,7 @@ type Execution struct {
 	SessionKind      string   `json:"-"`
 	OwnerUserID      string   `json:"-"`
 	ProjectID        string   `json:"-"`
+	WorkspaceRootID  string   `json:"-"`
 }
 
 const (

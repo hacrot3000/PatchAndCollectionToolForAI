@@ -19,7 +19,10 @@ const agentSessionLimit = 32
 // agentChatStore is private to this TaskDeck installation, not the project
 // checkout. Its directory is keyed to the authoritative workspace path.
 func (s *Server) agentChatStore() (*agentchat.Store, error) {
-	ownerWorkspace := s.agentOwnerWorkspace()
+	ownerWorkspace := NonAIAgentOwnerJournalWorkspace(s)
+	if ownerWorkspace == "" {
+		return nil, errors.New("owner journal workspace unavailable")
+	}
 	privateFile, err := aiPrivatePath(ownerWorkspace)
 	if err != nil {
 		return nil, err
@@ -403,9 +406,9 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"session": item, "execution_enabled": false,
 		"message_queue":queueView,"message_queue_error":queueErr!=nil,
 		"message_queue_ready":agentQueueReady(item)&&!s.agentConversationRequiresRunContinuation(item.Owner,id),
-		"retry_runtime": agentRetrySnapshot(s.agentRuntimeNamespace(s.Workspace),aiPlanOwner(r),id),
-		"live_preview": agentLivePreviewForSessionInScope(s.Workspace,s.agentRuntimeNamespace(s.Workspace),item),
-		"native_work_wait":agentNativeWaitSnapshot(s.agentRuntimeNamespace(s.Workspace),item.Owner,id),
+		"retry_runtime": agentRetrySnapshot(s.agentOwnerJournalRuntimeNamespace(),aiPlanOwner(r),id),
+		"live_preview": agentLivePreviewForSessionInScope(s.agentOwnerWorkspace(),s.agentOwnerJournalRuntimeNamespace(),item),
+		"native_work_wait":agentNativeWaitSnapshot(s.agentOwnerJournalRuntimeNamespace(),item.Owner,id),
 		"response_recovery_failure":s.agentResponseRecoveryFailureFor(item),
 		"provider_review": review,
 		"collection_resume_eligible": resumeEligible,
@@ -589,7 +592,7 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 	if agentchat.CommandRequestAwaitingOwner(x){
 		writeJSON(w,200,map[string]any{"session_id":id,"cancelled":false,"status":x.Status,"note":"A command request is awaiting review or execution. Use its review card; provider Stop does not prove the shell process stopped."});return
 	}
-	cancelled := cancelAgentRequest(s.agentRuntimeNamespace(s.Workspace), owner, id)
+	cancelled := cancelAgentRequest(s.agentOwnerJournalRuntimeNamespace(), owner, id)
 	// An interrupted turn awaiting a fresh startup continuation has no
 	// active cancellation handle yet. Stop must still be durable.
 	if !cancelled && agentRestartInterruptedInference(x) {
@@ -629,7 +632,7 @@ func (s *Server) agentChatSessionCancelAPI(w http.ResponseWriter, r *http.Reques
 	// A worker may exit after native COLLECT but fail to commit the
 	// observation. Without a live cancellation handle, only the exact turn
 	// lease and an acknowledged local read checkpoint permit closing it.
-	if !cancelled && !agentRequestActive(s.agentRuntimeNamespace(s.Workspace),owner,id) {
+	if !cancelled && !agentRequestActive(s.agentOwnerJournalRuntimeNamespace(),owner,id) {
 		if unlock,acquired:=s.lockAgentTurn(owner,id);acquired{
 			fresh,e:=store.Get(id,owner)
 			if e==nil && fresh.Workspace==s.Workspace && agentCancelOrphanedCollection(&fresh){

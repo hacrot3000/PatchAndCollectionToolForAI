@@ -11,7 +11,6 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
- "bletonfc/vscode_tasks_menu/internal/patchtool"
  "bletonfc/vscode_tasks_menu/internal/session"
 )
 
@@ -80,8 +79,8 @@ func(s *Server) captureSharedAgentHistory(i sharedAgentPatchIntent,final sharedA
  stored,ok:=s.readSharedAgentPatchFinal(i);if !ok||sharedAgentHistoryFinalSHA(stored)!=sharedAgentHistoryFinalSHA(final){return false}
  var result struct{Status string `json:"status"`;RC *int `json:"rc"`}
  if json.Unmarshal([]byte(final.Result),&result)!=nil||result.RC==nil{return false}
- project,e:=patchtool.ReadProjectIdentity(s.Workspace);if e!=nil||project.ID==""{return false}
- evidenceRoot:=s.Workspace
+ project,e:=s.agentOwnerJournalProjectIdentity();if e!=nil||project.ID==""{return false}
+ evidenceRoot:=s.agentOwnerWorkspace()
  if agentPrivatePackageRuntimeName(filepath.Base(i.QueuePath)){
   evidenceRoot,e=session.PrivateNativeRuntimeDir(i.Workspace,string(i.ProjectID),string(i.UserID),filepath.Base(i.QueuePath),false)
   if e!=nil{return false}

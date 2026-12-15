@@ -8,7 +8,6 @@ import (
  "strings"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
- "bletonfc/vscode_tasks_menu/internal/patchtool"
 )
 
 const sharedPlanPatchArchiveLimit=64
@@ -53,7 +52,7 @@ func uniqueSharedPlanPatchCall(store *agentchat.Store,x agentchat.Session,ref st
 func(s *Server) resolveSharedPlanPatch(store *agentchat.Store,x agentchat.Session,ref,note string,automatic bool)(verifiedSharedPlanPatch,error){
  var out verifiedSharedPlanPatch
  if !s.Config.SharedServerEnabled||x.Archived||x.Workspace!=s.agentOwnerWorkspace(){return out,errors.New("shared Patch proof scope mismatch")}
- native,e:=patchtool.ReadProjectIdentity(s.Workspace)
+ native,e:=s.agentOwnerJournalProjectIdentity()
  if e!=nil||native.ID==""||native.ID!=x.ProjectID{return out,errors.New("native project identity mismatch")}
  call,e:=uniqueSharedPlanPatchCall(store,x,ref)
  if e!=nil{return out,e}

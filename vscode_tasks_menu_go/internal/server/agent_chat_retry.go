@@ -239,7 +239,7 @@ func (s *Server) agentChatProviderWithRetryUsingWait(ctx context.Context,owner,s
  }
  parsedURL,_:=url.Parse(p.BaseURL)
  headerSupported:=parsedURL!=nil&&agentchat.SupportsClientRequestID(parsedURL.Hostname())
- runtimeScope:=s.agentRuntimeNamespace(s.Workspace)
+ runtimeScope:=s.agentOwnerJournalRuntimeNamespace()
  defer agentRetryPublish(runtimeScope,owner,sessionID,agentRetryProgress{Phase:"idle"})
  var runAttempt uint64
  failedTaskAttempts:=0

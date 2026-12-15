@@ -73,6 +73,5 @@ def main():
         finally:
             docker('rm', '-f', NAME, check=False)
 
-
 if __name__ == '__main__':
     main()

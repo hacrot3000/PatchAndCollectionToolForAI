@@ -130,6 +130,7 @@ func (s *Server) agentChatRunCollection(
 		}
 	}()
 	result := first
+	ownerJournal := s.agentOwnerWorkspace()
 	// A text-JSON fallback is a full-history stateless exchange. Never reuse
 	// its response ID as a previous_response_id on a later Collection round:
 	// the fallback request was not stored by the provider.
@@ -174,8 +175,8 @@ func (s *Server) agentChatRunCollection(
 			} else {
 				artifactOwner,scopeErr:=s.agentArtifactOwnerScope(x.Owner)
     if scopeErr!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"artifact_scope_unavailable",Round:round+1,Cause:scopeErr}}
-    scope := agentUCMScope(s.Workspace, identity, artifactOwner, x.ID, "")
-				nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false, agentUCMPathResolver(s.Workspace, scope), s.agentUCCurrentResolver(x.Owner, x.ID))
+    scope := agentUCMScope(ownerJournal, identity, artifactOwner, x.ID, "")
+				nativeRequest, validationErr = agentNativeCollectionRequest(result.Calls[0].Arguments, identity, false, agentUCMPathResolver(ownerJournal, scope), s.agentUCCurrentResolver(x.Owner, x.ID))
 			}
 		} else if len(result.Calls) == 0 {
 			// Models sometimes emit native COLLECT as standalone assistant JSON
@@ -234,7 +235,7 @@ func (s *Server) agentChatRunCollection(
 		nativeRead := false
 		if manifest {
 			var err error
-			observed,_,manifestName,manifestRepair,err=agentManifestObservation(s.Workspace,result.Calls[0].Arguments,s.agentDatabaseToolsAvailable(*x))
+			observed,_,manifestName,manifestRepair,err=agentManifestObservation(ownerJournal,result.Calls[0].Arguments,s.agentDatabaseToolsAvailable(*x))
 			if err!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"manifest_observation",Round:round+1,Cause:err}}
 			if manifestRepair {x.AppendEvent("ai_manifest_rejected",x.Status,callID,"repairable manifest request")} else if agentNonretryableNativeDenial(observed){x.AppendEvent("ai_manifest_rejected",x.Status,callID,"nonretryable manifest capability denial")} else {x.AppendEvent("ai_manifest_prepared",x.Status,callID,manifestName)}
 		} else if dbWrite {
@@ -291,8 +292,8 @@ func (s *Server) agentChatRunCollection(
 			} else {
 				artifactOwner,scopeErr:=s.agentArtifactOwnerScope(x.Owner)
     if scopeErr!=nil{return result,clearProviderRefs,&agentCollectionLocalError{Stage:"artifact_scope_unavailable",Round:round+1,Cause:scopeErr}}
-    scope := agentUCMScope(s.Workspace, identity, artifactOwner, x.ID, "")
-				text, partial, recallErr = agentUCRRecallByHandle(s.Workspace, identity, scope, *compactRecall)
+    scope := agentUCMScope(ownerJournal, identity, artifactOwner, x.ID, "")
+				text, partial, recallErr = agentUCRRecallByHandle(ownerJournal, identity, scope, *compactRecall)
 			}
 			if recallErr != nil {
 				x.AppendEvent("artifact_recall_failed","requesting_ai",callID,"unavailable")
@@ -310,7 +311,7 @@ func (s *Server) agentChatRunCollection(
 		} else if s.AgentCollectionCall != nil {
 			// Only tests install this mock. Production has exactly one Collection
 			// backend: the existing native Python Patch Tool runner/queue.
-			observed = s.AgentCollectionCall(s.Workspace, identity, nativeRequest)
+			observed = s.AgentCollectionCall(ownerJournal, identity, nativeRequest)
 			nativeRead = true
 			if code, _, _ := agentCollectionRepairError(observed); code == "COLLECT_SCHEMA_INVALID" {
 				nativeRead = false
@@ -328,11 +329,11 @@ func (s *Server) agentChatRunCollection(
 			}
 			*x = saved
 			var nativeErr error
-			nativeRequest, nativeErr = agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, Owner: x.Owner, OwnerWorkspace: s.Workspace, ExecWorkspace: s.Workspace})
+			nativeRequest, nativeErr = agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, Owner: x.Owner, OwnerWorkspace: ownerJournal, ExecWorkspace: ownerJournal})
 			if nativeErr == nil {
 				fresh, grantErr := store.Get(x.ID, x.Owner)
 				granted := grantErr == nil && fresh.ProjectID == identity.ID && fresh.CollectCommandRequestAllowed(nativeRequest)
-				observed, nativeErr = s.agentRunNativeCollection(agentCollectScriptContext(agentNativeWaitContext(ctx, s.agentRuntimeNamespace(s.Workspace), x.Owner, x.ID), granted), x.Owner, nativeRequest, identity, x.ID)
+				observed, nativeErr = s.agentRunNativeCollection(agentCollectScriptContext(agentNativeWaitContext(ctx, s.agentOwnerJournalRuntimeNamespace(), x.Owner, x.ID), granted), x.Owner, nativeRequest, identity, x.ID)
 			}
 			nativeRead = nativeErr == nil
 			if nativeErr != nil {
@@ -356,7 +357,7 @@ func (s *Server) agentChatRunCollection(
 			}
 		}
 		if nativeRead && agentUCPCompactCollectEnabled() {
-			observed = agentUCRAugmentObservation(s.Workspace, identity, observed, string(nativeRequest))
+			observed = agentUCRAugmentObservation(ownerJournal, identity, observed, string(nativeRequest))
 		}
 		if nativeRead && agentUCEToolEnabled() {
 			var probe struct {
@@ -528,7 +529,7 @@ func (s *Server) agentChatRunCollection(
 			forceStateless = true
 			clearProviderRefs = true
 		}
-		currentContract := agentInstalledCollectionContract(s.Workspace)
+		currentContract := agentInstalledCollectionContract(ownerJournal)
 		mode := x.Mode
 		if agentContextNeedsRebase(*x) || agentHistoricalCollectionPackStale(*x, currentContract) || (mode == agentchat.Conversation && !s.agentConversationCapabilityVerified(x.Owner, provider, model)) {
 			forceStateless = true

@@ -11,7 +11,6 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentchat"
- "bletonfc/vscode_tasks_menu/internal/patchtool"
  "bletonfc/vscode_tasks_menu/internal/session"
  "bletonfc/vscode_tasks_menu/internal/tasks"
 )
@@ -25,7 +24,7 @@ func (s *Server) verifyNativeTaskRunEvidence(x agentchat.Session, ref string, ta
   return agentchat.TaskPlanEvidence{},errors.New("exact Task session ID and positive Task ID are required")
  }
  if s==nil{return agentchat.TaskPlanEvidence{},errors.New("TaskDeck server unavailable")}
- identity,err:=patchtool.ReadProjectIdentity(s.Workspace)
+ identity,err:=s.agentOwnerJournalProjectIdentity()
  if err!=nil||identity.ID!=x.ProjectID{
   return agentchat.TaskPlanEvidence{},errors.New("Task plan project identity has changed")
  }
@@ -54,12 +53,12 @@ func(s *Server) sharedTaskEvidenceOwner(owner string,meta session.Metadata)error
 func(s *Server) verifyScopedTaskRunMetadata(x agentchat.Session,meta session.Metadata,taskID int,note string,stepID ...string)(agentchat.TaskPlanEvidence,error){
  if !s.Config.SharedServerEnabled{return verifyNativeTaskRunMetadata(s.Workspace,false,x,meta,taskID,note,stepID...)}
  if x.Workspace!=s.agentOwnerWorkspace(){return agentchat.TaskPlanEvidence{},errors.New("Task conversation workspace mismatch")}
- project,e:=patchtool.ReadProjectIdentity(s.Workspace)
+ project,e:=s.agentOwnerJournalProjectIdentity()
  if e!=nil||project.ID!=x.ProjectID{return agentchat.TaskPlanEvidence{},errors.New("native Task project identity mismatch")}
  if e=s.sharedTaskEvidenceOwner(x.Owner,meta);e!=nil{return agentchat.TaskPlanEvidence{},e}
  scope,e:=s.agentArtifactOwnerScope(x.Owner);if e!=nil{return agentchat.TaskPlanEvidence{},e}
  copyMeta:=meta;copyMeta.ProjectID=x.ProjectID
- proof,e:=verifyNativeTaskRunMetadata(s.Workspace,true,x,copyMeta,taskID,note,stepID...)
+ proof,e:=verifyNativeTaskRunMetadata(s.agentOwnerWorkspace(),true,x,copyMeta,taskID,note,stepID...)
  if e!=nil{return proof,e}
  raw,_:=json.Marshal([]string{"shared-task-evidence-v2",scope,meta.ProjectID,proof.Digest})
  sum:=sha256.Sum256(raw);proof.Digest=hex.EncodeToString(sum[:])

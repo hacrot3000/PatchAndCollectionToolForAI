@@ -146,6 +146,14 @@ func fileURIToProjectPath(workspace, uri string) (string,error) {
 	}
 	return filepath.ToSlash(rel),nil
 }
+func lspVirtualProjectPath(rootView workspaceRootView, workspaceRoot, uri string) (string, error) {
+	rel, err := fileURIToProjectPath(workspaceRoot, uri)
+	if err != nil {
+		return "", err
+	}
+	return workspaceVirtualPath(rootView.ID, rel), nil
+}
+
 
 func writeLSPMessage(w io.Writer,value any) error {
 	data,err:=json.Marshal(value);if err!=nil{return err}
@@ -274,7 +282,7 @@ func lspInitializeParams(workspace string) map[string]any {
 	}
 }
 
-func normalizeLSPLocations(workspace string,raw json.RawMessage) ([]lspLocation,error) {
+func normalizeLSPLocations(workspace string, rootView workspaceRootView, raw json.RawMessage) ([]lspLocation,error) {
 	if len(raw)==0||string(raw)=="null"{return []lspLocation{},nil}
 	var items []json.RawMessage
 	if raw[0]=='[' { if err:=json.Unmarshal(raw,&items);err!=nil{return nil,err} } else { items=[]json.RawMessage{raw} }
@@ -289,13 +297,13 @@ func normalizeLSPLocations(workspace string,raw json.RawMessage) ([]lspLocation,
 		if err:=json.Unmarshal(item,&value);err!=nil{return nil,err}
 		uri:=value.URI;rng:=value.Range
 		if uri=="" { uri=value.TargetURI;rng=value.TargetSelectionRange }
-		pathValue,err:=fileURIToProjectPath(workspace,uri);if err!=nil{continue}
+		pathValue,err:=lspVirtualProjectPath(rootView,workspace,uri);if err!=nil{continue}
 		out=append(out,lspLocation{Path:pathValue,Range:rng})
 	}
 	return out,nil
 }
 
-func normalizeLSPWorkspaceEdit(workspace string,raw json.RawMessage) ([]lspFileEdits,error) {
+func normalizeLSPWorkspaceEdit(workspace string, rootView workspaceRootView, raw json.RawMessage) ([]lspFileEdits,error) {
 	if len(raw)==0||string(raw)=="null"{return []lspFileEdits{},nil}
 	var value struct {
 		Changes map[string][]struct{Range lspRange `json:"range"`;NewText string `json:"newText"`} `json:"changes"`
@@ -308,7 +316,7 @@ func normalizeLSPWorkspaceEdit(workspace string,raw json.RawMessage) ([]lspFileE
 	if err:=json.Unmarshal(raw,&value);err!=nil{return nil,err}
 	byPath:=map[string][]lspTextEdit{}
 	add:=func(uri string,items []struct{Range lspRange `json:"range"`;NewText string `json:"newText"`}) error {
-		pathValue,err:=fileURIToProjectPath(workspace,uri);if err!=nil{return err}
+		pathValue,err:=lspVirtualProjectPath(rootView,workspace,uri);if err!=nil{return err}
 		for _,item:=range items { byPath[pathValue]=append(byPath[pathValue],lspTextEdit{Range:item.Range,NewText:item.NewText}) }
 		return nil
 	}
@@ -344,10 +352,11 @@ func hoverText(raw json.RawMessage) string {
 	data,_:=json.Marshal(value.Contents);return string(data)
 }
 
-func runLSPAction(ctx context.Context,s *Server,spec lspServerSpec,req lspActionRequest,resolved string) (lspActionResponse,error) {
+func runLSPAction(ctx context.Context,s *Server,spec lspServerSpec,req lspActionRequest,resolved string,rootView workspaceRootView) (lspActionResponse,error) {
 	executable,err:=exec.LookPath(spec.Command);if err!=nil{return lspActionResponse{},fmt.Errorf("%s is not installed or not on PATH",spec.Command)}
 	ctx,cancel:=context.WithTimeout(ctx,lspActionTimeout);defer cancel()
-	cmd:=exec.CommandContext(ctx,executable,spec.Args...);cmd.Dir=s.Workspace
+	workspaceRoot:=rootView.Path
+	cmd:=exec.CommandContext(ctx,executable,spec.Args...);cmd.Dir=workspaceRoot
 	stdin,err:=cmd.StdinPipe();if err!=nil{return lspActionResponse{},err}
 	stdout,err:=cmd.StdoutPipe();if err!=nil{return lspActionResponse{},err}
 	var stderr bytes.Buffer;cmd.Stderr=&limitedWriter{Writer:&stderr,Remaining:256<<10}
@@ -357,7 +366,7 @@ func runLSPAction(ctx context.Context,s *Server,spec lspServerSpec,req lspAction
 	msgs:=make(chan lspWireMessage,32);errs:=make(chan error,1);go streamLSPMessages(stdout,msgs,errs)
 	client:=&lspClient{stdin:stdin,msgs:msgs}
 	uri:=pathToFileURI(resolved);diagnostics:=[]lspDiagnostic{}
-	initID,err:=client.request("initialize",lspInitializeParams(s.Workspace));if err!=nil{return lspActionResponse{},err}
+	initID,err:=client.request("initialize",lspInitializeParams(workspaceRoot));if err!=nil{return lspActionResponse{},err}
 	if _,err=client.waitResponse(ctx,initID,uri,&diagnostics,errs);err!=nil{return lspActionResponse{},err}
 	if err=client.notify("initialized",map[string]any{});err!=nil{return lspActionResponse{},err}
 	if err=client.notify("textDocument/didOpen",map[string]any{
@@ -388,9 +397,9 @@ func runLSPAction(ctx context.Context,s *Server,spec lspServerSpec,req lspAction
 	switch req.Action {
 	case "hover": response.Hover=hoverText(raw)
 	case "definition","references":
-		response.Locations,err=normalizeLSPLocations(s.Workspace,raw)
+		response.Locations,err=normalizeLSPLocations(workspaceRoot,rootView,raw)
 	case "rename":
-		response.Edits,err=normalizeLSPWorkspaceEdit(s.Workspace,raw)
+		response.Edits,err=normalizeLSPWorkspaceEdit(workspaceRoot,rootView,raw)
 	case "diagnostics":
 		timer:=time.NewTimer(300*time.Millisecond);defer timer.Stop()
 		for {
@@ -442,10 +451,10 @@ func (s *Server) lspAPI(w http.ResponseWriter,r *http.Request) {
 		if err:=decoder.Decode(&req);err!=nil{http.Error(w,"invalid LSP request",http.StatusBadRequest);return}
 		req,err:=normalizeLSPActionRequest(req);if err!=nil{http.Error(w,err.Error(),http.StatusBadRequest);return}
 		if req.Action=="rename"&&!s.requireSharedActionPermission(w,r,identity.PermissionFilesWrite,"lsp.rename","file:"+req.Path){return}
-		rel,err:=cleanProjectRelativePath(req.Path,false);if err!=nil{http.Error(w,err.Error(),http.StatusBadRequest);return}
-		resolved,err:=s.resolveProjectPath(rel,false,false);if err!=nil{http.Error(w,"project file unavailable",http.StatusNotFound);return}
-		spec,ok:=lspSpecForPath(rel);if !ok{http.Error(w,"no TaskDeck LSP mapping for this file type",http.StatusUnsupportedMediaType);return}
-		result,err:=runLSPAction(r.Context(),s,spec,req,resolved)
+		rootView,_,err:=s.projectRootForVirtualPath(req.Path);if err!=nil{http.Error(w,err.Error(),http.StatusBadRequest);return}
+		resolved,err:=s.resolveProjectPath(req.Path,false,false);if err!=nil{http.Error(w,"project file unavailable",http.StatusNotFound);return}
+		spec,ok:=lspSpecForPath(req.Path);if !ok{http.Error(w,"no TaskDeck LSP mapping for this file type",http.StatusUnsupportedMediaType);return}
+		result,err:=runLSPAction(r.Context(),s,spec,req,resolved,rootView)
 		if err!=nil{http.Error(w,err.Error(),http.StatusBadGateway);return}
 		writeJSON(w,http.StatusOK,result)
 	default:

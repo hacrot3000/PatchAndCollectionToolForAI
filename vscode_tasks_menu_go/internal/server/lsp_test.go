@@ -57,7 +57,8 @@ func TestLSPLocationAndRenameEditNormalization(t *testing.T) {
 		"uri":pathToFileURI(target),
 		"range":map[string]any{"start":map[string]int{"line":2,"character":3},"end":map[string]int{"line":2,"character":7}},
 	}})
-	locations,err:=normalizeLSPLocations(root,raw);if err!=nil{t.Fatal(err)}
+	rootView:=workspaceRootView{ID:workspacePrimaryRootID,Path:root,Primary:true}
+	locations,err:=normalizeLSPLocations(root,rootView,raw);if err!=nil{t.Fatal(err)}
 	if len(locations)!=1||locations[0].Path!="pkg/item.go"||locations[0].Range.Start.Line!=2{t.Fatalf("locations=%+v",locations)}
 
 	editRaw,_:=json.Marshal(map[string]any{"changes":map[string]any{
@@ -66,7 +67,7 @@ func TestLSPLocationAndRenameEditNormalization(t *testing.T) {
 			"newText":"renamed",
 		}},
 	}})
-	edits,err:=normalizeLSPWorkspaceEdit(root,editRaw);if err!=nil{t.Fatal(err)}
+	edits,err:=normalizeLSPWorkspaceEdit(root,rootView,editRaw);if err!=nil{t.Fatal(err)}
 	if len(edits)!=1||edits[0].Path!="pkg/item.go"||len(edits[0].Edits)!=1||edits[0].Edits[0].NewText!="renamed"{
 		t.Fatalf("edits=%+v",edits)
 	}
@@ -75,7 +76,7 @@ func TestLSPLocationAndRenameEditNormalization(t *testing.T) {
 func TestLSPRenameRejectsFileOperationsAndInvalidRequests(t *testing.T) {
 	root:=t.TempDir()
 	raw,_:=json.Marshal(map[string]any{"documentChanges":[]map[string]any{{"kind":"rename","oldUri":"file:///a","newUri":"file:///b"}}})
-	if _,err:=normalizeLSPWorkspaceEdit(root,raw);err==nil||!strings.Contains(err.Error(),"unsupported file create/rename/delete"){
+	if _,err:=normalizeLSPWorkspaceEdit(root,workspaceRootView{ID:workspacePrimaryRootID,Path:root,Primary:true},raw);err==nil||!strings.Contains(err.Error(),"unsupported file create/rename/delete"){
 		t.Fatalf("file operation err=%v",err)
 	}
 	if _,err:=normalizeLSPActionRequest(lspActionRequest{Action:"rename",Path:"main.go"});err==nil{

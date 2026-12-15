@@ -177,9 +177,9 @@ func (s *Server) recoverAgentReceivedResponseLocked(store *agentchat.Store,x age
 func (s *Server) recoverAgentReceivedResponseOne(ctx context.Context,store *agentchat.Store,id string)bool{
  if ctx.Err()!=nil{return false}
  x,err:=store.Get(id,"local")
- if err!=nil||x.Workspace!=s.Workspace||!agentResponseRecoveryCandidate(x){return false}
+ if err!=nil||x.Workspace!=s.agentOwnerWorkspace()||!agentResponseRecoveryCandidate(x){return false}
  if failure:=s.agentResponseRecoveryFailureFor(x);failure!=nil&&time.Now().Before(failure.NextAt){return true}
- if agentRequestActive(s.agentRuntimeNamespace(s.Workspace),"local",id){return true}
+ if agentRequestActive(s.agentOwnerJournalRuntimeNamespace(),"local",id){return true}
  release,ok:=s.lockAgentTurn("local",id)
  if !ok{return true}
  defer release()

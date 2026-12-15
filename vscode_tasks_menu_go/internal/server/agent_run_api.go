@@ -533,6 +533,27 @@ func (s *Server) agentRunWorktreeAPI(w http.ResponseWriter, r *http.Request, own
 }
 
 
+func (s *Server) agentWorkspacePendingIntents(registry *agentrun.WorkspaceRegistry, owner string) ([]agentrun.IntentRecord, error) {
+	if registry == nil {
+		return nil, errors.New("workspace registry unavailable")
+	}
+	state, err := registry.State()
+	if err != nil {
+		return nil, err
+	}
+	pending := make([]agentrun.IntentRecord, 0, len(state.Intents))
+	for _, intent := range state.Intents {
+		if intent.Tombstoned || intent.State != "recorded" {
+			continue
+		}
+		if _, inspectErr := registry.InspectWorkspace(intent.WorkspaceID, owner); inspectErr != nil {
+			continue
+		}
+		pending = append(pending, intent)
+	}
+	return pending, nil
+}
+
 // agentWorkspaceListAPI serves the bounded, scope-filtered workspace listing
 // and records the workspace create, rebind or archive intents. The owner scope
 // comes from the authenticated request context, never from a query parameter
@@ -577,8 +598,13 @@ func (s *Server) agentWorkspaceListAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid workspace list request", 400)
 		return
 	}
+	pending, pendingErr := s.agentWorkspacePendingIntents(registry, owner)
+	if pendingErr != nil {
+		http.Error(w, "workspace registry unavailable", 503)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"workspaces": page.Workspaces, "offset": page.Offset, "limit": page.Limit, "total": page.Total, "has_more": page.HasMore, "revision": page.Revision})
+	writeJSON(w, 200, map[string]any{"workspaces": page.Workspaces, "offset": page.Offset, "limit": page.Limit, "total": page.Total, "has_more": page.HasMore, "revision": page.Revision, "pending_intents": pending})
 }
 
 // agentWorkspaceItemAPI serves one workspace record in the client-safe view

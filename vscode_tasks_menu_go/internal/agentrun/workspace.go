@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1800,4 +1802,899 @@ func (r *WorkspaceRegistry) RebindTarget(workspaceID, ownerScope string) (Worksp
 		}
 	}
 	return empty, errors.New("workspace binding is unknown")
+}
+const (
+	ownerGitStateDirName  = "gitstate"
+	ownerWorktreeDirName  = "tree"
+	ownerIdentityFileName = "owner.identity"
+	ownerGitGlobalConfig  = "/dev/null"
+)
+
+// OwnerGitLayout names host paths for one owner repository checkout.
+type OwnerGitLayout struct {
+	WorkspaceRoot string
+	Project       string
+	OwnerID       string
+	RepoID        string
+}
+
+func OwnerGitLayoutFromParts(workspaceRoot, project, ownerID, repoID string) (OwnerGitLayout, error) {
+	for label, value := range map[string]string{
+		"workspace root": workspaceRoot,
+		"project":        project,
+		"owner id":       ownerID,
+		"repository id":  repoID,
+	} {
+		if strings.TrimSpace(value) == "" {
+			return OwnerGitLayout{}, fmt.Errorf("%s is required", label)
+		}
+	}
+	return OwnerGitLayout{
+		WorkspaceRoot: filepath.Clean(workspaceRoot),
+		Project:       project,
+		OwnerID:       ownerID,
+		RepoID:        repoID,
+	}, nil
+}
+
+func (l OwnerGitLayout) repoRoot() string {
+	return filepath.Join(l.WorkspaceRoot, l.Project, "repos", l.OwnerID, l.RepoID)
+}
+
+func (l OwnerGitLayout) BareGitDir() string {
+	return filepath.Join(l.repoRoot(), "repo.git")
+}
+
+func (l OwnerGitLayout) GitStateDir() string {
+	return filepath.Join(l.repoRoot(), ownerGitStateDirName)
+}
+
+func (l OwnerGitLayout) WorktreeDir() string {
+	return filepath.Join(l.repoRoot(), ownerWorktreeDirName)
+}
+
+func (l OwnerGitLayout) IdentityPath() string {
+	return filepath.Join(l.GitStateDir(), ownerIdentityFileName)
+}
+
+func (l OwnerGitLayout) CredentialScope() string {
+	return l.Project + "/" + l.OwnerID + "/" + l.RepoID
+}
+
+func ScopedBrokerCredentialHelper(executable, scope string) (string, error) {
+	if strings.TrimSpace(executable) == "" {
+		return "", errors.New("broker credential helper executable is required")
+	}
+	if strings.TrimSpace(scope) == "" || strings.ContainsAny(scope, " \n\r\t\x00") {
+		return "", errors.New("broker credential scope is invalid")
+	}
+	quote := func(value string) string {
+		return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+	}
+	return "!" + quote(executable) + " --broker-git-credential --scope=" + quote(scope), nil
+}
+
+func (l OwnerGitLayout) GitEnvironment(authorName, authorEmail, brokerHelper string) ([]string, error) {
+	if strings.TrimSpace(authorName) == "" || strings.TrimSpace(authorEmail) == "" {
+		return nil, errors.New("owner author identity is required")
+	}
+	if brokerHelper == "" {
+		return nil, errors.New("scoped broker credential helper is required")
+	}
+	keys := []string{
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=" + ownerGitGlobalConfig,
+		"GIT_DIR=" + l.GitStateDir(),
+		"GIT_WORK_TREE=" + l.WorktreeDir(),
+		"TASKDECK_GIT_CREDENTIAL_SCOPE=" + l.CredentialScope(),
+	}
+	count := len(keys)
+	keys = append(keys, "GIT_CONFIG_COUNT="+strconv.Itoa(count+4))
+	keys = append(keys, "GIT_CONFIG_KEY_"+strconv.Itoa(count)+"=user.name")
+	keys = append(keys, "GIT_CONFIG_VALUE_"+strconv.Itoa(count)+"="+authorName)
+	keys = append(keys, "GIT_CONFIG_KEY_"+strconv.Itoa(count+1)+"=user.email")
+	keys = append(keys, "GIT_CONFIG_VALUE_"+strconv.Itoa(count+1)+"="+authorEmail)
+	keys = append(keys, "GIT_CONFIG_KEY_"+strconv.Itoa(count+2)+"=credential.helper")
+	keys = append(keys, "GIT_CONFIG_VALUE_"+strconv.Itoa(count+2)+"=")
+	keys = append(keys, "GIT_CONFIG_KEY_"+strconv.Itoa(count+3)+"=credential.helper")
+	keys = append(keys, "GIT_CONFIG_VALUE_"+strconv.Itoa(count+3)+"="+brokerHelper)
+	return keys, nil
+}
+
+func (l OwnerGitLayout) EnsureOwnerGitStateDirs() error {
+	for _, dir := range []string{l.GitStateDir(), l.WorktreeDir()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("create owner git directory: %w", err)
+		}
+	}
+	return nil
+}
+
+// OwnerUpstreamTracking pairs a local branch with its configured upstream ref.
+type OwnerUpstreamTracking struct {
+	Branch   string
+	Upstream string
+}
+
+func (t OwnerUpstreamTracking) Validate() error {
+	if strings.TrimSpace(t.Branch) == "" {
+		return errors.New("branch is required")
+	}
+	if strings.TrimSpace(t.Upstream) == "" {
+		return errors.New("upstream tracking is required")
+	}
+	return nil
+}
+
+// OwnerIntegrationPreflight is shown before merge, rebase, or push integration work.
+type OwnerIntegrationPreflight struct {
+	Branch    string
+	Upstream  string
+	LocalSHA  string
+	RemoteSHA string
+	Ahead     int
+	Behind    int
+}
+
+func ParseAheadBehindCounts(output string) (ahead, behind int, err error) {
+	output = strings.TrimSpace(output)
+	if output == "" {
+		return 0, 0, errors.New("ahead/behind counts are required")
+	}
+	parts := strings.Fields(output)
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("unexpected ahead/behind payload: %q", output)
+	}
+	ahead, err = strconv.Atoi(parts[0])
+	if err != nil {
+		return 0, 0, fmt.Errorf("parse ahead count: %w", err)
+	}
+	behind, err = strconv.Atoi(parts[1])
+	if err != nil {
+		return 0, 0, fmt.Errorf("parse behind count: %w", err)
+	}
+	if ahead < 0 || behind < 0 {
+		return 0, 0, errors.New("ahead/behind counts cannot be negative")
+	}
+	return ahead, behind, nil
+}
+
+func BuildOwnerIntegrationPreflight(track OwnerUpstreamTracking, localSHA, remoteSHA string, ahead, behind int) (OwnerIntegrationPreflight, error) {
+	if err := track.Validate(); err != nil {
+		return OwnerIntegrationPreflight{}, err
+	}
+	localSHA = strings.TrimSpace(localSHA)
+	remoteSHA = strings.TrimSpace(remoteSHA)
+	if len(localSHA) != 40 || len(remoteSHA) != 40 {
+		return OwnerIntegrationPreflight{}, errors.New("local and remote commit SHAs are required")
+	}
+	if ahead < 0 || behind < 0 {
+		return OwnerIntegrationPreflight{}, errors.New("ahead/behind counts cannot be negative")
+	}
+	return OwnerIntegrationPreflight{
+		Branch: track.Branch, Upstream: track.Upstream,
+		LocalSHA: localSHA, RemoteSHA: remoteSHA,
+		Ahead: ahead, Behind: behind,
+	}, nil
+}
+
+type GitReachability func(child, ancestor string) (bool, error)
+
+func PushIsFastForward(localHead, remoteHead string, reachable GitReachability) (bool, error) {
+	if strings.TrimSpace(localHead) == "" || strings.TrimSpace(remoteHead) == "" {
+		return false, errors.New("local and remote heads are required")
+	}
+	if localHead == remoteHead {
+		return true, nil
+	}
+	if reachable == nil {
+		return false, errors.New("reachability checker is required")
+	}
+	ok, err := reachable(localHead, remoteHead)
+	if err != nil {
+		return false, err
+	}
+	return ok, nil
+}
+
+type OwnerPushPolicy struct {
+	AllowForcePush    bool
+	ProtectedBranches map[string]struct{}
+}
+
+func DefaultOwnerPushPolicy(protected ...string) OwnerPushPolicy {
+	branches := make(map[string]struct{}, len(protected))
+	for _, name := range protected {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			branches[name] = struct{}{}
+		}
+	}
+	return OwnerPushPolicy{AllowForcePush: false, ProtectedBranches: branches}
+}
+
+func (p OwnerPushPolicy) IsProtected(branch string) bool {
+	_, ok := p.ProtectedBranches[strings.TrimSpace(branch)]
+	return ok
+}
+
+func (p OwnerPushPolicy) DecideOwnerPush(branch, localHead, remoteHead string, forceRequested bool, reachable GitReachability) error {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return errors.New("branch is required")
+	}
+	if forceRequested {
+		if !p.AllowForcePush {
+			return errors.New("force push is not allowed by default")
+		}
+		if p.IsProtected(branch) {
+			return fmt.Errorf("force push to protected branch %q is denied", branch)
+		}
+		return nil
+	}
+	ff, err := PushIsFastForward(localHead, remoteHead, reachable)
+	if err != nil {
+		return err
+	}
+	if !ff {
+		return errors.New("non-fast-forward push denied")
+	}
+	return nil
+}
+
+// OwnerGitExecutionSurface chooses whether risky repo-owned Git capabilities are denied or run only in an isolated executor.
+type OwnerGitExecutionSurface string
+
+const (
+	OwnerGitDenyRiskyCapabilities OwnerGitExecutionSurface = "deny"
+	OwnerGitExecutorIsolated      OwnerGitExecutionSurface = "executor"
+)
+
+// OwnerGitCapability names a repository-controlled Git feature audited for per-owner isolation.
+type OwnerGitCapability string
+
+const (
+	OwnerGitCapabilityHooks      OwnerGitCapability = "hooks"
+	OwnerGitCapabilityFsmonitor  OwnerGitCapability = "fsmonitor"
+	OwnerGitCapabilityFilter     OwnerGitCapability = "filter"
+	OwnerGitCapabilityAlias      OwnerGitCapability = "alias"
+	OwnerGitCapabilityDiff       OwnerGitCapability = "diff_external"
+	OwnerGitCapabilityPager      OwnerGitCapability = "pager"
+	OwnerGitCapabilityEditor     OwnerGitCapability = "editor"
+	OwnerGitCapabilitySubmodule  OwnerGitCapability = "submodule_url"
+	OwnerGitCapabilityLFS        OwnerGitCapability = "lfs_endpoint"
+	OwnerGitCapabilityExecutable OwnerGitCapability = "executable_config"
+)
+
+type OwnerGitCapabilityAudit struct {
+	Capability  OwnerGitCapability
+	ConfigKey   string
+	ConfigValue string
+	Surface     OwnerGitExecutionSurface
+	Denied      bool
+	Reason      string
+}
+
+// OwnerGitConfigArgvNeutralizers returns git -c overrides that disable repo-owned hooks, monitors, filters and external tools.
+func OwnerGitConfigArgvNeutralizers(devNull string) []string {
+	if strings.TrimSpace(devNull) == "" {
+		devNull = ownerGitGlobalConfig
+	}
+	return []string{
+		"-c", "core.hooksPath=" + devNull,
+		"-c", "core.fsmonitor=false",
+		"-c", "core.untrackedCache=false",
+		"-c", "diff.external=",
+		"-c", "core.pager=cat",
+		"-c", "sequence.editor=",
+		"-c", "filter.lfs.process=",
+		"-c", "filter.lfs.smudge=",
+		"-c", "filter.lfs.clean=",
+	}
+}
+
+func ownerGitCapabilityForKey(key string) OwnerGitCapability {
+	key = strings.TrimSpace(strings.ToLower(key))
+	switch {
+	case key == "core.hookspath" || strings.HasPrefix(key, "hooks."):
+		return OwnerGitCapabilityHooks
+	case key == "core.fsmonitor" || strings.HasPrefix(key, "fsmonitor."):
+		return OwnerGitCapabilityFsmonitor
+	case strings.HasPrefix(key, "filter."):
+		return OwnerGitCapabilityFilter
+	case strings.HasPrefix(key, "alias."):
+		return OwnerGitCapabilityAlias
+	case key == "diff.external" || key == "diff.tool" || strings.HasPrefix(key, "difftool."):
+		return OwnerGitCapabilityDiff
+	case key == "core.pager" || strings.HasPrefix(key, "pager."):
+		return OwnerGitCapabilityPager
+	case key == "core.editor" || key == "sequence.editor":
+		return OwnerGitCapabilityEditor
+	case strings.HasPrefix(key, "submodule.") && strings.Contains(key, "url"):
+		return OwnerGitCapabilitySubmodule
+	case strings.HasPrefix(key, "lfs."):
+		return OwnerGitCapabilityLFS
+	case strings.HasSuffix(key, ".command") || strings.HasSuffix(key, ".helper"):
+		return OwnerGitCapabilityExecutable
+	default:
+		return ""
+	}
+}
+
+func ownerGitCapabilityActive(value string) bool {
+	value = strings.TrimSpace(value)
+	return value != "" && !strings.EqualFold(value, "false")
+}
+
+// AuditOwnerGitConfigEntry classifies one config entry for owner isolation policy.
+func AuditOwnerGitConfigEntry(surface OwnerGitExecutionSurface, key, value string) OwnerGitCapabilityAudit {
+	cap := ownerGitCapabilityForKey(key)
+	audit := OwnerGitCapabilityAudit{
+		Capability: cap, ConfigKey: strings.TrimSpace(strings.ToLower(key)),
+		ConfigValue: strings.TrimSpace(value), Surface: surface,
+	}
+	if cap == "" || surface == OwnerGitExecutorIsolated {
+		return audit
+	}
+	if !ownerGitCapabilityActive(value) {
+		return audit
+	}
+	if cap == OwnerGitCapabilityPager && strings.EqualFold(value, "cat") {
+		return audit
+	}
+	audit.Denied = true
+	audit.Reason = "capability must run in executor or remain disabled"
+	return audit
+}
+
+// ValidateOwnerGitConfigForSurface refuses active risky capabilities outside an isolated executor.
+func ValidateOwnerGitConfigForSurface(surface OwnerGitExecutionSurface, entries map[string]string) error {
+	for key, value := range entries {
+		audit := AuditOwnerGitConfigEntry(surface, key, value)
+		if audit.Denied {
+			return fmt.Errorf("%s (%s): %s", audit.Capability, audit.ConfigKey, audit.Reason)
+		}
+	}
+	return nil
+}
+// OwnerExtendedGitCapability names optional Git features (LFS, submodules, sparse, large binaries).
+type OwnerExtendedGitCapability string
+
+const (
+	OwnerExtendedGitCapabilityLFS         OwnerExtendedGitCapability = "lfs"
+	OwnerExtendedGitCapabilitySubmodule OwnerExtendedGitCapability = "submodule"
+	OwnerExtendedGitCapabilitySparse      OwnerExtendedGitCapability = "sparse"
+	OwnerExtendedGitCapabilityLargeBinary OwnerExtendedGitCapability = "large_binary"
+)
+
+// OwnerGitFixtureProfile labels regression fixture kinds for extended Git capabilities.
+type OwnerGitFixtureProfile string
+
+const (
+	OwnerGitFixtureLFS         OwnerGitFixtureProfile = "lfs_pointer"
+	OwnerGitFixtureSubmodule   OwnerGitFixtureProfile = "submodule_commit"
+	OwnerGitFixtureSparse      OwnerGitFixtureProfile = "sparse_checkout"
+	OwnerGitFixtureLargeBinary OwnerGitFixtureProfile = "large_binary_blob"
+)
+
+func ValidateOwnerGitFixtureProfile(profile OwnerGitFixtureProfile) error {
+	switch profile {
+	case OwnerGitFixtureLFS, OwnerGitFixtureSubmodule, OwnerGitFixtureSparse, OwnerGitFixtureLargeBinary:
+		return nil
+	default:
+		return fmt.Errorf("unknown git fixture profile: %q", profile)
+	}
+}
+
+// DecideOwnerExtendedGitCapability refuses enabled extended features outside an isolated executor.
+func DecideOwnerExtendedGitCapability(surface OwnerGitExecutionSurface, cap OwnerExtendedGitCapability, enabled bool) error {
+	if !enabled {
+		return nil
+	}
+	if surface == OwnerGitExecutorIsolated {
+		return nil
+	}
+	return fmt.Errorf("%s requires an isolated executor or must remain disabled", cap)
+}
+
+const OwnerMirrorMinFreeBytes int64 = 512 * 1024 * 1024
+
+const ownerMirrorTimeout = 300 * time.Second
+
+// OwnerMirrorGitTimeout bounds mirror Git network/process cancellation policy.
+func OwnerMirrorGitTimeout() time.Duration {
+	return ownerMirrorTimeout
+}
+
+// OwnerMirrorDiskHeadroom refuses mirror work when the filesystem is too full.
+func OwnerMirrorDiskHeadroom(freeBytes int64) error {
+	if freeBytes < OwnerMirrorMinFreeBytes {
+		return fmt.Errorf("insufficient free space for mirror operation (%d bytes)", freeBytes)
+	}
+	return nil
+}
+
+// InspectIndependentBareRepository refuses repositories that cannot back independent owner clones.
+func InspectIndependentBareRepository(gitDir string) error {
+	gitDir = strings.TrimSpace(gitDir)
+	if gitDir == "" {
+		return errors.New("git directory is required")
+	}
+	if _, err := os.Stat(filepath.Join(gitDir, "shallow")); err == nil {
+		return errors.New("repository is shallow and cannot serve an independent clone")
+	}
+	alt := filepath.Join(gitDir, "objects", "info", "alternates")
+	if info, err := os.Stat(alt); err == nil && !info.IsDir() {
+		return errors.New("repository borrows objects from another repository")
+	}
+	return nil
+}
+
+// OwnerMirrorFetchArgv returns fetch arguments that never auto-prune remote refs or auto-gc mid-fetch.
+func OwnerMirrorFetchArgv() []string {
+	return []string{"-c", "gc.auto=0", "fetch", "--no-prune", "--tags", "origin"}
+}
+
+// OwnerMirrorGCArgv returns offline GC argv safe for a host mirror (no remote prune).
+func OwnerMirrorGCArgv() []string {
+	return []string{"-c", "gc.auto=1", "gc", "--quiet"}
+}
+
+// OwnerIndependentBareCloneArgv builds argv for an independent per-owner bare clone.
+func OwnerIndependentBareCloneArgv(remote, dest, referenceMirror string) ([]string, error) {
+	remote = strings.TrimSpace(remote)
+	dest = strings.TrimSpace(dest)
+	if remote == "" || dest == "" {
+		return nil, errors.New("remote and destination are required")
+	}
+	argv := []string{"git", "clone", "--bare", "--no-local"}
+	if ref := strings.TrimSpace(referenceMirror); ref != "" {
+		if err := InspectIndependentBareRepository(ref); err != nil {
+			return nil, err
+		}
+		argv = append(argv, "--reference", ref, "--dissociate")
+	}
+	argv = append(argv, "--", remote, dest)
+	for _, arg := range argv {
+		if arg == "--shared" {
+			return nil, errors.New("clone must not share writable objects across owners")
+		}
+	}
+	return argv, nil
+}
+
+// OwnerRepositoryLifecycle classifies one hosted owner repository for admin tooling.
+type OwnerRepositoryLifecycle string
+
+const (
+	OwnerRepositoryLifecycleActive      OwnerRepositoryLifecycle = "active"
+	OwnerRepositoryLifecycleQuarantined OwnerRepositoryLifecycle = "quarantined"
+	OwnerRepositoryLifecycleOrphan      OwnerRepositoryLifecycle = "orphan"
+)
+
+// OwnerRepositoryRepairAction names an allowed repair outcome.
+type OwnerRepositoryRepairAction string
+
+const (
+	OwnerRepositoryRepairRefresh    OwnerRepositoryRepairAction = "refresh"
+	OwnerRepositoryRepairQuarantine OwnerRepositoryRepairAction = "quarantine"
+)
+
+// ParseOwnerRepositoryLifecycle normalizes a lifecycle label from inventory APIs.
+func ParseOwnerRepositoryLifecycle(raw string) (OwnerRepositoryLifecycle, error) {
+	raw = strings.TrimSpace(strings.ToLower(raw))
+	switch OwnerRepositoryLifecycle(raw) {
+	case OwnerRepositoryLifecycleActive, OwnerRepositoryLifecycleQuarantined, OwnerRepositoryLifecycleOrphan:
+		return OwnerRepositoryLifecycle(raw), nil
+	default:
+		return "", fmt.Errorf("unknown owner repository lifecycle: %q", raw)
+	}
+}
+
+// RefuseOwnerRepositoryAutoPurge blocks destructive cleanup of local-only history.
+func RefuseOwnerRepositoryAutoPurge(operation string) error {
+	op := strings.TrimSpace(strings.ToLower(operation))
+	switch op {
+	case "local_commits", "stash", "reflog", "gc_prune_unreachable":
+		return fmt.Errorf("auto purge of %s is not allowed", op)
+	default:
+		return nil
+	}
+}
+
+// DecideOwnerRepositoryRepair chooses refresh or quarantine without deleting user data.
+func DecideOwnerRepositoryRepair(lifecycle OwnerRepositoryLifecycle, verifyOK bool) (OwnerRepositoryRepairAction, error) {
+	if lifecycle == OwnerRepositoryLifecycleOrphan {
+		return OwnerRepositoryRepairQuarantine, nil
+	}
+	if lifecycle == OwnerRepositoryLifecycleQuarantined {
+		return "", fmt.Errorf("repository is quarantined; manual review required")
+	}
+	if !verifyOK {
+		return OwnerRepositoryRepairQuarantine, nil
+	}
+	return OwnerRepositoryRepairRefresh, nil
+}
+
+// ValidateOwnerRepositoryBackupPaths ensures backup/restore targets are explicit paths.
+func ValidateOwnerRepositoryBackupPaths(sourceDir, destDir string) error {
+	sourceDir = strings.TrimSpace(sourceDir)
+	destDir = strings.TrimSpace(destDir)
+	if sourceDir == "" || destDir == "" {
+		return errors.New("backup source and destination are required")
+	}
+	if sourceDir == destDir {
+		return errors.New("backup destination must differ from source")
+	}
+	return nil
+}
+
+// GitEnvironmentForSurface extends the per-owner Git environment; deny mode pins pager and disables optional locks.
+func (l OwnerGitLayout) GitEnvironmentForSurface(authorName, authorEmail, brokerHelper string, surface OwnerGitExecutionSurface) ([]string, error) {
+	env, err := l.GitEnvironment(authorName, authorEmail, brokerHelper)
+	if err != nil {
+		return nil, err
+	}
+	if surface == OwnerGitExecutorIsolated {
+		return env, nil
+	}
+	return append(env, "GIT_PAGER=cat", "PAGER=cat", "GIT_OPTIONAL_LOCKS=0"), nil
+}
+
+var ownerGitCommitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+var ownerGitBranchNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$`)
+
+// OwnerWorktreeCreateMode selects how a persistent owner worktree is created (WS-03.01).
+type OwnerWorktreeCreateMode string
+
+const (
+	OwnerWorktreeCreateLocalBranch    OwnerWorktreeCreateMode = "local_branch"
+	OwnerWorktreeCreateTrackingBranch OwnerWorktreeCreateMode = "tracking_branch"
+	OwnerWorktreeCreateNewBranch      OwnerWorktreeCreateMode = "new_branch"
+	OwnerWorktreeCreateDetached       OwnerWorktreeCreateMode = "detached"
+)
+
+// GitCommitRefVerifier resolves a symbolic ref to a verified commit SHA using Git.
+type GitCommitRefVerifier func(ref string) (commitSHA string, err error)
+
+// OwnerWorktreeCreateSpec names a typed worktree add request. Branch names are never used as paths.
+type OwnerWorktreeCreateSpec struct {
+	Mode         OwnerWorktreeCreateMode
+	WorktreePath string
+	Branch       string
+	Upstream     string
+	StartRef     string
+}
+
+// ValidateOwnerGitBranchName rejects branch tokens unsafe for argv or ref parsing.
+func ValidateOwnerGitBranchName(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || !ownerGitBranchNamePattern.MatchString(name) ||
+		name == "HEAD" || name == "@" || name == "-" ||
+		strings.HasSuffix(name, ".") || strings.HasSuffix(name, ".lock") ||
+		strings.Contains(name, "..") || strings.Contains(name, "@{") {
+		return fmt.Errorf("invalid git branch name: %q", name)
+	}
+	return nil
+}
+
+// RefuseBranchNameAsWorktreePath enforces that a branch label is not used as a filesystem path.
+func RefuseBranchNameAsWorktreePath(branch, worktreePath string) error {
+	branch = strings.TrimSpace(branch)
+	path := strings.TrimSpace(worktreePath)
+	if branch == "" || path == "" {
+		return nil
+	}
+	if branch == path || branch == filepath.Base(path) {
+		return errors.New("branch name must not be used as the worktree path")
+	}
+	return nil
+}
+
+// ValidateOwnerWorktreePath checks a dedicated worktree directory path.
+func ValidateOwnerWorktreePath(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" || strings.ContainsAny(path, "\r\n\x00") {
+		return errors.New("worktree path is required")
+	}
+	clean := filepath.Clean(path)
+	if clean == "." || clean == string(filepath.Separator) {
+		return errors.New("worktree path must be a dedicated directory")
+	}
+	return nil
+}
+
+func (s OwnerWorktreeCreateSpec) Validate() error {
+	if err := ValidateOwnerWorktreePath(s.WorktreePath); err != nil {
+		return err
+	}
+	switch s.Mode {
+	case OwnerWorktreeCreateLocalBranch:
+		if err := ValidateOwnerGitBranchName(s.Branch); err != nil {
+			return err
+		}
+		return RefuseBranchNameAsWorktreePath(s.Branch, s.WorktreePath)
+	case OwnerWorktreeCreateTrackingBranch:
+		if err := ValidateOwnerGitBranchName(s.Branch); err != nil {
+			return err
+		}
+		if strings.TrimSpace(s.Upstream) == "" {
+			return errors.New("upstream tracking ref is required")
+		}
+		return RefuseBranchNameAsWorktreePath(s.Branch, s.WorktreePath)
+	case OwnerWorktreeCreateNewBranch:
+		if err := ValidateOwnerGitBranchName(s.Branch); err != nil {
+			return err
+		}
+		if strings.TrimSpace(s.StartRef) == "" {
+			return errors.New("start ref is required")
+		}
+		return RefuseBranchNameAsWorktreePath(s.Branch, s.WorktreePath)
+	case OwnerWorktreeCreateDetached:
+		if strings.TrimSpace(s.Branch) != "" {
+			return errors.New("detached worktree must not name a branch")
+		}
+		if strings.TrimSpace(s.StartRef) == "" {
+			return errors.New("detached commit ref is required")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown worktree create mode: %q", s.Mode)
+	}
+}
+
+// OwnerWorktreeCreatePlan holds typed git worktree add argv produced for WS-03.01.
+type OwnerWorktreeCreatePlan struct {
+	Argv         []string
+	ResolvedHEAD string
+	Branch       string
+}
+
+// NormalizeOwnerGitCommitSHA accepts only a full lowercase object id.
+func NormalizeOwnerGitCommitSHA(ref string) (string, error) {
+	ref = strings.TrimSpace(strings.ToLower(ref))
+	if ownerGitCommitSHA.MatchString(ref) {
+		return ref, nil
+	}
+	return "", fmt.Errorf("invalid git commit ref: %q", ref)
+}
+
+// ResolveOwnerGitCommitRef validates a SHA or resolves a symbolic ref via Git.
+func ResolveOwnerGitCommitRef(ref string, verify GitCommitRefVerifier) (string, error) {
+	if sha, err := NormalizeOwnerGitCommitSHA(ref); err == nil {
+		return sha, nil
+	}
+	if verify == nil {
+		return "", errors.New("git ref verifier is required")
+	}
+	sha, err := verify(ref)
+	if err != nil {
+		return "", err
+	}
+	return NormalizeOwnerGitCommitSHA(sha)
+}
+
+var ownerGitUpstreamRefPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$`)
+
+// ValidateOwnerGitUpstreamRef rejects refs that cannot be passed as typed argv.
+func ValidateOwnerGitUpstreamRef(upstream string) error {
+	upstream = strings.TrimSpace(upstream)
+	if upstream == "" || strings.Contains(upstream, "..") || strings.HasPrefix(upstream, "-") {
+		return fmt.Errorf("invalid upstream tracking ref: %q", upstream)
+	}
+	if strings.ContainsAny(upstream, "\r\n\x00") || filepath.IsAbs(upstream) {
+		return fmt.Errorf("invalid upstream tracking ref: %q", upstream)
+	}
+	if !ownerGitUpstreamRefPattern.MatchString(upstream) {
+		return fmt.Errorf("invalid upstream tracking ref: %q", upstream)
+	}
+	return nil
+}
+
+// BuildOwnerWorktreeAddArgv returns git subcommand argv after "-C <repo>" (worktree add …).
+func BuildOwnerWorktreeAddArgv(spec OwnerWorktreeCreateSpec, resolvedCommit string) ([]string, error) {
+	if err := spec.Validate(); err != nil {
+		return nil, err
+	}
+	path := filepath.Clean(strings.TrimSpace(spec.WorktreePath))
+	var argv []string
+	switch spec.Mode {
+	case OwnerWorktreeCreateLocalBranch:
+		argv = []string{"worktree", "add", "--", path, strings.TrimSpace(spec.Branch)}
+	case OwnerWorktreeCreateTrackingBranch:
+		if err := ValidateOwnerGitUpstreamRef(spec.Upstream); err != nil {
+			return nil, err
+		}
+		argv = []string{"worktree", "add", "-b", strings.TrimSpace(spec.Branch), "--", path, strings.TrimSpace(spec.Upstream)}
+	case OwnerWorktreeCreateNewBranch:
+		start := strings.TrimSpace(resolvedCommit)
+		if start == "" {
+			start = strings.TrimSpace(spec.StartRef)
+		}
+		if !ownerGitCommitSHA.MatchString(start) {
+			return nil, errors.New("resolved commit SHA is required for new branch worktree")
+		}
+		argv = []string{"worktree", "add", "-b", strings.TrimSpace(spec.Branch), "--", path, start}
+	case OwnerWorktreeCreateDetached:
+		start := strings.TrimSpace(resolvedCommit)
+		if start == "" {
+			start = strings.TrimSpace(spec.StartRef)
+		}
+		if !ownerGitCommitSHA.MatchString(start) {
+			return nil, errors.New("resolved commit SHA is required for detached worktree")
+		}
+		argv = []string{"worktree", "add", "--detach", "--", path, start}
+	default:
+		return nil, fmt.Errorf("unknown worktree create mode: %q", spec.Mode)
+	}
+	for _, arg := range argv {
+		if arg == "--shared" {
+			return nil, errors.New("worktree add must not use shared refs")
+		}
+	}
+	return argv, nil
+}
+
+// PlanOwnerWorktreeCreate validates the spec, resolves refs via Git when required, and builds argv.
+func PlanOwnerWorktreeCreate(spec OwnerWorktreeCreateSpec, verify GitCommitRefVerifier) (OwnerWorktreeCreatePlan, error) {
+	var plan OwnerWorktreeCreatePlan
+	if err := spec.Validate(); err != nil {
+		return plan, err
+	}
+	resolved := ""
+	switch spec.Mode {
+	case OwnerWorktreeCreateNewBranch, OwnerWorktreeCreateDetached:
+		sha, err := ResolveOwnerGitCommitRef(spec.StartRef, verify)
+		if err != nil {
+			return plan, err
+		}
+		resolved = sha
+		plan.ResolvedHEAD = sha
+	case OwnerWorktreeCreateLocalBranch, OwnerWorktreeCreateTrackingBranch:
+		plan.Branch = strings.TrimSpace(spec.Branch)
+		if spec.Mode == OwnerWorktreeCreateTrackingBranch {
+			if err := ValidateOwnerGitUpstreamRef(spec.Upstream); err != nil {
+				return plan, err
+			}
+		}
+	}
+	argv, err := BuildOwnerWorktreeAddArgv(spec, resolved)
+	if err != nil {
+		return plan, err
+	}
+	plan.Argv = argv
+	return plan, nil
+}
+
+// OwnerGitWorktreeListEntry is one worktree from `git worktree list --porcelain` (WS-03.02).
+type OwnerGitWorktreeListEntry struct {
+	Path     string
+	Branch   string
+	Head     string
+	Detached bool
+}
+
+// ParseOwnerGitWorktreeListPorcelain parses NUL- or newline-separated porcelain output.
+func ParseOwnerGitWorktreeListPorcelain(raw string) []OwnerGitWorktreeListEntry {
+	var entries []OwnerGitWorktreeListEntry
+	var cur OwnerGitWorktreeListEntry
+	has := false
+	flush := func() {
+		if has && strings.TrimSpace(cur.Path) != "" {
+			entries = append(entries, cur)
+		}
+		cur = OwnerGitWorktreeListEntry{}
+		has = false
+	}
+	separator := "\x00"
+	if !strings.Contains(raw, "\x00") {
+		separator = "\n"
+		raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	}
+	for _, token := range strings.Split(raw, separator) {
+		if token == "" {
+			flush()
+			continue
+		}
+		key, value, _ := strings.Cut(token, " ")
+		if key != "worktree" {
+			value = strings.TrimSpace(value)
+		}
+		switch key {
+		case "worktree":
+			if has && cur.Path != "" {
+				flush()
+			}
+			cur.Path = value
+			has = true
+		case "HEAD":
+			cur.Head = value
+		case "branch":
+			cur.Branch = strings.TrimPrefix(value, "refs/heads/")
+		case "detached":
+			cur.Detached = true
+		}
+	}
+	flush()
+	return entries
+}
+
+// OwnerBranchOccupancy reports whether a branch is already checked out.
+type OwnerBranchOccupancy struct {
+	Occupied     bool
+	WorktreePath string
+	Head         string
+}
+
+// FindOwnerBranchOccupancy locates an occupied branch in parsed worktree list output.
+func FindOwnerBranchOccupancy(branch string, entries []OwnerGitWorktreeListEntry) (OwnerBranchOccupancy, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return OwnerBranchOccupancy{}, errors.New("branch name is required")
+	}
+	if err := ValidateOwnerGitBranchName(branch); err != nil {
+		return OwnerBranchOccupancy{}, err
+	}
+	for _, e := range entries {
+		if e.Detached {
+			continue
+		}
+		if e.Branch == branch {
+			return OwnerBranchOccupancy{Occupied: true, WorktreePath: e.Path, Head: e.Head}, nil
+		}
+	}
+	return OwnerBranchOccupancy{}, nil
+}
+
+// OwnerWorktreeCreateBranchPolicy is occupancy resolution for a create request (WS-03.02).
+type OwnerWorktreeCreateBranchPolicy string
+
+const (
+	OwnerWorktreeCreatePolicyProceed                  OwnerWorktreeCreateBranchPolicy = "proceed"
+	OwnerWorktreeCreatePolicyUseExistingWorktree      OwnerWorktreeCreateBranchPolicy = "use_existing_worktree"
+	OwnerWorktreeCreatePolicyOccupiedRequiresExplicit OwnerWorktreeCreateBranchPolicy = "occupied_requires_explicit"
+)
+
+// OwnerWorktreeCreateOccupancyDecision captures branch occupancy before worktree add.
+type OwnerWorktreeCreateOccupancyDecision struct {
+	Policy    OwnerWorktreeCreateBranchPolicy
+	Occupancy OwnerBranchOccupancy
+}
+
+func sameOwnerWorktreePath(left, right string) bool {
+	left = filepath.Clean(strings.TrimSpace(left))
+	right = filepath.Clean(strings.TrimSpace(right))
+	return left == right
+}
+
+// DecideOwnerWorktreeCreateOccupancy resolves branch occupancy; never implies force checkout.
+func DecideOwnerWorktreeCreateOccupancy(spec OwnerWorktreeCreateSpec, entries []OwnerGitWorktreeListEntry) (OwnerWorktreeCreateOccupancyDecision, error) {
+	var decision OwnerWorktreeCreateOccupancyDecision
+	if err := spec.Validate(); err != nil {
+		return decision, err
+	}
+	switch spec.Mode {
+	case OwnerWorktreeCreateNewBranch, OwnerWorktreeCreateDetached:
+		decision.Policy = OwnerWorktreeCreatePolicyProceed
+		return decision, nil
+	case OwnerWorktreeCreateLocalBranch, OwnerWorktreeCreateTrackingBranch:
+		occ, err := FindOwnerBranchOccupancy(spec.Branch, entries)
+		if err != nil {
+			return decision, err
+		}
+		decision.Occupancy = occ
+		if !occ.Occupied {
+			decision.Policy = OwnerWorktreeCreatePolicyProceed
+			return decision, nil
+		}
+		if sameOwnerWorktreePath(spec.WorktreePath, occ.WorktreePath) {
+			decision.Policy = OwnerWorktreeCreatePolicyUseExistingWorktree
+			return decision, nil
+		}
+		decision.Policy = OwnerWorktreeCreatePolicyOccupiedRequiresExplicit
+		return decision, fmt.Errorf("branch %q is already checked out at %q; use existing workspace or choose new branch/detached mode", spec.Branch, occ.WorktreePath)
+	default:
+		return decision, fmt.Errorf("unknown worktree create mode: %q", spec.Mode)
+	}
 }
