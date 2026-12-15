@@ -1483,14 +1483,24 @@ function renderAgentQuestionnaire(session,item,record,box){
   cancelQuestions.disabled=sending;
   for(const b of commandButtons)b.disabled=submit.disabled||Boolean(b.commandInvalid?.());
  };
+ // A cached questionnaire row may survive a metadata refresh. Bind
+ // standing consent to the rendered revision; never silently upgrade it.
+ const reviewedRevision=session.revision,reviewedAutomationRevision=session.automation_revision||0;
  const send=async (cancelled,approval=null)=>{
   if(sending||agentActive!==session.id||agentSessionBusy(session.id)||(!cancelled&&!validateSize()))return;
+  if(approval&&typeof agentCurrentSession!=='undefined'&&agentCurrentSession?.id===session.id&&
+   (agentCurrentSession.revision!==reviewedRevision||(agentCurrentSession.automation_revision||0)!==reviewedAutomationRevision)){
+   error.textContent='Conversation or Automation settings changed. Review and confirm the standing approval again.';
+   try{await selectAgentSession(session.id);}catch{}
+   setAgentStatusNotice('Questionnaire: '+error.textContent);
+   return;
+  }
   sending=true;update();error.textContent='';
   const answers=cancelled?[]:currentAnswers();
   markAgentSessionBusy(session.id,true);agentStartProgressPoll(session.id);
   try{
    await agentApp.jsonFetch('/api/agent/sessions/'+encodeURIComponent(session.id)+'/tools/'+encodeURIComponent(item.call_id)+'/answer',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm_external:true,arguments_sha256:record.arguments_sha256,cancelled,answers,...(approval?{command_approval:approval,confirm_execution:true,expected_revision:session.revision,automation_revision:session.automation_revision||0}:{})})
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm_external:true,arguments_sha256:record.arguments_sha256,cancelled,answers,...(approval?{command_approval:approval,confirm_execution:true,expected_revision:reviewedRevision,automation_revision:reviewedAutomationRevision}:{})})
    });
    agentQuestionDrafts.delete(key);
    if(agentActive===session.id)await selectAgentSession(session.id);
@@ -3225,7 +3235,7 @@ function agentToolRenderVersion(item,records,outputs,session){
  const record=records.get(item.call_id);
  return ((item.name==='taskdeck_ask_user'||item.name==='taskdeck_database_permission')?'questionnaire:'+session.status+':':'patch:')+JSON.stringify(record||null)+':output:'+Boolean(outputs.get(item.call_id))+
   (record&&!record.feedback_sent?':feedback:'+agentFeedbackEnabled(session)+':'+JSON.stringify(session?.auto_feedback_diagnostic||null):'')+
-  (item.name==='taskdeck_database_permission'&&record?.status==='pending'?':review-revision:'+session.revision:'');
+  ((item.name==='taskdeck_database_permission'||item.name==='taskdeck_ask_user')&&record?.status==='pending'?':review-revision:'+session.revision+':automation-revision:'+(session.automation_revision||0):'');
 }
 // Auto-follow recent activity without stealing scroll when the user reads history.
 // Being at the bottom of an older page is not being at the end of the chat.
