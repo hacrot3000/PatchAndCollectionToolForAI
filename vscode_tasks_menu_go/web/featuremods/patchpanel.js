@@ -682,11 +682,7 @@ function installPatchPanel(){
   const pasteDialog=document.createElement('dialog');pasteDialog.className='task-patch-paste-dialog';
   pasteDialog.style.cssText='width:min(760px,94vw);max-height:90vh;overflow:auto;padding:18px;background:#17202b;color:#f5f6f8;border:1px solid #66758d;border-radius:9px;box-shadow:0 16px 50px #0009';
   const pasteTitle=document.createElement('h3');pasteTitle.textContent='Paste PATCH / COLLECTION text';
-  const pasteKindLabel=document.createElement('label');pasteKindLabel.textContent='Input format';
-  const pasteKind=document.createElement('select');pasteKind.setAttribute('aria-label','Paste input kind');
-  for(const [value,label] of [['patch-ops','PATCH · Compact OPS (recommended)'],['collect','COLLECT · JSON / Python JSON literal'],['patch-python','PATCH · Legacy manual Python']]){
-    const option=document.createElement('option');option.value=value;option.textContent=label;pasteKind.append(option);
-  }
+  const pasteKindStatus=document.createElement('p');pasteKindStatus.setAttribute('role','status');pasteKindStatus.style.margin='8px 0';
   const pasteNameLabel=document.createElement('label');pasteNameLabel.textContent='Short package name';
   const pasteName=document.createElement('input');pasteName.type='text';pasteName.placeholder='e.g. fix-connection';pasteName.maxLength=48;
   const pasteHelp=document.createElement('p');pasteHelp.style.opacity='.8';
@@ -697,19 +693,49 @@ function installPatchPanel(){
   const pasteCancel=document.createElement('button');pasteCancel.type='button';pasteCancel.textContent='Cancel';
   const pasteSubmit=document.createElement('button');pasteSubmit.type='button';pasteSubmit.textContent='Add to Queue';pasteSubmit.disabled=true;
   pasteButtons.append(pasteCancel,pasteSubmit);
-  for(const element of [pasteKindLabel,pasteKind,pasteNameLabel,pasteName])element.style.display='block';
-  pasteKind.style.marginBottom='8px';pasteName.style.marginBottom='8px';
-  pasteDialog.append(pasteTitle,pasteKindLabel,pasteKind,pasteNameLabel,pasteName,pasteHelp,pasteSource,pasteButtons);
+  for(const element of [pasteNameLabel,pasteName])element.style.display='block';
+  pasteName.style.marginBottom='8px';
+  pasteDialog.append(pasteTitle,pasteNameLabel,pasteName,pasteHelp,pasteSource,pasteKindStatus,pasteButtons);
   document.body.append(pasteDialog);
-  const updatePasteHelp=()=>{
-    pasteHelp.textContent=pasteKind.value==='collect'
-      ? "Paste one COLLECTION request JSON with project.key and project.id, or a Python COLLECT_REQUEST_JSON = r'''{...}''' literal. Python is NEVER executed for collection."
-      : pasteKind.value==='patch-ops'
-        ? 'Paste one JSON object with project:{key,id}, files:[{path,sha256,edits:[{old,new}]} or {path,create:"literal source"}]. Use observed SHA256. TaskDeck generates data-only OPS and queues it for review. No Python wrapper.'
-        : 'Legacy manual input only. Paste operator-authored Python with both identity headers. New AI patches use Compact OPS.';
+  // Detection is a local preview only. The server independently detects
+  // and validates the actual payload before publishing a queue package.
+  function detectPasteInputKind(input){
+    let text=String(input||'').replace(/^\uFEFF/,'').trim();
+    if(text.startsWith("```")&&text.endsWith("```")){
+      const newline=text.indexOf('\n');
+      if(newline>=0){
+        const inner=text.slice(newline+1,-3).trim();
+        if(!inner.includes("```"))text=inner;
+      }
+    }
+    if(text.startsWith('{')||text.startsWith('[')){
+      let obj;
+      try{obj=JSON.parse(text);}catch{return '';}
+      if(!obj||typeof obj!=='object'||Array.isArray(obj))return '';
+      const files=Object.prototype.hasOwnProperty.call(obj,'files');
+      const actions=Object.prototype.hasOwnProperty.call(obj,'actions');
+      if(files===actions)return '';
+      return files?'patch-ops':'collect';
+    }
+    if(/^\s*COLLECT_REQUEST_JSON\s*=/m.test(text))return 'collect';
+    if(/^\s*#\s*TASKDECK_PROJECT_KEY:\s*\S+\s*$/m.test(text)&&/^\s*#\s*TASKDECK_PROJECT_ID:\s*\S+\s*$/m.test(text))return 'patch-python';
+    return '';
+  }
+  const pasteFormatLabels={
+    'patch-ops':'PATCH · Compact OPS (recommended)',
+    'collect':'COLLECT · JSON / Python JSON literal',
+    'patch-python':'PATCH · Legacy manual Python'
   };
-  updatePasteHelp();pasteKind.onchange=updatePasteHelp;
-  pasteSource.oninput=()=>{pasteSubmit.disabled=!pasteSource.value.trim()||new TextEncoder().encode(pasteSource.value).length>8*1024*1024;};
+  pasteHelp.textContent='Paste one PATCH Compact OPS JSON, COLLECT JSON / Python JSON literal, or legacy manual Python with project identity headers. Format is detected automatically. Nothing runs until normal queue confirmation.';
+  const updatePasteDetection=()=>{
+    const text=pasteSource.value;
+    const oversized=new TextEncoder().encode(text).length>8*1024*1024;
+    const kind=oversized?'':detectPasteInputKind(text);
+    pasteKindStatus.textContent=oversized?'Input exceeds 8 MiB.':!text.trim()?'Detected format: —':kind?'Detected format: '+pasteFormatLabels[kind]:'Unrecognized or incomplete input format.';
+    pasteSubmit.disabled=uploadBusy||!kind;
+  };
+  pasteKindStatus.textContent='Detected format: —';
+  pasteSource.oninput=updatePasteDetection;
   pasteCancel.onclick=()=>pasteDialog.close();
   let uploadButton=null;
   let uploadBusy=false;
@@ -795,7 +821,7 @@ function installPatchPanel(){
       if(mode==='paste'){
         if(!patchUploadAllowed()){app.showError(new Error('Patch upload requires patch.run permission'));return;}
         if(runningMode){app.showError(new Error('Finish the current PATCH/COLLECT run before pasting new input'));return;}
-        pasteDialog.showModal();pasteSource.focus();return;
+        updatePasteDetection();pasteDialog.showModal();pasteSource.focus();return;
       }
       if(mode==='ai-pack'){prepareAIPack(button).catch(app.showError);return;}
       if(mode==='nim-gateway'){openNimGateway().catch(app.showError);return;}
@@ -813,12 +839,9 @@ function installPatchPanel(){
       const file=textual[0];
       if(file.size>8*1024*1024){app.showError(new Error('Text inputs must be under 8 MiB'));return;}
       file.text().then(text=>{
-        let obj;try{obj=JSON.parse(text);}catch{}
-        pasteKind.value=obj&&Array.isArray(obj.files)?'patch-ops':obj&&Array.isArray(obj.actions)?'collect':/\\.json$/i.test(file.name)?'collect':'patch-python';
         pasteName.value=file.name.replace(/\\.(txt|json)$/i,'');
         pasteSource.value=text;
-        updatePasteHelp();
-        pasteSource.dispatchEvent(new Event('input'));
+        updatePasteDetection();
         pasteDialog.showModal();
       }).catch(app.showError);
       return;
@@ -930,7 +953,7 @@ function installPatchPanel(){
     try{
       const response=await app.fetchWithLease('/api/patch/paste',{
         method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
-        body:JSON.stringify({kind:pasteKind.value,name:pasteName.value,text:pasteSource.value})
+        body:JSON.stringify({kind:'auto',name:pasteName.value,text:pasteSource.value})
       });
       if(!response.ok)throw new Error((await response.text()).trim()||response.statusText);
       const result=await response.json();
@@ -942,7 +965,7 @@ function installPatchPanel(){
       return result;
     }finally{
       uploadBusy=false;
-      pasteSubmit.disabled=!pasteSource.value.trim();
+      updatePasteDetection();
     }
   }
   pasteSubmit.onclick=()=>queuePastedText().catch(app.showError);
