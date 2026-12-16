@@ -523,12 +523,35 @@ function unsplitView(view){
   }
   pruneRootList();saveState();app.activateView(id);setTimeout(syncForActive,0);updateButtons();
 }
+// Read the clicked pane's metadata, never the active tab or display title.
+// Use the existing session creation API and its SSH profile authorization.
+async function openSplitSession(view){
+  const meta=view?.meta;
+  if(!meta?.id||view.closed||app.views.get(meta.id)!==view)throw new Error('The source tab is no longer available');
+  const target=String(meta.target_type||'').toLowerCase();
+  const profileID=String(meta.target_profile_id||'').trim();
+  if(target==='ssh'||profileID){
+    if(!profileID)throw new Error('Cannot split SSH tab: its SSH profile is unavailable');
+    if(app.sharedMode&&!app.hasPermission?.('ssh.use'))throw new Error('SSH connection permission is required');
+    const created=await app.jsonFetch('/api/sessions',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({kind:'terminal',ssh_profile_id:profileID})
+    });
+    if(!created?.id)throw new Error('SSH session creation returned no ID');
+    return app.materializeSession(created,true);
+  }
+  if(target&&target!=='local')throw new Error('Split is unavailable for this session target');
+  return app.startTerminal();
+}
+
 async function splitFrom(view,orientation){
   if(!splitSupported)return;
-  const before=new Set(app.views.keys());
-  await app.startTerminal();
-  const created=[...app.views.keys()].find(id=>!before.has(id));
-  if(!created)throw new Error('Could not create a new terminal for the split');
+  const newView=await openSplitSession(view);
+  const created=newView?.meta?.id;
+  if(!created||!app.views.has(created)||created===view.meta.id)throw new Error('Could not create a new terminal for the split');
+  // If the source closed while the connection opened, keep the new session
+  // as a normal tab rather than leaving a missing leaf in the layout.
+  if(view.closed||app.views.get(view.meta.id)!==view)return;
   splitLeaf(view.meta.id,created,orientation,0.5);
   saveState();app.activateView(created);
   setTimeout(()=>{syncForActive();app.views.get(created)?.term.focus();},0);
