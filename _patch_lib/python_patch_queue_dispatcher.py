@@ -5229,7 +5229,7 @@ def protocol_history_prompt_contract(root: Path) -> dict[str, object]:
                 "age_policy": "remove_unpinned_older_than_days",
                 "min_days": 1,
                 "max_days": 3650,
-                "day_options": [7, 14, 30, 60, 90, 180, 365],
+                "day_options": [1, 7, 14, 30, 60, 90, 180, 365],
             },
         },
     }
