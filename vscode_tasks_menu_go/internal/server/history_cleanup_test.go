@@ -12,7 +12,7 @@ import (
 func historyCleanupState() session.ProtocolState {
 	return session.ProtocolState{
 		Available:true, Enabled:true, CommandsEnabled:true,
-		Prompt: json.RawMessage(`{"protocol":"taskdeck.patch","version":1,"type":"prompt","prompt_id":"p1","prompt_kind":"history_action","actions":["detail","cleanup"],"runs":[{"run_id":"run-1","actions":["detail"]}],"constraints":{"destructive_actions":["cleanup"],"cleanup":{"pinned":1,"age_policy":"remove_unpinned_older_than_days","min_days":1,"max_days":3650,"day_options":[7,14,30,60,90,180,365]}}}`),
+		Prompt: json.RawMessage(`{"protocol":"taskdeck.patch","version":1,"type":"prompt","prompt_id":"p1","prompt_kind":"history_action","actions":["detail","cleanup"],"runs":[{"run_id":"run-1","actions":["detail"]}],"constraints":{"destructive_actions":["cleanup"],"cleanup":{"pinned":1,"age_policy":"remove_unpinned_older_than_days","min_days":1,"max_days":3650,"day_options":[1,7,14,30,60,90,180,365]}}}`),
 	}
 }
 
