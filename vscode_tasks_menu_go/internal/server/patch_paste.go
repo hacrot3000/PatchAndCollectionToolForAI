@@ -48,6 +48,35 @@ func unwrapPasteFence(input string) string {
 	return inner
 }
 
+// Detect only the three public manual paste formats. Explicit internal
+// callers keep their existing kind, including compiler-bound UCE packages.
+// Never fall back to executable Python when JSON or COLLECT is malformed.
+func detectPatchPasteKind(input string) (string, error) {
+ text := unwrapPasteFence(input)
+ if strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
+  var object map[string]json.RawMessage
+  if err := json.Unmarshal([]byte(text), &object); err != nil || object == nil {
+   return "", fmt.Errorf("paste requires one valid JSON object")
+  }
+  _, files := object["files"]
+  _, actions := object["actions"]
+  if files && actions {
+   return "", fmt.Errorf("ambiguous paste: JSON contains both files and actions")
+  }
+  if files { return "patch-ops", nil }
+  if actions { return "collect", nil }
+  return "", fmt.Errorf("unrecognized JSON paste: expected files (PATCH) or actions (COLLECT)")
+ }
+ if regexp.MustCompile(`(?m)^\s*COLLECT_REQUEST_JSON\s*=`).MatchString(text) {
+  return "collect", nil
+ }
+ if regexp.MustCompile(`(?m)^\s*#\s*TASKDECK_PROJECT_KEY:\s*\S+\s*$`).MatchString(text) &&
+    regexp.MustCompile(`(?m)^\s*#\s*TASKDECK_PROJECT_ID:\s*\S+\s*$`).MatchString(text) {
+  return "patch-python", nil
+ }
+ return "", fmt.Errorf("unrecognized paste: expected Compact OPS JSON, COLLECT JSON/literal, or legacy Python with both project identity headers")
+}
+
 func patchPasteSlug(value string) string {
 	value = patchPasteSlugRE.ReplaceAllString(strings.TrimSpace(value), "-")
 	value = strings.Trim(value, "-_")
@@ -287,6 +316,14 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 	if !utf8.ValidString(request.Text) || len(request.Text) == 0 || len(request.Text) > maxPatchPasteBytes {
 		http.Error(w, "paste must contain valid UTF-8 text within 8 MiB", http.StatusBadRequest)
 		return
+	}
+	if request.Kind == "" || request.Kind == "auto" {
+		kind, err := detectPatchPasteKind(request.Text)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		request.Kind = kind
 	}
 	identity, err := patchtool.EnsureProjectIdentity(s.Workspace)
 	if err != nil {
