@@ -1587,7 +1587,7 @@ function installPatchPanel(){
     const maxDays=Number(cleanup.max_days);
     if(!Number.isInteger(minDays)||!Number.isInteger(maxDays)||minDays<1||maxDays<minDays)return null;
     const advertised=Array.isArray(cleanup.day_options)?cleanup.day_options.map(Number):[];
-    const dayOptions=[...new Set(advertised.filter(value=>Number.isInteger(value)&&value>=minDays&&value<=maxDays))];
+    const dayOptions=[...new Set([...(minDays===1?[1]:[]),...advertised.filter(value=>Number.isInteger(value)&&value>=minDays&&value<=maxDays)])];
     if(!dayOptions.length)dayOptions.push(Math.min(maxDays,Math.max(minDays,30)));
     return {
       agePolicy:String(cleanup.age_policy),
@@ -1747,7 +1747,7 @@ function installPatchPanel(){
     latestHistoryCleanupPreview=null;
     historyCleanupCandidates.replaceChildren();
     historyCleanupDelete.hidden=true;
-    historyCleanupSummary.textContent='Finding unpinned History older than '+olderThanDays+' days…';
+    historyCleanupSummary.textContent='Finding unpinned History older than '+olderThanDays+' day'+(olderThanDays===1?'':'s')+'…';
     renderHistoryCleanupCapability(prompt);
     renderHistoryRuns();
     try{
