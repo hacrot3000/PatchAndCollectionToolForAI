@@ -1988,12 +1988,17 @@ func TestPatchPanelTextOnlyAIWorkflowUI(t *testing.T) {
  raw,err:=webassets.Files.ReadFile("featuremods/patchpanel.js")
  if err!=nil{t.Fatal(err)}
  js:=string(raw)
+ if strings.Contains(js,"const pasteKind=document.createElement('select')")||strings.Contains(js,"kind:pasteKind.value"){t.Fatal("manual paste format selector is still active")}
  for _,part:=range []string{
   "['paste','Paste text'",
   "const pasteDialog=document.createElement('dialog')",
-  "['patch-ops','PATCH · Compact OPS (recommended)']",
-  "['patch-python','PATCH · Legacy manual Python']",
-  "['collect','COLLECT · JSON / Python JSON literal']",
+  "function detectPasteInputKind(input)",
+  "'patch-ops':'PATCH · Compact OPS (recommended)'",
+  "'patch-python':'PATCH · Legacy manual Python'",
+  "'collect':'COLLECT · JSON / Python JSON literal'",
+  "pasteSource.oninput=updatePasteDetection",
+  "kind:'auto',name:pasteName.value",
+  "Detected format: ",
   "async function queuePastedText()",
   "'/api/patch/paste'",
   "await refreshPatchQueueAfterUpload()",
