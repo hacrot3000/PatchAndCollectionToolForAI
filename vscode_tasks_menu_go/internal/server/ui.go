@@ -485,7 +485,7 @@ async function startTerminal(cwd=''){
   if(cwd)payload.cwd=cwd;
   const meta=await jsonFetch('/api/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   markFreshTerminal(meta);
-  hidden.delete(meta.id);attach(meta,true);
+  hidden.delete(meta.id);return attach(meta,true);
 }
 
 // Only new local shells started by this browser are eligible for automatic
