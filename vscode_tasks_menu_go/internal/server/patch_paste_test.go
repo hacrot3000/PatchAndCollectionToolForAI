@@ -129,3 +129,39 @@ func TestPatchPasteCompactOPSQueuesDataOnlyWithExactGuards(t *testing.T){
   if res:=postPatchPaste(t,server,"patch-ops","bad",bad);res.Code!=400{t.Fatal("unsafe input accepted",res.Code,res.Body.String())}
  }
 }
+
+func TestPatchPasteAutoDetectQueuesOnlyRecognizedFormats(t *testing.T) {
+ root:=t.TempDir()
+ s:=&Server{Workspace:root}
+ id,err:=patchtool.EnsureProjectIdentity(root)
+ if err!=nil{t.Fatal(err)}
+ collect:=fmt.Sprintf(`{"project":{"key":%q,"id":%q},"actions":[{"type":"file","path":"a.txt"}]}`,id.Key,id.ID)
+ ops:=fmt.Sprintf(`{"project":{"key":%q,"id":%q},"files":[{"path":"a.txt","create":"new"}]}`,id.Key,id.ID)
+ python:=fmt.Sprintf("# TASKDECK_PROJECT_KEY: %s\n# TASKDECK_PROJECT_ID: %s\nprint('manual')\n",id.Key,id.ID)
+ for _,tc:=range []struct{name,source,want string}{
+  {"ops",ops,"PATCH_TOOL_OPS.json"},
+  {"fenced ops","\ufeff  ```json\n"+ops+"\n```","PATCH_TOOL_OPS.json"},
+  {"collect",collect,"CODE_COLLECTION_REQUEST_auto.json"},
+  {"literal",python+"\nCOLLECT_REQUEST_JSON = r'''"+collect+"'''","CODE_COLLECTION_REQUEST_auto.json"},
+  {"python",python,"entrypoint.py"},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   files:=openQueuedPaste(t,root,postPatchPaste(t,s,"auto","auto",tc.source))
+   if len(files[tc.want])==0{t.Fatalf("expected package member %q",tc.want)}
+   if tc.want!="entrypoint.py"&&len(files["entrypoint.py"])!=0{t.Fatal("data-only input became executable Python")}
+  })
+ }
+ for _,bad:=range []string{
+  "print('unrecognized')", "{}", "[]",
+  `{"files":[],"actions":[]}`,
+  `{"files":[}`,
+  "COLLECT_REQUEST_JSON = invalid\n"+python,
+  strings.Replace(ops,id.ID,"wrong-project",1),
+  strings.Replace(collect,id.ID,"wrong-project",1),
+ }{
+  if res:=postPatchPaste(t,s,"auto","bad",bad);res.Code!=http.StatusBadRequest{t.Fatalf("invalid auto input accepted: %d",res.Code)}
+ }
+ entries,err:=os.ReadDir(filepath.Join(root,"patchs"))
+ if err!=nil||len(entries)!=5{t.Fatalf("unexpected queue writes: %d %v",len(entries),err)}
+ if _,err=os.Stat(filepath.Join(root,"a.txt"));!os.IsNotExist(err){t.Fatal("paste modified source")}
+}
