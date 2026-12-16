@@ -16,6 +16,14 @@ func historyCleanupState() session.ProtocolState {
 	}
 }
 
+func TestBuildPatchHistoryCleanupOneDay(t *testing.T) {
+ command, _, err := buildPatchHistoryCleanupCommand(historyCleanupState(), patchHistoryCleanupRequest{PromptID:"p1",OlderThanDays:1})
+ if err != nil { t.Fatal(err) }
+ var wire struct { Payload struct { OlderThanDays int `json:"older_than_days"` } `json:"payload"` }
+ if err := json.Unmarshal(command,&wire); err != nil {t.Fatal(err)}
+ if wire.Payload.OlderThanDays != 1 {t.Fatal("one-day cleanup age not preserved")}
+}
+
 func TestBuildPatchHistoryCleanupPreviewIsPromptBoundAndListFree(t *testing.T) {
 	command, cleanupID, err := buildPatchHistoryCleanupCommand(
 		historyCleanupState(),
