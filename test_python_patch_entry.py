@@ -334,7 +334,7 @@ class HistoryCleanupProtocolTests(unittest.TestCase):
         self.assertEqual(cleanup["age_policy"], "remove_unpinned_older_than_days")
         self.assertEqual(cleanup["min_days"], 1)
         self.assertEqual(cleanup["max_days"], 3650)
-        self.assertEqual(cleanup["day_options"], [7, 14, 30, 60, 90, 180, 365])
+        self.assertEqual(cleanup["day_options"], [1, 7, 14, 30, 60, 90, 180, 365])
         self.assertNotIn("cleanup", prompt["runs"][0]["actions"])
 
 
