@@ -81,3 +81,62 @@ test('merge no longer detaches a target; Move remains leaf-specific',()=>{
  assert.doesNotMatch(body,/detachTerminal|splitLeaf/);
  assert.match(source,/const extracted=extractLeaf\(sourceRoot,sourceID\)/);
 });
+
+function splitLaunchFixture(meta,{denySSH=false,failSSH=false,closeSource=false}={}){
+ const view={meta:{id:'source',...meta}};
+ const unrelated={meta:{id:'unrelated',kind:'terminal',target_type:'ssh',target_profile_id:'other-server'}};
+ const views=new Map([['source',view],['unrelated',unrelated]]);
+ const calls=[],splits=[];
+ const app={
+  views,active:'unrelated',sharedMode:denySSH,hasPermission:()=>!denySSH,
+  async jsonFetch(path,options){
+   calls.push([path,JSON.parse(options.body)]);
+   if(failSSH)throw new Error('profile unavailable');
+   views.set('concurrent',{meta:{id:'concurrent'}});
+   if(closeSource)views.delete('source');
+   return {id:'new-ssh',kind:'terminal',target_type:'ssh',target_profile_id:meta.target_profile_id};
+  },
+  materializeSession(meta){const result={meta};views.set(meta.id,result);return result;},
+  async startTerminal(){
+   calls.push(['local']);
+   views.set('concurrent',{meta:{id:'concurrent'}});
+   const result={meta:{id:'new-local',kind:'terminal',target_type:'local'}};
+   views.set(result.meta.id,result);return result;
+  },
+  activateView(){},
+ };
+ const ctx=vm.createContext({app,splitSupported:true,splitLeaf:(...args)=>splits.push(args),saveState(){},setTimeout(){},syncForActive(){}});
+ vm.runInContext(section('async function openSplitSession(view)','function viewsInTabOrder()')+'\nglobalThis.launch=splitFrom;',ctx);
+ return {run:(orientation)=>ctx.launch(view,orientation),calls,splits};
+}
+test('split SSH uses clicked profile, not active tab, for both orientations',async()=>{
+ for(const orientation of ['vertical','horizontal']){
+  const f=splitLaunchFixture({kind:'terminal',target_type:'ssh',target_profile_id:'server-A'});
+  await f.run(orientation);
+  assert.deepEqual(f.calls,[['/api/sessions',{kind:'terminal',ssh_profile_id:'server-A'}]]);
+  assert.deepEqual(f.splits,[['source','new-ssh',orientation,0.5]]);
+ }
+});
+test('split local terminal stays local and uses exact returned session ID',async()=>{
+ const f=splitLaunchFixture({kind:'terminal',target_type:'local'});
+ await f.run('horizontal');
+ assert.deepEqual(f.calls,[['local']]);
+ assert.deepEqual(f.splits,[['source','new-local','horizontal',0.5]]);
+});
+test('missing or unavailable SSH profile never silently falls back to local',async()=>{
+ const missing=splitLaunchFixture({kind:'terminal',target_type:'ssh'});
+ await assert.rejects(missing.run('vertical'),/profile is unavailable/);
+ assert.deepEqual(missing.calls,[]);
+ const denied=splitLaunchFixture({kind:'terminal',target_type:'ssh',target_profile_id:'server-A'},{denySSH:true});
+ await assert.rejects(denied.run('vertical'),/permission/);
+ assert.deepEqual(denied.calls,[]);
+ const unavailable=splitLaunchFixture({kind:'terminal',target_type:'ssh',target_profile_id:'server-A'},{failSSH:true});
+ await assert.rejects(unavailable.run('horizontal'),/profile unavailable/);
+ assert.equal(unavailable.calls.length,1);
+ assert.deepEqual(unavailable.splits,[]);
+});
+test('closing source during SSH creation leaves the new tab outside the split tree',async()=>{
+ const f=splitLaunchFixture({kind:'terminal',target_type:'ssh',target_profile_id:'server-A'},{closeSource:true});
+ await f.run('vertical');
+ assert.deepEqual(f.splits,[]);
+});
