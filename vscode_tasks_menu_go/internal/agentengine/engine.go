@@ -5,6 +5,7 @@ import (
  "context"
  "errors"
  "fmt"
+ "sort"
  "sync"
 )
 
@@ -88,3 +89,10 @@ func (r *Registry) Enable(id EngineID, enabled bool) error { r.mu.Lock();defer r
 // Resolve returns nil,nil only for the legacy Native path. Disabled or unknown
 // external engines cannot silently fall back to Native.
 func (r *Registry) Resolve(id EngineID)(Engine,error) { id=NormalizeID(id);if id==NativeEngine{return nil,nil};r.mu.RLock();defer r.mu.RUnlock();e,ok:=r.entries[id];if !ok{return nil,ErrUnknownEngine};if !r.enabled[id]{return nil,ErrDisabled};return e,nil }
+
+// Registration is administrative metadata only. Listing engines never probes
+// or launches an external runtime.
+type Registration struct { ID EngineID `json:"id"`; Enabled bool `json:"enabled"` }
+func(r *Registry) Registrations()[]Registration{
+ out:=[]Registration{{ID:NativeEngine,Enabled:true}};if r==nil{return out};r.mu.RLock();defer r.mu.RUnlock();for id:=range r.entries{out=append(out,Registration{ID:id,Enabled:r.enabled[id]})};sort.Slice(out[1:],func(i,j int)bool{return out[i+1].ID<out[j+1].ID});return out
+}

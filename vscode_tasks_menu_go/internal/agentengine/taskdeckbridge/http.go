@@ -1,0 +1,59 @@
+// Package taskdeckbridge provides additive external-agent HTTP seams. The host
+// must supply authoritative authorization and scope; the browser cannot do so.
+package taskdeckbridge
+
+import (
+ "encoding/json"
+ "errors"
+ "io"
+ "net/http"
+ "os"
+ "regexp"
+ "strings"
+
+ "bletonfc/vscode_tasks_menu/internal/agentengine"
+)
+
+const ExternalPrefix = "/api/agent/external/conversations/"
+const maxBody = 512 << 10
+var externalID = regexp.MustCompile(`^ext_[A-Za-z0-9_-]{16,96}$`)
+
+// ResolveScope must use authenticated principal/project, current policy and
+// credential generations, and a verified workspace lease. For existing
+// conversations it must enforce owner access before returning the scope.
+// It must never accept a caller-selected owner, path or runtime ID.
+type ResolveScope func(*http.Request,string,agentengine.Action)(agentengine.Scope,error)
+
+type API struct {
+ Enabled bool // host-admin startup admission, not a project/browser setting
+ Registry *agentengine.Registry
+ Bindings *agentengine.BindingStore
+ Scope ResolveScope
+}
+type EngineOption struct { ID agentengine.EngineID `json:"id"`; Enabled bool `json:"enabled"`; Diagnostic string `json:"diagnostic,omitempty"` }
+func(a *API) available()bool{return a!=nil&&a.Enabled&&a.Registry!=nil&&a.Bindings!=nil&&a.Scope!=nil}
+// Discovery is safe even when the binary is absent. It performs no probe.
+func(a *API) Discovery(blocked bool)[]EngineOption{
+ out:=[]EngineOption{{ID:agentengine.NativeEngine,Enabled:true}};seenOpenCode:=false
+ if a!=nil&&a.Registry!=nil{for _,r:=range a.Registry.Registrations(){if r.ID==agentengine.NativeEngine{continue};if r.ID==agentengine.OpenCodeEngine{seenOpenCode=true};item:=EngineOption{ID:r.ID,Enabled:r.Enabled&&a.available()&&!blocked};if !item.Enabled{item.Diagnostic="external engine unavailable or disabled by host policy"};out=append(out,item)}}
+ if !seenOpenCode{out=append(out,EngineOption{ID:agentengine.OpenCodeEngine,Diagnostic:"OpenCode runtime integration not enabled"})};return out
+}
+func write(w http.ResponseWriter,status int,v any){w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(v)}
+func fail(w http.ResponseWriter,status int,code string){write(w,status,map[string]string{"error":code})}
+func engineFailure(w http.ResponseWriter,e error){switch{case errors.Is(e,agentengine.ErrDisabled):fail(w,503,"engine_disabled");case errors.Is(e,agentengine.ErrScope),errors.Is(e,os.ErrNotExist):fail(w,404,"conversation_unavailable");case errors.Is(e,agentengine.ErrConflict):fail(w,409,"engine_binding_conflict");case errors.Is(e,agentengine.ErrUnsupported):fail(w,422,"capability_unsupported");case errors.Is(e,agentengine.ErrUnknownEngine):fail(w,400,"unknown_engine");default:fail(w,409,"engine_operation_unresolved")}}
+func decode(w http.ResponseWriter,r *http.Request,out any)bool{r.Body=http.MaxBytesReader(w,r.Body,maxBody);d:=json.NewDecoder(r.Body);d.DisallowUnknownFields();if e:=d.Decode(out);e!=nil{fail(w,400,"invalid_request");return false};var extra any;if e:=d.Decode(&extra);e!=io.EOF{fail(w,400,"invalid_request");return false};return true}
+
+// ServeHTTP uses a distinct namespace; no request is ever rerouted to legacy
+// Native handlers. SessionRef and Scope remain server-private.
+func(a *API) ServeHTTP(w http.ResponseWriter,r *http.Request){
+ if !a.available(){fail(w,503,"external_engine_disabled");return};if !strings.HasPrefix(r.URL.Path,ExternalPrefix){fail(w,404,"not_found");return};parts:=strings.Split(strings.TrimPrefix(r.URL.Path,ExternalPrefix),"/");if len(parts)<1||len(parts)>2||!externalID.MatchString(parts[0]){fail(w,404,"not_found");return};id:=parts[0];action:=agentengine.ActionObserve
+ if len(parts)==1&&r.Method==http.MethodPost{action=agentengine.ActionCreate}else if len(parts)==1&&r.Method==http.MethodGet{action=agentengine.ActionObserve}else if len(parts)==2&&r.Method==http.MethodPost{switch parts[1]{case "messages":action=agentengine.ActionSubmit;case "interrupt":action=agentengine.ActionInterrupt;default:fail(w,404,"not_found");return}}else{fail(w,405,"method_not_allowed");return}
+ scope,e:=a.Scope(r,id,action);if e!=nil||scope.Validate()!=nil{fail(w,404,"conversation_unavailable");return}
+ if action==agentengine.ActionCreate{var req struct{Engine agentengine.EngineID `json:"engine"`;Title string `json:"title"`};if !decode(w,r,&req){return};if req.Engine==""||req.Engine==agentengine.NativeEngine||len(req.Title)>512{fail(w,400,"invalid_external_engine");return};engine,e:=a.Registry.Resolve(req.Engine);if e!=nil||engine==nil{if e==nil{e=agentengine.ErrScope};engineFailure(w,e);return};if old,e:=a.Bindings.Get(scope,id);e==nil&&old.Ref.Engine!=req.Engine{fail(w,409,"engine_binding_conflict");return}else if e!=nil&&!errors.Is(e,os.ErrNotExist){engineFailure(w,e);return};ref,e:=engine.CreateSession(r.Context(),agentengine.SessionSpec{Scope:scope,ConversationID:id,Title:req.Title});if e!=nil{engineFailure(w,e);return};binding,e:=a.Bindings.Get(scope,id);if e!=nil||binding.Ref!=ref||ref.Engine!=req.Engine||ref.ConversationID!=id{fail(w,409,"engine_binding_unresolved");return};write(w,201,map[string]any{"id":id,"engine":ref.Engine});return}
+ binding,e:=a.Bindings.Get(scope,id);if e!=nil{engineFailure(w,e);return};engine,e:=a.Registry.Resolve(binding.Ref.Engine);if e!=nil||engine==nil{if e==nil{e=agentengine.ErrScope};engineFailure(w,e);return}
+ switch action{
+ case agentengine.ActionObserve:result,e:=engine.Snapshot(r.Context(),binding.Ref);if e!=nil{engineFailure(w,e);return};write(w,200,map[string]any{"id":id,"engine":binding.Ref.Engine,"snapshot":result})
+ case agentengine.ActionSubmit:var req struct{MessageID string `json:"message_id"`;Text string `json:"text"`};if !decode(w,r,&req){return};if req.MessageID==""||len(req.MessageID)>200||strings.TrimSpace(req.Text)==""{fail(w,400,"invalid_message");return};receipt,e:=engine.Submit(r.Context(),binding.Ref,agentengine.SubmitRequest{MessageID:req.MessageID,Text:req.Text});if e!=nil{if receipt.Certainty==agentengine.Unknown{write(w,409,map[string]string{"certainty":"unknown","error":"reconciliation_required"});return};engineFailure(w,e);return};write(w,202,map[string]any{"certainty":receipt.Certainty})
+ case agentengine.ActionInterrupt:if e:=engine.Interrupt(r.Context(),binding.Ref);e!=nil{engineFailure(w,e);return};write(w,202,map[string]string{"status":"interrupt_requested"})
+ }
+}

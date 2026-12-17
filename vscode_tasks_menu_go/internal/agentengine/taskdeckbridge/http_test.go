@@ -1,0 +1,23 @@
+package taskdeckbridge
+
+import(
+ "context"
+ "errors"
+ "net/http"
+ "net/http/httptest"
+ "os"
+ "strings"
+ "testing"
+
+ "bletonfc/vscode_tasks_menu/internal/agentengine"
+)
+type fakeEngine struct{agentengine.Engine;store *agentengine.BindingStore;creates,submits int;id agentengine.EngineID}
+func(f *fakeEngine)ID()agentengine.EngineID{return f.id}
+func(f *fakeEngine)CreateSession(_ context.Context,s agentengine.SessionSpec)(agentengine.SessionRef,error){f.creates++;ref:=agentengine.SessionRef{Engine:f.id,ExternalID:"private-session",RuntimeID:"private-runtime",RuntimeGeneration:1,Scope:s.Scope,ConversationID:s.ConversationID};return ref,f.store.Create(s.Scope,agentengine.Binding{SchemaVersion:1,ConversationID:s.ConversationID,Ref:ref})}
+func(f *fakeEngine)Submit(_ context.Context,_ agentengine.SessionRef,r agentengine.SubmitRequest)(agentengine.SubmitReceipt,error){f.submits++;if r.Text!="fresh"{return agentengine.SubmitReceipt{Certainty:agentengine.Unknown},errors.New("private error")};return agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:"private-message"},nil}
+func(f *fakeEngine)Snapshot(context.Context,agentengine.SessionRef)(agentengine.Snapshot,error){return agentengine.Snapshot{Status:agentengine.Idle},nil}
+func(f *fakeEngine)Interrupt(context.Context,agentengine.SessionRef)error{return nil}
+func fixture(t *testing.T)(*API,*fakeEngine){t.Helper();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)};store,e:=agentengine.NewBindingStore(root);if e!=nil{t.Fatal(e)};registry:=agentengine.NewRegistry();f:=&fakeEngine{store:store,id:"third"};if e=registry.Register(f);e!=nil{t.Fatal(e)};if e=registry.Enable(f.id,true);e!=nil{t.Fatal(e)};scope:=agentengine.Scope{ProjectID:"p",NativeUUID:"n",OwnerID:"o",WorkspaceID:"w",WorkspaceRoot:"/private-work",PolicyGeneration:"1",CredentialGeneration:"1"};return &API{Enabled:true,Registry:registry,Bindings:store,Scope:func(r *http.Request,_ string,_ agentengine.Action)(agentengine.Scope,error){if r.Header.Get("X-Fixture-Auth")!="owner"{return agentengine.Scope{},agentengine.ErrScope};return scope,nil}},f}
+func request(a *API,method,path,body,owner string)*httptest.ResponseRecorder{r:=httptest.NewRequest(method,path,strings.NewReader(body));r.Header.Set("X-Fixture-Auth",owner);w:=httptest.NewRecorder();a.ServeHTTP(w,r);return w}
+func TestDiscoveryDisabledDoesNotInitializeEngine(t *testing.T){var a *API;options:=a.Discovery(false);if len(options)!=2||options[0].ID!=agentengine.NativeEngine||!options[0].Enabled||options[1].Enabled{t.Fatal(options)};a,f:=fixture(t);if options=a.Discovery(true);len(options)!=3||options[1].Enabled||f.creates!=0{t.Fatal(options)};a.Enabled=false;if r:=request(a,"POST",ExternalPrefix+"ext_1234567890123456",`{"engine":"third"}`,"owner");r.Code!=503||f.creates!=0{t.Fatal(r.Code)}}
+func TestExternalAPIThirdEngineScopeAndNoInternalIdentifiers(t *testing.T){a,f:=fixture(t);p:=ExternalPrefix+"ext_1234567890123456";for _,body:=range []string{`{"engine":"third","owner":"other"}`,`{"engine":"taskdeck-native"}`,`{"engine":"third"} {}`}{if r:=request(a,"POST",p,body,"owner");r.Code!=400{t.Fatal(r.Code,r.Body)}};if r:=request(a,"POST",p,`{"engine":"third"}`,"other");r.Code!=404{t.Fatal(r.Code)};if r:=request(a,"POST",p,`{"engine":"third"}`,"owner");r.Code!=201||strings.Contains(r.Body.String(),"private"){t.Fatal(r.Code,r.Body)};if r:=request(a,"GET",p,"","other");r.Code!=404{t.Fatal(r.Code)};if r:=request(a,"POST",p+"/messages",`{"message_id":"1","text":"fresh"}`,"owner");r.Code!=202||strings.Contains(r.Body.String(),"private"){t.Fatal(r.Code,r.Body)};if r:=request(a,"POST",p+"/messages",`{"message_id":"2","text":"uncertain"}`,"owner");r.Code!=409||strings.Contains(r.Body.String(),"private error"){t.Fatal(r.Code,r.Body)};if f.creates!=1||f.submits!=2{t.Fatal(f.creates,f.submits)};if e:=a.Registry.Enable("third",false);e!=nil{t.Fatal(e)};if r:=request(a,"GET",p,"","owner");r.Code!=503{t.Fatal(r.Code)}}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat"
+	"bletonfc/vscode_tasks_menu/internal/agentengine/taskdeckbridge"
 	"bletonfc/vscode_tasks_menu/internal/agentrun"
 	"bletonfc/vscode_tasks_menu/internal/approval"
 	"bletonfc/vscode_tasks_menu/internal/config"
@@ -37,6 +38,8 @@ import (
 )
 
 type Server struct {
+	// External agents are opt-in through trusted startup composition. Nil keeps Native unchanged.
+	ExternalAgentAPI *taskdeckbridge.API
 	agentRunMu             sync.Mutex
 	agentRunCtx            context.Context
 	agentRunCancel         context.CancelFunc
@@ -228,6 +231,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/agent/runs/", s.agentRunItemAPI)
 	mux.HandleFunc("/api/agent/shares", s.agentConversationSharesAPI)
 	mux.HandleFunc("/api/agent/shares/", s.agentConversationSharesAPI)
+	mux.HandleFunc("/api/agent/engines", s.agentEnginesAPI)
+	mux.HandleFunc(taskdeckbridge.ExternalPrefix, s.agentExternalConversationAPI)
 	mux.HandleFunc("/api/agent/sessions", s.agentChatSessionsAPI)
 	mux.HandleFunc("/api/agent/sessions/", s.agentChatSessionItemAPI)
 	mux.HandleFunc("/api/ai/settings", s.aiSettingsAPI)

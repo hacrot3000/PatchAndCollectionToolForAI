@@ -172,6 +172,11 @@ func sharedSessionItemPath(path string) bool {
 func sharedRoutePermissions(r *http.Request) []string {
 	path := r.URL.Path
 	switch {
+	case path == "/api/agent/engines":
+		if r.Method == http.MethodGet {
+			return []string{identity.PermissionSettingsRead}
+		}
+		return nil
 	case path == "/api/agent/conversations":
 		if r.Method == http.MethodGet {
 			return []string{identity.PermissionSettingsRead}
