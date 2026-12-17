@@ -82,7 +82,8 @@ func validatePinnedDialect(p LocalExternalProfile, schema, report []byte) (v2.Se
   case "private-runtime-identity","session-location","fresh-prompt-queue","message-inbox-correlation",
        "snapshot-pagination","interrupt","selection-readback-default","sse-session-events",
        "terminal-history","terminal-interactions-and-lineage","terminal-no-deferred-dispatch",
-       "managed-config-no-external-effects","exclusive-runtime-dispatch":
+       "managed-config-no-external-effects","exclusive-runtime-dispatch",
+       "permission-once-reject","form-native-answer","selection-native-readback","selection-no-dispatch":
   default: return none,false,agentengine.ErrScope
   }
   if passed[check] { return none,false,agentengine.ErrScope }
@@ -190,4 +191,34 @@ func(d *pinnedExternalDialect) terminalEvidence()error{
  schema,e:=readPinnedDialectArtifact(p.DialectSchemaPath,p.DialectSchemaSHA256,8<<20);if e!=nil{return e}
  report,e:=readPinnedDialectArtifact(p.DialectReportPath,p.DialectReportSHA256,64<<10);if e!=nil{return e}
  return validateTerminalEvidence(p,schema,report)
+}
+
+func validateLocalControlEvidence(p LocalExternalProfile,schema,report []byte,capability string)error{
+ if e:=validateTerminalEvidence(p,schema,report);e!=nil{return e}
+ var evidence externalDialectReport
+ if json.Unmarshal(report,&evidence)!=nil{return agentengine.ErrScope}
+ checks:=map[string]bool{};for _,v:=range evidence.Passed{checks[v]=true}
+ var required []string;var routes [][2]string
+ switch capability{
+ case "permission":
+  required=[]string{"permission-once-reject"};routes=[][2]string{{"/api/session/{}/permission/{}/reply","post"}}
+ case "form":
+  required=[]string{"form-native-answer"};routes=[][2]string{{"/api/session/{}/form/{}/reply","post"}}
+ case "selection":
+  required=[]string{"selection-native-readback","selection-no-dispatch"};routes=[][2]string{{"/api/session/{}/model","post"},{"/api/session/{}/agent","post"}}
+ default:return agentengine.ErrUnsupported
+ }
+ for _,v:=range required{if !checks[v]{return agentengine.ErrDisabled}}
+ var doc struct{Paths map[string]map[string]json.RawMessage}
+ if json.Unmarshal(schema,&doc)!=nil{return agentengine.ErrScope}
+ normalized:=map[string]map[string]json.RawMessage{};for path,methods:=range doc.Paths{normalized[dialectRoute(path)]=methods}
+ for _,route:=range routes{var op map[string]json.RawMessage;if json.Unmarshal(normalized[route[0]][route[1]],&op)!=nil||len(op)==0{return agentengine.ErrDisabled}}
+ return nil
+}
+func(d *pinnedExternalDialect) controlEvidence(capability string)error{
+ if d==nil{return agentengine.ErrDisabled};p:=d.profile
+ if _,_,e:=d.load();e!=nil{return e}
+ schema,e:=readPinnedDialectArtifact(p.DialectSchemaPath,p.DialectSchemaSHA256,8<<20);if e!=nil{return e}
+ report,e:=readPinnedDialectArtifact(p.DialectReportPath,p.DialectReportSHA256,64<<10);if e!=nil{return e}
+ return validateLocalControlEvidence(p,schema,report,capability)
 }

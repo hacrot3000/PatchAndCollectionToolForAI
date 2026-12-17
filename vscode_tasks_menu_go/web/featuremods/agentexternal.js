@@ -79,7 +79,8 @@ function open({app,nativeCreate}){
    const card=el('section');card.append(el('strong',String(item.Title||item.Kind||'Pending interaction')));
    if(item.Kind==='permission'){
     for(const resource of (item.Resources||[]))card.append(el('p',String(resource)));
-    card.append(button('Allow once',async()=>{await client.permission(result.id,item.ID,item.Fingerprint,true);await refresh();}),button('Reject',async()=>{await client.permission(result.id,item.ID,item.Fingerprint,false);await refresh();}));
+    if(!item.Unsupported)card.append(button('Allow once',async()=>{await client.permission(result.id,item.ID,item.Fingerprint,true);await refresh();}));
+    card.append(button('Reject',async()=>{await client.permission(result.id,item.ID,item.Fingerprint,false);await refresh();}));
    }else if(item.Kind==='form'&&!item.Unsupported){
     const input=el('textarea');input.placeholder='JSON answer keyed by field';input.rows=3;
     for(const field of (item.Fields||[]))card.append(el('p',String(field.Key)+' ('+String(field.Type)+') '+String(field.Title||'')));

@@ -13,7 +13,8 @@ import (
 )
 
 // localExternalTerminal is restricted to the initial managed local profile
-// with no external capability bridges and no optional control policies.
+// with no external capability bridges. Built-in, evidence-gated local
+// controls are fenced by the same primary reservation.
 // The pinned host attestation must establish native terminal means no
 // deferred dispatch. Kernel no-descendant observation alone is insufficient.
 // A future MCP-enabled profile requires its own durable effect receipt fence.

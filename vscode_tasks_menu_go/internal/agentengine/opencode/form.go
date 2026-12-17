@@ -16,6 +16,9 @@ type FormPolicy interface {
  VerifyForms(context.Context,agentengine.Scope,runtimehost.Runtime)error
  AuthorizeForm(context.Context,agentengine.SessionRef,v2.Form,map[string]json.RawMessage)error
 }
+type FormProjectionPolicy interface{
+ ReviewForm(context.Context,agentengine.SessionRef,v2.Form)error
+}
 var _ agentengine.FormResponder=(*Adapter)(nil)
 func(a *Adapter) formEnabled(ctx context.Context,s agentengine.Scope,r runtimehost.Runtime)bool{return a.Forms!=nil&&a.Forms.VerifyForms(ctx,s,r)==nil}
 // Project only supported controls. Hidden/conditional/external fields require
@@ -31,7 +34,7 @@ func validateAnswer(form agentengine.Interaction,answer map[string]json.RawMessa
  for k,raw:=range answer{f,ok:=fields[k];if !ok||len(raw)>32768{return agentengine.ErrScope};raw=bytes.TrimSpace(raw);if len(raw)==0||string(raw)=="null"{return agentengine.ErrScope};allowed:=func(v string)bool{if len(f.Options)==0||f.Custom{return true};for _,opt:=range f.Options{if opt.Value==v{return true}};return false};switch f.Type{case "string":var v string;if raw[0]!='"'||json.Unmarshal(raw,&v)!=nil||!allowed(v){return agentengine.ErrScope};case "boolean":if string(raw)!="true"&&string(raw)!="false"{return agentengine.ErrScope};case "integer":if _,e:=strconv.ParseInt(string(raw),10,64);e!=nil{return agentengine.ErrScope};case "number":if !json.Valid(raw)||(raw[0]!='-'&&(raw[0]<'0'||raw[0]>'9')){return agentengine.ErrScope};if _,e:=strconv.ParseFloat(string(raw),64);e!=nil{return agentengine.ErrScope};case "multiselect":var vals []string;if raw[0]!='['||json.Unmarshal(raw,&vals)!=nil||len(vals)>100{return agentengine.ErrScope};seen:=map[string]bool{};for _,v:=range vals{if !allowed(v)||seen[v]{return agentengine.ErrScope};seen[v]=true};default:return agentengine.ErrUnsupported}}
  payload,e:=json.Marshal(answer);if e!=nil||len(payload)>128<<10{return agentengine.ErrScope};return nil
 }
-func(a *Adapter) pendingForms(ctx context.Context,ref agentengine.SessionRef,c *v2.Client,loc v2.SessionLocation)([]agentengine.Interaction,error){forms,e:=c.Forms(ctx,ref.ExternalID,loc);if e!=nil{return nil,e};out:=make([]agentengine.Interaction,0,len(forms));for _,f:=range forms{item,e:=projectForm(f);if e!=nil{return nil,e};out=append(out,item)};return out,nil}
+func(a *Adapter) pendingForms(ctx context.Context,ref agentengine.SessionRef,c *v2.Client,loc v2.SessionLocation)([]agentengine.Interaction,error){forms,e:=c.Forms(ctx,ref.ExternalID,loc);if e!=nil{return nil,e};out:=make([]agentengine.Interaction,0,len(forms));for _,f:=range forms{item,e:=projectForm(f);if e!=nil{return nil,e};if policy,ok:=a.Forms.(FormProjectionPolicy);ok{if e:=policy.ReviewForm(ctx,ref,f);e!=nil{item.Title="Restricted form";item.Fields=nil;item.Unsupported=true}};out=append(out,item)};return out,nil}
 func(a *Adapter) ReplyForm(ctx context.Context,ref agentengine.SessionRef,d agentengine.FormAnswer)error{
  r,loc,_,e:=a.resolve(ctx,ref,agentengine.ActionForm);if e!=nil{return e};if !a.formEnabled(ctx,ref.Scope,r){return agentengine.ErrUnsupported};if !strings.HasPrefix(d.FormID,"frm_")||len(d.FormID)>128||len(d.Fingerprint)!=64{return agentengine.ErrScope}
  find:=func()(v2.Form,error){forms,e:=r.Client.Forms(ctx,ref.ExternalID,loc);if e!=nil{return v2.Form{},e};for _,f:=range forms{if f.ID!=d.FormID{continue};view,e:=projectForm(f);if e!=nil{return v2.Form{},e};if view.Fingerprint!=d.Fingerprint{return v2.Form{},agentengine.ErrConflict};if e=validateAnswer(view,d.Answer);e!=nil{return v2.Form{},e};return f,nil};return v2.Form{},agentengine.ErrConflict}

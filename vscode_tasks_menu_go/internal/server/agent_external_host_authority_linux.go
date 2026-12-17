@@ -50,6 +50,8 @@ type LocalExternalProfile struct {
  // Optional, explicitly pinned administrator evidence for the V2 dialect.
  DialectSchemaPath, DialectSchemaSHA256, DialectReportPath, DialectReportSHA256 string
  ContextLimits map[string]int
+ // Optional controls are administrator-owned and included in the profile pin.
+ Controls LocalExternalControls
 }
 
 type LocalExternalAuthority struct {
