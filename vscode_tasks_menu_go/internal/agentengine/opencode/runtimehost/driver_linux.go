@@ -62,6 +62,7 @@ type LinuxDriver struct {
  Private *LaunchJournal // server-only directory, not runtime layout or workspace
  Boundary LaunchBoundary
  Cgroups *CgroupManager // optional independently enforced process/resource fence
+ Identities *IdentityPool // required for curated root mode
 }
 var _ Driver = (*LinuxDriver)(nil)
 
@@ -77,7 +78,7 @@ func(d *LinuxDriver) plan(ctx context.Context,i LaunchIntent,l Layout)(LaunchPla
  if _,e=VerifyExecutable(p.Launcher,p.LauncherSHA256);e!=nil{return LaunchPlan{},"",ErrBoundary};st,e:=os.Stat(p.Launcher);if e!=nil||st.Mode()&(os.ModeSetuid|os.ModeSetgid)!=0{return LaunchPlan{},"",ErrBoundary}
  if p.Network!=(netns.Ref{})&&!p.Network.Valid(){return LaunchPlan{},"",ErrBoundary}
  if p.Mount!=nil&&p.Mount.Validate()!=nil{return LaunchPlan{},"",ErrBoundary}
- if p.RootFS!=nil&&(p.Mount!=nil||d.Cgroups==nil||!p.Network.Valid()||os.Geteuid()!=0||p.RootFS.validateLayout(l,d.Binary,p.Launcher,d.Private.root)!=nil){return LaunchPlan{},"",ErrBoundary}
+ if p.RootFS!=nil&&(p.Mount!=nil||d.Cgroups==nil||d.Identities==nil||!d.Identities.valid(i,p.UID,p.GID)||!p.Network.Valid()||os.Geteuid()!=0||p.RootFS.validateLayout(l,d.Binary,p.Launcher,d.Private.root)!=nil){return LaunchPlan{},"",ErrBoundary}
  if _,e=l.Environment(p.ToolchainPath);e!=nil{return LaunchPlan{},"",e}
  raw,e:=json.Marshal(p);if e!=nil{return LaunchPlan{},"",ErrBoundary};sum:=sha256.Sum256(raw);return p,hex.EncodeToString(sum[:]),nil
 }
@@ -105,6 +106,8 @@ func(d *LinuxDriver) Start(ctx context.Context,i LaunchIntent,l Layout,binary st
   cmd.SysProcAttr.UseCgroupFD=true;cmd.SysProcAttr.CgroupFD=int(fd.Fd())
  }
  if p.RootFS!=nil{
+  if e=d.Identities.Reserve(i,p.UID,p.GID);e!=nil{return ProcessIdentity{},ErrBoundary}
+  if e=d.Identities.PrepareLayoutIdentity(i,l,p.UID,p.GID);e!=nil{return ProcessIdentity{},ErrBoundary}
   root:=filepath.Join(d.Private.root,i.Key+".root");view,err:=provisionRootFS(root,*p.RootFS);if err!=nil{return ProcessIdentity{},ErrBoundary}
   fs=&rootFSReceipt{i,root,view};if e=verifyManagedConfig(filepath.Join(root,"etc/opencode/opencode.json"),p.RootFS.ManagedConfigSHA256);e!=nil{return ProcessIdentity{},ErrBoundary};if e=d.Private.publish(i.Key+".driver-rootfs.json",fs);e!=nil{return ProcessIdentity{},ErrLaunchUnknown}
   for path,pin:=range map[string]string{binary:i.BinarySHA256,p.Launcher:p.LauncherSHA256}{if _,e=VerifyExecutable(filepath.Join(root,strings.TrimPrefix(path,"/")),pin);e!=nil{return ProcessIdentity{},ErrBoundary}}
@@ -125,7 +128,7 @@ func(d *LinuxDriver) Recover(ctx context.Context,i LaunchIntent,l Layout)(Proces
 }
 type linuxGuard struct {driver *LinuxDriver; intent LaunchIntent; layout Layout; process ProcessIdentity; planDigest string}
 func(g linuxGuard) Authorization(ctx context.Context)(string,error){
- p,digest,e:=g.driver.plan(ctx,g.intent,g.layout);if e!=nil||digest!=g.planDigest||g.process.Endpoint!=endpoint(p)||g.process.Network!=p.Network{return "",ErrBoundary};s,e:=g.driver.secret(g.intent,digest);if e!=nil{return "",e};pin,e:=PinProcess(g.process,p.UID);if e!=nil{return "",e};defer pin.Close();if p.Network!=(netns.Ref{}){if pin.Evidence.NetNS!=p.Network.Marker()||netns.Verify(ctx,p.Network)!=nil{return "",ErrBoundary}};if e=g.driver.inspectRootFS(g.intent,p,g.process,pin.Evidence);e!=nil{return "",ErrBoundary};if p.Mount!=nil{if e=InspectMountView(g.process.PID,pin.Evidence,*p.Mount);e!=nil{return "",ErrBoundary}};if e=g.driver.Boundary.Inspect(ctx,g.intent,g.layout,p,g.process,pin.Evidence);e!=nil{return "",ErrBoundary};if e=g.driver.inspectCgroup(g.intent,pin.Evidence);e!=nil{return "",ErrBoundary};return "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+s.Password)),nil
+ p,digest,e:=g.driver.plan(ctx,g.intent,g.layout);if e!=nil||digest!=g.planDigest||g.process.Endpoint!=endpoint(p)||g.process.Network!=p.Network{return "",ErrBoundary};s,e:=g.driver.secret(g.intent,digest);if e!=nil{return "",e};pin,e:=PinProcess(g.process,p.UID);if e!=nil{return "",e};defer pin.Close();if p.Network!=(netns.Ref{}){if pin.Evidence.NetNS!=p.Network.Marker()||netns.Verify(ctx,p.Network)!=nil{return "",ErrBoundary}};if p.RootFS!=nil{if e=g.driver.Identities.VerifyLayoutIdentity(g.intent,g.layout,p.UID,p.GID);e!=nil{return "",ErrBoundary}};if e=g.driver.inspectRootFS(g.intent,p,g.process,pin.Evidence);e!=nil{return "",ErrBoundary};if p.Mount!=nil{if e=InspectMountView(g.process.PID,pin.Evidence,*p.Mount);e!=nil{return "",ErrBoundary}};if e=g.driver.Boundary.Inspect(ctx,g.intent,g.layout,p,g.process,pin.Evidence);e!=nil{return "",ErrBoundary};if e=g.driver.inspectCgroup(g.intent,pin.Evidence);e!=nil{return "",ErrBoundary};return "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+s.Password)),nil
 }
 func(d *LinuxDriver) Verify(ctx context.Context,i LaunchIntent,l Layout,identity ProcessIdentity)(v2.RuntimeGuard,v2.ExpectedIdentity,error){
  if !validProcess(i,identity){return nil,v2.ExpectedIdentity{},ErrBoundary};p,digest,e:=d.plan(ctx,i,l);if e!=nil||identity.Endpoint!=endpoint(p)||identity.Network!=p.Network{return nil,v2.ExpectedIdentity{},ErrBoundary};var receipt driverReceipt;if e=d.Private.read(i.Key+".driver-process.json",&receipt);e!=nil||receipt.Intent!=i||receipt.Process!=identity{return nil,v2.ExpectedIdentity{},ErrBoundary};guard:=linuxGuard{d,i,l,identity,digest};if _,e=guard.Authorization(ctx);e!=nil{return nil,v2.ExpectedIdentity{},e};return guard,v2.ExpectedIdentity{Version:i.Version,PID:identity.PID,Paths:p.Paths},nil

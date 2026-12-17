@@ -32,6 +32,7 @@ type HostComposition struct {
  Credentials agentengine.CredentialBroker
  Boundary runtimehost.LaunchBoundary
  Cgroups *runtimehost.CgroupManager
+ Identities *runtimehost.IdentityPool
  Dialect DialectAdmission
  Permissions PermissionPolicy
  Forms FormPolicy
@@ -75,7 +76,7 @@ func Compose(c HostComposition)(*ComposedHost,error){
  operations,e:=operation.Open(roots["operations"]);if e!=nil{return nil,e}
  launches,e:=runtimehost.NewLaunchJournal(roots["launch"]);if e!=nil{return nil,e}
  driverState,e:=runtimehost.NewLaunchJournal(roots["driver"]);if e!=nil{return nil,e}
- driver:=&runtimehost.LinuxDriver{Binary:c.Binary,Private:driverState,Boundary:c.Boundary,Cgroups:c.Cgroups}
+ driver:=&runtimehost.LinuxDriver{Binary:c.Binary,Private:driverState,Boundary:c.Boundary,Cgroups:c.Cgroups,Identities:c.Identities}
  supervisor:=&runtimehost.Supervisor{Journal:launches,Root:roots["runtime"],Binary:c.Binary,Version:c.Version,Digest:digest,Policy:c.RuntimePolicy,Workspaces:c.Workspaces,Credentials:c.Credentials,Driver:driver,StartupTimeout:c.StartupTimeout}
  adapter:=&Adapter{Runtimes:supervisor,Dialect:c.Dialect,Authz:c.Authz,Bindings:bindings,Operations:operations,Permissions:c.Permissions,Forms:c.Forms,ChildrenPolicy:c.Children,Selection:c.Selection,Attachments:c.Attachments,Terminal:c.Terminal}
  registry:=agentengine.NewRegistry();if e=registry.Register(adapter);e!=nil{return nil,e};if e=registry.Enable(adapter.ID(),true);e!=nil{return nil,e}
