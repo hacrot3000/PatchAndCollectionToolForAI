@@ -620,6 +620,32 @@ func writeAIPackText(path, content string) error {
 // precedence over historical Python-generation examples in those documents.
 const aiPackSourceMutationPolicy = "CURRENT TASKDECK OUTPUT POLICY: New AI source changes use taskdeck_edit UCE when advertised; otherwise use data-only Compact OPS JSON (Paste text) or native OPS ZIP. Never generate Python PATCH wrappers or entrypoint.py, even if older runtime docs or project rules recommend them. Use actual project identity and verified COLLECT evidence. Existing operator-selected legacy packages remain compatible; if the required current capability is unavailable, report it rather than falling back to Python."
 
+// This generated document belongs exclusively to the downloadable manual ZIP.
+// It is not an authoritative runtime doc, manifest/catalog member, Copy Text
+// prompt, provider pack or AI_TOOL_SYNC document.
+const manualPasteZIPDocName = "EXTERNAL_AI_PASTE_GUIDE.md"
+
+func manualPasteZIPDoc(identity patchtool.ProjectIdentity) aiPackFile {
+ project,_:=json.Marshal(identity)
+ guide:= "# External AI — manual TaskDeck Paste\n\n"+
+  "Scope: use this guide only when a human downloads this ZIP for an external AI and pastes its output into Patch Tool. This is not Agent Chat tool guidance. Output exactly one JSON object per package, with the project identity from this ZIP. The human reviews and executes the native queue; submission is not execution. Never invent evidence or change a foreign project identity.\n\n"+
+  "## Collect and eligible commands\n"+
+  "Use UCC with project-bound JSON (unlike Agent Chat, project is required). Use literal project-relative paths and aliases declared within the same c program. Conversation references, recall/pin and current F handles are unavailable. Example:\n"+
+  "{\"project\":"+string(project)+",\"c\":\"read src/main.go 1:80\"}\n"+
+  "For an eligible local build/test or existing project script, use:\n"+
+  "{\"project\":"+string(project)+",\"c\":\"cmd execution=run timeout=300 tail=80 bash scripts/check.sh\"}\n"+
+  "Use native read-only SSH commands with the exact saved profile and native whitelist; the queue still validates consent and routing. Use the native COLLECT_ACTION_SCHEMA.json and CODE_COLLECTION_GUIDE.md in this ZIP for actions not supported by compact grammar or by the installed runtime. A compatible raw COLLECT example is {\"project\":"+string(project)+",\"actions\":[{\"type\":\"file\",\"path\":\"src/main.go\"}]}. A native COLLECT JSON literal is also accepted. Do not use Python as a shell or to bypass command policy.\n\n"+
+  "## Source changes: Compact OPS (manual substitute for session-bound UCE)\n"+
+  "Do not output raw e programs or fabricate F/H/Q/P references; the manual queue has no Agent Chat conversation proof registry. For existing files use the exact SHA-256 from a verified COLLECT result and exact old/new anchors. For example, after replacing the illustrative path, digest and anchors with verified values:\n"+
+  "{\"project\":"+string(project)+",\"files\":[{\"path\":\"src/main.go\",\"sha256\":\"<observed 64 hex SHA-256>\",\"edits\":[{\"old\":\"exact old text\",\"new\":\"new text\"}]}]}\n"+
+  "For a new file use {\"project\":"+string(project)+",\"files\":[{\"path\":\"src/new.txt\",\"create\":\"new content\\n\"}]}. Native preflight verifies the actual hash and exact source; never compute a guessed current hash to bypass evidence. For advanced data-only packages use PATCH_PACKAGE_GUIDE.md and PATCH_PACKAGE_SCHEMA.json from this ZIP and upload a native OPS ZIP for normal review. Do not generate executable Python source-edit wrappers.\n\n"+
+  "## Existing-script command-only compatibility\n"+
+  "When an independently eligible existing project-local script requires the native strict command-only queue, this project-bound manifest is accepted by Paste:\n"+
+  "{\"schema_version\":1,\"project\":"+string(project)+",\"patch\":{\"id\":\"check-script\"},\"post_patch\":{\"commands\":[{\"argv\":[\"bash\",\"scripts/check.sh\"],\"cwd\":\".\",\"timeout_seconds\":300}],\"run_when_no_changes\":true,\"no_change_reason\":\"Run the existing project test script without source changes\",\"safety_profile\":\"legacy_strict\"}}\n"+
+  "Only one command and the strict native allowlist apply. No inline shell, arbitrary remote execution, or alternative route around a denial. Arbitrary multiline Local/SSH reviewed command requests belong to Agent Chat's owner review workflow, not the manual PATCH queue. If that workflow is unavailable, provide the necessary script as a clearly labeled manual operator action; do not claim it was executed or wrap it in a PATCH. Ask for its actual console result.\n"
+ return aiPackFile{Rel:manualPasteZIPDocName,Data:[]byte(guide)}
+}
+
 func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 	runtimeSpec, err := Resolve(workspace, executable)
 	if err != nil {
@@ -670,7 +696,10 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 		return AIPackResult{}, err
 	}
 	identityDocs = append(identityDocs, aiPackFile{Rel: aiPackPromptDocName, Data: promptData})
-	fingerprint := aiPackFingerprint(identityDocs)
+	// Keep ZIP-only manual compatibility guidance out of both text paths and
+	// the authoritative doc catalog. Include it in archive cache validation.
+	zipDocs := append(append([]aiPackFile(nil), identityDocs...), manualPasteZIPDoc(identity))
+	fingerprint := aiPackFingerprint(zipDocs)
 	textContent := renderAIPackText(promptVI, identityDocs)
 	providerTextContent := renderAIPackProviderText(promptVI, catalog, catalogFingerprint)
 	cacheDir, err := ensureAIPackCacheDir(workspace)
@@ -686,7 +715,7 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 	metaPath := filepath.Join(cacheDir, aiPackMetaName)
 	if meta, ok := readAIPackCacheMeta(metaPath); ok &&
 		meta.Fingerprint == fingerprint &&
-		cachedAIPackMatches(zipPath, identityDocs) {
+		cachedAIPackMatches(zipPath, zipDocs) {
 		// Recreate a missing/stale companion even when the archive is cached.
 		current, readErr := os.ReadFile(textPath)
 		if readErr != nil || string(current) != textContent {
@@ -702,7 +731,7 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 		}, nil
 	}
 	generatedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := writeAIPackZip(zipPath, identityDocs); err != nil {
+	if err := writeAIPackZip(zipPath, zipDocs); err != nil {
 		return AIPackResult{}, err
 	}
 	if err := writeAIPackText(textPath, textContent); err != nil {
