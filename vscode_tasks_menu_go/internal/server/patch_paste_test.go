@@ -165,3 +165,41 @@ func TestPatchPasteAutoDetectQueuesOnlyRecognizedFormats(t *testing.T) {
  if err!=nil||len(entries)!=5{t.Fatalf("unexpected queue writes: %d %v",len(entries),err)}
  if _,err=os.Stat(filepath.Join(root,"a.txt"));!os.IsNotExist(err){t.Fatal("paste modified source")}
 }
+
+func TestPatchPasteManualUCCAndCommandManifest(t *testing.T){
+ root:=t.TempDir()
+ server:=&Server{Workspace:root}
+ id,err:=patchtool.EnsureProjectIdentity(root);if err!=nil{t.Fatal(err)}
+ project,_:=json.Marshal(id)
+ envelope:=func(c string)string{
+  b,_:=json.Marshal(map[string]any{"project":id,"c":c,"limits":map[string]any{"max_files":8}})
+  return string(b)
+ }
+ input:=envelope("read src/main.go 1:40\ncmd execution=run timeout=300 tail=80 bash scripts/check.sh")
+ files:=openQueuedPaste(t,root,postPatchPaste(t,server,"auto","ucc",input))
+ var native struct{
+  Project patchtool.ProjectIdentity `json:"project"`
+  Actions []map[string]any `json:"actions"`
+  Limits map[string]any `json:"limits"`
+ }
+ if len(files)!=1||json.Unmarshal(files["CODE_COLLECTION_REQUEST_ucc.json"],&native)!=nil||native.Project!=id||len(native.Actions)!=2||native.Actions[0]["type"]!="range"||native.Actions[1]["type"]!="command"||native.Actions[1]["execution"]!="run"||native.Limits["max_files"]!=float64(8){t.Fatal("UCC lowering lost native request",native)}
+ manifest:=fmt.Sprintf(`{"schema_version":1,"project":%s,"patch":{"id":"check-script"},"post_patch":{"commands":[{"argv":["bash","scripts/check.sh"],"cwd":".","timeout_seconds":300}],"run_when_no_changes":true,"no_change_reason":"Run the existing project test script without source changes","safety_profile":"legacy_strict"}}`,project)
+ files=openQueuedPaste(t,root,postPatchPaste(t,server,"auto","command",manifest))
+ if len(files)!=1||len(files["PATCH_TOOL_MANIFEST.json"])==0{t.Fatal("command-only package must contain only manifest")}
+ for _,bad:=range []string{
+  "{\"c\":\"read src/a.go\"}",
+  envelope("current F7"),envelope("recall F7 1:10"),envelope("read D1/a.go"),
+  strings.Replace(input,id.ID,"foreign",1),
+  strings.Replace(input,"\"c\":","\"c\":\"read a\",\"c\":",1),
+  "{\"e\":\"@F7\\nd 1\"}",
+  "{\"type\":\"taskdeck_command_request\",\"request\":{}}",
+  "{\"blocks\":[]}",
+  strings.Replace(manifest,"scripts/check.sh","-c",1),
+  strings.Replace(manifest,id.ID,"foreign",1),
+ }{
+  if res:=postPatchPaste(t,server,"auto","bad",bad);res.Code!=400{t.Fatalf("unsafe or unbound manual input accepted: %d %s",res.Code,res.Body.String())}
+ }
+ entries,err:=os.ReadDir(filepath.Join(root,"patchs"))
+ if err!=nil||len(entries)!=2{t.Fatal("unexpected queue writes",len(entries),err)}
+ if _,err=os.Stat(filepath.Join(root,"src"));!os.IsNotExist(err){t.Fatal("paste modified project source")}
+}
