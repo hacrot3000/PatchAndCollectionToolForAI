@@ -1,0 +1,4 @@
+package v2
+import("errors";"io";"strings";"testing")
+func TestSSEFramesAndEOF(t *testing.T){d:=NewDecoder(strings.NewReader(": ping\r\n\r\nid: 1\r\nevent: update\r\ndata: first\r\ndata: second\r\n\r\nunknown: x\ndata: {}\n\n"));f,e:=d.Next();if e!=nil||f.ID!="1"||f.Event!="update"||f.Data!="first\nsecond"{t.Fatal(f,e)};f,e=d.Next();if e!=nil||f.Data!="{}"||f.ID!=""{t.Fatal(f,e)};if _,e=d.Next();!errors.Is(e,io.EOF){t.Fatal(e)}}
+func TestSSEBoundedAndTruncated(t *testing.T){for _,s:=range []string{"data: partial", "data: partial\n"}{if _,e:=NewDecoder(strings.NewReader(s)).Next();!errors.Is(e,ErrIncompleteEvent){t.Fatal(e)}};if _,e:=NewDecoder(strings.NewReader("data: "+strings.Repeat("x",MaxEventBytes)+"\n\n")).Next();!errors.Is(e,ErrEventTooLarge){t.Fatal(e)};large:=strings.Repeat("x",8192);f,e:=NewDecoder(strings.NewReader("data: "+large+"\n\n")).Next();if e!=nil||f.Data!=large{t.Fatal(e)}}

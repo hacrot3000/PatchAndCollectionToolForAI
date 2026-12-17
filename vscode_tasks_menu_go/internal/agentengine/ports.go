@@ -1,0 +1,46 @@
+package agentengine
+
+import "context"
+
+// Host ports are implemented by TaskDeck composition, not by engine adapters.
+// Authorization is live and must be checked before each dispatch, not merely
+// at session creation. Scope must originate from the authenticated host.
+type Action string
+
+const (
+ ActionCreate Action = "session.create"
+ ActionSubmit Action = "session.submit"
+ ActionObserve Action = "session.observe"
+ ActionInterrupt Action = "session.interrupt"
+ ActionPermission Action = "session.permission"
+ ActionForm Action = "session.form"
+ ActionMCP Action = "mcp.execute"
+)
+
+type Authz interface { Authorize(context.Context, Scope, Action, string) error }
+type WorkspaceLease struct { ID, Root string; Writable bool }
+type WorkspaceResolver interface { ResolveWorkspace(context.Context, Scope) (WorkspaceLease, error) }
+type RuntimeAdmission struct { RuntimeID string; Generation uint64; IsolationVerified, EgressVerified bool }
+type RuntimePolicy interface { AdmitRuntime(context.Context, Scope, WorkspaceLease) (RuntimeAdmission, error) }
+// CredentialBroker provisions engine-native configuration behind the execution
+// boundary. It must never return a provider secret to a caller or projection.
+type CredentialBroker interface { Provision(context.Context, Scope, RuntimeAdmission) error }
+type ResolvedAttachment struct { Ref AttachmentRef; NativePath string; Size int64 }
+type AttachmentResolver interface { ResolveAttachment(context.Context, Scope, AttachmentRef) (ResolvedAttachment, error) }
+type AuditRecord struct { Scope Scope; Engine EngineID; Action Action; ResourceID, Outcome string }
+type AuditSink interface { Record(context.Context, AuditRecord) error }
+type RunLease interface { Acquire(context.Context, Scope, string) (func(), error) }
+type MCPRequest struct { OperationID, Tool string; Arguments []byte }
+type MCPReceipt struct { OperationID string; Certainty Certainty; Result []byte }
+type MCPExecutor interface { Execute(context.Context, SessionRef, MCPRequest) (MCPReceipt, error) }
+
+// Router resolves only an explicit engine binding, never inference from a
+// failed external lookup. Native callers keep their existing dispatch path.
+type Router struct { Registry *Registry; Authz Authz }
+func (r Router) Resolve(ctx context.Context, scope Scope, binding Binding, action Action) (Engine, error) {
+ if r.Registry == nil || r.Authz == nil || scope.Validate()!=nil || binding.SchemaVersion!=1 || binding.ConversationID=="" || binding.Ref.Engine=="" { return nil, ErrScope }
+ if binding.Ref.Engine!=NativeEngine && binding.Ref.Validate(scope,binding.Ref.Engine)!=nil { return nil, ErrScope }
+ if binding.Ref.Engine==NativeEngine && binding.Ref.Scope!=scope { return nil, ErrScope }
+ if err:=r.Authz.Authorize(ctx,scope,action,binding.ConversationID);err!=nil{return nil,err}
+ return r.Registry.Resolve(binding.Ref.Engine)
+}
