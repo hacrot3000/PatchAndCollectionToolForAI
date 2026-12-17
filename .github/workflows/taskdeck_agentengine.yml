@@ -56,6 +56,15 @@ jobs:
           TD_REQUIRE_LANDLOCK=1 CGO_ENABLED=0 go test -v -count=1 ./internal/agentengine/opencode/sandbox
           CGO_ENABLED=0 go build -buildvcs=false -o "$RUNNER_TEMP/taskdeck-opencode-sandbox" ./cmd/taskdeck_opencode_sandbox
           "$RUNNER_TEMP/taskdeck-opencode-sandbox" --abi
+      - name: Execute isolated network namespace fixture
+        working-directory: vscode_tasks_menu_go
+        run: |
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/taskdeck-netns.test" ./internal/agentengine/opencode/netns
+          ns="td-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sudo ip netns add "$ns"
+          trap 'sudo ip netns del "$ns"' EXIT
+          sudo ip -n "$ns" link set lo up
+          sudo env TD_TEST_NETNS="/run/netns/$ns" "$RUNNER_TEMP/taskdeck-netns.test" -test.v -test.run '^TestKernelNamespaceIsolation$'
       - name: External engine browser module tests
         working-directory: vscode_tasks_menu_go
         run: |
