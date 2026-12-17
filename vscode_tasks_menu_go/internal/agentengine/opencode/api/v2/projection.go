@@ -18,13 +18,18 @@ type SessionLocation struct { ProjectID, Directory string }
 // CheckSession verifies the bound native session before projecting its state.
 // Filesystem/process isolation is still the responsibility of RuntimeGuard.
 func (c *Client) CheckSession(ctx context.Context, id string, location SessionLocation) error {
+ return c.checkSession(ctx,id,location,false)
+}
+// CheckRootSession also rejects a child session masquerading as the root.
+func (c *Client) CheckRootSession(ctx context.Context,id string,location SessionLocation)error{return c.checkSession(ctx,id,location,true)}
+func (c *Client) checkSession(ctx context.Context,id string,location SessionLocation,root bool)error{
  p, e := sessionPath(id)
  if e != nil { return e }
  if location.ProjectID == "" || !filepath.IsAbs(location.Directory) || filepath.Clean(location.Directory) != location.Directory { return ErrIdentity }
  if e = c.Probe(ctx); e != nil { return e }
- var info struct { Data struct { ID, ProjectID string; Location struct { Directory string } } }
+ var info struct { Data struct { ID, ProjectID, ParentID string; Location struct { Directory string } } }
  if e = c.json(ctx, http.MethodGet, p, nil, &info); e != nil { return e }
- if info.Data.ID != id || info.Data.ProjectID != location.ProjectID || info.Data.Location.Directory != location.Directory { return ErrIdentity }
+ if info.Data.ID != id || info.Data.ProjectID != location.ProjectID || info.Data.Location.Directory != location.Directory || (root && info.Data.ParentID != "") { return ErrIdentity }
  return nil
 }
 
