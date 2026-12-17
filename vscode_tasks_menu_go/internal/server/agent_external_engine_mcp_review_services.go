@@ -70,7 +70,7 @@ func(s *ExternalMCPReviewStore) AuthorizeDatabaseRead(ctx context.Context,ref ag
  if s==nil||s.gate.authorizeEffect(ctx,ref)!=nil{return agentengine.ErrScope}
  pin,e:=dbReviewTargetPin(binding);if e!=nil{return e}
  g:=s.gate;g.mu.Lock();defer g.mu.Unlock()
- r,e:=s.consumedLocked(ctx,binding.OperationID,"database_query",pin);if e!=nil{return e}
+ r,e:=s.consumedLocked(ctx,ref,binding.OperationID,"database_query",pin);if e!=nil{return e}
  if r.ExpiresAt<=time.Now().Unix(){return agentengine.ErrScope};return nil
 }
 func(s *ExternalMCPReviewStore) BeginApprovedSSH(ctx context.Context,ref agentengine.SessionRef,binding ExternalSSHReviewBinding)(commandrequest.Entry,error){
@@ -78,7 +78,7 @@ func(s *ExternalMCPReviewStore) BeginApprovedSSH(ctx context.Context,ref agenten
  if s==nil||s.gate.authorizeEffect(ctx,ref)!=nil{return none,agentengine.ErrScope}
  pin,e:=sshReviewTargetPin(binding);if e!=nil{return none,e}
  g:=s.gate;g.mu.Lock();defer g.mu.Unlock()
- r,e:=s.consumedLocked(ctx,binding.OperationID,"ssh_execute",pin);if e!=nil{return none,e}
+ r,e:=s.consumedLocked(ctx,ref,binding.OperationID,"ssh_execute",pin);if e!=nil{return none,e}
  if r.CER!=nil||r.ExpiresAt<=time.Now().Unix(){return none,operation.ErrUnknown}
  ledger,e:=commandrequest.NewLedger(commandrequest.Request{Title:"OpenCode SSH",Reason:"Exact owner-approved MCP operation",Blocks:[]commandrequest.Block{binding.Block}},[]commandrequest.Scope{binding.Scope})
  if e!=nil{return none,e}
@@ -91,7 +91,7 @@ func(s *ExternalMCPReviewStore) CheckApprovedSSH(ctx context.Context,ref agenten
  if s==nil||s.gate.authorizeEffect(ctx,ref)!=nil||validateExternalSSHEntry(binding,entry)!=nil{return agentengine.ErrScope}
  pin,e:=sshReviewTargetPin(binding);if e!=nil{return e}
  g:=s.gate;g.mu.Lock();defer g.mu.Unlock()
- r,e:=s.consumedLocked(ctx,binding.OperationID,"ssh_execute",pin)
+ r,e:=s.consumedLocked(ctx,ref,binding.OperationID,"ssh_execute",pin)
  if e!=nil{return e}
  if r.ExpiresAt<=time.Now().Unix()||r.CER==nil||len(r.CER.Entries)!=1{return agentengine.ErrScope}
  saved:=r.CER.Entries[0]
@@ -106,7 +106,7 @@ func(s *ExternalMCPReviewStore) FinishApprovedSSH(ctx context.Context,ref agente
  // reservation and exact consumed entry before any private state update.
  persist:=func(settled bool,finish bool)error{
   g:=s.gate;g.mu.Lock();defer g.mu.Unlock()
-  r,e:=s.consumedLocked(ctx,binding.OperationID,"ssh_execute",pin);if e!=nil{return e}
+  r,e:=s.consumedLocked(ctx,ref,binding.OperationID,"ssh_execute",pin);if e!=nil{return e}
   if r.CER==nil||len(r.CER.Entries)!=1{return operation.ErrUnknown}
   saved:=r.CER.Entries[0]
   if !saved.StartedAt.Equal(entry.StartedAt){return operation.ErrUnknown}
@@ -128,6 +128,6 @@ func(s *ExternalMCPReviewStore) AuthorizeSSHResult(ctx context.Context,ref agent
  if s==nil||s.gate.authorizeEffect(ctx,ref)!=nil{return agentengine.ErrScope}
  pin,e:=sshReviewTargetPin(binding);if e!=nil{return e}
  g:=s.gate;g.mu.Lock();defer g.mu.Unlock()
- r,e:=s.consumedLocked(ctx,binding.OperationID,"ssh_execute",pin);if e!=nil{return e}
+ r,e:=s.consumedLocked(ctx,ref,binding.OperationID,"ssh_execute",pin);if e!=nil{return e}
  if !r.SSHSettled||r.CER==nil||r.ExpiresAt<=time.Now().Unix(){return operation.ErrUnknown};return nil
 }
