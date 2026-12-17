@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
+	"bletonfc/vscode_tasks_menu/internal/agentchat/ucc"
 )
 
 const maxPatchPasteBytes = 8 << 20
@@ -48,7 +49,7 @@ func unwrapPasteFence(input string) string {
 	return inner
 }
 
-// Detect only the three public manual paste formats. Explicit internal
+// Detect public manual paste formats. Explicit internal
 // callers keep their existing kind, including compiler-bound UCE packages.
 // Never fall back to executable Python when JSON or COLLECT is malformed.
 func detectPatchPasteKind(input string) (string, error) {
@@ -58,14 +59,23 @@ func detectPatchPasteKind(input string) (string, error) {
   if err := json.Unmarshal([]byte(text), &object); err != nil || object == nil {
    return "", fmt.Errorf("paste requires one valid JSON object")
   }
-  _, files := object["files"]
-  _, actions := object["actions"]
-  if files && actions {
-   return "", fmt.Errorf("ambiguous paste: JSON contains both files and actions")
+  if err := ucc.ValidateUniqueJSON(text); err != nil { return "", fmt.Errorf("invalid paste JSON: %w", err) }
+  kinds := map[string]string{"files":"patch-ops","actions":"collect","c":"collect-ucc","post_patch":"patch-manifest","e":"unsupported-uce"}
+  kind := ""
+  for field, candidate := range kinds {
+   if _, exists := object[field]; exists {
+    if kind != "" { return "", fmt.Errorf("ambiguous paste: multiple payload formats") }
+    kind = candidate
+   }
   }
-  if files { return "patch-ops", nil }
-  if actions { return "collect", nil }
-  return "", fmt.Errorf("unrecognized JSON paste: expected files (PATCH) or actions (COLLECT)")
+  if kind == "unsupported-uce" { return "", fmt.Errorf("raw UCE requires conversation-scoped verified references; use project-bound Compact OPS from the external AI Pack") }
+  var typ string
+  _ = json.Unmarshal(object["type"], &typ)
+  if typ == "taskdeck_command_request" || object["blocks"] != nil {
+   return "", fmt.Errorf("reviewed shell requests require Agent Chat review; for eligible commands use project-bound UCC cmd or command-only manifest")
+  }
+  if kind != "" { return kind, nil }
+  return "", fmt.Errorf("unrecognized JSON paste: expected files, actions, c or command-only post_patch")
  }
  if regexp.MustCompile(`(?m)^\s*COLLECT_REQUEST_JSON\s*=`).MatchString(text) {
   return "collect", nil
@@ -74,7 +84,7 @@ func detectPatchPasteKind(input string) (string, error) {
     regexp.MustCompile(`(?m)^\s*#\s*TASKDECK_PROJECT_ID:\s*\S+\s*$`).MatchString(text) {
   return "patch-python", nil
  }
- return "", fmt.Errorf("unrecognized paste: expected Compact OPS JSON, COLLECT JSON/literal, or legacy Python with both project identity headers")
+ return "", fmt.Errorf("unrecognized paste: expected project-bound Compact OPS, UCC, COLLECT, command-only manifest, or manual Python")
 }
 
 func patchPasteSlug(value string) string {
@@ -338,7 +348,9 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 	case "patch-python":
 		body, err = pastedPythonPackage(request.Text, identity, slug)
 	case "patch-manifest":
-		body, err = pastedCommandOnlyPackage(request.Text, identity)
+		body, err = pastedCommandOnlyPackage(unwrapPasteFence(request.Text), identity)
+	case "collect-ucc":
+		body, err = pastedUCCPackage(request.Text, identity, slug)
 	case "patch-uce":
 		body, err = pastedUCEPackage(request.Text, identity)
 	case "collect":
@@ -348,7 +360,7 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 			body, err = pastedCollectionPackage(data, identity, slug)
 		}
 	default:
-		http.Error(w, "paste kind must be patch-ops, patch-python, patch-manifest, patch-uce or collect", http.StatusBadRequest)
+		http.Error(w, "paste kind must be patch-ops, patch-python, patch-manifest, patch-uce, collect-ucc or collect", http.StatusBadRequest)
 		return
 	}
 	if err != nil {
@@ -361,13 +373,13 @@ func (s *Server) patchPaste(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix := "PATCH_CLEAR_TEXT_"
-	if request.Kind == "collect" {
+	if request.Kind == "collect" || request.Kind == "collect-ucc" {
 		prefix = "CODE_COLLECTION_REQUEST_CLEAR_TEXT_"
 	}
 	filename := fmt.Sprintf("%s%s_%s_%s.zip", prefix, slug, time.Now().UTC().Format("20060102T150405"), hex.EncodeToString(salt[:]))
     private:=false
     if origin,ok:=r.Context().Value(agentPrivateQueueOriginKey{}).(agentPrivateQueueOrigin);ok&&s.Config.SharedServerEnabled{
-        if request.Kind=="collect"{http.Error(w,"private Agent queue only supports PATCH",403);return}
+        if request.Kind=="collect"||request.Kind=="collect-ucc"{http.Error(w,"private Agent queue only supports PATCH",403);return}
         var nameErr error
         filename,nameErr=s.agentPrivateQueueName(r.Context(),origin)
         if nameErr!=nil{http.Error(w,"private Agent queue admission unavailable",409);return}
