@@ -71,7 +71,7 @@ func(g *ExternalRunGate) FinishEffect(ctx context.Context,ref agentengine.Sessio
  g.mu.Lock();defer g.mu.Unlock()
  if g.poisoned||g.closed{return operation.ErrStorage}
  effect,ok:=g.effects[id];if !ok{if receipt.Certainty==agentengine.NotAccepted{return nil};return operation.ErrUnknown}
- r,ok:=g.records[effect.RunKey];if !ok||r.Ref!=ref||effect.Tool!=tool{return agentengine.ErrScope}
+ r,ok:=g.records[effect.RunKey];if !ok||r.Ref!=ref||effect.Tool!=tool||!externalMCPCallerMatches(ctx,ref,effect.RunKey){return agentengine.ErrScope}
  if effect.Receipt.Certainty!=agentengine.Unknown{if effect.Receipt==receipt{return nil};return agentengine.ErrConflict}
  h:=g.holds[effect.RunKey];if r.Settled||h==nil||h.settling{return operation.ErrUnknown}
  effect.Receipt=receipt;g.effects[id]=effect

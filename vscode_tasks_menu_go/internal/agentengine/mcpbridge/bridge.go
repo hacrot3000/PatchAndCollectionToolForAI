@@ -118,6 +118,11 @@ func(b *Bridge) call(r *http.Request,ref agentengine.SessionRef,name,id string,a
   if reviewed{
    if e:=b.Reviews.ConsumeReview(ctx,ref,req);e!=nil{return unknown,operation.ErrUnknown}
   }
+  // Review may take time. Recheck native caller and live grants again
+  // after consuming approval, immediately before entering the backend.
+  if e:=b.live(r,ref);e!=nil{return rejected,nil}
+  if !b.Policy.Allowed(ctx,ref,name){return rejected,nil}
+  if e:=b.Policy.Authorize(ctx,ref,req);e!=nil{return rejected,nil}
   result,e:=b.Executor.Execute(ctx,ref,req)
   // Only an explicit matching negative receipt is proof that no service
   // dispatch occurred. Transport failures and unclassified errors stay

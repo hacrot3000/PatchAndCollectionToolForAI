@@ -27,7 +27,7 @@ func externalMCPCallerMatches(ctx context.Context,ref agentengine.SessionRef,key
  // Internal trusted service calls and owner browser decisions have no
  // native transport proof; they retain their existing distinct admission.
  // Never substitute a different reservation for an authenticated caller.
- return !ok||p.Ref==ref&&p.RunKey==key
+ return !ok||p.Ref==ref&&p.RunKey==key&&p.ExpiresAt>time.Now().Unix()
 }
 
 func(g *ExternalRunGate) verifyMCPCallerLocked(p mcpbridge.CallerProof)error{
