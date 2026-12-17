@@ -5190,16 +5190,9 @@ function chooseAgentClientFile(){
   input.click();
  });
 }
-async function pickAgentAttachment(targetSessionID=agentSelectedChatSession()){
- const workspace=String(agentApp.taskData?.workspace||'');
- const checkTarget=()=>{
-  if(String(agentApp.taskData?.workspace||'')!==workspace)throw new Error('Workspace changed; attachment was not staged.');
-  if(!targetSessionID&&agentActive)throw new Error('Conversation changed; reopen Attach file in the intended conversation.');
-  if(targetSessionID&&targetSessionID!==agentActive&&!agentSessions.some(s=>s.id===targetSessionID))throw new Error('The original conversation is no longer available.');
-  if(targetSessionID&&agentSessionBusy(targetSessionID))throw new Error('A local Send is in progress. Try attaching after it finishes.');
-  const items=targetSessionID?(targetSessionID===agentActive?agentAttachments:(agentAttachmentDrafts.get(targetSessionID)||[])):agentPendingAttachments;
-  if(items.length>=agentMaxAttachmentCount)throw new Error('Remove an attachment before adding another.');
- };
+// Shared host/client file acquisition for both engines. Native and OpenCode
+// differ only in the downstream representation of the selected file.
+async function chooseAgentAttachmentSource(app,checkTarget){
  checkTarget();
  const browser=globalThis.TaskMenuDatabase;
  if(!browser?.chooseFileLocation||!browser?.chooseHostProjectFile)throw new Error('Project file chooser is unavailable.');
@@ -5219,12 +5212,28 @@ async function pickAgentAttachment(targetSessionID=agentSelectedChatSession()){
   checkTarget();
   if(file.size>256*1024*1024)throw new Error('File exceeds the existing 256 MiB workspace upload limit.');
   const form=new FormData();form.append('file',file,file.name);
-  const response=await agentApp.fetchWithLease('/api/files/upload?agent_attachment=1',{method:'POST',body:form,cache:'no-store'});
+  const response=await app.fetchWithLease('/api/files/upload?agent_attachment=1',{method:'POST',body:form,cache:'no-store'});
   if(!response.ok)throw new Error((await response.text()).trim()||'Attachment upload failed.');
   const uploaded=await response.json();
   path=uploaded?.project_path;
   if(typeof path!=='string'||!path.startsWith('taskdeck-chat-attachments/')||Number(uploaded.size)!==file.size)throw new Error('Upload receipt is invalid; no attachment was staged.');
  }else return;
+ return {path,location};
+}
+async function pickAgentAttachment(targetSessionID=agentSelectedChatSession()){
+ const workspace=String(agentApp.taskData?.workspace||'');
+ const checkTarget=()=>{
+  if(String(agentApp.taskData?.workspace||'')!==workspace)throw new Error('Workspace changed; attachment was not staged.');
+  if(!targetSessionID&&agentActive)throw new Error('Conversation changed; reopen Attach file in the intended conversation.');
+  if(targetSessionID&&targetSessionID!==agentActive&&!agentSessions.some(s=>s.id===targetSessionID))throw new Error('The original conversation is no longer available.');
+  if(targetSessionID&&agentSessionBusy(targetSessionID))throw new Error('A local Send is in progress. Try attaching after it finishes.');
+  const items=targetSessionID?(targetSessionID===agentActive?agentAttachments:(agentAttachmentDrafts.get(targetSessionID)||[])):agentPendingAttachments;
+  if(items.length>=agentMaxAttachmentCount)throw new Error('Remove an attachment before adding another.');
+ };
+ checkTarget();
+ const chosen=await chooseAgentAttachmentSource(agentApp,checkTarget);
+ if(!chosen)return;
+ const {path,location}=chosen;
  try{
   checkTarget();
   const result=await stageProjectFile(path,{session_id:targetSessionID,open:false,focusComposer:false,checkTarget});
@@ -6285,6 +6294,7 @@ async function openAgentNotificationConversation(id){
 }
 globalThis.TaskMenuAgentChat={open:openAgentPanel,close:closeAgentPanel,settings:openAgentSettings,openNotificationConversation:openAgentNotificationConversation,
  setDockPosition:setAgentDockPosition,setAutoHide:setAgentDockAutoHide,
+ chooseAttachmentSource:chooseAgentAttachmentSource,
  stageContext,attachProjectFile:stageProjectFile,attachPatchArtifact:stagePatchArtifact,editorActions:editorContextActions,editorSelectionContextFromBrowserSelection,openAttachContextMenu,
  get activeSessionID(){return agentActive;},
  get selectedSessionID(){return agentSelectedChatSession();},
