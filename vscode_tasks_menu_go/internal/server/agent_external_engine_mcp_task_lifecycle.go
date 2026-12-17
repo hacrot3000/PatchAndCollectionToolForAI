@@ -31,6 +31,12 @@ type ExternalTaskEvidence struct{
  Binding ExternalTaskBinding
  RunID,State,SettlementProof string
  ExitCode *int
+ Console *ExternalTaskConsole `json:",omitempty"`
+}
+type ExternalTaskConsole struct{
+ Text string `json:"text"`
+ Total uint64 `json:"total_bytes"`
+ Truncated bool `json:"truncated"`
 }
 type externalTaskExecution struct{
  Binding ExternalTaskBinding
@@ -42,9 +48,11 @@ func taskBinding(p ExternalTaskLaunchPlan)ExternalTaskBinding{
 }
 func validExternalTaskEvidence(binding ExternalTaskBinding,e ExternalTaskEvidence)bool{
  if e.Binding!=binding||e.RunID==""||len(e.RunID)>256||strings.TrimSpace(e.RunID)!=e.RunID||strings.ContainsAny(e.RunID,"/\\\x00\r\n"){return false}
+ if e.Console!=nil&&(len(e.Console.Text)>8192||uint64(len(e.Console.Text))>e.Console.Total||e.Console.Truncated!=(uint64(len(e.Console.Text))<e.Console.Total)){return false}
  switch e.State{
- case "running":return e.ExitCode==nil&&e.SettlementProof==""
- case "settled":return e.ExitCode!=nil&&validAttemptHex(e.SettlementProof,32)
+ case "running":return e.ExitCode==nil&&e.SettlementProof==""&&e.Console==nil
+ case "settled":return e.ExitCode!=nil&&*e.ExitCode>=0&&validAttemptHex(e.SettlementProof,32)
+ case "cancelled":return e.ExitCode==nil&&validAttemptHex(e.SettlementProof,32)
  default:return false
  }
 }
@@ -76,8 +84,9 @@ func(x *ExternalMCPTaskExecutor) record(ctx context.Context,b ExternalTaskBindin
  if r.Task==nil||r.Task.Binding!=b{return operation.ErrUnknown}
  if old:=r.Task.Evidence;old!=nil{
   if old.RunID!=evidence.RunID{return operation.ErrUnknown}
-  if old.State=="settled"{
-   if evidence.State!="settled"||old.SettlementProof!=evidence.SettlementProof||*old.ExitCode!=*evidence.ExitCode{return operation.ErrUnknown}
+  if old.State!="running"{
+   previous,err:=operation.Digest(old);next,nextErr:=operation.Digest(evidence)
+   if err!=nil||nextErr!=nil||previous!=next{return operation.ErrUnknown}
    return nil
   }
  }
@@ -86,9 +95,10 @@ func(x *ExternalMCPTaskExecutor) record(ctx context.Context,b ExternalTaskBindin
 }
 func(x *ExternalMCPTaskExecutor) result(ctx context.Context,b ExternalTaskBinding,e ExternalTaskEvidence)(agentengine.MCPReceipt,error){
  unknown:=agentengine.MCPReceipt{OperationID:b.OperationID,Certainty:agentengine.Unknown}
- if !validExternalTaskEvidence(b,e)||e.State!="settled"{return unknown,operation.ErrUnknown}
+ if !validExternalTaskEvidence(b,e)||e.State=="running"{return unknown,operation.ErrUnknown}
  if x.Reads.validate(ctx,b.Ref,"run_task")!=nil{return unknown,operation.ErrUnknown}
- result:=struct{RunID string `json:"run_id"`;TaskID int `json:"task_id"`;Status string `json:"status"`;ExitCode int `json:"exit_code"`}{e.RunID,b.TaskID,"exited",*e.ExitCode}
+ status:="exited";if e.State=="cancelled"{status="cancelled"}
+ result:=struct{RunID string `json:"run_id"`;TaskID int `json:"task_id"`;Status string `json:"status"`;ExitCode *int `json:"exit_code,omitempty"`;Console *ExternalTaskConsole `json:"console,omitempty"`}{e.RunID,b.TaskID,status,e.ExitCode,e.Console}
  raw,err:=json.Marshal(result);if err!=nil||inspectExternalJSON(ctx,raw)!=nil{return unknown,operation.ErrUnknown}
  return agentengine.MCPReceipt{OperationID:b.OperationID,Certainty:agentengine.Accepted,Result:raw},nil
 }

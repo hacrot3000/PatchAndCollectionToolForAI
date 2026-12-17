@@ -9,7 +9,6 @@ import (
  "io"
  "os"
  "path/filepath"
- "sort"
  "strconv"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
@@ -47,7 +46,7 @@ func externalTaskPlanFromCatalog(ref agentengine.SessionRef,op string,id int,raw
  items,e:=tasks.Parse(raw,"tasks.json");if e!=nil{return none,agentengine.ErrScope}
  var selected tasks.Task;count:=0
  for _,item:=range items{if item.ID==id{selected=item;count++}}
- if count!=1||selected.Label==""||len(selected.Inputs)!=0||len(selected.SecretEnv)!=0||selected.Raw["taskdeckApproval"]!=nil{return none,agentengine.ErrScope}
+ if count!=1||selected.Label==""||len(selected.Inputs)!=0||len(selected.SecretEnv)!=0||selected.Options["env"]!=nil||selected.Raw["taskdeckApproval"]!=nil{return none,agentengine.ErrScope}
  graph,e:=tasks.BuildWorkflowGraph(items,selected.Label)
  if e!=nil||len(graph.Nodes)!=1||graph.Nodes[0].ID!=id||len(graph.Nodes[0].DependsOn)!=0{return none,agentengine.ErrUnsupported}
  if node:=graph.Nodes[0];node.Policy.Retry!=0||node.Policy.TimeoutSeconds!=0||node.Policy.ContinueOnError||len(node.Policy.Outputs)!=0||node.Policy.Condition!=""&&node.Policy.Condition!="success"{return none,agentengine.ErrUnsupported}
@@ -60,12 +59,14 @@ func externalTaskPlanFromCatalog(ref agentengine.SessionRef,op string,id int,raw
  if e!=nil||spec.TaskID!=id||spec.Command==""||len(spec.Preview)>8192||spec.TargetType!=""&&spec.TargetType!="local"||spec.TargetProfileID!=""||spec.ProtocolEvents||spec.ProtocolCommands{return none,agentengine.ErrScope}
  real,e:=filepath.EvalSymlinks(spec.Cwd);if e!=nil||real!=spec.Cwd||!pathWithin(ref.Scope.WorkspaceRoot,real){return none,agentengine.ErrScope}
  spec.SessionKind=tasks.SessionKindTask
- // Bind the inherited environment explicitly (the Execution JSON omits
- // it). Sort for stable review across equivalent environment ordering.
- env:=append([]string(nil),spec.Env...);sort.Strings(env)
+ // Explicit overrides were rejected above. Do not retain or fingerprint
+ // inherited TaskDeck secrets: the contained launcher uses its own fixed
+ // minimal environment, disclosed in the owner review.
+ spec.Env=nil
+ envPolicy:="contained-task-minimal-v1"
  sum:=sha256.Sum256(raw)
  catalogPin:=hex.EncodeToString(sum[:])
- pin,e:=operation.Digest(struct{Ref agentengine.SessionRef;Operation,Catalog string;Spec tasks.Execution;Env []string;Target,Profile,Kind,Owner,Project,Root string;Events,Commands bool}{ref,op,catalogPin,spec,env,spec.TargetType,spec.TargetProfileID,spec.SessionKind,spec.OwnerUserID,spec.ProjectID,spec.WorkspaceRootID,spec.ProtocolEvents,spec.ProtocolCommands})
+ pin,e:=operation.Digest(struct{Ref agentengine.SessionRef;Operation,Catalog string;Spec tasks.Execution;EnvPolicy string;Target,Profile,Kind,Owner,Project,Root string;Events,Commands bool}{ref,op,catalogPin,spec,envPolicy,spec.TargetType,spec.TargetProfileID,spec.SessionKind,spec.OwnerUserID,spec.ProjectID,spec.WorkspaceRootID,spec.ProtocolEvents,spec.ProtocolCommands})
  if e!=nil{return none,e}
  return ExternalTaskLaunchPlan{Ref:ref,OperationID:op,CatalogSHA256:catalogPin,ExecutionPin:pin,Spec:spec},nil
 }

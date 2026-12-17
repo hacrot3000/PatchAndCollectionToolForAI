@@ -26,7 +26,7 @@ func(r *ExternalServiceReviewResolver)ResolveMCPReview(ctx context.Context,ref a
   if r.TaskService==nil{return none,agentengine.ErrUnsupported}
   plan,e:=r.Reads.prepareTaskLaunch(ctx,ref,req);if e!=nil{return none,e}
   if e=r.TaskService.VerifyTaskAdmission(ctx,plan);e!=nil{return none,e}
-  label:=fmt.Sprintf("Task %d: %s | cwd: %s | command: %s",plan.Spec.TaskID,plan.Spec.Label,plan.Spec.Cwd,plan.Spec.Preview)
+  label:=fmt.Sprintf("Task %d: %s | read-only workspace, isolated network, minimal environment | cwd: %s | command: %s",plan.Spec.TaskID,plan.Spec.Label,plan.Spec.Cwd,plan.Spec.Preview)
   if len(label)>1024{return none,agentengine.ErrUnsupported}
   return ExternalMCPReviewTarget{Label:label,Fingerprint:plan.ExecutionPin},nil
  case "ssh_execute":
