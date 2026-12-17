@@ -140,3 +140,15 @@ func(m *CgroupManager) NoDescendants(i LaunchIntent,r CgroupReceipt,pid int)erro
  procs,e:=readCgroup(f,"cgroup.procs");if e!=nil||!soleCgroupProcess(procs,pid){return ErrBoundary}
  return m.check(f,r)
 }
+
+// Empty checks the exact original cgroup leaf and confirms all processes
+// and descendants are gone. A missing leaf is not positive evidence.
+func(m *CgroupManager) Empty(i LaunchIntent,r CgroupReceipt)error{
+ f,e:=m.open(i,r);if e!=nil{return e};defer f.Close()
+ entries,e:=f.ReadDir(-1);if e!=nil{return ErrBoundary}
+ for _,entry:=range entries{if entry.IsDir()||entry.Type()&os.ModeSymlink!=0{return ErrBoundary}}
+ controllers,e:=readCgroup(f,"cgroup.subtree_control");if e!=nil||controllers!=""{return ErrBoundary}
+ populated,e:=cgroupPopulated(f);if e!=nil||populated{return ErrBoundary}
+ procs,e:=readCgroup(f,"cgroup.procs");if e!=nil||procs!=""{return ErrBoundary}
+ return m.check(f,r)
+}
