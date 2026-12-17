@@ -37,7 +37,7 @@ func (p RootFSPlan) validate() error {
 func (p RootFSPlan) validateLayout(l Layout,binary,launcher,private string)error{
  if p.validate()!=nil||!hexDigest(p.ManagedConfigSHA256){return ErrBoundary}
  configFound:=false
- required:map[string]bool{l.Workspace:false,l.Home:false,l.Config:false,l.Data:false,l.Cache:false,l.State:false,l.Temp:false,l.Logs:false}
+ required:=map[string]bool{l.Workspace:false,l.Home:false,l.Config:false,l.Data:false,l.Cache:false,l.State:false,l.Temp:false,l.Logs:false}
  for _,b:=range p.Binds{
   if within(private,b.Source)||within(b.Source,private)||within(private,b.Target)||within(b.Target,private){return ErrBoundary}
   if b.Target=="/etc/opencode/opencode.json"{if !b.ReadOnly||verifyManagedConfig(b.Source,p.ManagedConfigSHA256)!=nil{return ErrBoundary};configFound=true}
