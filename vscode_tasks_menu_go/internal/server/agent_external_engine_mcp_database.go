@@ -70,12 +70,16 @@ func externalReadBinding(op,query string,p dbprofile.Profile,m dbadapter.Manifes
  return ExternalDatabaseReadBinding{op,p.ID,p.Database,pin,hex.EncodeToString(q[:])},nil
 }
 func(b *ExternalMCPReadBackend) resolveExternalDBRead(op,id,query string)(dbprofile.Profile,dbadapter.Manifest,dbadapter.ConnectPayload,ExternalDatabaseReadBinding,error){
+ return b.resolveExternalDB(op,id,query,false)
+}
+func(b *ExternalMCPReadBackend) resolveExternalDB(op,id,query string,write bool)(dbprofile.Profile,dbadapter.Manifest,dbadapter.ConnectPayload,ExternalDatabaseReadBinding,error){
  var p dbprofile.Profile;var m dbadapter.Manifest;var connect dbadapter.ConnectPayload;var binding ExternalDatabaseReadBinding
  denied:=agentengine.ErrScope
  s:=b.Server;store,e:=s.databaseProfileStore();if e!=nil{return p,m,connect,binding,denied}
  p,e=store.Get(id);if e!=nil||p.ID!=id{return p,m,connect,binding,denied}
  reg,e:=s.databaseAdapterRegistry();if e!=nil{return p,m,connect,binding,denied}
- m,e=reg.Get(p.AdapterID);if e!=nil||!externalReadProfileAllowed(p,m){return p,m,connect,binding,denied}
+ m,e=reg.Get(p.AdapterID);if e!=nil{return p,m,connect,binding,denied}
+ if write{if !externalWriteProfileAllowed(p,m){return p,m,connect,binding,denied}}else if !externalReadProfileAllowed(p,m){return p,m,connect,binding,denied}
  var secret []byte
  if p.SecretRef!=""{
   secrets,e:=s.connectionSecretStore();if e!=nil{return p,m,connect,binding,denied}
@@ -83,7 +87,7 @@ func(b *ExternalMCPReadBackend) resolveExternalDBRead(op,id,query string)(dbprof
   defer func(){for i:=range secret{secret[i]=0}}()
  }
  binding,e=externalReadBinding(op,query,p,m,secret);if e!=nil{return p,m,connect,binding,denied}
- connect=dbadapter.ConnectPayload{Host:p.Host,Port:p.Port,Username:p.Username,Database:p.Database,Secret:string(secret),ReadOnly:true,Options:p.Options}
+ connect=dbadapter.ConnectPayload{Host:p.Host,Port:p.Port,Username:p.Username,Database:p.Database,Secret:string(secret),ReadOnly:!write,Options:p.Options}
  return p,m,connect,binding,nil
 }
 

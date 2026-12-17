@@ -44,6 +44,7 @@ type ExternalMCPExecutionBackend struct{
  SSH ExternalSSHReviewPolicy
  Tasks *ExternalMCPTaskExecutor
  Files *ExternalMCPFileExecutor
+ DatabaseWrites *ExternalMCPDatabaseExecutor
 }
 var _ agentengine.MCPExecutor=(*ExternalMCPExecutionBackend)(nil)
 
@@ -93,6 +94,7 @@ func validateExternalSSHEntry(binding ExternalSSHReviewBinding,e commandrequest.
 func(b *ExternalMCPExecutionBackend) Execute(ctx context.Context,ref agentengine.SessionRef,req agentengine.MCPRequest)(agentengine.MCPReceipt,error){
  rejected:=agentengine.MCPReceipt{OperationID:req.OperationID,Certainty:agentengine.NotAccepted}
  if b==nil||b.Reads==nil{return rejected,agentengine.ErrDisabled}
+ if req.Tool=="database_execute"{if b.DatabaseWrites==nil{return rejected,agentengine.ErrUnsupported};return b.DatabaseWrites.Execute(ctx,ref,req)}
  if req.Tool=="ssh_read_file"||req.Tool=="ssh_transfer"{if b.Files==nil{return rejected,agentengine.ErrUnsupported};return b.Files.Execute(ctx,ref,req)}
  if req.Tool=="run_task"{if b.Tasks==nil{return rejected,agentengine.ErrUnsupported};return b.Tasks.Execute(ctx,ref,req)}
  if req.Tool!="ssh_execute"{return b.Reads.Execute(ctx,ref,req)}

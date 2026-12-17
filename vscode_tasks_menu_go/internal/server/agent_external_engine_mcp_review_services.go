@@ -14,7 +14,7 @@ import (
 // ExternalServiceReviewResolver uses actual saved profiles and existing
 // service validators. It resolves targets, not permission to execute.
 // Only the implemented reviewed tools are admitted; all others fail closed.
-type ExternalServiceReviewResolver struct{Reads *ExternalMCPReadBackend;TaskService ExternalContainedTaskService; Files *ExternalMCPFileExecutor}
+type ExternalServiceReviewResolver struct{Reads *ExternalMCPReadBackend;TaskService ExternalContainedTaskService; Files *ExternalMCPFileExecutor; DatabaseWrites *ExternalMCPDatabaseExecutor}
 var _ ExternalMCPReviewResolver=(*ExternalServiceReviewResolver)(nil)
 func sshReviewTargetPin(binding ExternalSSHReviewBinding)(string,error){return operation.Digest(binding)}
 func dbReviewTargetPin(binding ExternalDatabaseReadBinding)(string,error){return operation.Digest(binding)}
@@ -22,6 +22,9 @@ func(r *ExternalServiceReviewResolver)ResolveMCPReview(ctx context.Context,ref a
  var none ExternalMCPReviewTarget
  if r==nil||r.Reads==nil||ctx==nil||ctx.Err()!=nil{return none,agentengine.ErrDisabled}
  switch req.Tool{
+ case "database_execute":
+  if r.DatabaseWrites==nil{return none,agentengine.ErrUnsupported}
+  return r.DatabaseWrites.ReviewTarget(ctx,ref,req)
  case "ssh_read_file","ssh_transfer":
   if r.Files==nil{return none,agentengine.ErrUnsupported}
   return r.Files.ReviewTarget(ctx,ref,req)
