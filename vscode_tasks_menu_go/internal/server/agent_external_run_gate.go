@@ -12,6 +12,7 @@ import (
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/operation"
+ "bletonfc/vscode_tasks_menu/internal/agentengine/opencode/egress"
  "bletonfc/vscode_tasks_menu/internal/agentrun"
 )
 
@@ -227,4 +228,20 @@ func(g *ExternalRunGate) Close()error{
  if g.closed{return nil}
  if g.poisoned||len(g.holds)!=0{return operation.ErrUnknown}
  g.closed=true;if g.unlockLedger!=nil{g.unlockLedger();g.unlockLedger=nil};return nil
+}
+
+// providerRunRef resolves only an already-reserved exact runtime and scope.
+// A provider token does not identify an arbitrary conversation. An unknown
+// submission may already be executing natively, so it retains its lease.
+func(g *ExternalRunGate) providerRunRef(ctx context.Context,grant egress.Grant)(agentengine.SessionRef,bool,error){
+ if g==nil||ctx==nil||ctx.Err()!=nil||grant.Scope.Validate()!=nil{return agentengine.SessionRef{},false,egress.ErrDenied}
+ g.mu.Lock();defer g.mu.Unlock()
+ if g.poisoned||g.closed{return agentengine.SessionRef{},false,egress.ErrDenied}
+ var ref agentengine.SessionRef
+ for key,r:=range g.records{
+  if r.Settled||r.Ref.Scope!=grant.Scope||r.Ref.RuntimeID!=grant.RuntimeID||r.Ref.RuntimeGeneration!=grant.RuntimeGeneration{continue}
+  if ref.ExternalID!=""||g.holds[key]==nil||r.Ref.Engine!=agentengine.OpenCodeEngine{return agentengine.SessionRef{},false,egress.ErrDenied}
+  ref=r.Ref
+ }
+ return ref,ref.ExternalID!="",nil
 }
