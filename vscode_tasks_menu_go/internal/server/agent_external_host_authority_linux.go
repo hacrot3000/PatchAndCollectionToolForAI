@@ -52,6 +52,9 @@ type LocalExternalProfile struct {
  ContextLimits map[string]int
  // Optional controls are administrator-owned and included in the profile pin.
  Controls LocalExternalControls
+ // Zero disables child capability. Nonzero requires pinned native budget
+ // and independent child permission attestation, not a prompt-based limit.
+ ChildActiveLimit int
 }
 
 type LocalExternalAuthority struct {

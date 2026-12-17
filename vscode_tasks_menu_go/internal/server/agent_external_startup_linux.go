@@ -74,7 +74,7 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
  if p.UID<c.UIDFirst||p.UID>c.UIDLast{return nil,nil,nil,agentengine.ErrScope}
  configs,e:=egress.OpenConfigStore(dirs["configs"]);if e!=nil{return nil,nil,nil,e}
  boundary,e:=opencode.OpenManagedBoundary(life,dirs["managed"],authority,configs,access,access);if e!=nil{return nil,nil,nil,e}
- permissions,forms,selection:=c.Permissions,c.Forms,c.Selection
+ permissions,forms,selection,children:=c.Permissions,c.Forms,c.Selection,c.Children
  terminal:=c.Terminal
  var localTerminal *localExternalTerminal
  if terminal==nil{
@@ -86,10 +86,12 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
    if p.Controls.Forms{forms=controls}
    if p.Controls.Selection{selection=controls}
   }
-  localTerminal=&localExternalTerminal{dialect:pinned,gate:gate}
+  childPolicy,e:=newLocalExternalChildren(authority,pinned);if e!=nil{return nil,nil,nil,e}
+  if childPolicy!=nil{children=childPolicy}
+  localTerminal=&localExternalTerminal{dialect:pinned,gate:gate,children:childPolicy}
   terminal=localTerminal
  }
- host,e:=opencode.Compose(opencode.HostComposition{Enabled:true,PrivateRoot:dirs["engine"],Binary:p.Binary,Version:p.NativeVersion,SHA256:p.BinarySHA256,WorkspaceRoots:[]string{scope.WorkspaceRoot},Scope:authority.Scope,Runs:gate,Authz:authority,Workspaces:authority,RuntimePolicy:authority,Credentials:authority,Boundary:boundary,Cgroups:groups,Identities:identities,Dialect:dialect,Terminal:terminal,Permissions:permissions,Forms:forms,Children:c.Children,Selection:selection,Attachments:c.Attachments});if e!=nil{return nil,nil,nil,e}
+ host,e:=opencode.Compose(opencode.HostComposition{Enabled:true,PrivateRoot:dirs["engine"],Binary:p.Binary,Version:p.NativeVersion,SHA256:p.BinarySHA256,WorkspaceRoots:[]string{scope.WorkspaceRoot},Scope:authority.Scope,Runs:gate,Authz:authority,Workspaces:authority,RuntimePolicy:authority,Credentials:authority,Boundary:boundary,Cgroups:groups,Identities:identities,Dialect:dialect,Terminal:terminal,Permissions:permissions,Forms:forms,Children:children,Selection:selection,Attachments:c.Attachments});if e!=nil{return nil,nil,nil,e}
  if localTerminal!=nil{localTerminal.supervisor=host.Supervisor}
  proof.adapter=host.Adapter
  // Restore a ready runtime only. A pending launch is never silently replaced.

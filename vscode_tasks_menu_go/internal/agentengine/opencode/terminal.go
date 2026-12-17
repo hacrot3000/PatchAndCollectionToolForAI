@@ -45,9 +45,13 @@ func(a *Adapter) VerifyTerminal(ctx context.Context,ref agentengine.SessionRef,m
   if e=r.Client.Quiescent(ctx,ref.ExternalID,loc);e!=nil{return nil,e}
   children,e:=r.Client.Children(ctx,ref.ExternalID,loc);if e!=nil{return nil,e}
   out:=[]v2.TerminalWitness{root}
+  if len(children)>0{
+   if !a.childrenEnabled(ctx,ref.Scope,r){return nil,operation.ErrUnknown}
+   if policy,ok:=a.ChildrenPolicy.(ChildTreePolicy);ok{if e=policy.AuthorizeChildTree(ctx,ref,children);e!=nil{return nil,e}}
+  }
   for _,child:=range children{
-   if child.Status!=agentengine.Idle||!a.childrenEnabled(ctx,ref.Scope,r){return nil,operation.ErrUnknown}
-   if e=a.ChildrenPolicy.AuthorizeChildObservation(ctx,ref,child);e!=nil{return nil,e}
+   if child.Status!=agentengine.Idle{return nil,operation.ErrUnknown}
+   if _,ok:=a.ChildrenPolicy.(ChildTreePolicy);!ok{if e=a.ChildrenPolicy.AuthorizeChildObservation(ctx,ref,child);e!=nil{return nil,e}}
    v,e:=r.Client.TerminalTurn(ctx,child.ID,"",loc);if e!=nil{return nil,e}
    if e=r.Client.Quiescent(ctx,child.ID,loc);e!=nil{return nil,e}
    out=append(out,v)

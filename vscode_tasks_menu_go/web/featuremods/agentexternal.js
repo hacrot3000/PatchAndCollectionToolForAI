@@ -75,6 +75,13 @@ function open({app,nativeCreate}){
   if(closed||!result?.snapshot)return;const snap=result.snapshot;
   status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+(activeRun?' · Primary run '+activeRun.certainty+' (slot held)':'')+(activeRun?.unresolved_provider_attempts>0?' · Provider outcome unknown ('+activeRun.unresolved_provider_attempts+'); reconciliation required, do not resend':'');
   transcript.replaceChildren();for(const message of (Array.isArray(snap.Messages)?snap.Messages:[])){const line=el('p',String(message.Role||'')+' · '+String(message.Kind||'')+'\n'+String(message.Text||''));transcript.append(line);}
+  const nativeChildren=Array.isArray(snap.Children)?snap.Children:[];
+  if(nativeChildren.length){
+   const active=nativeChildren.filter(child=>child.Status==='running').length;
+   transcript.append(el('p','Native subagents: '+active+' active / '+nativeChildren.length+' observed'));
+   const labels=new Map(nativeChildren.map((child,index)=>[child.ID,'Subagent '+(index+1)]));
+   for(const child of nativeChildren)transcript.append(el('p',String(labels.get(child.ID))+' · '+String(child.Status||'unknown')+' · Parent: '+String(labels.get(child.ParentID)||'root')));
+  }
   interactions.replaceChildren();for(const item of (Array.isArray(snap.Pending)?snap.Pending:[])){
    const card=el('section');card.append(el('strong',String(item.Title||item.Kind||'Pending interaction')));
    if(item.Kind==='permission'){

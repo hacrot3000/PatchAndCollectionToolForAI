@@ -22,6 +22,7 @@ type localExternalTerminal struct{
  dialect *pinnedExternalDialect
  gate *ExternalRunGate
  supervisor *runtimehost.Supervisor
+ children *localExternalChildren
 }
 var _ opencode.TerminalPolicy=(*localExternalTerminal)(nil)
 var _ opencode.TerminalSealVerifier=(*localExternalTerminal)(nil)
@@ -43,9 +44,19 @@ func validateLocalTerminalWitness(ref agentengine.SessionRef,receipt agentengine
 func(p *localExternalTerminal) SealEffects(ctx context.Context,ref agentengine.SessionRef,id string,w []v2.TerminalWitness)(string,error){
  if p==nil||p.supervisor==nil||p.gate==nil||ctx==nil||ctx.Err()!=nil{return "",operation.ErrUnknown}
  receipt,e:=p.gate.terminalReservation(ctx,ref,id);if e!=nil{return "",e}
- if e=validateLocalTerminalWitness(ref,receipt,w);e!=nil{return "",e}
+ if len(w)==0{return "",operation.ErrUnknown}
+ if e=validateLocalTerminalWitness(ref,receipt,w[:1]);e!=nil{return "",e}
  r,e:=p.supervisor.Lookup(ctx,ref.Scope);if e!=nil{return "",e}
  if e=p.VerifyTerminalDialect(ctx,ref,r);e!=nil{return "",e}
+ if p.children==nil{
+  if len(w)!=1{return "",operation.ErrUnknown}
+ }else{
+  if e=p.children.VerifyChildren(ctx,ref.Scope,r);e!=nil{return "",e}
+  loc,_,e:=p.dialect.Verify(ctx,ref.Scope,r);if e!=nil{return "",e}
+  tree,e:=r.Client.Children(ctx,ref.ExternalID,loc);if e!=nil{return "",e}
+  if e=p.children.AuthorizeChildTree(ctx,ref,tree);e!=nil{return "",e}
+  if e=validateLocalChildWitnesses(ref,w,tree);e!=nil{return "",e}
+ }
  if e=r.Client.RuntimeQuiescent(ctx);e!=nil{return "",e}
  if e=p.supervisor.VerifyNoDescendants(ctx,ref.Scope,r);e!=nil{return "",e}
  current,e:=p.gate.terminalReservation(ctx,ref,id);if e!=nil||current!=receipt{return "",operation.ErrUnknown}
