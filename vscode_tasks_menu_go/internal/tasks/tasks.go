@@ -50,6 +50,13 @@ func Load(workspace string) ([]Task, error) {
 	if err != nil {
 		return nil, fmt.Errorf("đọc %s: %w", path, err)
 	}
+	return Parse(data, path)
+}
+
+// Parse reuses the task catalog parser for callers that have already read a
+// bounded, authorized file through a pinned workspace handle. Load retains
+// its original file access and error semantics.
+func Parse(data []byte, path string) ([]Task, error) {
 	clean, err := stripJSONC(data)
 	if err != nil {
 		return nil, fmt.Errorf("parse JSONC %s: %w", path, err)

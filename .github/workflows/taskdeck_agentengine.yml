@@ -39,7 +39,41 @@ jobs:
       - name: Full server compile and disabled-engine seam test
         working-directory: vscode_tasks_menu_go
         run: |
-          go test -v -race -count=1 ./internal/server -run '^TestExternalEngineDefaultDisabledWithoutHost$'
+          go test -v -race -count=1 ./internal/server -run '^(TestExternalEngineDefaultDisabledWithoutHost|TestExternalMCPReadBackendUsesRealTaskCatalog)
+          go build -buildvcs=false -o "$RUNNER_TEMP/taskdeck-external-engine" ./cmd/vscode_tasks_menu
+  native-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: vscode_tasks_menu_go/go.sum
+      - name: Native agent and run manager regression
+        working-directory: vscode_tasks_menu_go
+        run: |
+          go test -race -count=1 ./internal/agentchat/... ./internal/agentrun/...
+          go test -count=1 ./internal/server -run '^TestAgent'
+          go vet ./internal/server
+          node --test web/agentchat_message_queue_test.cjs web/agentchat_runs_isolation_test.cjs
+          node web/agentchat_bootstrap_test.cjs
+
+      # Diagnostic only; a Native failure above remains a failing release gate.
+      # Compare the exact failures from the first run with the pinned handoff
+      # baseline. Do not fix or skip unrelated Native Agent behavior here.
+      - name: Checkout original handoff baseline on Native failure
+        if: failure()
+        uses: actions/checkout@v4
+        with:
+          ref: '72730f388e578da3870b01b1f65d2cfa58f1e57b'
+          path: native-baseline
+      - name: Reproduce three Native failures on original baseline
+        if: failure()
+        working-directory: native-baseline/vscode_tasks_menu_go
+        run: |
+          go test -v -count=1 ./internal/server -run '^(TestAgentCLP20UnknownCollectionCheckpointNotClosed|TestAgentChatUIHasNoExecutionAndWiresProviderSessions|TestAgentGitRepairRetainsOperationOperands)$'
+
           go build -buildvcs=false -o "$RUNNER_TEMP/taskdeck-external-engine" ./cmd/vscode_tasks_menu
   native-regression:
     runs-on: ubuntu-latest
