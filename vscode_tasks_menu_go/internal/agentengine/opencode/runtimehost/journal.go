@@ -22,7 +22,7 @@ import (
 // again. Recovery must locate and verify the original process or prove absence.
 type LaunchJournal struct{ root string }
 type LaunchIntent struct { Key, LaunchID, RuntimeID, Version, BinarySHA256 string; Generation uint64 }
-type ProcessIdentity struct { PID int; StartMarker, Endpoint, Version, BinarySHA256 string; NativePID int; Unix v2.UnixEndpoint; Network netns.Ref }
+type ProcessIdentity struct { PID int; StartMarker, Endpoint, Version, BinarySHA256 string; NativePID int; Unix v2.UnixEndpoint; Network netns.Ref; MountNS string }
 type LaunchRecord struct { Intent LaunchIntent; Process *ProcessIdentity }
 
 func NewLaunchJournal(root string)(*LaunchJournal,error){

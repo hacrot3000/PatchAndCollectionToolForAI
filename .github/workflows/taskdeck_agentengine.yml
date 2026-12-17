@@ -65,6 +65,11 @@ jobs:
           trap 'sudo ip netns del "$ns"' EXIT
           sudo ip -n "$ns" link set lo up
           sudo env TD_TEST_NETNS="/run/netns/$ns" "$RUNNER_TEMP/taskdeck-netns.test" -test.v -test.run '^TestKernelNamespaceIsolation$'
+      - name: Execute curated root filesystem fixture
+        working-directory: vscode_tasks_menu_go
+        run: |
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/taskdeck-rootfs.test" ./internal/agentengine/opencode/runtimehost
+          sudo unshare --mount --propagation private env TD_REQUIRE_ROOTFS=1 "$RUNNER_TEMP/taskdeck-rootfs.test" -test.v -test.run '^TestKernelRootFSFixture$'
       - name: External engine browser module tests
         working-directory: vscode_tasks_menu_go
         run: |
