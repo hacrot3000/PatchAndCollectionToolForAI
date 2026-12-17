@@ -40,6 +40,7 @@ import (
 type Server struct {
 	// External agents are opt-in through trusted startup composition. Nil keeps Native unchanged.
 	ExternalAgentAPI *taskdeckbridge.API
+	ExternalAgentStartup ExternalAgentStartup
 	agentRunMu             sync.Mutex
 	agentRunCtx            context.Context
 	agentRunCancel         context.CancelFunc
@@ -353,6 +354,16 @@ func (s *Server) Serve(listener net.Listener) error {
 			return fmt.Errorf("private transfer queue migration: %w", err)
 		}
 	}
+	// External reservations must be restored before any Native admission or
+	// background worker. Default nil startup leaves Native unchanged.
+	externalLife, externalCancel := context.WithCancel(context.Background())
+	defer externalCancel()
+	stopExternal, err := s.startExternalAgent(externalLife)
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("external agent startup: %w", err)
+	}
+	defer stopExternal()
 	// Best-effort Agent Patch reconciliation BEFORE serving. It only reads
 	// native protocol evidence and never re-queues or re-executes anything.
 	go s.agentReconcilePendingOnStartup(context.Background())

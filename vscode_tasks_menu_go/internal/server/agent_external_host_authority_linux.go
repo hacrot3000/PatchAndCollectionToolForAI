@@ -111,7 +111,7 @@ func localManagedCatalog(p LocalExternalProfile,provider agentchat.ProviderConfi
  return m,nil
 }
 func OpenLocalExternalAuthority(access *ExternalProviderAccess,path,pin string)(*LocalExternalAuthority,error){
- if access==nil||access.Server==nil||access.Runs==nil||access.Inspector==nil||os.Geteuid()!=0{return nil,agentengine.ErrDisabled}
+ if access==nil||access.Server==nil||access.Inspector==nil||os.Geteuid()!=0{return nil,agentengine.ErrDisabled}
  p,e:=readLocalExternalProfile(path,pin);if e!=nil{return nil,e}
  if p.scope(pin).Validate()!=nil||p.ProviderVersion!=access.ProviderVersion||p.RuntimeID==""||p.RuntimeGeneration==0||p.UID<10000||!p.Network.Valid()||p.APIPort<1024||p.GatewayPort<1024||p.APIPort==p.GatewayPort||!strings.HasPrefix(p.NativeVersion,"2.")||len(p.BinarySHA256)!=64||len(p.LauncherSHA256)!=64||len(p.Paths)==0||len(p.Toolchain)==0{return nil,agentengine.ErrScope}
  a:=&LocalExternalAuthority{access:access,path:path,digest:pin,profile:p}
