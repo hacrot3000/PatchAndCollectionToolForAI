@@ -21,6 +21,14 @@ type TerminalPolicy interface{
  SealEffects(context.Context,agentengine.SessionRef,string,[]v2.TerminalWitness)(string,error)
 }
 
+// TerminalSealVerifier allows the host to recheck OS and effect evidence
+// after the second native observation, immediately before the run gate
+// persists settlement. Older explicitly supplied policies retain their
+// existing contract: SealEffects must itself establish a durable fence.
+type TerminalSealVerifier interface{
+ VerifySeal(context.Context,agentengine.SessionRef,string,[]v2.TerminalWitness,string)error
+}
+
 // VerifyTerminal implements the host run gate's positive evidence contract.
 // It performs native observation only; no resume, cancel, prompt or repair.
 func(a *Adapter) VerifyTerminal(ctx context.Context,ref agentengine.SessionRef,messageID string,receipt agentengine.SubmitReceipt)(string,error){
@@ -51,6 +59,7 @@ func(a *Adapter) VerifyTerminal(ctx context.Context,ref agentengine.SessionRef,m
  after,e:=observe();if e!=nil||!reflect.DeepEqual(before,after){return "",operation.ErrUnknown}
  if _,pending,e:=a.Operations.Pending(ref.Scope,ref.ConversationID);e!=nil||pending{return "",operation.ErrUnknown}
  if e=a.authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID);e!=nil{return "",e}
+ if verifier,ok:=a.Terminal.(TerminalSealVerifier);ok{if e=verifier.VerifySeal(ctx,ref,messageID,after,sealed);e!=nil{return "",operation.ErrUnknown}}
  digest,e:=operation.Digest(struct{Ref agentengine.SessionRef;MessageID,Seal string;Witnesses []v2.TerminalWitness}{ref,messageID,sealed,after});if e!=nil{return "",e}
  return "native-terminal:"+digest,nil
 }

@@ -315,3 +315,16 @@ func(g *ExternalRunGate) BeginControl(ctx context.Context,engine agentengine.Eng
  var once sync.Once
  return func(){once.Do(func(){g.mu.Lock();active.control=false;g.mu.Unlock()})},nil
 }
+
+// terminalReservation is callable only during the exact Settle proof. The
+// settling flag fences provider requests and native controls. Unknown
+// provider attempts, active dispatch and unrelated runs cannot be sealed.
+func(g *ExternalRunGate) terminalReservation(ctx context.Context,ref agentengine.SessionRef,id string)(agentengine.SubmitReceipt,error){
+ if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.SubmitReceipt{},operation.ErrUnknown}
+ key,e:=externalRunKey(ref,id);if e!=nil{return agentengine.SubmitReceipt{},e}
+ g.mu.Lock();defer g.mu.Unlock()
+ r,ok:=g.records[key];h:=g.holds[key]
+ if g.poisoned||g.closed||!ok||r.Ref!=ref||r.Settled||r.Receipt.Certainty!=agentengine.Accepted||h==nil||!h.settling||h.inflight||h.control||h.egressActive!=0||g.unresolvedProviderAttempt(key){return agentengine.SubmitReceipt{},operation.ErrUnknown}
+ for other,x:=range g.records{if other!=key&&!x.Settled&&x.Ref.RuntimeID==ref.RuntimeID&&x.Ref.RuntimeGeneration==ref.RuntimeGeneration&&x.Ref.Scope==ref.Scope{return agentengine.SubmitReceipt{},operation.ErrUnknown}}
+ return r.Receipt,nil
+}

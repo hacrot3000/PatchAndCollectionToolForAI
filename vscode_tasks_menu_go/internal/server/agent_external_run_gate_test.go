@@ -89,3 +89,20 @@ func TestExternalRunControlFencesSettlementAndSibling(t *testing.T){
  release()
  if engine.calls!=1{t.Fatal(engine.calls)}
 }
+
+type reservationGateProof struct{gate *ExternalRunGate;seen bool}
+func(p *reservationGateProof)VerifyTerminal(ctx context.Context,ref agentengine.SessionRef,id string,r agentengine.SubmitReceipt)(string,error){
+ current,e:=p.gate.terminalReservation(ctx,ref,id);if e!=nil||current!=r{return "",operation.ErrUnknown}
+ if _,e=p.gate.terminalReservation(ctx,ref,"wrong");e==nil{return "",operation.ErrUnknown}
+ p.seen=true;return "fixture-reservation-seal",nil
+}
+func TestExternalTerminalReservationOnlyDuringSettlement(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ proof:=&reservationGateProof{};g,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)};proof.gate=g;defer g.Close()
+ ref:=gateRef(t.TempDir(),"one");engine:=&externalGateEngine{}
+ if _,e=g.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"m",Text:"fresh"});e!=nil{t.Fatal(e)}
+ defer g.Settle(ctx,ref,"m")
+ if _,e=g.terminalReservation(ctx,ref,"m");e==nil{t.Fatal("sealed outside terminal fence")}
+ if e=g.Settle(ctx,ref,"m");e!=nil||!proof.seen{t.Fatal(e,proof.seen)}
+ if _,e=g.terminalReservation(ctx,ref,"m");e==nil{t.Fatal("sealed settled reservation")}
+}

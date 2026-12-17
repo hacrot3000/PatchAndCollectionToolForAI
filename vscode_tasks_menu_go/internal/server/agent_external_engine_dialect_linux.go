@@ -80,7 +80,9 @@ func validatePinnedDialect(p LocalExternalProfile, schema, report []byte) (v2.Se
  for _,check:=range evidence.Passed {
   switch check {
   case "private-runtime-identity","session-location","fresh-prompt-queue","message-inbox-correlation",
-       "snapshot-pagination","interrupt","selection-readback-default","sse-session-events":
+       "snapshot-pagination","interrupt","selection-readback-default","sse-session-events",
+       "terminal-history","terminal-interactions-and-lineage","terminal-no-deferred-dispatch",
+       "managed-config-no-external-effects","exclusive-runtime-dispatch":
   default: return none,false,agentengine.ErrScope
   }
   if passed[check] { return none,false,agentengine.ErrScope }
@@ -157,4 +159,35 @@ func(d *pinnedExternalDialect) Verify(ctx context.Context,s agentengine.Scope,r 
  // RuntimeGuard performs the actual live process/transport/policy checks.
  if e=r.Client.Probe(ctx);e!=nil{return none,false,e}
  return loc,stream,nil
+}
+
+// terminalEvidence requires additional real-host attestation. Core chat
+// compatibility alone does not establish terminal semantics or that the
+// managed config disables unaccounted external effects. The administrator
+// must attest effective policy (including project overrides), no deferred
+// tool or internal continuation after terminal, and exclusive API dispatch.
+func validateTerminalEvidence(p LocalExternalProfile,schema,report []byte)error{
+ if _,_,e:=validatePinnedDialect(p,schema,report);e!=nil{return e}
+ var evidence externalDialectReport
+ if json.Unmarshal(report,&evidence)!=nil{return agentengine.ErrScope}
+ checks:=map[string]bool{};for _,v:=range evidence.Passed{checks[v]=true}
+ for _,v:=range []string{"terminal-history","terminal-interactions-and-lineage","terminal-no-deferred-dispatch","managed-config-no-external-effects","exclusive-runtime-dispatch"}{
+  if !checks[v]{return agentengine.ErrDisabled}
+ }
+ var doc struct{Paths map[string]map[string]json.RawMessage}
+ if json.Unmarshal(schema,&doc)!=nil{return agentengine.ErrScope}
+ routes:=map[string]map[string]json.RawMessage{}
+ for path,methods:=range doc.Paths{routes[dialectRoute(path)]=methods}
+ for _,path:=range []string{"/api/session","/api/session/{}/permission","/api/session/{}/form"}{
+  var op map[string]json.RawMessage
+  if json.Unmarshal(routes[path]["get"],&op)!=nil||len(op)==0{return agentengine.ErrDisabled}
+ }
+ return nil
+}
+func(d *pinnedExternalDialect) terminalEvidence()error{
+ if _,_,e:=d.load();e!=nil{return e}
+ p:=d.profile
+ schema,e:=readPinnedDialectArtifact(p.DialectSchemaPath,p.DialectSchemaSHA256,8<<20);if e!=nil{return e}
+ report,e:=readPinnedDialectArtifact(p.DialectReportPath,p.DialectReportSHA256,64<<10);if e!=nil{return e}
+ return validateTerminalEvidence(p,schema,report)
 }

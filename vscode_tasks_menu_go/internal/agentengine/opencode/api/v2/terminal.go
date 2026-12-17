@@ -71,3 +71,14 @@ func(c *Client) Quiescent(ctx context.Context,session string,loc SessionLocation
  forms,e:=c.Forms(ctx,session,loc);if e!=nil{return e};if len(forms)!=0{return ErrNotTerminal}
  return nil
 }
+
+// RuntimeQuiescent requires the entire dedicated native runtime to report
+// no active session, including a sibling or unprojected child. It is
+// observation only; the host must independently fence future dispatch.
+func(c *Client) RuntimeQuiescent(ctx context.Context)error{
+ if e:=c.Probe(ctx);e!=nil{return e}
+ var active struct{Data map[string]struct{Type string}}
+ if e:=c.json(ctx,http.MethodGet,"/api/session/active",nil,&active);e!=nil{return e}
+ if active.Data==nil||len(active.Data)!=0{return ErrNotTerminal}
+ return nil
+}
