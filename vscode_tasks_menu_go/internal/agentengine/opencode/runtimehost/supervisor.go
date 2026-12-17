@@ -27,6 +27,12 @@ type Driver interface {
  Stop(context.Context, LaunchIntent, Layout, ProcessIdentity) error
 }
 
+// ReservedLaunchPreparer receives the authoritative scope only after durable
+// reservation. It may provision the exact launch once; ordinary Lookup and
+// Plan must remain read-only. Failure leaves launch outcome unknown.
+type ReservedLaunchPreparer interface {
+ PrepareReserved(context.Context,agentengine.Scope,agentengine.RuntimeAdmission,LaunchIntent,Layout,string)error
+}
 type Supervisor struct {
  Journal *LaunchJournal
  Root, Binary, Version, Digest string
@@ -72,6 +78,7 @@ func(s *Supervisor) Ensure(ctx context.Context,scope agentengine.Scope)(Runtime,
  var p ProcessIdentity
  if won {
   if err=s.Credentials.Provision(ctx,scope,a);err!=nil{return Runtime{},ErrLaunchUnknown}
+  if prepare,ok:=s.Driver.(ReservedLaunchPreparer);ok{if err=prepare.PrepareReserved(ctx,scope,a,i,l,s.Binary);err!=nil{return Runtime{},ErrLaunchUnknown}}
   p,err=s.Driver.Start(ctx,i,l,s.Binary)
  } else {
   record,e:=s.Journal.Lookup(scope);if e!=nil{return Runtime{},e};if record.Intent!=i{return Runtime{},ErrBoundary}

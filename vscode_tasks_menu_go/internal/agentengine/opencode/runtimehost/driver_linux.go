@@ -19,6 +19,7 @@ import (
  "syscall"
  "time"
 
+ "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/opencode/api/v2"
  "bletonfc/vscode_tasks_menu/internal/agentengine/opencode/netns"
 )
@@ -151,4 +152,11 @@ func(d *LinuxDriver) inspectRootFS(i LaunchIntent,p LaunchPlan,identity ProcessI
  if e!=nil||fs.Intent!=i||fs.Root!=filepath.Join(d.Private.root,i.Key+".root")||identity.MountNS==""||identity.MountNS!=ev.MountNS{return ErrBoundary}
  if e=verifyRootFS(fs.Root,fs.View);e!=nil{return e};if e=verifyManagedConfig(filepath.Join(fs.Root,"etc/opencode/opencode.json"),p.RootFS.ManagedConfigSHA256);e!=nil{return e};view:=fs.View;view.Namespace=identity.MountNS
  return InspectMountView(identity.PID,ev,view)
+}
+
+func(d *LinuxDriver) PrepareReserved(ctx context.Context,scope agentengine.Scope,a agentengine.RuntimeAdmission,i LaunchIntent,l Layout,binary string)error{
+ if d==nil||d.Boundary==nil||binary!=d.Binary||ctx.Err()!=nil{return ErrBoundary}
+ key,e:=RuntimeKey(scope);if e!=nil||key!=i.Key||l.Key!=key||a.RuntimeID!=i.RuntimeID||a.Generation!=i.Generation||!a.IsolationVerified||!a.EgressVerified{return ErrBoundary}
+ if p,ok:=d.Boundary.(ReservedLaunchPreparer);ok{return p.PrepareReserved(ctx,scope,a,i,l,binary)}
+ return nil
 }
