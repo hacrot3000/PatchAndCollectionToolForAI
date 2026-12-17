@@ -49,8 +49,10 @@ func localStartupOverlap(a,b string)bool{
  return contains(a,b)||contains(b,a)
 }
 func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbridge.API,func(context.Context)error,func(),error){
- if c==nil||s==nil||parent==nil||parent.Err()!=nil||os.Geteuid()!=0||s.Config.SharedServerEnabled||s.Config.Restricted!=nil||c.Dialect==nil||c.Terminal==nil{return nil,nil,nil,agentengine.ErrDisabled}
+ if c==nil||s==nil||parent==nil||parent.Err()!=nil||os.Geteuid()!=0||s.Config.SharedServerEnabled||s.Config.Restricted!=nil||c.Terminal==nil{return nil,nil,nil,agentengine.ErrDisabled}
  p,e:=readLocalExternalProfile(c.ProfilePath,c.ProfileSHA256);if e!=nil{return nil,nil,nil,e}
+ dialect:=c.Dialect
+ if dialect==nil{dialect,e=openPinnedExternalDialect(p,c.ProfileSHA256);if e!=nil{return nil,nil,nil,e}}
  if localRootOwnedPath(c.PrivateRoot,false)!=nil||localRootOwnedPath(c.IdentityRoot,false)!=nil||localStartupOverlap(c.PrivateRoot,c.IdentityRoot)||localStartupOverlap(c.PrivateRoot,p.WorkspaceRoot)||localStartupOverlap(c.IdentityRoot,p.WorkspaceRoot)||localStartupOverlap(c.ProfilePath,p.WorkspaceRoot){return nil,nil,nil,agentengine.ErrScope}
  st,e:=os.Lstat(c.PrivateRoot);if e!=nil||st.Mode().Perm()!=0700{return nil,nil,nil,agentengine.ErrScope}
  dirs:=map[string]string{};for _,name:=range []string{"run-ledger","managed","configs","engine"}{d,e:=localStartupDir(c.PrivateRoot,name);if e!=nil{return nil,nil,nil,e};dirs[name]=d}
@@ -72,7 +74,7 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
  if p.UID<c.UIDFirst||p.UID>c.UIDLast{return nil,nil,nil,agentengine.ErrScope}
  configs,e:=egress.OpenConfigStore(dirs["configs"]);if e!=nil{return nil,nil,nil,e}
  boundary,e:=opencode.OpenManagedBoundary(life,dirs["managed"],authority,configs,access,access);if e!=nil{return nil,nil,nil,e}
- host,e:=opencode.Compose(opencode.HostComposition{Enabled:true,PrivateRoot:dirs["engine"],Binary:p.Binary,Version:p.NativeVersion,SHA256:p.BinarySHA256,WorkspaceRoots:[]string{scope.WorkspaceRoot},Scope:authority.Scope,Runs:gate,Authz:authority,Workspaces:authority,RuntimePolicy:authority,Credentials:authority,Boundary:boundary,Cgroups:groups,Identities:identities,Dialect:c.Dialect,Terminal:c.Terminal,Permissions:c.Permissions,Forms:c.Forms,Children:c.Children,Selection:c.Selection,Attachments:c.Attachments});if e!=nil{return nil,nil,nil,e}
+ host,e:=opencode.Compose(opencode.HostComposition{Enabled:true,PrivateRoot:dirs["engine"],Binary:p.Binary,Version:p.NativeVersion,SHA256:p.BinarySHA256,WorkspaceRoots:[]string{scope.WorkspaceRoot},Scope:authority.Scope,Runs:gate,Authz:authority,Workspaces:authority,RuntimePolicy:authority,Credentials:authority,Boundary:boundary,Cgroups:groups,Identities:identities,Dialect:dialect,Terminal:c.Terminal,Permissions:c.Permissions,Forms:c.Forms,Children:c.Children,Selection:c.Selection,Attachments:c.Attachments});if e!=nil{return nil,nil,nil,e}
  proof.adapter=host.Adapter
  // Restore a ready runtime only. A pending launch is never silently replaced.
  record,e:=host.Supervisor.Journal.Lookup(scope)

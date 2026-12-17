@@ -47,6 +47,8 @@ type LocalExternalProfile struct {
  Paths map[string]string
  Toolchain []runtimehost.RootBind
  DefaultModel string
+ // Optional, explicitly pinned administrator evidence for the V2 dialect.
+ DialectSchemaPath, DialectSchemaSHA256, DialectReportPath, DialectReportSHA256 string
  ContextLimits map[string]int
 }
 
