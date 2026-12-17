@@ -57,6 +57,7 @@ function open({app,nativeCreate}){
  selector.setAttribute('aria-label','Engine for new conversation');catalog.setAttribute('aria-label','External conversation');name.placeholder='Conversation title';prompt.placeholder='New input only';prompt.rows=4;prompt.style.width='100%';transcript.style.cssText='max-height:36vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
  let closed=false,reading=false,choices=[],timer=null,runKnown=false,activeRun=null,attachmentTypes=[],attachmentPicking=false;
  const attachmentDrafts=new Map(),attachmentList=el('div');
+ const reviewConsent=new Set(),reviewBusy=new Set();
  const staged=()=>attachmentDrafts.get(controller.active())||[];
  function button(label,fn){const b=el('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(()=>{if(!closed)notice.textContent='Operation unavailable or unresolved. No automatic retry was sent.';}).finally(update);return b;}
  const native=button('New Native session',async()=>{dialog.close();await nativeCreate();});
@@ -121,13 +122,23 @@ function open({app,nativeCreate}){
    }else card.append(el('p','This interaction is not supported by this client.'));
    interactions.append(card);
   }
+  const reviewKeys=new Set(reviews.filter(item=>item.state==='pending').map(item=>result.id+':'+item.id+':'+item.fingerprint));
+  for(const key of reviewConsent)if(!reviewKeys.has(key))reviewConsent.delete(key);
   for(const item of reviews){
    if(item.state!=='pending'||!/^tdmcp_[a-f0-9]{64}$/.test(item.id)||!(/^[a-f0-9]{64}$/).test(item.fingerprint))continue;
    const card=el('section');card.append(el('strong','TaskDeck MCP review: '+String(item.tool)),el('p',String(item.target)),el('pre',String(item.arguments)));
-   const consent=el('input');consent.type='checkbox';const label=el('label');label.append(consent,document.createTextNode(' Allow this exact operation once and return its checked result to the engine.'));
-   const approve=button('Approve once',async()=>{if(!consent.checked||controller.active()!==result.id)throw new Error('Review target or consent changed');await client.decideReview(result.id,item,true,true);await refresh();});
-   approve.disabled=true;consent.onchange=()=>{approve.disabled=!consent.checked;};
-   card.append(label,approve,button('Reject',async()=>{if(controller.active()!==result.id)throw new Error('Review target changed');await client.decideReview(result.id,item,false,false);await refresh();}));
+   const key=result.id+':'+item.id+':'+item.fingerprint;
+   const consent=el('input');consent.type='checkbox';consent.checked=reviewConsent.has(key);const label=el('label');label.append(consent,document.createTextNode(' Allow this exact operation once and return its checked result to the engine.'));
+   const decide=async allow=>{
+    if(controller.active()!==result.id||reviewBusy.has(key)||(allow&&!reviewConsent.has(key)))throw new Error('Review target or consent changed');
+    reviewBusy.add(key);consent.disabled=true;approve.disabled=true;reject.disabled=true;
+    try{await client.decideReview(result.id,item,allow,allow);reviewConsent.delete(key);}
+    finally{reviewBusy.delete(key);await refresh();}
+   };
+   const approve=button('Approve once',()=>decide(true)),reject=button('Reject',()=>decide(false));
+   consent.disabled=reviewBusy.has(key);reject.disabled=reviewBusy.has(key);approve.disabled=!consent.checked||reviewBusy.has(key);
+   consent.onchange=()=>{if(consent.checked)reviewConsent.add(key);else reviewConsent.delete(key);approve.disabled=!consent.checked||reviewBusy.has(key);};
+   card.append(label,approve,reject);
    interactions.append(card);
   }
   update();

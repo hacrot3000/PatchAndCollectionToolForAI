@@ -38,6 +38,9 @@ func TestExternalMCPReviewBindsCERAndRejectsExitOnly(t *testing.T){
  saved,e:=store.read(id);if e!=nil||saved.CER==nil||saved.CER.Entries[0].Status!=commandrequest.Success||saved.SSHSettled{t.Fatal(saved,e)}
  if e=store.AuthorizeSSHResult(ctx,ref,binding);e==nil{t.Fatal("unsettled result")}
  if e=g.Settle(ctx,ref,"m");e==nil{t.Fatal("unsettled effect released")}
- // Fixture-only cleanup with a classified negative receipt; the production
- // bridge would retain Unknown until independent remote settlement proof.
+ // Fixture-only cleanup: the fake trusted bridge supplies a settled
+ // positive receipt after the assertion. This must not be used in the
+ // real backend without authoritative remote settlement proof.
+ if e=g.FinishEffect(ctx,ref,id,req.Tool,agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:strings.Repeat("e",64),Correlation:id});e!=nil{t.Fatal(e)}
+ if e=g.Settle(ctx,ref,"m");e!=nil{t.Fatal(e)}
 }
