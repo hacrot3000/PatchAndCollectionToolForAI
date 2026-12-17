@@ -1,0 +1,8 @@
+//go:build linux
+
+package opencode
+import("context";"errors";"testing";"bletonfc/vscode_tasks_menu/internal/agentengine";"bletonfc/vscode_tasks_menu/internal/agentengine/opencode/api/v2";"bletonfc/vscode_tasks_menu/internal/agentengine/opencode/runtimehost")
+type fixturePolicy struct{deny bool}
+func(*fixturePolicy) VerifyPermissions(context.Context,agentengine.Scope,runtimehost.Runtime)error{return nil}
+func(p *fixturePolicy) AuthorizePermission(_ context.Context,_ agentengine.SessionRef,r v2.PermissionRequest,_ bool)error{if p.deny||r.Action!="read"{return agentengine.ErrScope};return nil}
+func TestNativePermissionOnceAndReject(t *testing.T){for _,allow:=range []bool{true,false}{a,_,_,s,scope:=adapterFixture(t);ctx:=context.Background();ref,e:=a.CreateSession(ctx,agentengine.SessionSpec{Scope:scope,ConversationID:"conv"});if e!=nil{t.Fatal(e)};s.mu.Lock();s.permission=true;s.mu.Unlock();p:=&fixturePolicy{};a.Permissions=p;snap,e:=a.Snapshot(ctx,ref);if e!=nil||snap.Status!=agentengine.WaitingPermission||len(snap.Pending)!=1{t.Fatal(snap,e)};d:=agentengine.PermissionDecision{RequestID:snap.Pending[0].ID,Fingerprint:snap.Pending[0].Fingerprint,Allow:allow};stale:=d;stale.Fingerprint="x"+d.Fingerprint[1:];if e=a.ReplyPermission(ctx,ref,stale);!errors.Is(e,agentengine.ErrConflict){t.Fatal(e)};p.deny=true;if e=a.ReplyPermission(ctx,ref,d);!errors.Is(e,agentengine.ErrScope){t.Fatal(e)};p.deny=false;if e=a.ReplyPermission(ctx,ref,d);e!=nil{t.Fatal(e)};if e=a.ReplyPermission(ctx,ref,d);!errors.Is(e,agentengine.ErrConflict){t.Fatal(e)};s.mu.Lock();want:="reject";if allow{want="once"};if s.decision!=want||len(s.prompts)!=0{t.Fatal(s.decision,s.prompts)};s.mu.Unlock()}}

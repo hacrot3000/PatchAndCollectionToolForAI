@@ -30,7 +30,7 @@ type fakeAuth struct{ deny atomic.Bool }
 func(f *fakeAuth)Authorize(context.Context,agentengine.Scope,agentengine.Action,string)error{if f.deny.Load(){return agentengine.ErrScope};return nil}
 type fakeGuard struct{}
 func(fakeGuard)Authorization(context.Context)(string,error){return "Basic fake",nil}
-type serverState struct{ mu sync.Mutex; id string; creates int; prompts []map[string]any; lost bool; interrupts int }
+type serverState struct{ mu sync.Mutex; id string; creates int; prompts []map[string]any; lost bool; interrupts int; permission bool; decision string }
 func adapterFixture(t *testing.T)(*Adapter,*fakeRuntime,*fakeAuth,*serverState,agentengine.Scope){
  t.Helper();scope:=agentengine.Scope{ProjectID:"p",NativeUUID:"u",OwnerID:"o",WorkspaceID:"w",WorkspaceRoot:t.TempDir(),PolicyGeneration:"1",CredentialGeneration:"1"};state:=&serverState{}
  srv:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
@@ -43,7 +43,11 @@ func adapterFixture(t *testing.T)(*Adapter,*fakeRuntime,*fakeAuth,*serverState,a
   case "/api/session/active":fmt.Fprint(w,`{"data":{}}`)
   case "/api/session/"+state.id+"/message":fmt.Fprint(w,`{"data":[{"id":"msg_answer","type":"assistant","content":[{"type":"text","text":"answer"}]}],"cursor":{}}`)
   case "/api/session/"+state.id+"/interrupt":state.interrupts++;fmt.Fprint(w,`{"interrupted":true}`)
-  case "/api/event":w.Header().Set("Content-Type","text/event-stream");fmt.Fprintf(w,"data: {\"type\":\"session.text.delta\",\"location\":{\"directory\":%q},\"data\":{\"sessionID\":\"ses_other\"}}\n\ndata: {\"type\":\"session.future\",\"location\":{\"directory\":%q},\"data\":{\"sessionID\":%q,\"secret\":\"discard\"}}\n\n",scope.WorkspaceRoot,scope.WorkspaceRoot,state.id)
+  case "/api/session/"+state.id+"/permission":
+ if state.permission {fmt.Fprintf(w,`{"data":[{"id":"per_1","sessionID":%q,"action":"read","resources":["fixture"]}]}`,state.id)}else{fmt.Fprint(w,`{"data":[]}`)}
+ case "/api/session/"+state.id+"/permission/per_1/reply":
+ var d map[string]string;if e:=json.NewDecoder(r.Body).Decode(&d);e!=nil{t.Error(e);w.WriteHeader(400);return};state.decision=d["decision"];state.permission=false;w.WriteHeader(204)
+ case "/api/event":w.Header().Set("Content-Type","text/event-stream");fmt.Fprintf(w,"data: {\"type\":\"session.text.delta\",\"location\":{\"directory\":%q},\"data\":{\"sessionID\":\"ses_other\"}}\n\ndata: {\"type\":\"session.future\",\"location\":{\"directory\":%q},\"data\":{\"sessionID\":%q,\"secret\":\"discard\"}}\n\n",scope.WorkspaceRoot,scope.WorkspaceRoot,state.id)
   default:if strings.HasPrefix(r.URL.Path,"/api/session/"+state.id+"/message/"){w.WriteHeader(404);return};t.Errorf("unexpected %s",r.URL.Path);w.WriteHeader(404)
   }
  }));t.Cleanup(srv.Close)

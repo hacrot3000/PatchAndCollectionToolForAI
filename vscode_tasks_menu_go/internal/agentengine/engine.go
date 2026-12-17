@@ -49,7 +49,7 @@ type Status string
 const ( Queued Status="queued"; Submitting Status="submitting"; Running Status="running"; WaitingPermission Status="waiting_permission"; WaitingUser Status="waiting_user"; RetryingNative Status="retrying_native"; Idle Status="idle"; Interrupted Status="interrupted"; OutcomeUnknown Status="outcome_unknown"; Failed Status="failed"; Cancelled Status="cancelled" )
 type Cursor string
 type Projection struct { ID, ParentID, Role, Kind, Text, Status string }
-type Interaction struct { ID, SessionID, Kind, Title string }
+type Interaction struct { ID, SessionID, Kind, Title string; Fingerprint string; Resources []string }
 type ChildSession struct { ID, ParentID string; Status Status }
 type Snapshot struct { Status Status; Messages []Projection; Pending []Interaction; Children []ChildSession; Cursor Cursor }
 type Event struct { Kind, SessionID string; Cursor Cursor; Projection *Projection }
@@ -66,7 +66,7 @@ type Engine interface {
  Subscribe(context.Context,SessionRef,Cursor)(EventSubscription,error)
  Interrupt(context.Context,SessionRef)error
 }
-type PermissionDecision struct { RequestID string; Allow bool }
+type PermissionDecision struct { RequestID string; Fingerprint string; Allow bool }
 type FormAnswer struct { FormID string; Answers [][]string }
 type ForkSpec struct { MessageID, ConversationID string }
 type ResumeSpec struct{}
