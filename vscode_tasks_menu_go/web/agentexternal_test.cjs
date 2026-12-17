@@ -21,3 +21,8 @@ test('stale snapshot ignored after selection and creation receipt verified',asyn
  c.select(id);const pending=c.snapshot();c.select('ext_9999999999999999');finish({snapshot:{Status:'running'}});assert.equal(await pending,null);
  await assert.rejects(c.create('third','test'));assert.equal(c.uncertain().kind,'create');
 });
+
+test('reconcile clears fence only with positive admission receipt',async()=>{
+ let sends=0,checks=0;const c=createController({send:async()=>{sends++;throw Error('lost');},reconcile:async(i,m)=>{assert.equal(i,id);assert.equal(m,'msg');checks++;return {certainty:checks===1?'unknown':'accepted'};}},()=> 'msg');
+ c.select(id);await assert.rejects(c.send('first'));await assert.rejects(c.reconcile());assert.ok(c.uncertain());await c.reconcile();assert.equal(c.uncertain(),null);assert.equal(sends,1);assert.equal(checks,2);
+});

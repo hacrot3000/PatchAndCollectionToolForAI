@@ -73,6 +73,9 @@ type FormField struct { Key, Type, Title, Description string; Required, Custom b
 type FormAnswer struct { FormID, Fingerprint string; Answer map[string]json.RawMessage }
 type ForkSpec struct { MessageID, ConversationID string }
 type ResumeSpec struct{}
+// SubmitReconciler may only query authoritative native admission evidence.
+// It must never re-dispatch an ambiguous prompt.
+type SubmitReconciler interface { ReconcileSubmit(context.Context,SessionRef,string)(SubmitReceipt,error) }
 type PermissionResponder interface { ReplyPermission(context.Context,SessionRef,PermissionDecision)error }
 type FormResponder interface { ReplyForm(context.Context,SessionRef,FormAnswer)error }
 type SessionResumer interface { Resume(context.Context,SessionRef,ResumeSpec)error }
