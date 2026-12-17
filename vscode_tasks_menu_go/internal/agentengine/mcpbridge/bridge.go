@@ -7,6 +7,7 @@ import (
  "io"
  "mime"
  "net/http"
+ "os"
  "strings"
  "time"
 
@@ -39,10 +40,22 @@ type EffectAdmission interface{
  BeginEffect(context.Context,agentengine.SessionRef,agentengine.MCPRequest)error
  FinishEffect(context.Context,agentengine.SessionRef,string,string,agentengine.SubmitReceipt)error
 }
+// ReviewAdmission is optional only for read-only, non-reviewed tools.
+// Prepare may publish a pending owner review, but cannot dispatch work.
+// Consume runs after both durable operation and effect intents exist.
+var ErrReviewRequired=errors.New("owner review required before dispatch")
+type ReviewAdmission interface{
+ PrepareReview(context.Context,agentengine.SessionRef,agentengine.MCPRequest)error
+ ConsumeReview(context.Context,agentengine.SessionRef,agentengine.MCPRequest)error
+}
+func requiresReview(name string)bool{
+ switch name{case "ssh_execute","ssh_read_file","ssh_transfer","database_query","database_execute","run_task","collect_specialized":return true};return false
+}
 type Bridge struct{
  Auth Authenticator;Policy Policy;Executor agentengine.MCPExecutor;Journal *operation.Journal;Receipts *ReceiptStore
  Reconciler Reconciler
  Effects EffectAdmission
+ Reviews ReviewAdmission
 }
 type rpcRequest struct{JSONRPC string `json:"jsonrpc"`;ID json.RawMessage `json:"id,omitempty"`;Method string `json:"method"`;Params json.RawMessage `json:"params,omitempty"`}
 type rpcError struct{Code int `json:"code"`;Message string `json:"message"`}
@@ -70,7 +83,7 @@ func(b *Bridge) ServeHTTP(w http.ResponseWriter,r *http.Request){
  case "ping":respond(w,req.ID,map[string]any{},nil)
  case "tools/list":
   if len(req.Params)>0&&string(req.Params)!="null"{var params struct{};if !strict(req.Params,&params){rpcFail(w,req.ID,-32602,"invalid list");return}}
-  out:=make([]map[string]any,0);for _,t:=range tools{if b.Policy.Allowed(ctx,ref,t.name){out=append(out,t.schema())}};if b.Policy.Allowed(ctx,ref,statusTool){out=append(out,tool{name:statusTool,description:"Look up a previous authorized operation; never re-execute it."}.schema())};respond(w,req.ID,map[string]any{"tools":out},nil)
+  out:=make([]map[string]any,0);for _,t:=range tools{if b.Policy.Allowed(ctx,ref,t.name)&&(!requiresReview(t.name)||b.Reviews!=nil){out=append(out,t.schema())}};if b.Policy.Allowed(ctx,ref,statusTool){out=append(out,tool{name:statusTool,description:"Look up a previous authorized operation; never re-execute it."}.schema())};respond(w,req.ID,map[string]any{"tools":out},nil)
  case "tools/call":
   var params struct{Name string `json:"name"`;Arguments json.RawMessage `json:"arguments"`};if !strict(req.Params,&params)||!b.Policy.Allowed(ctx,ref,params.Name){rpcFail(w,req.ID,-32602,"tool unavailable");return}
   if params.Name==statusTool{id,_,e:=(tool{name:statusTool}).arguments(params.Arguments);if e!=nil{rpcFail(w,req.ID,-32602,"invalid arguments");return};value,e:=b.status(r,ref,id);b.finish(w,req.ID,value,e);return}
@@ -79,7 +92,7 @@ func(b *Bridge) ServeHTTP(w http.ResponseWriter,r *http.Request){
  }
 }
 func(b *Bridge) finish(w http.ResponseWriter,id json.RawMessage,value any,e error){
- isError:=e!=nil;if e!=nil{msg:="operation unavailable";if errors.Is(e,operation.ErrUnknown)||errors.Is(e,operation.ErrBusy){msg="operation outcome unresolved; use operation_status, do not retry"};value=map[string]string{"status":"unresolved_or_denied","message":msg}}
+ isError:=e!=nil;if e!=nil{msg:="operation unavailable";if errors.Is(e,ErrReviewRequired){msg="owner review required; no service dispatched. Only the identical operation ID and arguments may be presented again after approval."}else if errors.Is(e,operation.ErrUnknown)||errors.Is(e,operation.ErrBusy){msg="operation outcome unresolved; use operation_status, do not retry"};value=map[string]string{"status":"unresolved_or_denied","message":msg}}
  raw,err:=json.Marshal(value);if err!=nil||len(raw)>maxResult+4096{raw=[]byte(`{"status":"result_unavailable"}`);isError=true};respond(w,id,map[string]any{"content":[]map[string]string{{"type":"text","text":string(raw)}},"isError":isError},nil)
 }
 func(b *Bridge) persist(ctx context.Context,ref agentengine.SessionRef,name,id,backend string,result agentengine.MCPReceipt)(agentengine.SubmitReceipt,error){
@@ -90,10 +103,21 @@ func(b *Bridge) persist(ctx context.Context,ref agentengine.SessionRef,name,id,b
 func(b *Bridge) call(r *http.Request,ref agentengine.SessionRef,name,id string,args []byte)(any,error){
  ctx:=r.Context();res,e:=resource(ref);if e!=nil{return nil,e};backend,e:=backendID(ref,id);if e!=nil{return nil,e};req:=agentengine.MCPRequest{OperationID:backend,Tool:name,Arguments:args}
  if e=b.live(r,ref);e!=nil{return nil,e};if e=b.Policy.Authorize(ctx,ref,req);e!=nil{return nil,e};digest,e:=operation.Digest(req);if e!=nil{return nil,e}
+ reviewed:=requiresReview(name)
+ if reviewed{
+  if b.Reviews==nil{return nil,agentengine.ErrUnsupported}
+  // Do not publish a second review for an existing journal record.
+  if _,e=b.Journal.Lookup(ref.Scope,res,id);errors.Is(e,os.ErrNotExist){
+   if e=b.Reviews.PrepareReview(ctx,ref,req);e!=nil{return nil,e}
+  }else if e!=nil{return nil,e}
+ }
  receipt,e:=b.Journal.Do(ctx,ref.Scope,res,id,"mcp:"+name,digest,func()(agentengine.SubmitReceipt,error){
   rejected:=agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted};unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown}
   if e:=b.live(r,ref);e!=nil{return rejected,e};if !b.Policy.Allowed(ctx,ref,name){return rejected,agentengine.ErrScope};if e:=b.Policy.Authorize(ctx,ref,req);e!=nil{return rejected,e}
   if e:=b.Effects.BeginEffect(ctx,ref,req);e!=nil{return rejected,e}
+  if reviewed{
+   if e:=b.Reviews.ConsumeReview(ctx,ref,req);e!=nil{return unknown,operation.ErrUnknown}
+  }
   result,e:=b.Executor.Execute(ctx,ref,req)
   // Only an explicit matching negative receipt is proof that no service
   // dispatch occurred. Transport failures and unclassified errors stay

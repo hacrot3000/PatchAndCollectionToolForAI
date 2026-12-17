@@ -75,3 +75,25 @@ type PrimaryRunInspector interface {
 type RunControlAdmission interface {
  BeginControl(context.Context, Engine, SessionRef, Action) (func(), error)
 }
+
+// MCPReviewView is a bounded owner-only projection. No private profile
+// fingerprint, credentials, native session or runtime identity is exposed.
+type MCPReviewView struct{
+ ID string `json:"id"`
+ Tool string `json:"tool"`
+ Target string `json:"target"`
+ Arguments string `json:"arguments"`
+ Fingerprint string `json:"fingerprint"`
+ State string `json:"state"`
+ ExpiresAt int64 `json:"expires_at"`
+}
+type MCPReviewDecision struct{
+ ID string `json:"id"`
+ Fingerprint string `json:"fingerprint"`
+ Allow *bool `json:"allow"`
+ ConfirmResult bool `json:"confirm_result"`
+}
+type MCPReviewController interface{
+ ListReviews(context.Context,SessionRef)([]MCPReviewView,error)
+ DecideReview(context.Context,SessionRef,MCPReviewDecision)error
+}

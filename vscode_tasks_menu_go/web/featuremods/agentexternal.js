@@ -16,6 +16,8 @@ function createClient(jsonFetch){
   run:id=>call(route(id)+'/run'),
   reconcile:(id,message_id)=>call(route(id)+'/reconcile','POST',{message_id}),
   capabilities:id=>call(route(id)+'/capabilities'),
+  reviews:id=>call(route(id)+'/mcp-review'),
+  decideReview:(id,review,allow,confirm_result)=>call(route(id)+'/mcp-review','POST',{id:review.id,fingerprint:review.fingerprint,allow,confirm_result}),
   stageAttachment:(id,path)=>call(route(id)+'/attachments','POST',{path}),
   send:(id,message_id,text,attachments=[])=>call(route(id)+'/messages','POST',{message_id,text,...(attachments.length?{attachments}:{})}),
   interrupt:id=>call(route(id)+'/interrupt','POST',{}),
@@ -95,7 +97,7 @@ function open({app,nativeCreate}){
   }
   stop.disabled=!controller.active();reconcile.disabled=controller.busy()||controller.uncertain()?.kind!=='message';
  }
- function render(result){
+ function render(result,reviews=[]){
   if(closed||!result?.snapshot)return;const snap=result.snapshot;
   status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+(activeRun?' · Primary run '+activeRun.certainty+' (slot held)':'')+(activeRun?.unresolved_provider_attempts>0?' · Provider outcome unknown ('+activeRun.unresolved_provider_attempts+'); reconciliation required, do not resend':'');
   transcript.replaceChildren();for(const message of (Array.isArray(snap.Messages)?snap.Messages:[])){const line=el('p',String(message.Role||'')+' · '+String(message.Kind||'')+'\n'+String(message.Text||''));transcript.append(line);}
@@ -118,10 +120,20 @@ function open({app,nativeCreate}){
     card.append(input,button('Submit form answer',async()=>{const answer=JSON.parse(input.value);if(!answer||Array.isArray(answer)||typeof answer!=='object')throw new Error('Invalid answer');await client.form(result.id,item.ID,item.Fingerprint,answer);await refresh();}));
    }else card.append(el('p','This interaction is not supported by this client.'));
    interactions.append(card);
-  }update();
+  }
+  for(const item of reviews){
+   if(item.state!=='pending'||!/^tdmcp_[a-f0-9]{64}$/.test(item.id)||!(/^[a-f0-9]{64}$/).test(item.fingerprint))continue;
+   const card=el('section');card.append(el('strong','TaskDeck MCP review: '+String(item.tool)),el('p',String(item.target)),el('pre',String(item.arguments)));
+   const consent=el('input');consent.type='checkbox';const label=el('label');label.append(consent,document.createTextNode(' Allow this exact operation once and return its checked result to the engine.'));
+   const approve=button('Approve once',async()=>{if(!consent.checked||controller.active()!==result.id)throw new Error('Review target or consent changed');await client.decideReview(result.id,item,true,true);await refresh();});
+   approve.disabled=true;consent.onchange=()=>{approve.disabled=!consent.checked;};
+   card.append(label,approve,button('Reject',async()=>{if(controller.active()!==result.id)throw new Error('Review target changed');await client.decideReview(result.id,item,false,false);await refresh();}));
+   interactions.append(card);
+  }
+  update();
  }
  async function refresh(){
-  if(closed||reading||!controller.active())return;reading=true;const current=controller.active();try{const [result,run,caps]=await Promise.all([controller.snapshot(),controller.run(),client.capabilities(current).catch(()=>null)]);if(!closed&&current===controller.active()&&result&&run){activeRun=run.run||null;attachmentTypes=Array.isArray(caps?.capabilities?.AttachmentTypes)?caps.capabilities.AttachmentTypes:[];runKnown=true;render(result);}}catch{if(!closed&&current===controller.active()){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}finally{reading=false;update();}
+  if(closed||reading||!controller.active())return;reading=true;const current=controller.active();try{const [result,run,caps,reviewResult]=await Promise.all([controller.snapshot(),controller.run(),client.capabilities(current).catch(()=>null),client.reviews(current).catch(()=>null)]);if(!closed&&current===controller.active()&&result&&run){activeRun=run.run||null;attachmentTypes=Array.isArray(caps?.capabilities?.AttachmentTypes)?caps.capabilities.AttachmentTypes:[];runKnown=true;render(result,reviewResult?.id===current&&Array.isArray(reviewResult.reviews)?reviewResult.reviews:[]);}}catch{if(!closed&&current===controller.active()){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}finally{reading=false;update();}
  }
  async function refreshCatalog(){
   const result=await client.catalog();if(closed)return;
