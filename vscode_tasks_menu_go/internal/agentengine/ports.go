@@ -26,7 +26,7 @@ type RuntimePolicy interface { AdmitRuntime(context.Context, Scope, WorkspaceLea
 // CredentialBroker provisions engine-native configuration behind the execution
 // boundary. It must never return a provider secret to a caller or projection.
 type CredentialBroker interface { Provision(context.Context, Scope, RuntimeAdmission) error }
-type ResolvedAttachment struct { Ref AttachmentRef; NativePath string; Size int64 }
+type ResolvedAttachment struct { Ref AttachmentRef; NativePath, Name, SHA256 string; Size int64 }
 type AttachmentResolver interface { ResolveAttachment(context.Context, Scope, AttachmentRef) (ResolvedAttachment, error) }
 type AuditRecord struct { Scope Scope; Engine EngineID; Action Action; ResourceID, Outcome string }
 type AuditSink interface { Record(context.Context, AuditRecord) error }
