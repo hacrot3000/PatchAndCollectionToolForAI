@@ -117,3 +117,26 @@ func(m *CgroupManager) Kill(ctx context.Context,i LaunchIntent,r CgroupReceipt)e
  if e=writeCgroup(f,"cgroup.kill","1");e!=nil{return e};tick:=time.NewTicker(50*time.Millisecond);defer tick.Stop()
  for{populated,e:=cgroupPopulated(f);if e!=nil{return e};if !populated{return nil};select{case <-ctx.Done():return ctx.Err();case <-tick.C:}}
 }
+
+// soleCgroupProcess checks process leaders, not individual threads. This is
+// a point-in-time observation; a separate native admission fence is required
+// to prove that no later subprocess or tool can be started for the old turn.
+func soleCgroupProcess(raw string,pid int)bool{
+ if pid<=0{return false}
+ fields:=strings.Fields(raw);if len(fields)!=1{return false}
+ // Reject noncanonical or ambiguous kernel output.
+ return fields[0]==strconv.Itoa(pid)
+}
+
+// NoDescendants verifies the exact original leaf and confirms it contains
+// only the server process, with no nested cgroups or delegated controllers.
+// Never infer quiescence merely from a populated cgroup.
+func(m *CgroupManager) NoDescendants(i LaunchIntent,r CgroupReceipt,pid int)error{
+ f,e:=m.open(i,r);if e!=nil{return e};defer f.Close()
+ children,e:=f.ReadDir(-1);if e!=nil{return ErrBoundary}
+ for _,child:=range children{if child.IsDir()||child.Type()&os.ModeSymlink!=0{return ErrBoundary}}
+ controllers,e:=readCgroup(f,"cgroup.subtree_control");if e!=nil||controllers!=""{return ErrBoundary}
+ populated,e:=cgroupPopulated(f);if e!=nil||!populated{return ErrBoundary}
+ procs,e:=readCgroup(f,"cgroup.procs");if e!=nil||!soleCgroupProcess(procs,pid){return ErrBoundary}
+ return m.check(f,r)
+}

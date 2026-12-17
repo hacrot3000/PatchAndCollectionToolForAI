@@ -20,3 +20,10 @@ func TestCgroupPopulationEvidenceStrict(t *testing.T){
   p,e:=parsePopulated(tc.raw);if (e==nil)!=tc.ok||(tc.ok&&p!=tc.populated){t.Fatal(tc,p,e)}
  }
 }
+
+func TestCgroupSoleProcessEvidence(t *testing.T){
+ for _,tc:=range []struct{raw string;pid int;ok bool}{
+  {"123\n",123,true},{"123\n456\n",123,false},{"456",123,false},{"",123,false},
+  {"123\n123",123,false},{"0123",123,false},{"123x",123,false},{"0",0,false},
+ }{if got:=soleCgroupProcess(tc.raw,tc.pid);got!=tc.ok{t.Fatal(tc,got)}}
+}

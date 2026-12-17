@@ -133,3 +133,17 @@ func(s *Supervisor) RestoreReadyRuntime(ctx context.Context,scope agentengine.Sc
  r,e:=s.connect(ctx,i,l,*record.Process);if e!=nil{rollback();return Runtime{},e}
  return r,nil
 }
+
+// DescendantObserver is an optional host OS evidence capability. It must
+// inspect the real execution boundary rather than trusting native tool status.
+type DescendantObserver interface{
+ VerifyNoDescendants(context.Context,LaunchIntent,Layout,ProcessIdentity)error
+}
+func(s *Supervisor) VerifyNoDescendants(ctx context.Context,scope agentengine.Scope,expected Runtime)error{
+ if s==nil||ctx==nil||ctx.Err()!=nil{return ErrBoundary}
+ observer,ok:=s.Driver.(DescendantObserver);if !ok{return ErrBoundary}
+ current,e:=s.Lookup(ctx,scope);if e!=nil{return e}
+ if current.Intent!=expected.Intent||current.Process!=expected.Process{return ErrBoundary}
+ l,e:=PrepareLayout(s.Root,scope);if e!=nil{return e}
+ return observer.VerifyNoDescendants(ctx,current.Intent,l,current.Process)
+}

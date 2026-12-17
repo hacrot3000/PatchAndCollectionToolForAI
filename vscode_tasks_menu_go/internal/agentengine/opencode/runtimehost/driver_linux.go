@@ -185,3 +185,18 @@ func(d *LinuxDriver) RestoreReady(ctx context.Context,i LaunchIntent,l Layout,id
  if e==nil{var c *v2.Client;c,e=clientForProcess(identity,expected,guard);if e==nil{e=c.VerifyAuthentication(ctx);if e==nil{e=c.Probe(ctx)}}}
  if e!=nil{rollback();return nil,ErrBoundary};return rollback,nil
 }
+
+// VerifyNoDescendants is read-only and requires the exact pinned runtime and
+// cgroup receipt. It does not kill processes or release an execution lease.
+func(d *LinuxDriver) VerifyNoDescendants(ctx context.Context,i LaunchIntent,l Layout,p ProcessIdentity)error{
+ if ctx==nil||ctx.Err()!=nil||d==nil||d.Cgroups==nil{return ErrBoundary}
+ if _,_,e:=d.Verify(ctx,i,l,p);e!=nil{return e}
+ plan,_,e:=d.plan(ctx,i,l);if e!=nil{return e}
+ pin,e:=PinProcess(p,plan.UID);if e!=nil{return e};defer pin.Close()
+ var cg CgroupReceipt
+ if e=d.Private.read(i.Key+".driver-cgroup.json",&cg);e!=nil{return ErrBoundary}
+ if e=d.Cgroups.Inspect(i,cg,pin.Evidence);e!=nil{return e}
+ if e=d.Cgroups.NoDescendants(i,cg,p.PID);e!=nil{return e}
+ if _,_,e=d.Verify(ctx,i,l,p);e!=nil{return e}
+ return d.Cgroups.NoDescendants(i,cg,p.PID)
+}
