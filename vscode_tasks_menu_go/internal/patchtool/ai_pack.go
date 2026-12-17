@@ -625,7 +625,7 @@ const aiPackSourceMutationPolicy = "CURRENT TASKDECK OUTPUT POLICY: New AI sourc
 // prompt, provider pack or AI_TOOL_SYNC document.
 const manualPasteZIPDocName = "EXTERNAL_AI_PASTE_GUIDE.md"
 
-func manualPasteZIPDoc(identity patchtool.ProjectIdentity) aiPackFile {
+func manualPasteZIPDoc(identity ProjectIdentity) aiPackFile {
  project,_:=json.Marshal(identity)
  guide:= "# External AI — manual TaskDeck Paste\n\n"+
   "Scope: use this guide only when a human downloads this ZIP for an external AI and pastes its output into Patch Tool. This is not Agent Chat tool guidance. Output exactly one JSON object per package, with the project identity from this ZIP. The human reviews and executes the native queue; submission is not execution. Never invent evidence or change a foreign project identity.\n\n"+
