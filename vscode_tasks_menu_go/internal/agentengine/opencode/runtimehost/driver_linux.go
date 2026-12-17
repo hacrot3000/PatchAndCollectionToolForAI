@@ -57,6 +57,7 @@ type LinuxDriver struct {
  Binary string
  Private *LaunchJournal // server-only directory, not runtime layout or workspace
  Boundary LaunchBoundary
+ Cgroups *CgroupManager // optional independently enforced process/resource fence
 }
 var _ Driver = (*LinuxDriver)(nil)
 
@@ -88,7 +89,13 @@ func(d *LinuxDriver) Start(ctx context.Context,i LaunchIntent,l Layout,binary st
  if os.Geteuid()==0{cmd.SysProcAttr.Credential=&syscall.Credential{Uid:p.UID,Gid:p.GID,Groups:[]uint32{}}}else if uint32(os.Geteuid())!=p.UID||uint32(os.Getegid())!=p.GID{return ProcessIdentity{},ErrBoundary}
  if e=ctx.Err();e!=nil{return ProcessIdentity{},e}
  if e=d.Boundary.PrepareLaunch(ctx,i,l,p);e!=nil{return ProcessIdentity{},ErrBoundary}
- complete:=false;defer func(){if !complete{cleanup,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();_ = d.Boundary.Abort(cleanup,i,l,p)}}()
+ var cg CgroupReceipt
+ complete:=false;defer func(){if !complete{cleanup,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();if d.Cgroups!=nil&&cg.Name!=""{_ = d.Cgroups.Kill(cleanup,i,cg)};_ = d.Boundary.Abort(cleanup,i,l,p)}}()
+ if d.Cgroups!=nil{
+  var fd *os.File;cg,fd,e=d.Cgroups.Prepare(i,p.UID);if e!=nil{return ProcessIdentity{},ErrBoundary};defer fd.Close()
+  if e=d.Private.publish(i.Key+".driver-cgroup.json",cg);e!=nil{return ProcessIdentity{},ErrLaunchUnknown}
+  cmd.SysProcAttr.UseCgroupFD=true;cmd.SysProcAttr.CgroupFD=int(fd.Fd())
+ }
  if e=ctx.Err();e!=nil{return ProcessIdentity{},e}
  if e=cmd.Start();e!=nil{return ProcessIdentity{},ErrLaunchUnknown};exited:=make(chan struct{});go func(){_ = cmd.Wait();close(exited)}()
  tick:=time.NewTicker(100*time.Millisecond);defer tick.Stop();var identity ProcessIdentity
@@ -104,11 +111,19 @@ func(d *LinuxDriver) Recover(ctx context.Context,i LaunchIntent,l Layout)(Proces
 }
 type linuxGuard struct {driver *LinuxDriver; intent LaunchIntent; layout Layout; process ProcessIdentity; planDigest string}
 func(g linuxGuard) Authorization(ctx context.Context)(string,error){
- p,digest,e:=g.driver.plan(ctx,g.intent,g.layout);if e!=nil||digest!=g.planDigest||g.process.Endpoint!=endpoint(p){return "",ErrBoundary};s,e:=g.driver.secret(g.intent,digest);if e!=nil{return "",e};pin,e:=PinProcess(g.process,p.UID);if e!=nil{return "",e};defer pin.Close();if e=g.driver.Boundary.Inspect(ctx,g.intent,g.layout,p,g.process,pin.Evidence);e!=nil{return "",ErrBoundary};return "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+s.Password)),nil
+ p,digest,e:=g.driver.plan(ctx,g.intent,g.layout);if e!=nil||digest!=g.planDigest||g.process.Endpoint!=endpoint(p){return "",ErrBoundary};s,e:=g.driver.secret(g.intent,digest);if e!=nil{return "",e};pin,e:=PinProcess(g.process,p.UID);if e!=nil{return "",e};defer pin.Close();if e=g.driver.Boundary.Inspect(ctx,g.intent,g.layout,p,g.process,pin.Evidence);e!=nil{return "",ErrBoundary};if e=g.driver.inspectCgroup(g.intent,pin.Evidence);e!=nil{return "",ErrBoundary};return "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+s.Password)),nil
 }
 func(d *LinuxDriver) Verify(ctx context.Context,i LaunchIntent,l Layout,identity ProcessIdentity)(v2.RuntimeGuard,v2.ExpectedIdentity,error){
  if !validProcess(i,identity){return nil,v2.ExpectedIdentity{},ErrBoundary};p,digest,e:=d.plan(ctx,i,l);if e!=nil||identity.Endpoint!=endpoint(p){return nil,v2.ExpectedIdentity{},ErrBoundary};var receipt driverReceipt;if e=d.Private.read(i.Key+".driver-process.json",&receipt);e!=nil||receipt.Intent!=i||receipt.Process!=identity{return nil,v2.ExpectedIdentity{},ErrBoundary};guard:=linuxGuard{d,i,l,identity,digest};if _,e=guard.Authorization(ctx);e!=nil{return nil,v2.ExpectedIdentity{},e};return guard,v2.ExpectedIdentity{Version:i.Version,PID:identity.PID,Paths:p.Paths},nil
 }
 func(d *LinuxDriver) Stop(ctx context.Context,i LaunchIntent,l Layout,identity ProcessIdentity)error{
- if _,_,e:=d.Verify(ctx,i,l,identity);e!=nil{return e};p,_,e:=d.plan(ctx,i,l);if e!=nil{return e};pin,e:=PinProcess(identity,p.UID);if e!=nil{return e};defer pin.Close();if e=d.Boundary.Inspect(ctx,i,l,p,identity,pin.Evidence);e!=nil{return ErrBoundary};return d.Boundary.Stop(ctx,i,l,p,identity,pin)
+ if _,_,e:=d.Verify(ctx,i,l,identity);e!=nil{return e};p,_,e:=d.plan(ctx,i,l);if e!=nil{return e};pin,e:=PinProcess(identity,p.UID);if e!=nil{return e};defer pin.Close();if e=d.Boundary.Inspect(ctx,i,l,p,identity,pin.Evidence);e!=nil{return ErrBoundary};stopErr:=d.Boundary.Stop(ctx,i,l,p,identity,pin);if d.Cgroups!=nil{var cg CgroupReceipt;if e=d.Private.read(i.Key+".driver-cgroup.json",&cg);e!=nil{return ErrBoundary};if e=d.Cgroups.Kill(ctx,i,cg);e!=nil{return e}};return stopErr
+}
+
+// Once a cgroup receipt exists, changing configuration to omit the manager
+// cannot silently bypass verification of the original runtime.
+func(d *LinuxDriver) inspectCgroup(i LaunchIntent,ev ProcessEvidence)error{
+ var cg CgroupReceipt;e:=d.Private.read(i.Key+".driver-cgroup.json",&cg)
+ if d.Cgroups==nil{if os.IsNotExist(e){return nil};return ErrBoundary}
+ if e!=nil{return ErrBoundary};return d.Cgroups.Inspect(i,cg,ev)
 }
