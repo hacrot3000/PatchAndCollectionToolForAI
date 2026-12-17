@@ -3,6 +3,9 @@
 package runtimehost
 
 import (
+ "crypto/sha256"
+ "encoding/hex"
+ "io"
  "os"
  "path/filepath"
  "sort"
@@ -14,7 +17,7 @@ import (
 // runtime root. No recursive binds. Sources must be independently curated
 // and pinned by the host policy (including hardlinks and secret contents).
 type RootBind struct { Source, Target string; ReadOnly bool }
-type RootFSPlan struct { Binds []RootBind }
+type RootFSPlan struct { Binds []RootBind; ManagedConfigSHA256 string }
 type rootFSReceipt struct { Intent LaunchIntent; Root string; View MountView }
 
 func (p RootFSPlan) validate() error {
@@ -30,16 +33,19 @@ func (p RootFSPlan) validate() error {
 }
 
 func (p RootFSPlan) validateLayout(l Layout,binary,launcher,private string)error{
- if p.validate()!=nil{return ErrBoundary}
- required:=map[string]bool{l.Workspace:false,l.Home:false,l.Config:false,l.Data:false,l.Cache:false,l.State:false,l.Temp:false,l.Logs:false}
+ if p.validate()!=nil||!hexDigest(p.ManagedConfigSHA256){return ErrBoundary}
+ configFound:=false
+ required:map[string]bool{l.Workspace:false,l.Home:false,l.Config:false,l.Data:false,l.Cache:false,l.State:false,l.Temp:false,l.Logs:false}
  for _,b:=range p.Binds{
   if within(private,b.Source)||within(b.Source,private)||within(private,b.Target)||within(b.Target,private){return ErrBoundary}
+  if b.Target=="/etc/opencode/opencode.json"{if !b.ReadOnly||verifyManagedConfig(b.Source,p.ManagedConfigSHA256)!=nil{return ErrBoundary};configFound=true}
   if !b.ReadOnly{if _,ok:=required[b.Target];!ok{return ErrBoundary};required[b.Target]=true
   }else if within(l.Root,b.Source)||within(b.Source,l.Root)||within(l.Workspace,b.Source)||within(b.Source,l.Workspace){
    // Runtime content must not be exposed via broader read-only aliases.
    return ErrBoundary
   }
  }
+ if !configFound{return ErrBoundary}
  for _,ok:=range required{if !ok{return ErrBoundary}}
  for _,path:=range []string{binary,launcher}{
   found:=false;for _,b:=range p.Binds{if b.ReadOnly&&b.Source==b.Target&&within(b.Target,path){found=true}}
@@ -116,4 +122,14 @@ func unmountRootFS(root string,expected MountView)error{
  for _,path:=range paths{if e:=syscall.Unmount(path,0);e!=nil{return e}}
  // Keep the original empty reservation directory; no automatic reuse.
  return nil
+}
+
+// Verify exact immutable config content before mounting and on every guard.
+// The source directory must still be trusted and inaccessible to the agent.
+func verifyManagedConfig(path,pin string)error{
+ if !hexDigest(pin){return ErrBoundary}
+ st,e:=os.Lstat(path);if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()!=0444||st.Size()<=0||st.Size()>256<<10{return ErrBoundary}
+ f,e:=os.Open(path);if e!=nil{return ErrBoundary};defer f.Close()
+ opened,e:=f.Stat();if e!=nil||!os.SameFile(st,opened){return ErrBoundary}
+ h:=sha256.New();n,e:=io.Copy(h,io.LimitReader(f,(256<<10)+1));if e!=nil||n!=st.Size()||hex.EncodeToString(h.Sum(nil))!=pin{return ErrBoundary};return nil
 }

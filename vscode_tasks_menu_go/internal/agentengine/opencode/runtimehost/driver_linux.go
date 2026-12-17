@@ -106,7 +106,7 @@ func(d *LinuxDriver) Start(ctx context.Context,i LaunchIntent,l Layout,binary st
  }
  if p.RootFS!=nil{
   root:=filepath.Join(d.Private.root,i.Key+".root");view,err:=provisionRootFS(root,*p.RootFS);if err!=nil{return ProcessIdentity{},ErrBoundary}
-  fs=&rootFSReceipt{i,root,view};if e=d.Private.publish(i.Key+".driver-rootfs.json",fs);e!=nil{return ProcessIdentity{},ErrLaunchUnknown}
+  fs=&rootFSReceipt{i,root,view};if e=verifyManagedConfig(filepath.Join(root,"etc/opencode/opencode.json"),p.RootFS.ManagedConfigSHA256);e!=nil{return ProcessIdentity{},ErrBoundary};if e=d.Private.publish(i.Key+".driver-rootfs.json",fs);e!=nil{return ProcessIdentity{},ErrLaunchUnknown}
   for path,pin:=range map[string]string{binary:i.BinarySHA256,p.Launcher:p.LauncherSHA256}{if _,e=VerifyExecutable(filepath.Join(root,strings.TrimPrefix(path,"/")),pin);e!=nil{return ProcessIdentity{},ErrBoundary}}
   cmd.SysProcAttr.Chroot=root;cmd.SysProcAttr.Unshareflags=syscall.CLONE_NEWNS
  }
@@ -146,6 +146,6 @@ func(d *LinuxDriver) inspectRootFS(i LaunchIntent,p LaunchPlan,identity ProcessI
  var fs rootFSReceipt;e:=d.Private.read(i.Key+".driver-rootfs.json",&fs)
  if p.RootFS==nil{if os.IsNotExist(e)&&identity.MountNS==""{return nil};return ErrBoundary}
  if e!=nil||fs.Intent!=i||fs.Root!=filepath.Join(d.Private.root,i.Key+".root")||identity.MountNS==""||identity.MountNS!=ev.MountNS{return ErrBoundary}
- if e=verifyRootFS(fs.Root,fs.View);e!=nil{return e};view:=fs.View;view.Namespace=identity.MountNS
+ if e=verifyRootFS(fs.Root,fs.View);e!=nil{return e};if e=verifyManagedConfig(filepath.Join(fs.Root,"etc/opencode/opencode.json"),p.RootFS.ManagedConfigSHA256);e!=nil{return e};view:=fs.View;view.Namespace=identity.MountNS
  return InspectMountView(identity.PID,ev,view)
 }
