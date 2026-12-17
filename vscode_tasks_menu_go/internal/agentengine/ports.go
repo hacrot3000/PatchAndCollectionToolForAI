@@ -55,3 +55,14 @@ type RunDispatcher interface {
  Submit(context.Context,Engine,SessionRef,SubmitRequest)(SubmitReceipt,error)
  Reconcile(context.Context,Engine,SessionRef,string)(SubmitReceipt,error)
 }
+
+// PrimaryRunView exposes only TaskDeck's own correlation ID and admission
+// state. No provider/native session ID, prompt, credential or workflow result.
+type PrimaryRunView struct {
+ MessageID string `json:"message_id"`
+ Certainty Certainty `json:"certainty"`
+ Submitting bool `json:"submitting"`
+}
+type PrimaryRunInspector interface {
+ ActiveRun(context.Context,SessionRef)(*PrimaryRunView,error)
+}

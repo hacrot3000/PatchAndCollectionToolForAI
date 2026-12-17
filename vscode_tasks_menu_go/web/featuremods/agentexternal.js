@@ -13,6 +13,7 @@ function createClient(jsonFetch){
   savePreference:engine=>call(prefix+'preference','PUT',{engine}),
   create:(id,engine,title)=>{if(!engine||engine===NATIVE)throw new Error('Explicit external engine required');return call(route(id),'POST',{engine,title});},
   snapshot:id=>call(route(id)),
+  run:id=>call(route(id)+'/run'),
   reconcile:(id,message_id)=>call(route(id)+'/reconcile','POST',{message_id}),
   send:(id,message_id,text)=>call(route(id)+'/messages','POST',{message_id,text}),
   interrupt:id=>call(route(id)+'/interrupt','POST',{}),
@@ -28,6 +29,11 @@ function createController(client,idFactory){
   active:()=>active,busy:()=>busy,uncertain:()=>uncertain,
   select(id){if(busy||uncertain)throw new Error('Resolve the pending request first');if(id&&!idPattern.test(id))throw new Error('Invalid conversation');active=id;epoch++;},
   async snapshot(){if(!active)return null;const id=active,version=epoch;const result=await client.snapshot(id);return version===epoch&&id===active?result:null;},
+  async run(){if(!active)return null;const id=active,version=epoch,result=await client.run(id);if(version!==epoch||id!==active||result?.id!==id)return null;
+   const state=result.run;
+   if(state&&typeof state.message_id==='string'&&!state.submitting&&state.certainty==='unknown'&&!busy&&!uncertain)uncertain={kind:'message',id,message:state.message_id};
+   return result;
+  },
   async create(engine,title){if(busy||uncertain)throw new Error('Resolve the pending request first');busy=true;const id='ext_'+idFactory();try{const result=await client.create(id,engine,title);if(result?.id!==id||result?.engine!==engine)throw new Error('Unverified creation receipt');active=id;epoch++;return result;}catch(e){uncertain={kind:'create',id,engine,title};throw e;}finally{busy=false;}},
   async send(text){if(!active||busy||uncertain||!text.trim())throw new Error('Message not admitted');busy=true;const id=active,message=idFactory();try{const result=await client.send(id,message,text);if(result?.certainty!=='accepted')throw new Error('Submission unresolved');return result;}catch(e){uncertain={kind:'message',id,message};throw e;}finally{busy=false;}},
   // Inspect only. An idle snapshot is not evidence that an ambiguous message
@@ -45,13 +51,13 @@ function open({app,nativeCreate}){
  const row=()=>{const n=el('div');n.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0';return n;};
  const title=el('h3','Agent engines'),notice=el('p','Loading engine availability…'),selector=el('select'),catalog=el('select'),name=el('input'),transcript=el('div'),status=el('p'),prompt=el('textarea'),interactions=el('div');
  selector.setAttribute('aria-label','Engine for new conversation');catalog.setAttribute('aria-label','External conversation');name.placeholder='Conversation title';prompt.placeholder='New input only';prompt.rows=4;prompt.style.width='100%';transcript.style.cssText='max-height:36vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
- let closed=false,reading=false,choices=[],timer=null;
+ let closed=false,reading=false,choices=[],timer=null,runKnown=false,activeRun=null;
  function button(label,fn){const b=el('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(()=>{if(!closed)notice.textContent='Operation unavailable or unresolved. No automatic retry was sent.';}).finally(update);return b;}
  const native=button('New Native session',async()=>{dialog.close();await nativeCreate();});
  const save=button('Save default',async()=>{const result=await client.savePreference(selector.value);notice.textContent=result.available?'Default engine saved for new conversations.':'Saved engine unavailable.';});
- const create=button('New external session',async()=>{await controller.create(selector.value,name.value);await refreshCatalog();await refresh();});
- const load=button('Open selected',async()=>{controller.select(catalog.value);await refresh();});
- const send=button('Send',async()=>{const text=prompt.value;await controller.send(text);prompt.value='';await refresh();});
+ const create=button('New external session',async()=>{await controller.create(selector.value,name.value);runKnown=false;activeRun=null;update();await refreshCatalog();await refresh();});
+ const load=button('Open selected',async()=>{controller.select(catalog.value);runKnown=false;activeRun=null;update();await refresh();});
+ const send=button('Send',async()=>{const text=prompt.value;await controller.send(text);runKnown=false;prompt.value='';update();await refresh();});
  const stop=button('Request interrupt',async()=>{await client.interrupt(controller.active());notice.textContent='Interrupt requested. Refresh to verify native state.';});
  const inspect=button('Inspect state',async()=>{const result=await controller.inspect();if(result)render(result);if(controller.uncertain())notice.textContent='Submission or creation remains unresolved. Inspect native state; do not resend.';});
  const reconcile=button('Reconcile submission',async()=>{await controller.reconcile();prompt.value='';notice.textContent='Native message admission verified. This does not prove completion.';await refresh();});
@@ -62,12 +68,12 @@ function open({app,nativeCreate}){
   create.disabled=!available||selector.value===NATIVE||controller.busy()||!!controller.uncertain();
   save.disabled=!available||!choices.some(x=>x.id!==NATIVE&&x.enabled);
   load.disabled=!catalog.value||controller.busy()||!!controller.uncertain();
-  send.disabled=!controller.active()||controller.busy()||!!controller.uncertain()||['running','submitting','waiting_permission','waiting_user','outcome_unknown','retrying_native'].includes(status.dataset.state);
+  send.disabled=!controller.active()||!runKnown||!!activeRun||controller.busy()||!!controller.uncertain()||['running','submitting','waiting_permission','waiting_user','outcome_unknown','retrying_native'].includes(status.dataset.state);
   stop.disabled=!controller.active();reconcile.disabled=controller.busy()||controller.uncertain()?.kind!=='message';
  }
  function render(result){
   if(closed||!result?.snapshot)return;const snap=result.snapshot;
-  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'');
+  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+(activeRun?' · Primary run '+activeRun.certainty+' (slot held)':'');
   transcript.replaceChildren();for(const message of (Array.isArray(snap.Messages)?snap.Messages:[])){const line=el('p',String(message.Role||'')+' · '+String(message.Kind||'')+'\n'+String(message.Text||''));transcript.append(line);}
   interactions.replaceChildren();for(const item of (Array.isArray(snap.Pending)?snap.Pending:[])){
    const card=el('section');card.append(el('strong',String(item.Title||item.Kind||'Pending interaction')));
@@ -83,7 +89,7 @@ function open({app,nativeCreate}){
   }update();
  }
  async function refresh(){
-  if(closed||reading||!controller.active())return;reading=true;try{const result=await controller.snapshot();if(result)render(result);}catch{if(!closed)notice.textContent='Snapshot unavailable. Agent execution is not cancelled.';}finally{reading=false;}
+  if(closed||reading||!controller.active())return;reading=true;const current=controller.active();try{const [result,run]=await Promise.all([controller.snapshot(),controller.run()]);if(!closed&&current===controller.active()&&result&&run){activeRun=run.run||null;runKnown=true;render(result);}}catch{if(!closed&&current===controller.active()){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}finally{reading=false;update();}
  }
  async function refreshCatalog(){
   const result=await client.catalog();if(closed)return;

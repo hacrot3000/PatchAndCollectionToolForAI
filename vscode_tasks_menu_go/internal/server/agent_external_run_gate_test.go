@@ -40,10 +40,13 @@ func TestExternalRunGateRecoveryNeverReplays(t *testing.T){
  for _,h:=range g.holds{h.release()}
  g,e=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)};defer func(){for _,h:=range g.holds{h.release()}}()
  if len(g.holds)!=1{t.Fatal("reservation not restored")}
+ view,e:=g.ActiveRun(ctx,ref);if e!=nil||view==nil||view.MessageID!="m"||view.Certainty!=agentengine.Unknown||view.Submitting{t.Fatal(view,e)}
+ if e=g.ReconcileTerminals(ctx);e!=nil||len(g.holds)!=1||engine.calls!=1{t.Fatal(e,engine.calls)}
  if _,e=g.Submit(ctx,engine,ref,req);!errors.Is(e,operation.ErrUnknown)||engine.calls!=1{t.Fatal(e,engine.calls)}
  if _,e=g.Reconcile(ctx,engine,ref,"m");e!=nil{t.Fatal(e)}
  if e=g.Settle(ctx,ref,"m");!errors.Is(e,operation.ErrUnknown){t.Fatal(e)}
- proof.terminal=true;if e=g.Settle(ctx,ref,"m");e!=nil{t.Fatal(e)}
+ proof.terminal=true;if e=g.ReconcileTerminals(ctx);e!=nil{t.Fatal(e)}
+ if view,e=g.ActiveRun(ctx,ref);e!=nil||view!=nil{t.Fatal(view,e)}
  raw,e:=os.ReadFile(root+"/primary-runs.json");if e!=nil||strings.Contains(string(raw),"PRIVATE_PROMPT"){t.Fatal(e)}
  if _,e=g.Submit(ctx,engine,ref,req);e!=nil||engine.calls!=1{t.Fatal(e,engine.calls)}
 }

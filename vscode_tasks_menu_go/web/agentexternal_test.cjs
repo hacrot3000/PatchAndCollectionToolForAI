@@ -26,3 +26,8 @@ test('reconcile clears fence only with positive admission receipt',async()=>{
  let sends=0,checks=0;const c=createController({send:async()=>{sends++;throw Error('lost');},reconcile:async(i,m)=>{assert.equal(i,id);assert.equal(m,'msg');checks++;return {certainty:checks===1?'unknown':'accepted'};}},()=> 'msg');
  c.select(id);await assert.rejects(c.send('first'));await assert.rejects(c.reconcile());assert.ok(c.uncertain());await c.reconcile();assert.equal(c.uncertain(),null);assert.equal(sends,1);assert.equal(checks,2);
 });
+
+test('reopened conversation restores unknown message without resending',async()=>{
+ let sends=0;const c=createController({run:async(i)=>({id:i,run:{message_id:'old-msg',certainty:'unknown',submitting:false}}),send:async()=>{sends++;return {certainty:'accepted'};},reconcile:async(i,m)=>{assert.equal(m,'old-msg');return {certainty:'accepted'};}},()=> 'new-msg');
+ c.select(id);await c.run();assert.equal(c.uncertain().message,'old-msg');await assert.rejects(c.send('new'));await c.reconcile();assert.equal(c.uncertain(),null);assert.equal(sends,0);
+});

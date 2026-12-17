@@ -147,10 +147,63 @@ func(g *ExternalRunGate) Reconcile(ctx context.Context,engine agentengine.Engine
 // terminal receipt releases resources but does NOT mark a workflow complete.
 func(g *ExternalRunGate) Settle(ctx context.Context,ref agentengine.SessionRef,id string)error{
  if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.ErrScope}
- key,e:=externalRunKey(ref,id);if e!=nil{return e};g.mu.Lock();defer g.mu.Unlock()
- if g.poisoned{return operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{return agentengine.ErrScope};if r.Settled{return nil}
- hold:=g.holds[key];if hold==nil||hold.inflight||r.Receipt.Certainty!=agentengine.Accepted{return operation.ErrUnknown}
- evidence,e:=g.proof.VerifyTerminal(ctx,ref,id,r.Receipt);if e!=nil||evidence==""||len(evidence)>1024{return operation.ErrUnknown}
+ key,e:=externalRunKey(ref,id);if e!=nil{return e};g.mu.Lock()
+ if g.poisoned{g.mu.Unlock();return operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{g.mu.Unlock();return agentengine.ErrScope};if r.Settled{g.mu.Unlock();return nil}
+ hold:=g.holds[key];if hold==nil||hold.inflight||r.Receipt.Certainty!=agentengine.Accepted{g.mu.Unlock();return operation.ErrUnknown}
+ // Do not hold the global admission mutex during native verification.
+ g.mu.Unlock()
+ evidence,e:=g.proof.VerifyTerminal(ctx,ref,id,r.Receipt);if e!=nil||ctx.Err()!=nil||evidence==""||len(evidence)>1024{return operation.ErrUnknown}
+ g.mu.Lock();defer g.mu.Unlock()
+ if g.poisoned{return operation.ErrStorage}
+ current,ok:=g.records[key];if !ok||current.Ref!=ref{return agentengine.ErrScope};if current.Settled{return nil}
+ if current!=r||g.holds[key]!=hold||hold.inflight{return operation.ErrUnknown}
  r.Settled=true;r.Evidence=evidence;g.records[key]=r
  if e=g.persist();e!=nil{g.poisoned=true;return operation.ErrStorage};delete(g.holds,key);hold.release();return nil
 }
+
+var _ agentengine.PrimaryRunInspector=(*ExternalRunGate)(nil)
+
+// ActiveRun reads the durable admission ledger, not the browser's state.
+// A restored unknown reservation remains visible after a process restart.
+func(g *ExternalRunGate) ActiveRun(ctx context.Context,ref agentengine.SessionRef)(*agentengine.PrimaryRunView,error){
+ if g==nil||ctx==nil||ctx.Err()!=nil||ref.Engine==""||ref.Engine==agentengine.NativeEngine||ref.ConversationID==""||ref.Validate(ref.Scope,ref.Engine)!=nil{return nil,agentengine.ErrScope}
+ if e:=g.auth.Authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID);e!=nil{return nil,e}
+ g.mu.Lock();defer g.mu.Unlock();if g.poisoned{return nil,operation.ErrStorage}
+ var view *agentengine.PrimaryRunView
+ for key,r:=range g.records{
+  if r.Settled||r.Ref!=ref{continue};hold:=g.holds[key];if view!=nil||hold==nil{return nil,operation.ErrStorage}
+  view=&agentengine.PrimaryRunView{MessageID:r.MessageID,Certainty:r.Receipt.Certainty,Submitting:hold.inflight}
+ }
+ return view,nil
+}
+
+// ReconcileTerminals performs a bounded pass over accepted active reservations.
+// It never submits or interrupts a native turn, never resolves an unknown
+// admission and never completes a TaskDeck DAG node. Host-owned lifecycle
+// handling must call this independently of any browser connection.
+func(g *ExternalRunGate) ReconcileTerminals(ctx context.Context)error{
+ if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.ErrScope}
+ g.mu.Lock();if g.poisoned{g.mu.Unlock();return operation.ErrStorage}
+ active:=make([]externalRunRecord,0,agentrun.MaxConcurrentRuns)
+ for key,r:=range g.records{h:=g.holds[key];if !r.Settled&&r.Receipt.Certainty==agentengine.Accepted&&h!=nil&&!h.inflight{active=append(active,r)}}
+ g.mu.Unlock()
+ for _,r:=range active{
+  if ctx.Err()!=nil{return ctx.Err()}
+  probe,cancel:=context.WithTimeout(ctx,5*time.Second);e:=g.Settle(probe,r.Ref,r.MessageID);cancel()
+  if e!=nil&&!errors.Is(e,operation.ErrUnknown){return e}
+ }
+ return nil
+}
+
+// Monitor is a host lifecycle loop, not an agent scheduler. It polls terminal
+// evidence independently of UI traffic, performs no prompt dispatch, and
+// does not drop active leases on cancellation. Caller owns startup/shutdown.
+func(g *ExternalRunGate) Monitor(ctx context.Context,interval time.Duration)error{
+ if g==nil||ctx==nil||interval<time.Second||interval>time.Minute{return agentengine.ErrScope}
+ tick:=time.NewTicker(interval);defer tick.Stop()
+ for{
+  if e:=g.ReconcileTerminals(ctx);e!=nil{return e}
+  select{case <-ctx.Done():return ctx.Err();case <-tick.C:}
+ }
+}
+
