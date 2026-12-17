@@ -1,0 +1,60 @@
+name: TaskDeck external agent engine
+
+on:
+  push:
+    paths:
+      - 'vscode_tasks_menu_go/internal/agentengine/**'
+      - 'vscode_tasks_menu_go/internal/server/agent_external_engine*.go'
+      - 'vscode_tasks_menu_go/internal/server/server.go'
+      - 'vscode_tasks_menu_go/internal/server/shared_authorization.go'
+      - '.github/workflows/taskdeck_agentengine.yml'
+  pull_request:
+    paths:
+      - 'vscode_tasks_menu_go/internal/agentengine/**'
+      - 'vscode_tasks_menu_go/internal/server/agent_external_engine*.go'
+      - 'vscode_tasks_menu_go/internal/server/server.go'
+      - 'vscode_tasks_menu_go/internal/server/shared_authorization.go'
+      - '.github/workflows/taskdeck_agentengine.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  adapter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: vscode_tasks_menu_go/go.sum
+      - name: External engine unit and fixture integration tests
+        working-directory: vscode_tasks_menu_go
+        run: |
+          test "$(id -u)" -ne 0
+          go test -v -race -count=1 ./internal/agentengine/...
+          go vet ./internal/agentengine/...
+      - name: Full server compile and disabled-engine seam test
+        working-directory: vscode_tasks_menu_go
+        run: |
+          go test -v -race -count=1 ./internal/server -run '^TestExternalEngineDefaultDisabledWithoutHost$'
+          go build -buildvcs=false -o "$RUNNER_TEMP/taskdeck-external-engine" ./cmd/vscode_tasks_menu
+  native-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: vscode_tasks_menu_go/go.sum
+      - name: Native agent and run manager regression
+        working-directory: vscode_tasks_menu_go
+        run: |
+          go test -race -count=1 ./internal/agentchat/... ./internal/agentrun/...
+          go test -count=1 ./internal/server -run '^TestAgent'
+          go vet ./internal/server
+          node --test web/agentchat_message_queue_test.cjs web/agentchat_runs_isolation_test.cjs
+          node web/agentchat_bootstrap_test.cjs
