@@ -76,3 +76,10 @@ func(c *Client) Submit(ctx context.Context,sessionID,messageID,text string)(agen
 }
 func(c *Client) Interrupt(ctx context.Context,id string)error{p,e:=sessionPath(id);if e!=nil{return e};if e=c.Probe(ctx);e!=nil{return e};var r struct{Interrupted *bool `json:"interrupted"`};if e=c.json(ctx,http.MethodPost,p+"/interrupt?resume=false",nil,&r);e!=nil{return e};if r.Interrupted==nil{return ErrProtocol};return nil}
 func(c *Client) Events(ctx context.Context)(io.ReadCloser,error){if e:=c.Probe(ctx);e!=nil{return nil,e};resp,e:=c.request(ctx,http.MethodGet,"/api/event","text/event-stream",nil);if e!=nil{return nil,e};if ct,_,_:=mime.ParseMediaType(resp.Header.Get("Content-Type"));ct!="text/event-stream"{resp.Body.Close();return nil,ErrProtocol};return resp.Body,nil}
+
+// VerifyAuthentication probes the API without credentials. A listening server
+// that accepts unauthenticated requests is not an acceptable private runtime.
+// Live guard validation must precede even this probe.
+func(c *Client) VerifyAuthentication(ctx context.Context)error{
+ if _,e:=c.guard.Authorization(ctx);e!=nil{return ErrIdentity};ctx,cancel:=context.WithTimeout(ctx,5*time.Second);defer cancel();req,e:=http.NewRequestWithContext(ctx,http.MethodGet,c.base+"/api/info",nil);if e!=nil{return ErrProtocol};resp,e:=c.http.Do(req);if e!=nil{return ErrIdentity};defer resp.Body.Close();if resp.StatusCode!=http.StatusUnauthorized{return ErrIdentity};return nil
+}

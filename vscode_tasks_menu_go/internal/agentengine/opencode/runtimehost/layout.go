@@ -16,7 +16,7 @@ import (
 
 var ErrBoundary = errors.New("opencode private runtime boundary unavailable")
 
-type Layout struct { Key, Root, Home, Config, Data, Cache, State, Temp, Logs string }
+type Layout struct { Key, Root, Home, Config, Data, Cache, State, Temp, Logs, Workspace string }
 
 func RuntimeKey(scope agentengine.Scope)(string,error){
  if scope.Validate()!=nil || !filepath.IsAbs(scope.WorkspaceRoot) || filepath.Clean(scope.WorkspaceRoot)!=scope.WorkspaceRoot{return "",agentengine.ErrScope}
@@ -41,7 +41,7 @@ func PrepareLayout(parent string,scope agentengine.Scope)(Layout,error){
  if within(parent,workspace)||within(workspace,parent){return Layout{},ErrBoundary}
  st,e:=os.Lstat(parent);if e!=nil||!st.IsDir()||st.Mode().Perm()&0077!=0{return Layout{},ErrBoundary}
  root:=filepath.Join(parent,key);if e=privateDir(root);e!=nil{return Layout{},e}
- l:=Layout{Key:key,Root:root,Home:filepath.Join(root,"home"),Config:filepath.Join(root,"config"),Data:filepath.Join(root,"data"),Cache:filepath.Join(root,"cache"),State:filepath.Join(root,"state"),Temp:filepath.Join(root,"tmp"),Logs:filepath.Join(root,"logs")}
+ l:=Layout{Key:key,Root:root,Workspace:workspace,Home:filepath.Join(root,"home"),Config:filepath.Join(root,"config"),Data:filepath.Join(root,"data"),Cache:filepath.Join(root,"cache"),State:filepath.Join(root,"state"),Temp:filepath.Join(root,"tmp"),Logs:filepath.Join(root,"logs")}
  for _,p:=range []string{l.Home,l.Config,l.Data,l.Cache,l.State,l.Temp,l.Logs}{if e=privateDir(p);e!=nil{return Layout{},e}}
  return l,nil
 }
