@@ -49,6 +49,8 @@ type ExternalRunGate struct{
  auth agentengine.Authz
  proof ExternalRunTerminalProof
  poisoned bool
+ closed bool
+ unlockLedger func()
 }
 var _ agentengine.RunDispatcher=(*ExternalRunGate)(nil)
 
@@ -65,9 +67,11 @@ func validExternalRun(r externalRunRecord)bool{
 func OpenExternalRunGate(ctx context.Context,root string,auth agentengine.Authz,proof ExternalRunTerminalProof)(*ExternalRunGate,error){
  if auth==nil||proof==nil||ctx==nil||ctx.Err()!=nil||!filepath.IsAbs(root)||filepath.Clean(root)!=root{return nil,agentengine.ErrDisabled}
  real,e:=filepath.EvalSymlinks(root);if e!=nil||real!=root{return nil,agentengine.ErrScope};st,e:=os.Lstat(root);if e!=nil||!st.IsDir()||st.Mode().Perm()&0077!=0{return nil,agentengine.ErrScope}
- g:=&ExternalRunGate{root:root,records:map[string]externalRunRecord{},holds:map[string]*externalRunHold{},auth:auth,proof:proof}
+ unlock,e:=lockExternalRunLedger(root);if e!=nil{return nil,e}
+ keep:=false;defer func(){if !keep{unlock()}}()
+ g:=&ExternalRunGate{root:root,records:map[string]externalRunRecord{},holds:map[string]*externalRunHold{},auth:auth,proof:proof,unlockLedger:unlock}
  path:=filepath.Join(root,"primary-runs.json");st,e=os.Lstat(path)
- if errors.Is(e,os.ErrNotExist){return g,nil}
+ if errors.Is(e,os.ErrNotExist){keep=true;return g,nil}
  if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()>maxExternalRunBytes{return nil,operation.ErrStorage}
  f,e:=os.Open(path);if e!=nil{return nil,e};opened,e:=f.Stat();if e!=nil||!os.SameFile(st,opened){f.Close();return nil,operation.ErrStorage};raw,e:=io.ReadAll(io.LimitReader(f,maxExternalRunBytes+1));f.Close()
  var state externalRunLedger;if e!=nil||len(raw)>maxExternalRunBytes||json.Unmarshal(raw,&state)!=nil||state.Version!=1||state.Records==nil||len(state.Records)>maxExternalRunRecords{return nil,operation.ErrStorage}
@@ -78,7 +82,7 @@ func OpenExternalRunGate(ctx context.Context,root string,auth agentengine.Authz,
  // partial in-process holds here does not authorize a replacement run.
  g.records=state.Records
  for key,r:=range g.records{if r.Settled{continue};release,e:=acquireExternalPrimary(ctx,r.Ref.Scope.WorkspaceRoot);if e!=nil{for _,h:=range g.holds{h.release()};return nil,e};g.holds[key]=&externalRunHold{release:release}}
- return g,nil
+ keep=true;return g,nil
 }
 func acquireExternalPrimary(ctx context.Context,workspace string)(func(),error){
  if ctx==nil||ctx.Err()!=nil{return nil,errExternalRunBusy}
@@ -91,6 +95,7 @@ func acquireExternalPrimary(ctx context.Context,workspace string)(func(),error){
  var once sync.Once;return func(){once.Do(func(){releaseWorkspace();releaseSlot()})},nil
 }
 func(g *ExternalRunGate) persist()error{
+ if g.closed||g.unlockLedger==nil{return operation.ErrStorage}
  raw,e:=json.Marshal(externalRunLedger{1,g.records});if e!=nil||len(raw)>maxExternalRunBytes{return operation.ErrStorage}
  f,e:=os.CreateTemp(g.root,".primary-runs-");if e!=nil{return e};defer os.Remove(f.Name())
  if _,e=f.Write(raw);e!=nil{f.Close();return e};if e=f.Sync();e!=nil{f.Close();return e};if e=f.Close();e!=nil{return e}
@@ -105,7 +110,7 @@ func(g *ExternalRunGate) Submit(ctx context.Context,engine agentengine.Engine,re
  if e:=g.authorize(ctx,engine,ref,agentengine.ActionSubmit);e!=nil{return rejected,e};if req.MessageID==""||len(req.MessageID)>200{return rejected,agentengine.ErrScope}
  key,e:=externalRunKey(ref,req.MessageID);if e!=nil{return rejected,e};digest,e:=operation.Digest(req);if e!=nil{return rejected,e}
  g.mu.Lock()
- if g.poisoned{g.mu.Unlock();return unknown,operation.ErrStorage}
+ if g.poisoned||g.closed{g.mu.Unlock();return unknown,operation.ErrStorage}
  if old,ok:=g.records[key];ok{g.mu.Unlock();if old.Ref!=ref||old.Digest!=digest{return rejected,agentengine.ErrConflict};if old.Receipt.Certainty==agentengine.Unknown{return unknown,operation.ErrUnknown};return old.Receipt,nil}
  if len(g.records)>=maxExternalRunRecords{g.mu.Unlock();return rejected,operation.ErrStorage}
  // No concurrent primary turn on the same workspace, even with different
@@ -134,12 +139,18 @@ func(g *ExternalRunGate) Reconcile(ctx context.Context,engine agentengine.Engine
  unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown}
  if e:=g.authorize(ctx,engine,ref,agentengine.ActionObserve);e!=nil{return unknown,e}
  key,e:=externalRunKey(ref,id);if e!=nil{return unknown,e}
- g.mu.Lock();defer g.mu.Unlock()
- if g.poisoned{return unknown,operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{return unknown,agentengine.ErrScope}
- if r.Receipt.Certainty==agentengine.Accepted{return r.Receipt,nil}
- hold:=g.holds[key];if r.Settled||hold==nil||hold.inflight{return unknown,operation.ErrUnknown}
- reconciler,ok:=engine.(agentengine.SubmitReconciler);if !ok{return unknown,agentengine.ErrUnsupported}
+ g.mu.Lock()
+ if g.poisoned||g.closed{g.mu.Unlock();return unknown,operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{g.mu.Unlock();return unknown,agentengine.ErrScope}
+ if r.Receipt.Certainty==agentengine.Accepted{g.mu.Unlock();return r.Receipt,nil}
+ hold:=g.holds[key];if r.Settled||hold==nil||hold.inflight{g.mu.Unlock();return unknown,operation.ErrUnknown}
+ reconciler,ok:=engine.(agentengine.SubmitReconciler);if !ok{g.mu.Unlock();return unknown,agentengine.ErrUnsupported}
+ hold.inflight=true;g.mu.Unlock()
+ defer func(){g.mu.Lock();hold.inflight=false;g.mu.Unlock()}()
  receipt,e:=reconciler.ReconcileSubmit(ctx,ref,id);if e!=nil||receipt.Certainty!=agentengine.Accepted{return unknown,operation.ErrUnknown}
+ if e=g.authorize(ctx,engine,ref,agentengine.ActionObserve);e!=nil{return unknown,e}
+ g.mu.Lock();defer g.mu.Unlock()
+ if g.poisoned||g.closed{return unknown,operation.ErrStorage}
+ if current,ok:=g.records[key];!ok||current!=r||g.holds[key]!=hold{return unknown,operation.ErrUnknown}
  r.Receipt=receipt;if !validExternalRun(r){return unknown,operation.ErrUnknown};g.records[key]=r
  if e=g.persist();e!=nil{g.poisoned=true;return unknown,operation.ErrStorage};return receipt,nil
 }
@@ -148,13 +159,13 @@ func(g *ExternalRunGate) Reconcile(ctx context.Context,engine agentengine.Engine
 func(g *ExternalRunGate) Settle(ctx context.Context,ref agentengine.SessionRef,id string)error{
  if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.ErrScope}
  key,e:=externalRunKey(ref,id);if e!=nil{return e};g.mu.Lock()
- if g.poisoned{g.mu.Unlock();return operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{g.mu.Unlock();return agentengine.ErrScope};if r.Settled{g.mu.Unlock();return nil}
+ if g.poisoned||g.closed{g.mu.Unlock();return operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{g.mu.Unlock();return agentengine.ErrScope};if r.Settled{g.mu.Unlock();return nil}
  hold:=g.holds[key];if hold==nil||hold.inflight||r.Receipt.Certainty!=agentengine.Accepted{g.mu.Unlock();return operation.ErrUnknown}
  // Do not hold the global admission mutex during native verification.
  g.mu.Unlock()
  evidence,e:=g.proof.VerifyTerminal(ctx,ref,id,r.Receipt);if e!=nil||ctx.Err()!=nil||evidence==""||len(evidence)>1024{return operation.ErrUnknown}
  g.mu.Lock();defer g.mu.Unlock()
- if g.poisoned{return operation.ErrStorage}
+ if g.poisoned||g.closed{return operation.ErrStorage}
  current,ok:=g.records[key];if !ok||current.Ref!=ref{return agentengine.ErrScope};if current.Settled{return nil}
  if current!=r||g.holds[key]!=hold||hold.inflight{return operation.ErrUnknown}
  r.Settled=true;r.Evidence=evidence;g.records[key]=r
@@ -168,7 +179,7 @@ var _ agentengine.PrimaryRunInspector=(*ExternalRunGate)(nil)
 func(g *ExternalRunGate) ActiveRun(ctx context.Context,ref agentengine.SessionRef)(*agentengine.PrimaryRunView,error){
  if g==nil||ctx==nil||ctx.Err()!=nil||ref.Engine==""||ref.Engine==agentengine.NativeEngine||ref.ConversationID==""||ref.Validate(ref.Scope,ref.Engine)!=nil{return nil,agentengine.ErrScope}
  if e:=g.auth.Authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID);e!=nil{return nil,e}
- g.mu.Lock();defer g.mu.Unlock();if g.poisoned{return nil,operation.ErrStorage}
+ g.mu.Lock();defer g.mu.Unlock();if g.poisoned||g.closed{return nil,operation.ErrStorage}
  var view *agentengine.PrimaryRunView
  for key,r:=range g.records{
   if r.Settled||r.Ref!=ref{continue};hold:=g.holds[key];if view!=nil||hold==nil{return nil,operation.ErrStorage}
@@ -183,7 +194,7 @@ func(g *ExternalRunGate) ActiveRun(ctx context.Context,ref agentengine.SessionRe
 // handling must call this independently of any browser connection.
 func(g *ExternalRunGate) ReconcileTerminals(ctx context.Context)error{
  if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.ErrScope}
- g.mu.Lock();if g.poisoned{g.mu.Unlock();return operation.ErrStorage}
+ g.mu.Lock();if g.poisoned||g.closed{g.mu.Unlock();return operation.ErrStorage}
  active:=make([]externalRunRecord,0,agentrun.MaxConcurrentRuns)
  for key,r:=range g.records{h:=g.holds[key];if !r.Settled&&r.Receipt.Certainty==agentengine.Accepted&&h!=nil&&!h.inflight{active=append(active,r)}}
  g.mu.Unlock()
@@ -207,3 +218,13 @@ func(g *ExternalRunGate) Monitor(ctx context.Context,interval time.Duration)erro
  }
 }
 
+
+// Close releases the singleton only after every durable reservation settles.
+// A shutdown with unknown or active work must retain exclusion until actual
+// process exit; restart restores the reservations before admission.
+func(g *ExternalRunGate) Close()error{
+ if g==nil{return nil};g.mu.Lock();defer g.mu.Unlock()
+ if g.closed{return nil}
+ if g.poisoned||len(g.holds)!=0{return operation.ErrUnknown}
+ g.closed=true;if g.unlockLedger!=nil{g.unlockLedger();g.unlockLedger=nil};return nil
+}

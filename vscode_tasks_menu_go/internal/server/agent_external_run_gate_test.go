@@ -20,6 +20,7 @@ func(p *gateProof)VerifyTerminal(context.Context,agentengine.SessionRef,string,a
 func gateRef(work,id string)agentengine.SessionRef{return agentengine.SessionRef{Engine:agentengine.OpenCodeEngine,ExternalID:"ses_"+id,RuntimeID:"r",RuntimeGeneration:1,ConversationID:id,Scope:agentengine.Scope{ProjectID:"p",NativeUUID:"n",OwnerID:"local",WorkspaceID:id,WorkspaceRoot:work,PolicyGeneration:"1",CredentialGeneration:"1"}}}
 func TestExternalRunGateSharesNativeSlotsAndHoldsUntilProof(t *testing.T){
  ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)};proof:=&gateProof{};g,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)}
+ defer g.Close()
  var native []func();for i:=0;i<agentrun.MaxConcurrentRuns-1;i++{r,ok:=agentrun.AcquireGlobalSlot(ctx);if !ok{t.Fatal("slot")};native=append(native,r)};defer func(){for _,r:=range native{r()}}()
  ref:=gateRef(t.TempDir(),"one");engine:=&externalGateEngine{};req:=agentengine.SubmitRequest{MessageID:"m",Text:"fresh"}
  if r,e:=g.Submit(ctx,engine,ref,req);e!=nil||r.Certainty!=agentengine.Accepted{t.Fatal(r,e)}
@@ -37,8 +38,11 @@ func TestExternalRunGateRecoveryNeverReplays(t *testing.T){
  if _,e=g.Submit(ctx,engine,ref,req);!errors.Is(e,operation.ErrUnknown){t.Fatal(e)}
  // Simulate the former process exiting: only kernel/process-local holds
  // disappear, never the durable reservation.
- for _,h:=range g.holds{h.release()}
- g,e=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)};defer func(){for _,h:=range g.holds{h.release()}}()
+ if e=g.Close();!errors.Is(e,operation.ErrUnknown){t.Fatal("active close",e)}
+ if _,e=OpenExternalRunGate(ctx,root,auth,proof);!errors.Is(e,errExternalRunBusy){t.Fatal("second gate admitted",e)}
+ // Test-only simulation of process exit, not a production close API.
+ for _,h:=range g.holds{h.release()};g.unlockLedger();g.closed=true
+ g,e=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)};defer func(){if len(g.holds)==0{_ = g.Close()}else{for _,h:=range g.holds{h.release()};g.unlockLedger()}}()
  if len(g.holds)!=1{t.Fatal("reservation not restored")}
  view,e:=g.ActiveRun(ctx,ref);if e!=nil||view==nil||view.MessageID!="m"||view.Certainty!=agentengine.Unknown||view.Submitting{t.Fatal(view,e)}
  if e=g.ReconcileTerminals(ctx);e!=nil||len(g.holds)!=1||engine.calls!=1{t.Fatal(e,engine.calls)}
@@ -49,4 +53,15 @@ func TestExternalRunGateRecoveryNeverReplays(t *testing.T){
  if view,e=g.ActiveRun(ctx,ref);e!=nil||view!=nil{t.Fatal(view,e)}
  raw,e:=os.ReadFile(root+"/primary-runs.json");if e!=nil||strings.Contains(string(raw),"PRIVATE_PROMPT"){t.Fatal(e)}
  if _,e=g.Submit(ctx,engine,ref,req);e!=nil||engine.calls!=1{t.Fatal(e,engine.calls)}
+}
+
+func TestExternalRunLedgerExclusiveAndClosed(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ auth:=&externalCatalogAuth{};proof:=&gateProof{}
+ first,e:=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)};defer first.Close()
+ if _,e=OpenExternalRunGate(ctx,root,auth,proof);!errors.Is(e,errExternalRunBusy){t.Fatal(e)}
+ if e=first.Close();e!=nil{t.Fatal(e)}
+ second,e:=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)};defer second.Close()
+ engine:=&externalGateEngine{};ref:=gateRef(t.TempDir(),"one")
+ if _,e=first.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"m",Text:"fresh"});!errors.Is(e,operation.ErrStorage)||engine.calls!=0{t.Fatal(e,engine.calls)}
 }
