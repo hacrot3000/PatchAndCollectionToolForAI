@@ -672,7 +672,9 @@ function makeAgentHeaderGroup(label,items){
  });
  return group;
 }
-const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,rename,archive,deleteChat,privateStorage,refresh]);
+const externalEnginesButton=agentButton('Agent engines / external sessions',()=>globalThis.TaskMenuExternalAgent?.open({app:agentApp,nativeCreate:()=>createSession().catch(showAgentError)}));
+externalEnginesButton.hidden=!globalThis.TaskMenuExternalAgent;
+const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,externalEnginesButton,rename,archive,deleteChat,privateStorage,refresh]);
 const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,maskSensitiveData,autoExecuteCollection,commandRequestToggle,commandExecutionPermissions,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
 const toolsGroup=makeAgentHeaderGroup('Tools',[attachButton,preview,planButton,agentTaskPlanButton,agentHandoffButton]);
 const layoutGroup=makeAgentHeaderGroup('Layout',[dockPositionButton,autoHideButton]);

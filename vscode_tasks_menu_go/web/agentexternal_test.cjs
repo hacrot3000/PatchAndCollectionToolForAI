@@ -1,0 +1,23 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const ctx={};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'featuremods/agentexternal.js'),'utf8'),ctx);
+const {createClient,createController}=ctx.TaskMenuExternalAgent;
+const id='ext_1234567890123456';
+test('client sends only fresh input and explicit engine; no native fallback',async()=>{
+ const calls=[],c=createClient(async(p,o)=>{calls.push([p,o]);return {};});
+ await c.create(id,'third','test');await c.send(id,'msg','new input');await c.interrupt(id);
+ assert.equal(calls[0][0],'/api/agent/external/conversations/'+id);
+ assert.deepEqual(JSON.parse(calls[1][1].body),{message_id:'msg',text:'new input'});
+ assert.equal(calls[2][0],calls[0][0]+'/interrupt');
+ assert.throws(()=>c.create(id,'taskdeck-native','bad'));assert.throws(()=>c.snapshot('../bad'));assert.equal(calls.length,3);
+});
+test('lost response blocks later send and inspection never replays',async()=>{
+ let count=0,reads=0;const c=createController({send:async()=>{count++;throw Error('lost');},snapshot:async()=>{reads++;return {snapshot:{Status:'idle'}};}},()=> 'msg');
+ c.select(id);await assert.rejects(c.send('one'));await assert.rejects(c.send('two'));assert.throws(()=>c.select('ext_9999999999999999'));
+ await c.inspect();assert.equal(count,1);assert.equal(reads,1);assert.equal(c.uncertain().message,'msg');
+});
+test('stale snapshot ignored after selection and creation receipt verified',async()=>{
+ let finish;const c=createController({snapshot:()=>new Promise(r=>finish=r),create:async()=>({id:'wrong',engine:'third'})},()=> '1234567890123456');
+ c.select(id);const pending=c.snapshot();c.select('ext_9999999999999999');finish({snapshot:{Status:'running'}});assert.equal(await pending,null);
+ await assert.rejects(c.create('third','test'));assert.equal(c.uncertain().kind,'create');
+});

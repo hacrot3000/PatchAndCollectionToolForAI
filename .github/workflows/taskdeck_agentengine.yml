@@ -4,6 +4,10 @@ on:
   push:
     paths:
       - 'vscode_tasks_menu_go/internal/agentengine/**'
+      - 'vscode_tasks_menu_go/web/featuremods/agentexternal.js'
+      - 'vscode_tasks_menu_go/web/featuremods/agentchat.js'
+      - 'vscode_tasks_menu_go/web/featuremods/next.js'
+      - 'vscode_tasks_menu_go/web/agentexternal_test.cjs'
       - 'vscode_tasks_menu_go/internal/tasks/tasks.go'
       - 'vscode_tasks_menu_go/internal/server/agent_external_engine*.go'
       - 'vscode_tasks_menu_go/internal/server/server.go'
@@ -12,6 +16,10 @@ on:
   pull_request:
     paths:
       - 'vscode_tasks_menu_go/internal/agentengine/**'
+      - 'vscode_tasks_menu_go/web/featuremods/agentexternal.js'
+      - 'vscode_tasks_menu_go/web/featuremods/agentchat.js'
+      - 'vscode_tasks_menu_go/web/featuremods/next.js'
+      - 'vscode_tasks_menu_go/web/agentexternal_test.cjs'
       - 'vscode_tasks_menu_go/internal/tasks/tasks.go'
       - 'vscode_tasks_menu_go/internal/server/agent_external_engine*.go'
       - 'vscode_tasks_menu_go/internal/server/server.go'
@@ -38,6 +46,11 @@ jobs:
           test "$(id -u)" -ne 0
           go test -v -race -count=1 ./internal/agentengine/...
           go vet ./internal/agentengine/...
+      - name: External engine browser module tests
+        working-directory: vscode_tasks_menu_go
+        run: |
+          node --check web/featuremods/agentexternal.js
+          node --test web/agentexternal_test.cjs
       - name: Full server compile and disabled-engine seam test
         working-directory: vscode_tasks_menu_go
         run: |

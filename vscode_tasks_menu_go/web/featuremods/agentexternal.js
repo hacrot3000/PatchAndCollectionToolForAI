@@ -1,0 +1,104 @@
+// External engine UI: only the server owns binding, policy, context and execution.
+(()=>{
+'use strict';
+const NATIVE='taskdeck-native', prefix='/api/agent/external/conversations/';
+const idPattern=/^ext_[A-Za-z0-9_-]{16,96}$/;
+function createClient(jsonFetch){
+ const call=(path,method='GET',body)=>jsonFetch(path,{method,...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
+ const route=id=>{if(!idPattern.test(id))throw new Error('Invalid conversation ID');return prefix+encodeURIComponent(id);};
+ return {
+  discover:()=>call('/api/agent/engines'),
+  catalog:()=>call(prefix),
+  preference:()=>call(prefix+'preference'),
+  savePreference:engine=>call(prefix+'preference','PUT',{engine}),
+  create:(id,engine,title)=>{if(!engine||engine===NATIVE)throw new Error('Explicit external engine required');return call(route(id),'POST',{engine,title});},
+  snapshot:id=>call(route(id)),
+  send:(id,message_id,text)=>call(route(id)+'/messages','POST',{message_id,text}),
+  interrupt:id=>call(route(id)+'/interrupt','POST',{}),
+  permission:(id,request_id,fingerprint,allow)=>call(route(id)+'/permission','POST',{request_id,fingerprint,allow}),
+  form:(id,form_id,fingerprint,answer)=>call(route(id)+'/form','POST',{form_id,fingerprint,answer})
+ };
+}
+// A failed dispatch preserves the exact operation and does not retry. Only a
+// fresh explicit user action may inspect or send a different message.
+function createController(client,idFactory){
+ let active='',epoch=0,busy=false,uncertain=null;
+ return {
+  active:()=>active,busy:()=>busy,uncertain:()=>uncertain,
+  select(id){if(busy||uncertain)throw new Error('Resolve the pending request first');if(id&&!idPattern.test(id))throw new Error('Invalid conversation');active=id;epoch++;},
+  async snapshot(){if(!active)return null;const id=active,version=epoch;const result=await client.snapshot(id);return version===epoch&&id===active?result:null;},
+  async create(engine,title){if(busy||uncertain)throw new Error('Resolve the pending request first');busy=true;const id='ext_'+idFactory();try{const result=await client.create(id,engine,title);if(result?.id!==id||result?.engine!==engine)throw new Error('Unverified creation receipt');active=id;epoch++;return result;}catch(e){uncertain={kind:'create',id,engine,title};throw e;}finally{busy=false;}},
+  async send(text){if(!active||busy||uncertain||!text.trim())throw new Error('Message not admitted');busy=true;const id=active,message=idFactory();try{const result=await client.send(id,message,text);if(result?.certainty!=='accepted')throw new Error('Submission unresolved');return result;}catch(e){uncertain={kind:'message',id,message};throw e;}finally{busy=false;}},
+  // Inspect only. An idle snapshot is not evidence that an ambiguous message
+  // was accepted or rejected; the uncertainty fence is intentionally retained.
+  async inspect(){const id=uncertain?.id||active;return id?client.snapshot(id):null;}
+ };
+}
+function open({app,nativeCreate}){
+ if(!app?.jsonFetch||typeof nativeCreate!=='function')return;
+ const client=createClient(app.jsonFetch.bind(app)),controller=createController(client,()=>globalThis.crypto.randomUUID().replaceAll('-',''));
+ const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Agent engines and external conversations');
+ dialog.style.cssText='width:min(760px,94vw);max-height:85vh;overflow:auto;background:var(--panel-bg,#202b39);color:var(--text-color,#e6eef9);border:1px solid #657589;border-radius:8px;padding:14px';
+ const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+ const row=()=>{const n=el('div');n.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0';return n;};
+ const title=el('h3','Agent engines'),notice=el('p','Loading engine availability…'),selector=el('select'),catalog=el('select'),name=el('input'),transcript=el('div'),status=el('p'),prompt=el('textarea'),interactions=el('div');
+ selector.setAttribute('aria-label','Engine for new conversation');catalog.setAttribute('aria-label','External conversation');name.placeholder='Conversation title';prompt.placeholder='New input only';prompt.rows=4;prompt.style.width='100%';transcript.style.cssText='max-height:36vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
+ let closed=false,reading=false,choices=[],timer=null;
+ function button(label,fn){const b=el('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(()=>{if(!closed)notice.textContent='Operation unavailable or unresolved. No automatic retry was sent.';}).finally(update);return b;}
+ const native=button('New Native session',async()=>{dialog.close();await nativeCreate();});
+ const save=button('Save default',async()=>{const result=await client.savePreference(selector.value);notice.textContent=result.available?'Default engine saved for new conversations.':'Saved engine unavailable.';});
+ const create=button('New external session',async()=>{await controller.create(selector.value,name.value);await refreshCatalog();await refresh();});
+ const load=button('Open selected',async()=>{controller.select(catalog.value);await refresh();});
+ const send=button('Send',async()=>{const text=prompt.value;await controller.send(text);prompt.value='';await refresh();});
+ const stop=button('Request interrupt',async()=>{await client.interrupt(controller.active());notice.textContent='Interrupt requested. Refresh to verify native state.';});
+ const inspect=button('Inspect state',async()=>{const result=await controller.inspect();if(result)render(result);if(controller.uncertain())notice.textContent='Submission or creation remains unresolved. Inspect native state; do not resend.';});
+ const close=button('Close',()=>dialog.close());
+ function update(){
+  if(closed)return;
+  const available=choices.some(x=>x.id===selector.value&&x.enabled);
+  create.disabled=!available||selector.value===NATIVE||controller.busy()||!!controller.uncertain();
+  save.disabled=!available||!choices.some(x=>x.id!==NATIVE&&x.enabled);
+  load.disabled=!catalog.value||controller.busy()||!!controller.uncertain();
+  send.disabled=!controller.active()||controller.busy()||!!controller.uncertain()||['running','submitting','waiting_permission','waiting_user','outcome_unknown','retrying_native'].includes(status.dataset.state);
+  stop.disabled=!controller.active();
+ }
+ function render(result){
+  if(closed||!result?.snapshot)return;const snap=result.snapshot;
+  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'');
+  transcript.replaceChildren();for(const message of (Array.isArray(snap.Messages)?snap.Messages:[])){const line=el('p',String(message.Role||'')+' · '+String(message.Kind||'')+'\n'+String(message.Text||''));transcript.append(line);}
+  interactions.replaceChildren();for(const item of (Array.isArray(snap.Pending)?snap.Pending:[])){
+   const card=el('section');card.append(el('strong',String(item.Title||item.Kind||'Pending interaction')));
+   if(item.Kind==='permission'){
+    for(const resource of (item.Resources||[]))card.append(el('p',String(resource)));
+    card.append(button('Allow once',async()=>{await client.permission(result.id,item.ID,item.Fingerprint,true);await refresh();}),button('Reject',async()=>{await client.permission(result.id,item.ID,item.Fingerprint,false);await refresh();}));
+   }else if(item.Kind==='form'&&!item.Unsupported){
+    const input=el('textarea');input.placeholder='JSON answer keyed by field';input.rows=3;
+    for(const field of (item.Fields||[]))card.append(el('p',String(field.Key)+' ('+String(field.Type)+') '+String(field.Title||'')));
+    card.append(input,button('Submit form answer',async()=>{const answer=JSON.parse(input.value);if(!answer||Array.isArray(answer)||typeof answer!=='object')throw new Error('Invalid answer');await client.form(result.id,item.ID,item.Fingerprint,answer);await refresh();}));
+   }else card.append(el('p','This interaction is not supported by this client.'));
+   interactions.append(card);
+  }update();
+ }
+ async function refresh(){
+  if(closed||reading||!controller.active())return;reading=true;try{const result=await controller.snapshot();if(result)render(result);}catch{if(!closed)notice.textContent='Snapshot unavailable. Agent execution is not cancelled.';}finally{reading=false;}
+ }
+ async function refreshCatalog(){
+  const result=await client.catalog();if(closed)return;
+  catalog.replaceChildren();const blank=el('option','Select conversation');blank.value='';catalog.append(blank);
+  for(const item of (result.conversations||[])){if(!idPattern.test(item.id))continue;const option=el('option',item.id+' · '+item.engine+(item.available?'':' (unavailable)'));option.value=item.id;option.disabled=!item.available;catalog.append(option);}
+  if(controller.active())catalog.value=controller.active();update();
+ }
+ selector.onchange=update;catalog.onchange=update;
+ const controls=row();controls.append(selector,save,name,create,native);
+ const sessions=row();sessions.append(catalog,load,inspect,close);
+ const sendRow=row();sendRow.append(send,stop);
+ dialog.append(title,notice,controls,sessions,status,transcript,interactions,prompt,sendRow);
+ dialog.addEventListener('close',()=>{closed=true;if(timer!==null)clearInterval(timer);dialog.remove();});
+ document.body.append(dialog);dialog.showModal();update();
+ (async()=>{try{const info=await client.discover();if(closed)return;choices=Array.isArray(info.engines)?info.engines:[];selector.replaceChildren();for(const item of choices){const option=el('option',item.id+(item.enabled?'':' — '+(item.diagnostic||'unavailable')));option.value=item.id;option.disabled=!item.enabled;selector.append(option);}
+ selector.value=NATIVE;notice.textContent='Choose an engine explicitly. Existing Native conversations remain unchanged.';
+ if(choices.some(x=>x.id!==NATIVE&&x.enabled)){const saved=await client.preference();if(closed)return;if(choices.some(x=>x.id===saved.engine))selector.value=saved.engine;await refreshCatalog();timer=setInterval(refresh,3000);}else notice.textContent='External engines are unavailable on this host. Native remains available.';
+ }catch{if(!closed)notice.textContent='Engine discovery unavailable. External execution disabled.';}finally{update();}})();
+}
+globalThis.TaskMenuExternalAgent={createClient,createController,open};
+})();
