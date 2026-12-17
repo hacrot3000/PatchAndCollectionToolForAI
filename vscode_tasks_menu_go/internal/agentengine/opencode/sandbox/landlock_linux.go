@@ -4,6 +4,7 @@ package sandbox
 
 import (
  "encoding/base64"
+ "encoding/binary"
  "encoding/json"
  "errors"
  "os"
@@ -86,8 +87,8 @@ func pathRule(fd int,path string,access uint64,device bool)error{
  // struct landlock_path_beneath_attr is packed: u64 + s32 (12 bytes).
  // A naturally aligned Go struct would have padding; kernel reads 12 bytes.
  var arg [12]byte
- *(*uint64)(unsafe.Pointer(&arg[0]))=access
- *(*int32)(unsafe.Pointer(&arg[8]))=int32(p)
+ binary.NativeEndian.PutUint64(arg[:8],access)
+ binary.NativeEndian.PutUint32(arg[8:],uint32(p))
  _,_,errno:=syscall.Syscall6(sysAdd,uintptr(fd),rulePath,uintptr(unsafe.Pointer(&arg[0])),0,0,0)
  runtime.KeepAlive(&arg);if errno!=0{return ErrSandbox};return nil
 }
@@ -99,12 +100,14 @@ func portRule(fd int,access uint64,port uint16)error{
 // the trusted launcher image. Never call this in the TaskDeck server itself.
 // All runtime code and descendants inherit the ruleset. The caller must use
 // a dedicated UID, curated mounts/workspace, and independently enforced
-// network isolation; port allowlists do not restrict destination IPs, UDP or
-// pathname Unix sockets. The parent must close unrelated inherited FDs.
+// network isolation; port allowlists do not restrict destination IPs.
+// Supplementary seccomp denies non-TCP sockets; the parent must close all
+// unrelated inherited FDs and attest filesystem mounts and network routes.
 func Exec(p Policy,binary string,args,env []string)error{
  runtime.LockOSThread()
  // On failure the command must exit, not run an unrestricted fallback.
  if os.Geteuid()==0||Validate(p)!=nil||!safePath(binary)||len(args)==0||args[0]!=binary{return ErrSandbox}
+ real,e:=filepath.EvalSymlinks(binary);if e!=nil||real!=binary{return ErrSandbox}
  if _,e:=ABI();e!=nil{return e}
  attr:=rulesetAttr{handledFS,bindTCP|connectTCP,3}
  r,_,errno:=syscall.Syscall(sysCreate,uintptr(unsafe.Pointer(&attr)),unsafe.Sizeof(attr),0);runtime.KeepAlive(&attr);if errno!=0{return ErrSandbox};fd:=int(r);defer syscall.Close(fd)
@@ -115,5 +118,6 @@ func Exec(p Policy,binary string,args,env []string)error{
  for _,port:=range p.ConnectPorts{if e:=portRule(fd,connectTCP,port);e!=nil{return e}}
  _,_,errno=syscall.Syscall6(syscall.SYS_PRCTL,38,1,0,0,0,0);if errno!=0{return ErrSandbox}
  _,_,errno=syscall.Syscall(sysRestrict,uintptr(fd),0,0);if errno!=0{return ErrSandbox}
+ if e:=restrictSockets();e!=nil{return e}
  return syscall.Exec(binary,args,env)
 }

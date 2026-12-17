@@ -9,6 +9,7 @@ import (
  "os/exec"
  "path/filepath"
  "strconv"
+ "syscall"
  "testing"
 )
 
@@ -25,7 +26,7 @@ func TestKernelLandlockExecFixture(t *testing.T){
   if mode=="launch"{
    p,e:=Decode(token);if e!=nil{t.Fatal(e)}
    bin,e:=os.Executable();if e!=nil{t.Fatal(e)}
-   e=Exec(p,bin,[]string{bin,"-test.run=^TestKernelLandlockExecFixture$","--landlock-test","child",token},os.Environ());t.Fatal(e)
+   e=Exec(p,bin,[]string{bin,"-test.run=^TestKernelLandlockExecFixture$","--","--landlock-test","child",token},os.Environ());t.Fatal(e)
   }
   if mode!="child"{t.Fatal(mode)}
   p,e:=Decode(token);if e!=nil{t.Fatal(e)}
@@ -38,10 +39,16 @@ func TestKernelLandlockExecFixture(t *testing.T){
   l,e:=net.Listen("tcp4","127.0.0.1:"+strconv.Itoa(int(p.BindPort)));if e!=nil{t.Fatal(e)};l.Close()
   if l,e=net.Listen("tcp4","127.0.0.1:0");e==nil{l.Close();t.Fatal("unexpected bind")}
   if c,e:=net.Dial("tcp4",os.Getenv("TD_TEST_TCP"));e==nil{c.Close();t.Fatal("unexpected outbound TCP")}
-  fmt.Println("LANDLOCK_FIXTURE_PASS");return
+  if udp,e:=net.ListenPacket("udp4","127.0.0.1:0");e==nil{udp.Close();t.Fatal("UDP socket allowed")}
+  if fd,e:=syscall.Socket(syscall.AF_UNIX,syscall.SOCK_STREAM,0);e==nil{syscall.Close(fd);t.Fatal("Unix socket allowed")}
+  if fd,e:=syscall.Socket(syscall.AF_INET,syscall.SOCK_RAW,syscall.IPPROTO_ICMP);e==nil{syscall.Close(fd);t.Fatal("raw socket allowed")}
+  if pair,e:=syscall.Socketpair(syscall.AF_UNIX,syscall.SOCK_DGRAM,0);e==nil{syscall.Close(pair[0]);syscall.Close(pair[1]);t.Fatal("Unix datagram pair allowed")}
+  pair,e:=syscall.Socketpair(syscall.AF_UNIX,syscall.SOCK_STREAM,0);if e!=nil{t.Fatal("private stream IPC denied",e)};syscall.Close(pair[0]);syscall.Close(pair[1])
+  fmt.Println("LANDLOCK_SECCOMP_FIXTURE_PASS");return
  }
- if os.Geteuid()==0{t.Skip("requires unprivileged runner")}
- if _,e:=ABI();e!=nil{t.Skip("Landlock ABI 6 unavailable on runner")}
+ if raceBuild{t.Skip("kernel exec fixture is run separately without race instrumentation; no broad /proc grant for TSAN")}
+ if os.Geteuid()==0{if os.Getenv("TD_REQUIRE_LANDLOCK")=="1"{t.Fatal("requires unprivileged runner")};t.Skip("requires unprivileged runner")}
+ if _,e:=ABI();e!=nil{if os.Getenv("TD_REQUIRE_LANDLOCK")=="1"{t.Fatal(e)};t.Skip("Landlock ABI 6 unavailable on runner")}
  dir:=t.TempDir();work:=filepath.Join(dir,"work");if e:=os.Mkdir(work,0700);e!=nil{t.Fatal(e)}
  outside:=filepath.Join(dir,"outside");readonly:=filepath.Join(dir,"readonly")
  for _,path:=range []string{outside,readonly,filepath.Join(work,"allowed")}{if e:=os.WriteFile(path,[]byte("fixture"),0600);e!=nil{t.Fatal(e)}}
@@ -50,10 +57,10 @@ func TestKernelLandlockExecFixture(t *testing.T){
  bind,e:=net.Listen("tcp4","127.0.0.1:0");if e!=nil{t.Fatal(e)};port:=bind.Addr().(*net.TCPAddr).Port;bind.Close()
  bin,e:=os.Executable();if e!=nil{t.Fatal(e)};bin,e=filepath.EvalSymlinks(bin);if e!=nil{t.Fatal(e)}
  p:=Policy{ReadOnly:[]string{bin,readonly},Writable:[]string{work},Devices:[]string{"/dev/null","/dev/urandom"},BindPort:uint16(port)}
- // Go fixture is normally static. Permit canonical dynamic loader roots for
- // race-enabled builds; never grant /etc or /proc wholesale.
+ // Permit canonical dynamic loader roots for non-static fixture builds;
+ // never grant /etc or /proc wholesale.
  for _,path:=range []string{"/usr/lib","/usr/lib64","/etc/ld.so.cache"}{if real,e:=filepath.EvalSymlinks(path);e==nil{exists:=false;for _,old:=range p.ReadOnly{exists=exists||old==real};if !exists{p.ReadOnly=append(p.ReadOnly,real)}}}
- token,e:=Encode(p);if e!=nil{t.Fatal(e)};cmd:=exec.Command(bin,"-test.run=^TestKernelLandlockExecFixture$","--landlock-test","launch",token)
+ token,e:=Encode(p);if e!=nil{t.Fatal(e)};cmd:=exec.Command(bin,"-test.run=^TestKernelLandlockExecFixture$","--","--landlock-test","launch",token)
  cmd.Env=append(os.Environ(),"TD_TEST_OUTSIDE="+outside,"TD_TEST_TCP="+listener.Addr().String())
  raw,e:=cmd.CombinedOutput();if e!=nil{t.Fatal(e,string(raw))};t.Log(string(raw))
 }

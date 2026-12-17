@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'vscode_tasks_menu_go/internal/agentengine/**'
+      - 'vscode_tasks_menu_go/cmd/taskdeck_opencode_sandbox/**'
+      - 'vscode_tasks_menu_go/internal/server/agent_external_run_*.go'
       - 'vscode_tasks_menu_go/web/featuremods/agentexternal.js'
       - 'vscode_tasks_menu_go/web/featuremods/agentchat.js'
       - 'vscode_tasks_menu_go/web/featuremods/next.js'
@@ -16,6 +18,8 @@ on:
   pull_request:
     paths:
       - 'vscode_tasks_menu_go/internal/agentengine/**'
+      - 'vscode_tasks_menu_go/cmd/taskdeck_opencode_sandbox/**'
+      - 'vscode_tasks_menu_go/internal/server/agent_external_run_*.go'
       - 'vscode_tasks_menu_go/web/featuremods/agentexternal.js'
       - 'vscode_tasks_menu_go/web/featuremods/agentchat.js'
       - 'vscode_tasks_menu_go/web/featuremods/next.js'
@@ -46,6 +50,12 @@ jobs:
           test "$(id -u)" -ne 0
           go test -v -race -count=1 ./internal/agentengine/...
           go vet ./internal/agentengine/...
+      - name: Execute actual unprivileged kernel sandbox fixture
+        working-directory: vscode_tasks_menu_go
+        run: |
+          TD_REQUIRE_LANDLOCK=1 CGO_ENABLED=0 go test -v -count=1 ./internal/agentengine/opencode/sandbox
+          CGO_ENABLED=0 go build -buildvcs=false -o "$RUNNER_TEMP/taskdeck-opencode-sandbox" ./cmd/taskdeck_opencode_sandbox
+          "$RUNNER_TEMP/taskdeck-opencode-sandbox" --abi
       - name: External engine browser module tests
         working-directory: vscode_tasks_menu_go
         run: |
