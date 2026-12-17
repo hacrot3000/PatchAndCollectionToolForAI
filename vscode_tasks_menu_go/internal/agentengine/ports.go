@@ -16,6 +16,7 @@ const (
  ActionForm Action = "session.form"
  ActionMCP Action = "mcp.execute"
  ActionSelection Action = "session.selection"
+ ActionPreference Action = "engine.preference"
 )
 
 type Authz interface { Authorize(context.Context, Scope, Action, string) error }
