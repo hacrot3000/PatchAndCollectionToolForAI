@@ -326,6 +326,12 @@ func main() {
 		// Reaching this branch is already an explicit update request. The CLI
 		// updater must remain usable even when the currently running web UI is
 		// broken, so it never waits for browser confirmation.
+		externalStartup, externalErr := server.LoadLocalExternalStartup(ws, cfg)
+		fatalIf(externalErr)
+		if externalStartup != nil {
+			fatalIf(fmt.Errorf("managed OpenCode deployment requires administrator-controlled service update"))
+			return
+		}
 		fatalIf(runSelfUpdate(ws, cfg))
 		return
 	}
@@ -644,6 +650,11 @@ func resolveTLSForServe(workspace string, cfg config.Config, updateID string) (t
 }
 
 func serveForeground(ws string, cfg config.Config, cfgPath string, handoffFD int, listenAddr, updateID string) error {
+	externalStartup, err := server.LoadLocalExternalStartup(ws, cfg)
+	if err != nil { return err }
+	if externalStartup != nil && (handoffFD >= 3 || updateID != "") {
+		return fmt.Errorf("managed OpenCode deployment does not support automatic binary handoff")
+	}
 	activeWorkspaceForUpdateCheck = ws
 	defer func() { activeWorkspaceForUpdateCheck = "" }()
 	if err := state.EnsureDir(ws); err != nil {
@@ -671,6 +682,14 @@ func serveForeground(ws string, cfg config.Config, cfgPath string, handoffFD int
 	if err := cfg.ValidateListenerAddress(ln.Addr().String()); err != nil {
 		_ = ln.Close()
 		return fmt.Errorf("listener security validation: %w", err)
+	}
+	if externalStartup != nil {
+		host, _, addressErr := net.SplitHostPort(ln.Addr().String())
+		ip := net.ParseIP(host)
+		if addressErr != nil || ip == nil || !ip.IsLoopback() {
+			_ = ln.Close()
+			return fmt.Errorf("managed OpenCode deployment requires a private loopback listener")
+		}
 	}
 	url := publicURLForListener(cfg, ln)
 	healthURL := healthURLForListener(cfg, ln)
@@ -761,6 +780,7 @@ func serveForeground(ws string, cfg config.Config, cfgPath string, handoffFD int
 		SSHTunnels: dbRuntime.Tunnels,
 		ConnectionSecrets: dbRuntime.Secrets,
 		OpenWorkspace: launchTaskdeckWorkspace,
+		ExternalAgentStartup: externalStartup,
 	}
 	// Remote presence is an opt-in outbound-only daemon concern. No HTTP/WS
 	// TaskDeck handlers or terminal input are exposed through the Portal.
@@ -836,7 +856,10 @@ func serveForeground(ws string, cfg config.Config, cfgPath string, handoffFD int
 		return checkSelfUpdate(ctx, ws)
 	})
 	defer server.RegisterSelfUpdateCheck(srv, nil)
-	server.RegisterSelfUpdateStart(srv, func() error { return startAutoSelfUpdate(ws) })
+	server.RegisterSelfUpdateStart(srv, func() error {
+		if externalStartup != nil { return fmt.Errorf("managed OpenCode deployment requires administrator-controlled service update") }
+		return startAutoSelfUpdate(ws)
+	})
 	defer server.RegisterSelfUpdateStart(srv, nil)
 
 	// During self-update the independent broker normally survives the web-daemon
@@ -879,10 +902,12 @@ func serveForeground(ws string, cfg config.Config, cfgPath string, handoffFD int
 	}
 
 	server.RegisterSelfUpdateHandoff(srv, func(id string) error {
+		if externalStartup != nil { return fmt.Errorf("managed OpenCode deployment does not support automatic binary handoff") }
 		return handoffToUpdatedDaemon(ws, ln, id)
 	})
 	defer server.RegisterSelfUpdateHandoff(srv, nil)
 	server.RegisterSelfUpdateDetach(srv, func(id string) error {
+		if externalStartup != nil { return fmt.Errorf("managed OpenCode deployment requires administrator-controlled service stop") }
 		logger.Printf("self-update detach=%s; preserving session broker", id)
 		return ln.Close()
 	})

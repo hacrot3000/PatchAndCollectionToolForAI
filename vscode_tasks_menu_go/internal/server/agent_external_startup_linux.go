@@ -49,7 +49,7 @@ func localStartupOverlap(a,b string)bool{
  return contains(a,b)||contains(b,a)
 }
 func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbridge.API,func(context.Context)error,func(),error){
- if c==nil||s==nil||parent==nil||parent.Err()!=nil||os.Geteuid()!=0||s.Config.SharedServerEnabled||s.Config.Restricted!=nil{return nil,nil,nil,agentengine.ErrDisabled}
+ if c==nil||s==nil||parent==nil||parent.Err()!=nil||os.Geteuid()!=0||s.Config.SharedServerEnabled||s.Config.RemoteAccessEnabled||s.Config.Restricted!=nil{return nil,nil,nil,agentengine.ErrDisabled}
  p,e:=readLocalExternalProfile(c.ProfilePath,c.ProfileSHA256);if e!=nil{return nil,nil,nil,e}
  dialect:=c.Dialect
  if dialect==nil{dialect,e=openPinnedExternalDialect(p,c.ProfileSHA256);if e!=nil{return nil,nil,nil,e}}
