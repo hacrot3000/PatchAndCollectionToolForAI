@@ -78,7 +78,10 @@ type FormResponder interface { ReplyForm(context.Context,SessionRef,FormAnswer)e
 type SessionResumer interface { Resume(context.Context,SessionRef,ResumeSpec)error }
 type SessionForker interface { Fork(context.Context,SessionRef,ForkSpec)(SessionRef,error) }
 type SessionDeleter interface { Delete(context.Context,SessionRef)error }
-type ModelSwitcher interface { SwitchModel(context.Context,SessionRef,ModelRef)error }
+// SelectionChange carries an explicit operation ID so repeated HTTP requests
+// cannot silently change a session twice. Exactly one of Model/Agent is set.
+type SelectionChange struct { OperationID string; Model ModelRef; Agent string }
+type SelectionSwitcher interface { SwitchSelection(context.Context,SessionRef,SelectionChange)error }
 
 // Registry routes external engines only. Native is deliberately kept on the
 // existing server path; choosing Native never probes or initializes an adapter.
