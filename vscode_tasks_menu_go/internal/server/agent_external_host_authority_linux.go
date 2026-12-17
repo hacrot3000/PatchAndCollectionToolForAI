@@ -55,6 +55,8 @@ type LocalExternalProfile struct {
  // Zero disables child capability. Nonzero requires pinned native budget
  // and independent child permission attestation, not a prompt-based limit.
  ChildActiveLimit int
+ // Opt-in text snapshots use the existing host/client project-file pipeline.
+ TextAttachments bool
 }
 
 type LocalExternalAuthority struct {

@@ -3,6 +3,7 @@
 package taskdeckbridge
 
 import (
+ "context"
  "encoding/json"
  "errors"
  "io"
@@ -24,6 +25,11 @@ var externalID = regexp.MustCompile(`^ext_[A-Za-z0-9_-]{16,96}$`)
 // It must never accept a caller-selected owner, path or runtime ID.
 type ResolveScope func(*http.Request,string,agentengine.Action)(agentengine.Scope,error)
 
+// AttachmentStager consumes the existing project file upload/selection result.
+// It must return an immutable, conversation-scoped ref, never a native URL.
+type AttachmentStager interface{
+ StageAttachment(context.Context,agentengine.SessionRef,string)(agentengine.AttachmentRef,error)
+}
 type API struct {
  Enabled bool // host-admin startup admission, not a project/browser setting
  Registry *agentengine.Registry
@@ -31,6 +37,7 @@ type API struct {
  Preferences *agentengine.PreferenceStore
  Runs agentengine.RunDispatcher
  Scope ResolveScope
+ Attachments AttachmentStager
 }
 type EngineOption struct { ID agentengine.EngineID `json:"id"`; Enabled bool `json:"enabled"`; Diagnostic string `json:"diagnostic,omitempty"` }
 func(a *API) available()bool{return a!=nil&&a.Enabled&&a.Registry!=nil&&a.Bindings!=nil&&a.Scope!=nil&&a.Runs!=nil}
@@ -55,7 +62,7 @@ func(a *API) beginControl(ctxRequest *http.Request,engine agentengine.Engine,ref
 }
 func(a *API) ServeHTTP(w http.ResponseWriter,r *http.Request){
  if !a.available(){fail(w,503,"external_engine_disabled");return};if r.URL.Path==ExternalPrefix{a.catalog(w,r);return};if r.URL.Path==ExternalPrefix+"preference"{a.preference(w,r);return};if !strings.HasPrefix(r.URL.Path,ExternalPrefix){fail(w,404,"not_found");return};parts:=strings.Split(strings.TrimPrefix(r.URL.Path,ExternalPrefix),"/");if len(parts)<1||len(parts)>2||!externalID.MatchString(parts[0]){fail(w,404,"not_found");return};id:=parts[0];action:=agentengine.ActionObserve
- if len(parts)==1&&r.Method==http.MethodPost{action=agentengine.ActionCreate}else if len(parts)==1&&r.Method==http.MethodGet{action=agentengine.ActionObserve}else if len(parts)==2&&r.Method==http.MethodGet&&(parts[1]=="events"||parts[1]=="capabilities"||parts[1]=="run"){action=agentengine.ActionObserve}else if len(parts)==2&&r.Method==http.MethodPost{switch parts[1]{case "messages":action=agentengine.ActionSubmit;case "reconcile":action=agentengine.ActionObserve;case "interrupt":action=agentengine.ActionInterrupt;case "permission":action=agentengine.ActionPermission;case "form":action=agentengine.ActionForm;case "selection":action=agentengine.ActionSelection;default:fail(w,404,"not_found");return}}else{fail(w,405,"method_not_allowed");return}
+ if len(parts)==1&&r.Method==http.MethodPost{action=agentengine.ActionCreate}else if len(parts)==1&&r.Method==http.MethodGet{action=agentengine.ActionObserve}else if len(parts)==2&&r.Method==http.MethodGet&&(parts[1]=="events"||parts[1]=="capabilities"||parts[1]=="run"){action=agentengine.ActionObserve}else if len(parts)==2&&r.Method==http.MethodPost{switch parts[1]{case "messages","attachments":action=agentengine.ActionSubmit;case "reconcile":action=agentengine.ActionObserve;case "interrupt":action=agentengine.ActionInterrupt;case "permission":action=agentengine.ActionPermission;case "form":action=agentengine.ActionForm;case "selection":action=agentengine.ActionSelection;default:fail(w,404,"not_found");return}}else{fail(w,405,"method_not_allowed");return}
  scope,e:=a.Scope(r,id,action);if e!=nil||scope.Validate()!=nil{fail(w,404,"conversation_unavailable");return}
  if action==agentengine.ActionCreate{var req struct{Engine agentengine.EngineID `json:"engine"`;Title string `json:"title"`;Model agentengine.ModelRef `json:"model"`;Agent string `json:"agent"`};if !decode(w,r,&req){return};if req.Engine==""||req.Engine==agentengine.NativeEngine||len(req.Title)>512{fail(w,400,"invalid_external_engine");return};engine,e:=a.Registry.Resolve(req.Engine);if e!=nil||engine==nil{if e==nil{e=agentengine.ErrScope};engineFailure(w,e);return};if old,e:=a.Bindings.Get(scope,id);e==nil&&old.Ref.Engine!=req.Engine{fail(w,409,"engine_binding_conflict");return}else if e!=nil&&!errors.Is(e,os.ErrNotExist){engineFailure(w,e);return};ref,e:=engine.CreateSession(r.Context(),agentengine.SessionSpec{Scope:scope,ConversationID:id,Title:req.Title,Model:req.Model,Agent:req.Agent});if e!=nil{engineFailure(w,e);return};binding,e:=a.Bindings.Get(scope,id);if e!=nil||binding.Ref!=ref||ref.Engine!=req.Engine||ref.ConversationID!=id{fail(w,409,"engine_binding_unresolved");return};write(w,201,map[string]any{"id":id,"engine":ref.Engine});return}
  binding,e:=a.Bindings.Get(scope,id);if e!=nil{engineFailure(w,e);return};engine,e:=a.Registry.Resolve(binding.Ref.Engine);if e!=nil||engine==nil{if e==nil{e=agentengine.ErrScope};engineFailure(w,e);return}
@@ -77,7 +84,15 @@ func(a *API) ServeHTTP(w http.ResponseWriter,r *http.Request){
   write(w,200,map[string]any{"id":id,"run":view});return
  case "capabilities":caps,e:=engine.Capabilities(r.Context(),scope);if e!=nil{engineFailure(w,e);return};write(w,200,map[string]any{"engine":binding.Ref.Engine,"capabilities":caps});return}}
  result,e:=engine.Snapshot(r.Context(),binding.Ref);if e!=nil{engineFailure(w,e);return};write(w,200,map[string]any{"id":id,"engine":binding.Ref.Engine,"snapshot":result})
- case agentengine.ActionSubmit:var req struct{MessageID string `json:"message_id"`;Text string `json:"text"`;Attachments []agentengine.AttachmentRef `json:"attachments"`};if !decode(w,r,&req){return};if req.MessageID==""||len(req.MessageID)>200||(strings.TrimSpace(req.Text)==""&&len(req.Attachments)==0)||len(req.Attachments)>16{fail(w,400,"invalid_message");return};receipt,e:=a.Runs.Submit(r.Context(),engine,binding.Ref,agentengine.SubmitRequest{MessageID:req.MessageID,Text:req.Text,Attachments:req.Attachments});if e!=nil{if receipt.Certainty==agentengine.Unknown{write(w,409,map[string]string{"certainty":"unknown","error":"reconciliation_required"});return};engineFailure(w,e);return};write(w,202,map[string]any{"certainty":receipt.Certainty})
+ case agentengine.ActionSubmit:
+ if len(parts)==2&&parts[1]=="attachments"{
+  if a.Attachments==nil{engineFailure(w,agentengine.ErrUnsupported);return}
+  var input struct{Path string `json:"path"`};if !decode(w,r,&input){return}
+  if input.Path==""||len(input.Path)>4096{fail(w,400,"invalid_attachment_source");return}
+  item,e:=a.Attachments.StageAttachment(r.Context(),binding.Ref,input.Path);if e!=nil{engineFailure(w,e);return}
+  write(w,201,map[string]any{"attachment":item});return
+ }
+ var req struct{MessageID string `json:"message_id"`;Text string `json:"text"`;Attachments []agentengine.AttachmentRef `json:"attachments"`};if !decode(w,r,&req){return};if req.MessageID==""||len(req.MessageID)>200||(strings.TrimSpace(req.Text)==""&&len(req.Attachments)==0)||len(req.Attachments)>16{fail(w,400,"invalid_message");return};receipt,e:=a.Runs.Submit(r.Context(),engine,binding.Ref,agentengine.SubmitRequest{MessageID:req.MessageID,Text:req.Text,Attachments:req.Attachments});if e!=nil{if receipt.Certainty==agentengine.Unknown{write(w,409,map[string]string{"certainty":"unknown","error":"reconciliation_required"});return};engineFailure(w,e);return};write(w,202,map[string]any{"certainty":receipt.Certainty})
  case agentengine.ActionPermission:
  var req struct {RequestID string `json:"request_id"`; Fingerprint string `json:"fingerprint"`; Allow *bool `json:"allow"`}; if !decode(w,r,&req){return};if req.RequestID==""||len(req.RequestID)>128||len(req.Fingerprint)!=64||req.Allow==nil{fail(w,400,"invalid_permission_decision");return}; responder,ok:=engine.(agentengine.PermissionResponder);if !ok{engineFailure(w,agentengine.ErrUnsupported);return};release,e:=a.beginControl(r,engine,binding.Ref,agentengine.ActionPermission);if e!=nil{engineFailure(w,e);return};defer release();if e:=responder.ReplyPermission(r.Context(),binding.Ref,agentengine.PermissionDecision{RequestID:req.RequestID,Fingerprint:req.Fingerprint,Allow:*req.Allow});e!=nil{engineFailure(w,e);return};write(w,202,map[string]string{"status":"permission_reply_accepted"})
  case agentengine.ActionForm:

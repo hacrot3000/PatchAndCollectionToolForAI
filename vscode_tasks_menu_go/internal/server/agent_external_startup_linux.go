@@ -75,6 +75,8 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
  configs,e:=egress.OpenConfigStore(dirs["configs"]);if e!=nil{return nil,nil,nil,e}
  boundary,e:=opencode.OpenManagedBoundary(life,dirs["managed"],authority,configs,access,access);if e!=nil{return nil,nil,nil,e}
  permissions,forms,selection,children:=c.Permissions,c.Forms,c.Selection,c.Children
+ attachmentPolicy:=c.Attachments
+ var localAttachments *localExternalAttachments
  terminal:=c.Terminal
  var localTerminal *localExternalTerminal
  if terminal==nil{
@@ -88,11 +90,15 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
   }
   childPolicy,e:=newLocalExternalChildren(authority,pinned);if e!=nil{return nil,nil,nil,e}
   if childPolicy!=nil{children=childPolicy}
+  if p.TextAttachments{
+   localAttachments,e=newLocalExternalAttachments(s,authority,pinned);if e!=nil{return nil,nil,nil,e};attachmentPolicy=localAttachments
+  }
   localTerminal=&localExternalTerminal{dialect:pinned,gate:gate,children:childPolicy}
   terminal=localTerminal
  }
- host,e:=opencode.Compose(opencode.HostComposition{Enabled:true,PrivateRoot:dirs["engine"],Binary:p.Binary,Version:p.NativeVersion,SHA256:p.BinarySHA256,WorkspaceRoots:[]string{scope.WorkspaceRoot},Scope:authority.Scope,Runs:gate,Authz:authority,Workspaces:authority,RuntimePolicy:authority,Credentials:authority,Boundary:boundary,Cgroups:groups,Identities:identities,Dialect:dialect,Terminal:terminal,Permissions:permissions,Forms:forms,Children:children,Selection:selection,Attachments:c.Attachments});if e!=nil{return nil,nil,nil,e}
+ host,e:=opencode.Compose(opencode.HostComposition{Enabled:true,PrivateRoot:dirs["engine"],Binary:p.Binary,Version:p.NativeVersion,SHA256:p.BinarySHA256,WorkspaceRoots:[]string{scope.WorkspaceRoot},Scope:authority.Scope,Runs:gate,Authz:authority,Workspaces:authority,RuntimePolicy:authority,Credentials:authority,Boundary:boundary,Cgroups:groups,Identities:identities,Dialect:dialect,Terminal:terminal,Permissions:permissions,Forms:forms,Children:children,Selection:selection,Attachments:attachmentPolicy});if e!=nil{return nil,nil,nil,e}
  if localTerminal!=nil{localTerminal.supervisor=host.Supervisor}
+ if localAttachments!=nil{localAttachments.supervisor=host.Supervisor;host.API.Attachments=localAttachments}
  proof.adapter=host.Adapter
  // Restore a ready runtime only. A pending launch is never silently replaced.
  record,e:=host.Supervisor.Journal.Lookup(scope)

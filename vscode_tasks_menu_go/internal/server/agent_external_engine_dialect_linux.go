@@ -85,7 +85,8 @@ func validatePinnedDialect(p LocalExternalProfile, schema, report []byte) (v2.Se
        "terminal-history","terminal-interactions-and-lineage","terminal-no-deferred-dispatch",
        "managed-config-no-external-effects","exclusive-runtime-dispatch",
        "permission-once-reject","form-native-answer","selection-native-readback","selection-no-dispatch",
-       "child-permission-boundary","child-budget-enforced","child-terminal-lineage":
+       "child-permission-boundary","child-budget-enforced","child-terminal-lineage",
+       "native-text-file-uri","native-attachment-readonly":
   default: return none,false,agentengine.ErrScope
   }
   if passed[check] { return none,false,agentengine.ErrScope }
@@ -211,6 +212,8 @@ func validateLocalControlEvidence(p LocalExternalProfile,schema,report []byte,ca
  case "children":
   if p.ChildActiveLimit<1||p.ChildActiveLimit>16||evidence.ChildActiveLimit!=p.ChildActiveLimit{return agentengine.ErrScope}
   required=[]string{"child-permission-boundary","child-budget-enforced","child-terminal-lineage"};routes=[][2]string{{"/api/session","get"}}
+ case "attachments":
+  required=[]string{"native-text-file-uri","native-attachment-readonly"};routes=[][2]string{{"/api/session/{}/prompt","post"}}
  default:return agentengine.ErrUnsupported
  }
  for _,v:=range required{if !checks[v]{return agentengine.ErrDisabled}}

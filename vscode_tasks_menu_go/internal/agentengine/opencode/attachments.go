@@ -30,6 +30,10 @@ type AttachmentPolicy interface {
  VerifyAttachments(context.Context,agentengine.Scope,runtimehost.Runtime)(string,[]string,error)
  ResolveAttachment(context.Context,agentengine.Scope,agentengine.AttachmentRef)(agentengine.ResolvedAttachment,error)
 }
+// SessionAttachmentPolicy binds immutable refs to the exact conversation.
+type SessionAttachmentPolicy interface{
+ ResolveSessionAttachment(context.Context,agentengine.SessionRef,agentengine.AttachmentRef)(agentengine.ResolvedAttachment,error)
+}
 func(a *Adapter) attachmentTypes(ctx context.Context,s agentengine.Scope,r runtimehost.Runtime)[]string{
  if a.Attachments==nil{return nil};_,types,e:=a.Attachments.VerifyAttachments(ctx,s,r);if e!=nil{return nil};return append([]string(nil),types...)
 }
@@ -40,13 +44,18 @@ func strictSubpath(root,p string)bool{
 func canonicalPath(p string)bool{v,e:=filepath.EvalSymlinks(p);return e==nil&&v==p}
 type preparedFile struct{ Resolved agentengine.ResolvedAttachment; Wire v2.NativeFile }
 
-func(a *Adapter) prepareAttachments(ctx context.Context,s agentengine.Scope,r runtimehost.Runtime,refs []agentengine.AttachmentRef)([]preparedFile,error){
+func(a *Adapter) prepareAttachments(ctx context.Context,s agentengine.Scope,r runtimehost.Runtime,refs []agentengine.AttachmentRef,session ...agentengine.SessionRef)([]preparedFile,error){
  if len(refs)==0{return nil,nil};if a.Attachments==nil{return nil,agentengine.ErrUnsupported};if len(refs)>16{return nil,agentengine.ErrScope}
  root,types,e:=a.Attachments.VerifyAttachments(ctx,s,r);if e!=nil{return nil,e};if !strictSubpath(s.WorkspaceRoot,root)||!canonicalPath(root){return nil,agentengine.ErrScope}
  allowed:=map[string]bool{};for _,m:=range types{allowed[m]=true};seen:=map[string]bool{};seenPaths:=map[string]bool{};out:=make([]preparedFile,0,len(refs));var total int64
  for _,ref:=range refs{
   if e=ctx.Err();e!=nil{return nil,e};media,params,e:=mime.ParseMediaType(ref.MediaType);if e!=nil||len(params)!=0||media!=ref.MediaType||!allowed[media]||ref.ID==""||len(ref.ID)>256||strings.ContainsAny(ref.ID,"/\\\x00\r\n")||seen[ref.ID]{return nil,agentengine.ErrScope};seen[ref.ID]=true
-  item,e:=a.Attachments.ResolveAttachment(ctx,s,ref);if e!=nil{return nil,e}
+  var item agentengine.ResolvedAttachment
+  if policy,ok:=a.Attachments.(SessionAttachmentPolicy);ok{
+   if len(session)!=1||session[0].Scope!=s{return nil,agentengine.ErrScope}
+   item,e=policy.ResolveSessionAttachment(ctx,session[0],ref)
+  }else{item,e=a.Attachments.ResolveAttachment(ctx,s,ref)}
+  if e!=nil{return nil,e}
   if item.Ref!=ref||item.Size<0||item.Size>maxAttachmentBytes||item.Name==""||len(item.Name)>256||filepath.Base(item.Name)!=item.Name||strings.ContainsAny(item.Name,"\\\x00\r\n")||!strictSubpath(root,item.NativePath)||!canonicalPath(item.NativePath)||seenPaths[item.NativePath]{return nil,agentengine.ErrScope};seenPaths[item.NativePath]=true
   total+=item.Size;if total>maxAttachmentTotal{return nil,agentengine.ErrScope}
   if e=checkAttachment(item);e!=nil{return nil,e}
