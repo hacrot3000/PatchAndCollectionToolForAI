@@ -91,3 +91,19 @@ func BuildCommand(executable string, profile sshprofile.Profile) (Command, error
 	args = append(args, destination)
 	return Command{Executable: executable, Args: args, Destination: destination, Batch: batch}, nil
 }
+
+// BuildStrictFileCommand reuses the native SFTP argv builder but makes
+// unattended MCP file access fail closed. Explicit known-hosts and key
+// files must be independently pinned by the caller. No inherited config,
+// agent, proxy, automatic host-key enrollment or password prompt.
+func BuildStrictFileCommand(executable string,profile sshprofile.Profile,knownHosts string)(Command,error){
+ if profile.AuthMethod!=sshprofile.AuthPrivateKey||profile.SecretRef!=""||profile.ProxyJump!=""||len(profile.Forwardings)!=0||
+ !filepath.IsAbs(profile.IdentityFile)||filepath.Clean(profile.IdentityFile)!=profile.IdentityFile||
+ !filepath.IsAbs(knownHosts)||filepath.Clean(knownHosts)!=knownHosts||
+ strings.ContainsAny(knownHosts+profile.IdentityFile,"\x00\r\n\t \"'\\%"){return Command{},errors.New("strict SFTP requires pinned direct key and known-hosts files")}
+ c,e:=BuildCommand(executable,profile);if e!=nil{return Command{},e}
+ if !c.Batch{return Command{},errors.New("strict SFTP requires batch mode")}
+ for i,arg:=range c.Args{if strings.HasPrefix(arg,"StrictHostKeyChecking="){c.Args[i]="StrictHostKeyChecking=yes"}}
+ c.Args=append([]string{"-F","/dev/null","-o","UserKnownHostsFile="+knownHosts,"-o","GlobalKnownHostsFile=/dev/null","-o","UpdateHostKeys=no","-o","IdentityAgent=none","-o","ForwardAgent=no","-o","ClearAllForwardings=yes","-o","ProxyCommand=none","-o","ControlMaster=no","-o","ControlPath=none"},c.Args...)
+ return c,nil
+}

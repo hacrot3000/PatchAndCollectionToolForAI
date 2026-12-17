@@ -32,13 +32,14 @@ type ExternalMCPPolicy struct{
  SSHSettlement bool
  AttachmentReads bool
  TaskExecution bool
+ FileReads,FileTransfers bool
 }
 var _ mcpbridge.Policy=(*ExternalMCPPolicy)(nil)
 var _ ExternalCatalogPolicy=(*ExternalMCPPolicy)(nil)
 
 func externalMCPImplementedTool(name string,ssh bool)bool{
  switch name{
- case "project_info","list_tasks","list_ssh_profiles","list_database_profiles","task_status","task_logs","database_query","list_attachments","read_attachment","run_task":return true
+ case "project_info","list_tasks","list_ssh_profiles","list_database_profiles","task_status","task_logs","database_query","list_attachments","read_attachment","run_task","ssh_read_file","ssh_transfer":return true
  case "ssh_execute":return ssh
  default:return false
  }
@@ -76,6 +77,8 @@ func(p *ExternalMCPPolicy) grant(ctx context.Context,ref agentengine.SessionRef,
  if e!=nil||pin!=p.GrantPin||g.Scope!=ref.Scope||g.RuntimeID!=ref.RuntimeID||g.RuntimeGeneration!=ref.RuntimeGeneration{return none,"",agentengine.ErrScope}
  for _,tool:=range []string{"list_attachments","read_attachment"}{if _,ok:=g.Tools[tool];ok&&!p.AttachmentReads{return none,"",agentengine.ErrDisabled}}
  if _,ok:=g.Tools["run_task"];ok&&!p.TaskExecution{return none,"",agentengine.ErrDisabled}
+ if _,ok:=g.Tools["ssh_read_file"];ok&&!p.FileReads{return none,"",agentengine.ErrDisabled}
+ if _,ok:=g.Tools["ssh_transfer"];ok&&!p.FileTransfers{return none,"",agentengine.ErrDisabled}
  gate:=p.Gate;gate.mu.Lock();defer gate.mu.Unlock()
  if gate.closed||gate.poisoned{return none,"",operation.ErrStorage}
  if present{
@@ -112,6 +115,7 @@ func externalMCPPolicyResource(req agentengine.MCPRequest)(string,error){
  case "run_task":id,e:=externalMCPTaskID(req.Arguments);if e!=nil{return "",e};return strconv.Itoa(id),nil
  case "database_query":id,_,e:=externalMCPDatabaseArguments(req.Arguments);return id,e
  case "ssh_execute":id,_,e:=externalMCPSSHArguments(req.Arguments);return id,e
+ case "ssh_read_file","ssh_transfer":args,e:=parseExternalMCPFileArgs(req.Tool,req.Arguments);return args.ProfileID,e
  default:return "",agentengine.ErrUnsupported
  }
 }

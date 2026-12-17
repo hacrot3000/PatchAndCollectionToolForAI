@@ -31,6 +31,8 @@ type ExternalMCPComposition struct{
  SSHSettlement ExternalSSHSettlementVerifier
  AttachmentReads ExternalMCPAttachmentReader
  TaskService ExternalContainedTaskService
+ FileService ExternalMCPFileService
+ FileTransfers bool
  Reconciler mcpbridge.Reconciler
 }
 type ExternalMCPHost struct{
@@ -49,12 +51,16 @@ func ComposeExternalMCP(c ExternalMCPComposition)(*ExternalMCPHost,error){
  }
  journal,e:=operation.Open(dirs["mcp-operations"]);if e!=nil{return nil,e}
  receipts,e:=mcpbridge.OpenReceipts(dirs["mcp-results"]);if e!=nil{return nil,e}
- policy:=&ExternalMCPPolicy{Gate:c.Gate,Bindings:c.Bindings,Source:c.Grants,GrantPin:c.GrantPin,SSHSettlement:c.SSHSettlement!=nil,AttachmentReads:c.AttachmentReads!=nil,TaskExecution:c.TaskService!=nil}
+ policy:=&ExternalMCPPolicy{Gate:c.Gate,Bindings:c.Bindings,Source:c.Grants,GrantPin:c.GrantPin,SSHSettlement:c.SSHSettlement!=nil,AttachmentReads:c.AttachmentReads!=nil,TaskExecution:c.TaskService!=nil,FileReads:c.FileService!=nil,FileTransfers:c.FileService!=nil&&c.FileTransfers&&c.AttachmentReads!=nil}
  reads:=&ExternalMCPReadBackend{Server:c.Server,Authz:c.Gate.auth,Policy:policy,Bindings:c.Bindings,AttachmentReads:c.AttachmentReads}
- reviews,e:=OpenExternalMCPReviews(dirs["mcp-reviews"],c.Gate,&ExternalServiceReviewResolver{Reads:reads,TaskService:c.TaskService});if e!=nil{return nil,e}
+ resolver:=&ExternalServiceReviewResolver{Reads:reads,TaskService:c.TaskService}
+ var files *ExternalMCPFileExecutor
+ if c.FileService!=nil{files=&ExternalMCPFileExecutor{Reads:reads,Service:c.FileService,Transfers:c.FileTransfers&&c.AttachmentReads!=nil};resolver.Files=files}
+ reviews,e:=OpenExternalMCPReviews(dirs["mcp-reviews"],c.Gate,resolver);if e!=nil{return nil,e}
  reviews.SSHSettlement=c.SSHSettlement
  reads.DatabaseReads=reviews
- executor:=&ExternalMCPExecutionBackend{Reads:reads}
+ if files!=nil{files.Reviews=reviews}
+ executor:=&ExternalMCPExecutionBackend{Reads:reads,Files:files}
  reconciler:=c.Reconciler
  if c.TaskService!=nil{executor.Tasks=&ExternalMCPTaskExecutor{Reads:reads,Reviews:reviews,Service:c.TaskService};reconciler=&externalTaskReconciler{tasks:executor.Tasks,other:c.Reconciler}}
  if c.SSHSettlement!=nil{executor.SSH=reviews}
