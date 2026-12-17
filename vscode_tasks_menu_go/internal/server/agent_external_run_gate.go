@@ -1,0 +1,156 @@
+package server
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "io"
+ "os"
+ "path/filepath"
+ "sync"
+ "time"
+
+ "bletonfc/vscode_tasks_menu/internal/agentengine"
+ "bletonfc/vscode_tasks_menu/internal/agentengine/operation"
+ "bletonfc/vscode_tasks_menu/internal/agentrun"
+)
+
+const maxExternalRunRecords=4096
+const maxExternalRunBytes=16<<20
+var errExternalRunBusy=errors.New("external primary run or workspace unavailable")
+
+// ExternalRunTerminalProof is trusted host-side evidence, not a browser
+// decision. VerifyTerminal must establish the exact turn's terminal state,
+// no active descendants/tools/queued continuation, and no unresolved side
+// effects. Native idle alone is insufficient. The evidence reference is
+// bounded, non-secret, and not interpreted as workflow completion.
+type ExternalRunTerminalProof interface {
+ VerifyTerminal(context.Context,agentengine.SessionRef,string,agentengine.SubmitReceipt)(string,error)
+}
+type externalRunRecord struct {
+ Ref agentengine.SessionRef
+ MessageID, Digest string
+ Receipt agentengine.SubmitReceipt
+ Settled bool
+ Evidence string
+}
+type externalRunLedger struct{Version int; Records map[string]externalRunRecord}
+type externalRunHold struct{release func(); inflight bool}
+
+// ExternalRunGate reuses the actual Native global admission and workspace
+// exclusion functions. No new worker pool or agent loop. Construct/recover
+// before accepting ANY Native or external runs on startup. One host process
+// owns the ledger; the existing workspace OS lock provides extra exclusion.
+type ExternalRunGate struct{
+ mu sync.Mutex
+ root string
+ records map[string]externalRunRecord
+ holds map[string]*externalRunHold
+ auth agentengine.Authz
+ proof ExternalRunTerminalProof
+ poisoned bool
+}
+var _ agentengine.RunDispatcher=(*ExternalRunGate)(nil)
+
+func externalRunKey(ref agentengine.SessionRef,id string)(string,error){
+ return operation.Digest(struct{Scope agentengine.Scope; Conversation,Message string}{ref.Scope,ref.ConversationID,id})
+}
+func validExternalRun(r externalRunRecord)bool{
+ if r.Ref.Engine==""||r.Ref.Engine==agentengine.NativeEngine||r.Ref.Validate(r.Ref.Scope,r.Ref.Engine)!=nil||r.Ref.ConversationID==""||r.MessageID==""||len(r.MessageID)>200||len(r.Digest)!=64||len(r.Evidence)>1024||len(r.Receipt.ExternalMessageID)>256||len(r.Receipt.Correlation)>256{return false}
+ switch r.Receipt.Certainty{case agentengine.Unknown:return !r.Settled&&r.Receipt.ExternalMessageID==""&&r.Evidence==""
+ case agentengine.NotAccepted:return r.Settled&&r.Evidence==""&&r.Receipt.ExternalMessageID==""
+ case agentengine.Accepted:return r.Receipt.ExternalMessageID!=""&&(r.Settled==(r.Evidence!=""))
+ default:return false}
+}
+func OpenExternalRunGate(ctx context.Context,root string,auth agentengine.Authz,proof ExternalRunTerminalProof)(*ExternalRunGate,error){
+ if auth==nil||proof==nil||ctx==nil||ctx.Err()!=nil||!filepath.IsAbs(root)||filepath.Clean(root)!=root{return nil,agentengine.ErrDisabled}
+ real,e:=filepath.EvalSymlinks(root);if e!=nil||real!=root{return nil,agentengine.ErrScope};st,e:=os.Lstat(root);if e!=nil||!st.IsDir()||st.Mode().Perm()&0077!=0{return nil,agentengine.ErrScope}
+ g:=&ExternalRunGate{root:root,records:map[string]externalRunRecord{},holds:map[string]*externalRunHold{},auth:auth,proof:proof}
+ path:=filepath.Join(root,"primary-runs.json");st,e=os.Lstat(path)
+ if errors.Is(e,os.ErrNotExist){return g,nil}
+ if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()>maxExternalRunBytes{return nil,operation.ErrStorage}
+ f,e:=os.Open(path);if e!=nil{return nil,e};opened,e:=f.Stat();if e!=nil||!os.SameFile(st,opened){f.Close();return nil,operation.ErrStorage};raw,e:=io.ReadAll(io.LimitReader(f,maxExternalRunBytes+1));f.Close()
+ var state externalRunLedger;if e!=nil||len(raw)>maxExternalRunBytes||json.Unmarshal(raw,&state)!=nil||state.Version!=1||state.Records==nil||len(state.Records)>maxExternalRunRecords{return nil,operation.ErrStorage}
+ active:=0;workspaces:=map[string]bool{}
+ for key,r:=range state.Records{expected,e:=externalRunKey(r.Ref,r.MessageID);if e!=nil||expected!=key||!validExternalRun(r){return nil,operation.ErrStorage};if !r.Settled{active++;if workspaces[r.Ref.Scope.WorkspaceRoot]||active>agentrun.MaxConcurrentRuns{return nil,operation.ErrStorage};workspaces[r.Ref.Scope.WorkspaceRoot]=true}}
+ // Reacquire reservations without resending, even for revoked or unknown
+ // operations. If recovery fails, caller must not start the server. Releasing
+ // partial in-process holds here does not authorize a replacement run.
+ g.records=state.Records
+ for key,r:=range g.records{if r.Settled{continue};release,e:=acquireExternalPrimary(ctx,r.Ref.Scope.WorkspaceRoot);if e!=nil{for _,h:=range g.holds{h.release()};return nil,e};g.holds[key]=&externalRunHold{release:release}}
+ return g,nil
+}
+func acquireExternalPrimary(ctx context.Context,workspace string)(func(),error){
+ if ctx==nil||ctx.Err()!=nil{return nil,errExternalRunBusy}
+ real,e:=filepath.EvalSymlinks(workspace);if e!=nil||real!=workspace||!filepath.IsAbs(workspace){return nil,agentengine.ErrScope}
+ // Do not block the HTTP handler indefinitely when all primary slots are busy.
+ wait,cancel:=context.WithTimeout(ctx,100*time.Millisecond);defer cancel()
+ releaseSlot,ok:=agentrun.AcquireGlobalSlot(wait);if !ok{return nil,errExternalRunBusy}
+ releaseWorkspace,e:=agentReserveWorkspaceExecution(wait,workspace);if e!=nil{releaseSlot();return nil,e}
+ if ctx.Err()!=nil{releaseWorkspace();releaseSlot();return nil,ctx.Err()}
+ var once sync.Once;return func(){once.Do(func(){releaseWorkspace();releaseSlot()})},nil
+}
+func(g *ExternalRunGate) persist()error{
+ raw,e:=json.Marshal(externalRunLedger{1,g.records});if e!=nil||len(raw)>maxExternalRunBytes{return operation.ErrStorage}
+ f,e:=os.CreateTemp(g.root,".primary-runs-");if e!=nil{return e};defer os.Remove(f.Name())
+ if _,e=f.Write(raw);e!=nil{f.Close();return e};if e=f.Sync();e!=nil{f.Close();return e};if e=f.Close();e!=nil{return e}
+ if e=os.Rename(f.Name(),filepath.Join(g.root,"primary-runs.json"));e!=nil{return e};d,e:=os.Open(g.root);if e!=nil{return e};defer d.Close();return d.Sync()
+}
+func(g *ExternalRunGate) authorize(ctx context.Context,engine agentengine.Engine,ref agentengine.SessionRef,action agentengine.Action)error{
+ if g==nil||ctx==nil||engine==nil||ref.Engine==agentengine.NativeEngine||ref.ConversationID==""||ref.Validate(ref.Scope,engine.ID())!=nil{return agentengine.ErrScope}
+ return g.auth.Authorize(ctx,ref.Scope,action,ref.ConversationID)
+}
+func(g *ExternalRunGate) Submit(ctx context.Context,engine agentengine.Engine,ref agentengine.SessionRef,req agentengine.SubmitRequest)(agentengine.SubmitReceipt,error){
+ rejected:=agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted};unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown}
+ if e:=g.authorize(ctx,engine,ref,agentengine.ActionSubmit);e!=nil{return rejected,e};if req.MessageID==""||len(req.MessageID)>200{return rejected,agentengine.ErrScope}
+ key,e:=externalRunKey(ref,req.MessageID);if e!=nil{return rejected,e};digest,e:=operation.Digest(req);if e!=nil{return rejected,e}
+ g.mu.Lock()
+ if g.poisoned{g.mu.Unlock();return unknown,operation.ErrStorage}
+ if old,ok:=g.records[key];ok{g.mu.Unlock();if old.Ref!=ref||old.Digest!=digest{return rejected,agentengine.ErrConflict};if old.Receipt.Certainty==agentengine.Unknown{return unknown,operation.ErrUnknown};return old.Receipt,nil}
+ if len(g.records)>=maxExternalRunRecords{g.mu.Unlock();return rejected,operation.ErrStorage}
+ // No concurrent primary turn on the same workspace, even with different
+ // conversations. Existing leases also exclude Native Agent execution.
+ release,e:=acquireExternalPrimary(ctx,ref.Scope.WorkspaceRoot);if e!=nil{g.mu.Unlock();return rejected,e}
+ hold:=&externalRunHold{release:release,inflight:true}
+ r:=externalRunRecord{Ref:ref,MessageID:req.MessageID,Digest:digest,Receipt:unknown}
+ g.records[key]=r;g.holds[key]=hold
+ if e=g.persist();e!=nil{hold.inflight=false;g.poisoned=true;g.mu.Unlock();return unknown,operation.ErrStorage}
+ g.mu.Unlock()
+ defer func(){g.mu.Lock();hold.inflight=false;g.mu.Unlock()}()
+ // No cancellation of the lease on HTTP disconnect. The native call may
+ // still have been accepted. Recheck live authorization before dispatch.
+ receipt:=rejected;dispatchErr:=g.authorize(ctx,engine,ref,agentengine.ActionSubmit)
+ if dispatchErr==nil{receipt,dispatchErr=engine.Submit(ctx,ref,req)}
+ g.mu.Lock();defer g.mu.Unlock()
+ r.Receipt=receipt;r.Settled=receipt.Certainty==agentengine.NotAccepted
+ if !validExternalRun(r){r.Receipt=unknown;r.Settled=false;dispatchErr=operation.ErrUnknown}
+ g.records[key]=r
+ if e=g.persist();e!=nil{g.poisoned=true;return unknown,operation.ErrStorage}
+ if r.Settled{delete(g.holds,key);hold.release()}
+ if r.Receipt.Certainty==agentengine.Unknown{return unknown,operation.ErrUnknown}
+ return r.Receipt,dispatchErr
+}
+func(g *ExternalRunGate) Reconcile(ctx context.Context,engine agentengine.Engine,ref agentengine.SessionRef,id string)(agentengine.SubmitReceipt,error){
+ unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown}
+ if e:=g.authorize(ctx,engine,ref,agentengine.ActionObserve);e!=nil{return unknown,e}
+ key,e:=externalRunKey(ref,id);if e!=nil{return unknown,e}
+ g.mu.Lock();defer g.mu.Unlock()
+ if g.poisoned{return unknown,operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{return unknown,agentengine.ErrScope}
+ if r.Receipt.Certainty==agentengine.Accepted{return r.Receipt,nil}
+ hold:=g.holds[key];if r.Settled||hold==nil||hold.inflight{return unknown,operation.ErrUnknown}
+ reconciler,ok:=engine.(agentengine.SubmitReconciler);if !ok{return unknown,agentengine.ErrUnsupported}
+ receipt,e:=reconciler.ReconcileSubmit(ctx,ref,id);if e!=nil||receipt.Certainty!=agentengine.Accepted{return unknown,operation.ErrUnknown}
+ r.Receipt=receipt;if !validExternalRun(r){return unknown,operation.ErrUnknown};g.records[key]=r
+ if e=g.persist();e!=nil{g.poisoned=true;return unknown,operation.ErrStorage};return receipt,nil
+}
+// Settle is called only by trusted host lifecycle handling. A positive
+// terminal receipt releases resources but does NOT mark a workflow complete.
+func(g *ExternalRunGate) Settle(ctx context.Context,ref agentengine.SessionRef,id string)error{
+ if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.ErrScope}
+ key,e:=externalRunKey(ref,id);if e!=nil{return e};g.mu.Lock();defer g.mu.Unlock()
+ if g.poisoned{return operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{return agentengine.ErrScope};if r.Settled{return nil}
+ hold:=g.holds[key];if hold==nil||hold.inflight||r.Receipt.Certainty!=agentengine.Accepted{return operation.ErrUnknown}
+ evidence,e:=g.proof.VerifyTerminal(ctx,ref,id,r.Receipt);if e!=nil||evidence==""||len(evidence)>1024{return operation.ErrUnknown}
+ r.Settled=true;r.Evidence=evidence;g.records[key]=r
+ if e=g.persist();e!=nil{g.poisoned=true;return operation.ErrStorage};delete(g.holds,key);hold.release();return nil
+}

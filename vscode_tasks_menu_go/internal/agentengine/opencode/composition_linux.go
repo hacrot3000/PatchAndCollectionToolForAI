@@ -25,6 +25,7 @@ type HostComposition struct {
  WorkspaceRoots []string
  StartupTimeout time.Duration
  Scope taskdeckbridge.ResolveScope
+ Runs agentengine.RunDispatcher
  Authz agentengine.Authz
  Workspaces agentengine.WorkspaceResolver
  RuntimePolicy agentengine.RuntimePolicy
@@ -64,7 +65,7 @@ func privateSubdir(root,name string)(string,error){
 // are implemented and validated. No unrestricted default ports are supplied.
 func Compose(c HostComposition)(*ComposedHost,error){
  if !c.Enabled{return &ComposedHost{},nil}
- if c.Scope==nil||c.Authz==nil||c.Workspaces==nil||c.RuntimePolicy==nil||c.Credentials==nil||c.Boundary==nil||c.Dialect==nil||!canonicalPrivateRoot(c.PrivateRoot,c.WorkspaceRoots)||len(c.SHA256)!=64||!strings.HasPrefix(c.Version,"2."){return nil,agentengine.ErrDisabled}
+ if c.Runs==nil||c.Scope==nil||c.Authz==nil||c.Workspaces==nil||c.RuntimePolicy==nil||c.Credentials==nil||c.Boundary==nil||c.Dialect==nil||!canonicalPrivateRoot(c.PrivateRoot,c.WorkspaceRoots)||len(c.SHA256)!=64||!strings.HasPrefix(c.Version,"2."){return nil,agentengine.ErrDisabled}
  digest,e:=runtimehost.VerifyExecutable(c.Binary,c.SHA256);if e!=nil||digest!=c.SHA256{return nil,agentengine.ErrDisabled}
  roots:=map[string]string{};for _,name:=range []string{"bindings","operations","launch","driver","runtime","preferences"}{dir,e:=privateSubdir(c.PrivateRoot,name);if e!=nil{return nil,e};roots[name]=dir}
  bindings,e:=agentengine.NewBindingStore(roots["bindings"]);if e!=nil{return nil,e}
@@ -84,5 +85,5 @@ func Compose(c HostComposition)(*ComposedHost,error){
   for _,root:=range rootsAllowed{if scope.WorkspaceRoot==root{return scope,nil}}
   return agentengine.Scope{},agentengine.ErrScope
  }
- return &ComposedHost{API:&taskdeckbridge.API{Enabled:true,Registry:registry,Bindings:bindings,Preferences:prefs,Scope:resolver},Supervisor:supervisor,Adapter:adapter},nil
+ return &ComposedHost{API:&taskdeckbridge.API{Enabled:true,Registry:registry,Bindings:bindings,Preferences:prefs,Runs:c.Runs,Scope:resolver},Supervisor:supervisor,Adapter:adapter},nil
 }

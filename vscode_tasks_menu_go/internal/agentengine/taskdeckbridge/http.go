@@ -29,10 +29,11 @@ type API struct {
  Registry *agentengine.Registry
  Bindings *agentengine.BindingStore
  Preferences *agentengine.PreferenceStore
+ Runs agentengine.RunDispatcher
  Scope ResolveScope
 }
 type EngineOption struct { ID agentengine.EngineID `json:"id"`; Enabled bool `json:"enabled"`; Diagnostic string `json:"diagnostic,omitempty"` }
-func(a *API) available()bool{return a!=nil&&a.Enabled&&a.Registry!=nil&&a.Bindings!=nil&&a.Scope!=nil}
+func(a *API) available()bool{return a!=nil&&a.Enabled&&a.Registry!=nil&&a.Bindings!=nil&&a.Scope!=nil&&a.Runs!=nil}
 // Discovery is safe even when the binary is absent. It performs no probe.
 func(a *API) Discovery(blocked bool)[]EngineOption{
  out:=[]EngineOption{{ID:agentengine.NativeEngine,Enabled:true}};seenOpenCode:=false
@@ -56,8 +57,8 @@ func(a *API) ServeHTTP(w http.ResponseWriter,r *http.Request){
  case agentengine.ActionObserve:
  if len(parts)==2&&parts[1]=="reconcile"{
   var req struct{MessageID string `json:"message_id"`};if !decode(w,r,&req){return};if req.MessageID==""||len(req.MessageID)>200{fail(w,400,"invalid_message");return}
-  reconciler,ok:=engine.(agentengine.SubmitReconciler);if !ok{engineFailure(w,agentengine.ErrUnsupported);return}
-  receipt,e:=reconciler.ReconcileSubmit(r.Context(),binding.Ref,req.MessageID)
+  if _,ok:=engine.(agentengine.SubmitReconciler);!ok{engineFailure(w,agentengine.ErrUnsupported);return}
+  receipt,e:=a.Runs.Reconcile(r.Context(),engine,binding.Ref,req.MessageID)
   if e!=nil||receipt.Certainty!=agentengine.Accepted{write(w,409,map[string]string{"certainty":"unknown","error":"reconciliation_required"});return}
   current,e:=a.Scope(r,id,agentengine.ActionObserve);if e!=nil||current!=scope{fail(w,404,"conversation_unavailable");return}
   saved,e:=a.Bindings.Get(scope,id);if e!=nil||saved!=binding{fail(w,409,"engine_binding_conflict");return}
@@ -65,7 +66,7 @@ func(a *API) ServeHTTP(w http.ResponseWriter,r *http.Request){
  }
  if len(parts)==2{switch parts[1]{case "events":a.events(w,r,id,scope,binding,engine);return;case "capabilities":caps,e:=engine.Capabilities(r.Context(),scope);if e!=nil{engineFailure(w,e);return};write(w,200,map[string]any{"engine":binding.Ref.Engine,"capabilities":caps});return}}
  result,e:=engine.Snapshot(r.Context(),binding.Ref);if e!=nil{engineFailure(w,e);return};write(w,200,map[string]any{"id":id,"engine":binding.Ref.Engine,"snapshot":result})
- case agentengine.ActionSubmit:var req struct{MessageID string `json:"message_id"`;Text string `json:"text"`;Attachments []agentengine.AttachmentRef `json:"attachments"`};if !decode(w,r,&req){return};if req.MessageID==""||len(req.MessageID)>200||(strings.TrimSpace(req.Text)==""&&len(req.Attachments)==0)||len(req.Attachments)>16{fail(w,400,"invalid_message");return};receipt,e:=engine.Submit(r.Context(),binding.Ref,agentengine.SubmitRequest{MessageID:req.MessageID,Text:req.Text,Attachments:req.Attachments});if e!=nil{if receipt.Certainty==agentengine.Unknown{write(w,409,map[string]string{"certainty":"unknown","error":"reconciliation_required"});return};engineFailure(w,e);return};write(w,202,map[string]any{"certainty":receipt.Certainty})
+ case agentengine.ActionSubmit:var req struct{MessageID string `json:"message_id"`;Text string `json:"text"`;Attachments []agentengine.AttachmentRef `json:"attachments"`};if !decode(w,r,&req){return};if req.MessageID==""||len(req.MessageID)>200||(strings.TrimSpace(req.Text)==""&&len(req.Attachments)==0)||len(req.Attachments)>16{fail(w,400,"invalid_message");return};receipt,e:=a.Runs.Submit(r.Context(),engine,binding.Ref,agentengine.SubmitRequest{MessageID:req.MessageID,Text:req.Text,Attachments:req.Attachments});if e!=nil{if receipt.Certainty==agentengine.Unknown{write(w,409,map[string]string{"certainty":"unknown","error":"reconciliation_required"});return};engineFailure(w,e);return};write(w,202,map[string]any{"certainty":receipt.Certainty})
  case agentengine.ActionPermission:
  var req struct {RequestID string `json:"request_id"`; Fingerprint string `json:"fingerprint"`; Allow *bool `json:"allow"`}; if !decode(w,r,&req){return};if req.RequestID==""||len(req.RequestID)>128||len(req.Fingerprint)!=64||req.Allow==nil{fail(w,400,"invalid_permission_decision");return}; responder,ok:=engine.(agentengine.PermissionResponder);if !ok{engineFailure(w,agentengine.ErrUnsupported);return};if e:=responder.ReplyPermission(r.Context(),binding.Ref,agentengine.PermissionDecision{RequestID:req.RequestID,Fingerprint:req.Fingerprint,Allow:*req.Allow});e!=nil{engineFailure(w,e);return};write(w,202,map[string]string{"status":"permission_reply_accepted"})
  case agentengine.ActionForm:

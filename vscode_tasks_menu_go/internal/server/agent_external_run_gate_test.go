@@ -1,0 +1,49 @@
+package server
+
+import(
+ "context"
+ "errors"
+ "os"
+ "strings"
+ "testing"
+ "time"
+ "bletonfc/vscode_tasks_menu/internal/agentengine"
+ "bletonfc/vscode_tasks_menu/internal/agentengine/operation"
+ "bletonfc/vscode_tasks_menu/internal/agentrun"
+)
+type externalGateEngine struct{agentengine.Engine; calls int; unknown bool}
+func(*externalGateEngine)ID()agentengine.EngineID{return agentengine.OpenCodeEngine}
+func(e *externalGateEngine)Submit(context.Context,agentengine.SessionRef,agentengine.SubmitRequest)(agentengine.SubmitReceipt,error){e.calls++;if e.unknown{return agentengine.SubmitReceipt{Certainty:agentengine.Unknown},errors.New("lost response")};return agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:"msg_native"},nil}
+func(e *externalGateEngine)ReconcileSubmit(context.Context,agentengine.SessionRef,string)(agentengine.SubmitReceipt,error){return agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:"msg_native"},nil}
+type gateProof struct{terminal bool}
+func(p *gateProof)VerifyTerminal(context.Context,agentengine.SessionRef,string,agentengine.SubmitReceipt)(string,error){if !p.terminal{return "",operation.ErrUnknown};return "verified-test-terminal",nil}
+func gateRef(work,id string)agentengine.SessionRef{return agentengine.SessionRef{Engine:agentengine.OpenCodeEngine,ExternalID:"ses_"+id,RuntimeID:"r",RuntimeGeneration:1,ConversationID:id,Scope:agentengine.Scope{ProjectID:"p",NativeUUID:"n",OwnerID:"local",WorkspaceID:id,WorkspaceRoot:work,PolicyGeneration:"1",CredentialGeneration:"1"}}}
+func TestExternalRunGateSharesNativeSlotsAndHoldsUntilProof(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)};proof:=&gateProof{};g,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)}
+ var native []func();for i:=0;i<agentrun.MaxConcurrentRuns-1;i++{r,ok:=agentrun.AcquireGlobalSlot(ctx);if !ok{t.Fatal("slot")};native=append(native,r)};defer func(){for _,r:=range native{r()}}()
+ ref:=gateRef(t.TempDir(),"one");engine:=&externalGateEngine{};req:=agentengine.SubmitRequest{MessageID:"m",Text:"fresh"}
+ if r,e:=g.Submit(ctx,engine,ref,req);e!=nil||r.Certainty!=agentengine.Accepted{t.Fatal(r,e)}
+ defer func(){proof.terminal=true;_ = g.Settle(ctx,ref,"m")}()
+ timeout,cancel:=context.WithTimeout(ctx,20*time.Millisecond);defer cancel();if r,ok:=agentrun.AcquireGlobalSlot(timeout);ok{r();t.Fatal("external run did not hold shared slot")}
+ if _,e=g.Submit(ctx,engine,gateRef(t.TempDir(),"two"),req);e==nil{t.Fatal("global limit bypass")}
+ if e=g.Settle(ctx,ref,"m");!errors.Is(e,operation.ErrUnknown){t.Fatal(e)}
+ if r,e:=g.Submit(ctx,engine,ref,req);e!=nil||r.Certainty!=agentengine.Accepted||engine.calls!=1{t.Fatal(r,e,engine.calls)}
+ proof.terminal=true;if e=g.Settle(ctx,ref,"m");e!=nil{t.Fatal(e)}
+ timeout2,cancel2:=context.WithTimeout(ctx,time.Second);defer cancel2();r,ok:=agentrun.AcquireGlobalSlot(timeout2);if !ok{t.Fatal("terminal proof did not release")};r()
+}
+func TestExternalRunGateRecoveryNeverReplays(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)};proof:=&gateProof{};auth:=&externalCatalogAuth{};g,e:=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)}
+ ref:=gateRef(t.TempDir(),"one");engine:=&externalGateEngine{unknown:true};req:=agentengine.SubmitRequest{MessageID:"m",Text:"PRIVATE_PROMPT"}
+ if _,e=g.Submit(ctx,engine,ref,req);!errors.Is(e,operation.ErrUnknown){t.Fatal(e)}
+ // Simulate the former process exiting: only kernel/process-local holds
+ // disappear, never the durable reservation.
+ for _,h:=range g.holds{h.release()}
+ g,e=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)};defer func(){for _,h:=range g.holds{h.release()}}()
+ if len(g.holds)!=1{t.Fatal("reservation not restored")}
+ if _,e=g.Submit(ctx,engine,ref,req);!errors.Is(e,operation.ErrUnknown)||engine.calls!=1{t.Fatal(e,engine.calls)}
+ if _,e=g.Reconcile(ctx,engine,ref,"m");e!=nil{t.Fatal(e)}
+ if e=g.Settle(ctx,ref,"m");!errors.Is(e,operation.ErrUnknown){t.Fatal(e)}
+ proof.terminal=true;if e=g.Settle(ctx,ref,"m");e!=nil{t.Fatal(e)}
+ raw,e:=os.ReadFile(root+"/primary-runs.json");if e!=nil||strings.Contains(string(raw),"PRIVATE_PROMPT"){t.Fatal(e)}
+ if _,e=g.Submit(ctx,engine,ref,req);e!=nil||engine.calls!=1{t.Fatal(e,engine.calls)}
+}

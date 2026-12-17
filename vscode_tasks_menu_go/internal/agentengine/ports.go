@@ -46,3 +46,12 @@ func (r Router) Resolve(ctx context.Context, scope Scope, binding Binding, actio
  if err:=r.Authz.Authorize(ctx,scope,action,binding.ConversationID);err!=nil{return nil,err}
  return r.Registry.Resolve(binding.Ref.Engine)
 }
+
+// RunDispatcher is the trusted host primary-run admission path. It must
+// retain the global slot and workspace lease beyond the HTTP request, until
+// positive terminal evidence (or proven non-admission). It never owns agent
+// context or continuation. Reconcile queries evidence, never replays a turn.
+type RunDispatcher interface {
+ Submit(context.Context,Engine,SessionRef,SubmitRequest)(SubmitReceipt,error)
+ Reconcile(context.Context,Engine,SessionRef,string)(SubmitReceipt,error)
+}
