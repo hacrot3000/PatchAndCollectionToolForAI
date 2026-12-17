@@ -5,6 +5,8 @@ package runtimehost
 import (
  "crypto/sha256"
  "encoding/hex"
+ "fmt"
+ "strconv"
  "io"
  "os"
  "path/filepath"
@@ -54,16 +56,40 @@ func (p RootFSPlan) validateLayout(l Layout,binary,launcher,private string)error
  return nil
 }
 
-func mountTable() (map[string]mountEntry,error){
- f,e:=os.Open("/proc/self/mountinfo");if e!=nil{return nil,e};defer f.Close();return parseMounts(f)
+// Unlike a curated child view, a host can legitimately have stacked mounts
+// at unrelated mountpoints. Filter first, then apply the strict parser.
+// Never ignore duplicate entries inside the actual runtime subtree.
+func hostMountLines()(string,error){
+ f,e:=os.Open("/proc/self/mountinfo");if e!=nil{return "",e};defer f.Close()
+ b,e:=io.ReadAll(io.LimitReader(f,(4<<20)+1));if e!=nil||len(b)>4<<20{return "",ErrBoundary};return string(b),nil
+}
+func selectMountLines(raw,root,id string)(string,error){
+ var selected strings.Builder
+ for _,line:=range strings.Split(raw,"\n"){
+  if line==""{continue};fields:=strings.Fields(line);if len(fields)<6{return "",ErrBoundary}
+  if id!=""{if fields[0]!=id{continue}}else{
+   path,e:=mountUnescape(fields[4]);if e!=nil||!mountPath(path){return "",ErrBoundary};if !within(root,path){continue}
+  }
+  selected.WriteString(line);selected.WriteByte('\n')
+ }
+ if selected.Len()==0{return "",ErrBoundary};return selected.String(),nil
 }
 func privateMountParent(path string)error{
- table,e:=mountTable();if e!=nil{return e};best:=""
- for p:=range table{if within(p,path)&&len(p)>len(best){best=p}}
- if best==""||!table[best].private{return ErrBoundary};return nil
+ // Read the actual mount ID associated with the directory FD rather than
+ // guessing the visible parent from possibly stacked mountpoint paths.
+ f,e:=os.Open(path);if e!=nil{return e};defer f.Close()
+ info,e:=os.ReadFile("/proc/self/fdinfo/"+strconv.FormatUint(uint64(f.Fd()),10));if e!=nil{return e}
+ id:="";for _,line:=range strings.Split(string(info),"\n"){fields:=strings.Fields(line);if len(fields)==2&&fields[0]=="mnt_id:"{if id!=""{return ErrBoundary};id=fields[1]}}
+ if id==""{return ErrBoundary}
+ raw,e:=hostMountLines();if e!=nil{return e};selected,e:=selectMountLines(raw,"",id);if e!=nil{return e}
+ table,e:=parseMounts(strings.NewReader(selected));if e!=nil||len(table)!=1{return ErrBoundary}
+ for mount,entry:=range table{if !within(mount,path)||!entry.private{return ErrBoundary}}
+ return nil
 }
 func rootView(root string)(MountView,error){
- table,e:=mountTable();if e!=nil{return MountView{},e}
+ raw,e:=hostMountLines();if e!=nil{return MountView{},e}
+ selected,e:=selectMountLines(raw,root,"");if e!=nil{return MountView{},e}
+ table,e:=parseMounts(strings.NewReader(selected));if e!=nil{return MountView{},e}
  // Placeholder is replaced with the child's independently observed namespace
  // identity before inspection; the mount rules themselves are immutable.
  v:=MountView{Namespace:"mnt:[1]"}
@@ -88,27 +114,27 @@ func provisionRootFS(root string,p RootFSPlan)(MountView,error){
  if os.Geteuid()!=0||p.validate()!=nil||!mountPath(root)||root=="/"{return MountView{},ErrBoundary}
  parent:=filepath.Dir(root);real,e:=filepath.EvalSymlinks(parent);if e!=nil||real!=parent{return MountView{},ErrBoundary}
  st,e:=os.Lstat(parent);if e!=nil||!st.IsDir()||st.Mode().Perm()&0077!=0{return MountView{},ErrBoundary};owner,ok:=st.Sys().(*syscall.Stat_t);if !ok||owner.Uid!=0{return MountView{},ErrBoundary}
- if e=privateMountParent(parent);e!=nil{return MountView{},e}
+ if e=privateMountParent(parent);e!=nil{return MountView{},fmt.Errorf("rootfs parent mount: %w",e)}
  if e=os.Mkdir(root,0700);e!=nil{return MountView{},e}
- if e=syscall.Mount("tmpfs",root,"tmpfs",syscall.MS_NOSUID|syscall.MS_NODEV,"size=16m,mode=0755");e!=nil{return MountView{},e}
+ if e=syscall.Mount("tmpfs",root,"tmpfs",syscall.MS_NOSUID|syscall.MS_NODEV,"size=16m,mode=0755");e!=nil{return MountView{},fmt.Errorf("rootfs tmpfs: %w",e)}
  mounted:=[]string{root};complete:=false
  defer func(){if !complete{for i:=len(mounted)-1;i>=0;i--{_ = syscall.Unmount(mounted[i],0)}}}()
  if e=syscall.Mount("",root,"",syscall.MS_PRIVATE,"");e!=nil{return MountView{},e}
- for _,b:=range p.Binds{
-  real,e=filepath.EvalSymlinks(b.Source);if e!=nil||real!=b.Source||within(root,b.Source)||within(b.Source,root){return MountView{},ErrBoundary}
+ for index,b:=range p.Binds{
+  real,e=filepath.EvalSymlinks(b.Source);if e!=nil||real!=b.Source||within(root,b.Source)||within(b.Source,root){return MountView{},fmt.Errorf("rootfs bind %d source: %w",index,ErrBoundary)}
   src,e:=os.Lstat(b.Source);if e!=nil||(!src.IsDir()&&!src.Mode().IsRegular()){return MountView{},ErrBoundary}
   target:=filepath.Join(root,strings.TrimPrefix(b.Target,"/"))
   if e=os.MkdirAll(filepath.Dir(target),0755);e!=nil{return MountView{},e}
   if src.IsDir(){e=os.Mkdir(target,0755)}else{var f *os.File;f,e=os.OpenFile(target,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e==nil{e=f.Close()}}
   if e!=nil{return MountView{},e}
-  if e=syscall.Mount(b.Source,target,"",syscall.MS_BIND,"");e!=nil{return MountView{},e};mounted=append(mounted,target)
+  if e=syscall.Mount(b.Source,target,"",syscall.MS_BIND,"");e!=nil{return MountView{},fmt.Errorf("rootfs bind %d mount: %w",index,e)};mounted=append(mounted,target)
   if e=syscall.Mount("",target,"",syscall.MS_PRIVATE,"");e!=nil{return MountView{},e}
   flags:=uintptr(syscall.MS_BIND|syscall.MS_REMOUNT|syscall.MS_NOSUID|syscall.MS_NODEV);if b.ReadOnly{flags|=syscall.MS_RDONLY}
-  if e=syscall.Mount("",target,"",flags,"");e!=nil{return MountView{},e}
+  if e=syscall.Mount("",target,"",flags,"");e!=nil{return MountView{},fmt.Errorf("rootfs bind %d remount: %w",index,e)}
   got,e:=os.Stat(target);if e!=nil||!os.SameFile(src,got){return MountView{},ErrBoundary}
  }
  if e=syscall.Mount("",root,"",syscall.MS_REMOUNT|syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV,"");e!=nil{return MountView{},e}
- v,e:=rootView(root);if e!=nil||len(v.Rules)!=len(p.Binds)+1{return MountView{},ErrBoundary}
+ v,e:=rootView(root);if e!=nil{return MountView{},fmt.Errorf("rootfs mount view: %w",e)};if len(v.Rules)!=len(p.Binds)+1{return MountView{},fmt.Errorf("rootfs mount count: %w",ErrBoundary)}
  for _,b:=range p.Binds{found:=false;for _,r:=range v.Rules{if r.Path==b.Target&&r.ReadOnly==b.ReadOnly{found=true}};if !found{return MountView{},ErrBoundary}}
  complete=true;return v,nil
 }

@@ -7,6 +7,7 @@ import (
  "os/exec"
  "path/filepath"
  "syscall"
+ "strings"
  "testing"
 )
 func TestRootFSPlanRejectsOverlappingAndUntrustedTargets(t *testing.T){
@@ -45,4 +46,13 @@ func TestKernelRootFSFixture(t *testing.T){
  cmd.SysProcAttr=&syscall.SysProcAttr{Unshareflags:syscall.CLONE_NEWNS,Chroot:root,Credential:&syscall.Credential{Uid:65534,Gid:65534,Groups:[]uint32{}}}
  if b,e:=cmd.CombinedOutput();e!=nil{t.Fatal(e,string(b))}
  if b,e:=os.ReadFile(filepath.Join(workspace,"output"));e!=nil||string(b)!="ok"{t.Fatal(string(b),e)}
+}
+
+func TestHostMountSelectionRejectsOnlyRelevantStack(t *testing.T){
+ raw:="1 0 0:1 / / rw - tmpfs tmpfs rw\n2 1 0:2 / /unrelated rw - tmpfs tmpfs rw\n3 1 0:3 / /unrelated rw - tmpfs tmpfs rw\n4 1 0:4 / /private/root ro,nosuid,nodev - tmpfs tmpfs ro\n"
+ if _,e:=parseMounts(strings.NewReader(raw));e==nil{t.Fatal("strict child parser accepted duplicate")}
+ selected,e:=selectMountLines(raw,"/private/root","");if e!=nil{t.Fatal(e)};m,e:=parseMounts(strings.NewReader(selected));if e!=nil||len(m)!=1||!m["/private/root"].rule.ReadOnly{t.Fatal(m,e)}
+ selected,e=selectMountLines(raw,"","3");if e!=nil{t.Fatal(e)};m,e=parseMounts(strings.NewReader(selected));if e!=nil||m["/unrelated"].rule.Device!="0:3"{t.Fatal(m,e)}
+ raw+="5 1 0:5 / /private/root rw - tmpfs tmpfs rw\n"
+ selected,e=selectMountLines(raw,"/private/root","");if e!=nil{t.Fatal(e)};if _,e=parseMounts(strings.NewReader(selected));e==nil{t.Fatal("runtime stack accepted")}
 }
