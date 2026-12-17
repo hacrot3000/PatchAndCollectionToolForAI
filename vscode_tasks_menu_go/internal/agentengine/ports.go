@@ -38,7 +38,7 @@ type MCPExecutor interface { Execute(context.Context, SessionRef, MCPRequest) (M
 // failed external lookup. Native callers keep their existing dispatch path.
 type Router struct { Registry *Registry; Authz Authz }
 func (r Router) Resolve(ctx context.Context, scope Scope, binding Binding, action Action) (Engine, error) {
- if r.Registry == nil || r.Authz == nil || scope.Validate()!=nil || binding.SchemaVersion!=1 || binding.ConversationID=="" || binding.Ref.Engine=="" { return nil, ErrScope }
+ if r.Registry == nil || r.Authz == nil || scope.Validate()!=nil || binding.SchemaVersion!=1 || binding.ConversationID=="" || binding.Ref.Engine=="" || binding.Ref.ConversationID!=binding.ConversationID { return nil, ErrScope }
  if binding.Ref.Engine!=NativeEngine && binding.Ref.Validate(scope,binding.Ref.Engine)!=nil { return nil, ErrScope }
  if binding.Ref.Engine==NativeEngine && binding.Ref.Scope!=scope { return nil, ErrScope }
  if err:=r.Authz.Authorize(ctx,scope,action,binding.ConversationID);err!=nil{return nil,err}

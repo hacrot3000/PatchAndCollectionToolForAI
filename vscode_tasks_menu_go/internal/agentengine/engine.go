@@ -29,7 +29,7 @@ type Scope struct {
 func (s Scope) Validate() error {
  if s.ProjectID=="" || s.NativeUUID=="" || s.OwnerID=="" || s.WorkspaceID=="" || s.WorkspaceRoot=="" || s.PolicyGeneration=="" || s.CredentialGeneration=="" { return ErrScope }; return nil
 }
-type SessionRef struct { Engine EngineID; ExternalID, RuntimeID string; RuntimeGeneration uint64; Scope Scope }
+type SessionRef struct { Engine EngineID; ExternalID, RuntimeID string; RuntimeGeneration uint64; Scope Scope; ConversationID string }
 func (r SessionRef) Validate(s Scope, engine EngineID) error {
  if s.Validate()!=nil || r.Scope!=s || r.Engine!=engine || r.ExternalID=="" || r.RuntimeID=="" || r.RuntimeGeneration==0 {return ErrScope}; return nil
 }
