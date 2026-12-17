@@ -70,7 +70,7 @@ func externalSSHBlock(op,id,script string)(commandrequest.Block,error){
 }
 func(b *ExternalMCPExecutionBackend) resolveSSH(ctx context.Context,ref agentengine.SessionRef,op string,block commandrequest.Block)(ExternalSSHReviewBinding,error){
  var none ExternalSSHReviewBinding
- if b==nil||b.Reads==nil||b.SSH==nil||ctx==nil||ctx.Err()!=nil||block.Target.Type!="ssh"||block.ID!=op||!validExternalEffectID(op){return none,agentengine.ErrDisabled}
+ if b==nil||b.Reads==nil||ctx==nil||ctx.Err()!=nil||block.Target.Type!="ssh"||block.ID!=op||!validExternalEffectID(op){return none,agentengine.ErrDisabled}
  if e:=b.Reads.validate(ctx,ref,"ssh_execute");e!=nil{return none,e}
  if e:=b.Reads.Policy.AuthorizeCatalog(ctx,ref,"ssh_execute",block.Target.ProfileID);e!=nil{return none,e}
  root:=ref.Scope.WorkspaceRoot

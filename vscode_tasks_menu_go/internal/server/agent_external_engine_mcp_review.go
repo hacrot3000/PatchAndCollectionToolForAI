@@ -11,6 +11,7 @@ import (
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/mcpbridge"
  "bletonfc/vscode_tasks_menu/internal/agentengine/operation"
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
 )
 
 // A trusted resolver binds the private target fingerprint to the exact
@@ -27,6 +28,8 @@ type externalMCPReviewRecord struct{
  Target ExternalMCPReviewTarget
  Fingerprint,State string
  ExpiresAt int64
+ CER *commandrequest.Ledger `json:",omitempty"`
+ SSHSettled bool `json:",omitempty"`
 }
 const externalMCPReviewTTL=5*time.Minute
 const externalMCPReviewMax=4096
@@ -34,6 +37,8 @@ type ExternalMCPReviewStore struct{
  root string
  gate *ExternalRunGate
  resolver ExternalMCPReviewResolver
+ // Optional authoritative remote settlement verifier, never an exit-code guess.
+ SSHSettlement ExternalSSHSettlementVerifier
 }
 var _ mcpbridge.ReviewAdmission=(*ExternalMCPReviewStore)(nil)
 var _ agentengine.MCPReviewController=(*ExternalMCPReviewStore)(nil)
@@ -41,7 +46,7 @@ func OpenExternalMCPReviews(root string,gate *ExternalRunGate,resolver ExternalM
  if gate==nil||resolver==nil||!filepath.IsAbs(root)||filepath.Clean(root)!=root{return nil,agentengine.ErrDisabled}
  st,e:=os.Lstat(root);if e!=nil||!st.IsDir()||st.Mode().Perm()!=0700{return nil,agentengine.ErrScope}
  real,e:=filepath.EvalSymlinks(root);if e!=nil||real!=root{return nil,agentengine.ErrScope}
- return &ExternalMCPReviewStore{root,gate,resolver},nil
+ return &ExternalMCPReviewStore{root:root,gate:gate,resolver:resolver},nil
 }
 func reviewFingerprint(r externalMCPReviewRecord)(string,error){
  return operation.Digest(struct{Ref agentengine.SessionRef;RunKey string;Request agentengine.MCPRequest;Target ExternalMCPReviewTarget;ExpiresAt int64}{r.Ref,r.RunKey,r.Request,r.Target,r.ExpiresAt})
@@ -52,23 +57,34 @@ func validMCPReview(r externalMCPReviewRecord)bool{
  len(r.Request.Arguments)>96<<10||!json.Valid(r.Request.Arguments)||len(r.Target.Label)==0||len(r.Target.Label)>1024||
  !validAttemptHex(r.Target.Fingerprint,32)||r.ExpiresAt<=0{return false}
  switch r.State{case "pending","approved","rejected","consumed":default:return false}
+ if r.CER!=nil{
+  if r.Request.Tool!="ssh_execute"||r.State!="consumed"||len(r.CER.Entries)!=1{return false}
+  entry:=r.CER.Entries[0]
+  id,script,e:=externalMCPSSHArguments(r.Request.Arguments);if e!=nil{return false}
+  block,e:=externalSSHBlock(r.Request.OperationID,id,script);if e!=nil||entry.Block!=block||entry.Original!=block{return false}
+  digest,e:=commandrequest.ApprovalDigest(entry.Scope,block);if e!=nil||entry.ApprovalDigest!=digest{return false}
+  pin,e:=sshReviewTargetPin(ExternalSSHReviewBinding{OperationID:r.Request.OperationID,ApprovalDigest:digest,Scope:entry.Scope,Block:block})
+  if e!=nil||pin!=r.Target.Fingerprint{return false}
+  switch entry.Status{case commandrequest.Running,commandrequest.Unknown,commandrequest.Cancelled,commandrequest.NotStarted,commandrequest.Success,commandrequest.Failed:default:return false}
+  if r.SSHSettled&&entry.Status!=commandrequest.NotStarted&&entry.Status!=commandrequest.Success&&entry.Status!=commandrequest.Failed{return false}
+ }else if r.SSHSettled{return false}
  d,e:=reviewFingerprint(r);return e==nil&&d==r.Fingerprint
 }
 func(s *ExternalMCPReviewStore) path(id string)(string,error){if !validExternalEffectID(id){return "",agentengine.ErrScope};return filepath.Join(s.root,id+".json"),nil}
 func(s *ExternalMCPReviewStore) read(id string)(externalMCPReviewRecord,error){
  var r externalMCPReviewRecord;path,e:=s.path(id);if e!=nil{return r,e}
  st,e:=os.Lstat(path);if e!=nil{return r,e}
- if !st.Mode().IsRegular()||st.Mode().Perm()!=0600||st.Size()>256<<10{return r,operation.ErrStorage}
+ if !st.Mode().IsRegular()||st.Mode().Perm()!=0600||st.Size()>2<<20{return r,operation.ErrStorage}
  f,e:=os.Open(path);if e!=nil{return r,e};defer f.Close()
  opened,e:=f.Stat();if e!=nil||!os.SameFile(st,opened){return r,operation.ErrStorage}
- raw,e:=io.ReadAll(io.LimitReader(f,(256<<10)+1))
- if e!=nil||len(raw)>256<<10||json.Unmarshal(raw,&r)!=nil||!validMCPReview(r)||r.Request.OperationID!=id{return externalMCPReviewRecord{},operation.ErrStorage}
+ raw,e:=io.ReadAll(io.LimitReader(f,(2<<20)+1))
+ if e!=nil||len(raw)>2<<20||json.Unmarshal(raw,&r)!=nil||!validMCPReview(r)||r.Request.OperationID!=id{return externalMCPReviewRecord{},operation.ErrStorage}
  return r,nil
 }
 func(s *ExternalMCPReviewStore) write(r externalMCPReviewRecord)error{
  if !validMCPReview(r){return operation.ErrStorage}
  path,e:=s.path(r.Request.OperationID);if e!=nil{return e}
- raw,e:=json.Marshal(r);if e!=nil||len(raw)>256<<10{return operation.ErrStorage}
+ raw,e:=json.Marshal(r);if e!=nil||len(raw)>2<<20{return operation.ErrStorage}
  f,e:=os.CreateTemp(s.root,".review-");if e!=nil{return e};defer os.Remove(f.Name())
  if _,e=f.Write(raw);e!=nil{f.Close();return e};if e=f.Sync();e!=nil{f.Close();return e};if e=f.Close();e!=nil{return e}
  if e=os.Rename(f.Name(),path);e!=nil{return e};d,e:=os.Open(s.root);if e!=nil{return e};defer d.Close();return d.Sync()
