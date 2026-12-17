@@ -52,8 +52,8 @@ func (s *Supervisor) admission(ctx context.Context, scope agentengine.Scope) (La
 func (s *Supervisor) connect(ctx context.Context, i LaunchIntent,l Layout,p ProcessIdentity)(Runtime,error){
  if !validProcess(i,p){return Runtime{},ErrBoundary}
  guard,expected,err:=s.Driver.Verify(ctx,i,l,p);if err!=nil{return Runtime{},err}
- if expected.PID!=p.PID||expected.Version!=i.Version{return Runtime{},ErrBoundary}
- c,err:=v2.NewClient(p.Endpoint,expected,guard);if err!=nil{return Runtime{},err}
+ nativePID:=p.NativePID;if nativePID==0{nativePID=p.PID};if expected.PID!=nativePID||expected.Version!=i.Version{return Runtime{},ErrBoundary}
+ c,err:=clientForProcess(p,expected,guard);if err!=nil{return Runtime{},err}
  if err=c.Probe(ctx);err!=nil{return Runtime{},err}
  return Runtime{i,p,c},nil
 }
@@ -94,4 +94,10 @@ func(s *Supervisor) Lookup(ctx context.Context,scope agentengine.Scope)(Runtime,
 func(s *Supervisor) Stop(ctx context.Context,scope agentengine.Scope)error{
  r,err:=s.Lookup(ctx,scope);if err!=nil{return err}
  l,err:=PrepareLayout(s.Root,scope);if err!=nil{return err};return s.Driver.Stop(ctx,r.Intent,l,r.Process)
+}
+
+// clientForProcess does not permit fallback between the verified transports.
+func clientForProcess(p ProcessIdentity,expected v2.ExpectedIdentity,guard v2.RuntimeGuard)(*v2.Client,error){
+ if p.Unix!=(v2.UnixEndpoint{}){if p.Endpoint!=""{return nil,ErrBoundary};return v2.NewUnixClient(p.Unix,expected,guard)}
+ return v2.NewClient(p.Endpoint,expected,guard)
 }

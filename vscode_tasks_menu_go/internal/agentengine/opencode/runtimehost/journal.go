@@ -13,6 +13,7 @@ import (
  "strings"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
+ "bletonfc/vscode_tasks_menu/internal/agentengine/opencode/api/v2"
 )
 
 // LaunchJournal stores launch reservations outside agent-readable storage. A
@@ -20,7 +21,7 @@ import (
 // again. Recovery must locate and verify the original process or prove absence.
 type LaunchJournal struct{ root string }
 type LaunchIntent struct { Key, LaunchID, RuntimeID, Version, BinarySHA256 string; Generation uint64 }
-type ProcessIdentity struct { PID int; StartMarker, Endpoint, Version, BinarySHA256 string }
+type ProcessIdentity struct { PID int; StartMarker, Endpoint, Version, BinarySHA256 string; NativePID int; Unix v2.UnixEndpoint }
 type LaunchRecord struct { Intent LaunchIntent; Process *ProcessIdentity }
 
 func NewLaunchJournal(root string)(*LaunchJournal,error){
@@ -33,6 +34,8 @@ func hexDigest(s string)bool{b,e:=hex.DecodeString(s);return e==nil&&len(b)==32&
 func validIntent(i LaunchIntent)bool{return hexDigest(i.Key)&&len(i.LaunchID)==32&&hexDigest(i.BinarySHA256)&&i.RuntimeID!=""&&i.Generation>0&&i.Version!=""}
 func validProcess(i LaunchIntent,p ProcessIdentity)bool{
  if !validIntent(i)||p.PID<=0||p.StartMarker==""||p.Version!=i.Version||p.BinarySHA256!=i.BinarySHA256{return false}
+ if p.Unix!=(v2.UnixEndpoint{}){return p.Endpoint==""&&p.NativePID>0&&v2.ValidUnixEndpoint(p.Unix)}
+ if p.NativePID!=0&&p.NativePID!=p.PID{return false}
  u,e:=url.Parse(p.Endpoint);if e!=nil||u.Scheme!="http"||u.User!=nil||u.Path!=""||u.Port()==""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""{return false};ip:=net.ParseIP(u.Hostname());return ip!=nil&&ip.IsLoopback()
 }
 func (j *LaunchJournal) read(name string,dst interface{})error{
