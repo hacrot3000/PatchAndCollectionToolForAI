@@ -72,3 +72,11 @@ func(j *Journal) ReconcileAccepted(ctx context.Context,scope agentengine.Scope,r
  unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown};if j==nil||scope.Validate()!=nil||resource==""||len(resource)>256||id==""||kind==""||proof==nil{return unknown,agentengine.ErrScope};if e:=ctx.Err();e!=nil{return unknown,e};k,e:=key(scope,resource);if e!=nil{return unknown,e};unlock,e:=lock(filepath.Join(j.root,k+".lock"));if e!=nil{return unknown,e};defer unlock();path:=filepath.Join(j.root,k+".json");s,e:=j.read(path,scope,resource);if e!=nil{return unknown,e}
  for i,r:=range s.Records{if r.ID!=id{continue};if r.Kind!=kind{return unknown,agentengine.ErrConflict};if r.Receipt.Certainty==agentengine.Accepted{return r.Receipt,nil};if r.Receipt.Certainty!=agentengine.Unknown{return r.Receipt,agentengine.ErrConflict};receipt,e:=proof();if e!=nil{return unknown,e};r.Receipt=receipt;if receipt.Certainty!=agentengine.Accepted||!validRecord(r){return unknown,ErrUnknown};s.Records[i]=r;if e=j.write(path,s);e!=nil{return unknown,e};return receipt,nil};return unknown,agentengine.ErrScope
 }
+
+// Lookup reads one exact operation without dispatch. Missing is not proof of
+// upstream rejection; callers must reconcile only with authoritative evidence.
+func(j *Journal) Lookup(scope agentengine.Scope,resource,id string)(Record,error){
+ if j==nil||scope.Validate()!=nil||resource==""||len(resource)>256||id==""||len(id)>256{return Record{},agentengine.ErrScope}
+ k,e:=key(scope,resource);if e!=nil{return Record{},e};unlock,e:=lock(filepath.Join(j.root,k+".lock"));if e!=nil{return Record{},e};defer unlock()
+ s,e:=j.read(filepath.Join(j.root,k+".json"),scope,resource);if e!=nil{return Record{},e};for _,r:=range s.Records{if r.ID==id{return r,nil}};return Record{},os.ErrNotExist
+}
