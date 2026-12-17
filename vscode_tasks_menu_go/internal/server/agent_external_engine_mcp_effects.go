@@ -52,7 +52,7 @@ func(g *ExternalRunGate) BeginEffect(ctx context.Context,ref agentengine.Session
   h:=g.holds[id];if key!=""||h==nil||h.settling||g.unresolvedMCPEffect(id){return operation.ErrUnknown}
   key=id
  }
- if key==""||len(g.effects)>=maxExternalMCPEffects{return operation.ErrUnknown}
+ if key==""||!externalMCPCallerMatches(ctx,ref,key)||len(g.effects)>=maxExternalMCPEffects{return operation.ErrUnknown}
  g.effects[req.OperationID]=externalMCPEffect{RunKey:key,Tool:req.Tool,Digest:digest,Receipt:agentengine.SubmitReceipt{Certainty:agentengine.Unknown}}
  if e=g.persist();e!=nil{g.poisoned=true;return operation.ErrStorage};return nil
 }

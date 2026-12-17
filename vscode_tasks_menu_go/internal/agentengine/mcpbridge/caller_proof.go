@@ -107,3 +107,13 @@ func(a *CallerProofAuth) Authenticate(r *http.Request)(agentengine.SessionRef,er
 // Keep the canonical payload schema explicit for independently implemented
 // trusted attestors. No signing helper or private key is exposed by server.
 func CallerProofPayload(p CallerProof)([]byte,error){return json.Marshal(p)}
+
+// VerifiedCallerFromContext returns only a proof installed by Wrap. The
+// bool means present, NOT current authorization. Host admission must compare
+// the exact reservation under its own lock and recheck expiry as needed.
+// An expired proof must never fall back to a trusted internal call.
+func VerifiedCallerFromContext(ctx context.Context)(CallerProof,bool){
+ if ctx==nil{return CallerProof{},false}
+ c,ok:=ctx.Value(callerProofKey{}).(callerProofContext)
+ if !ok||c.owner==nil{return CallerProof{},false};return c.proof,true
+}

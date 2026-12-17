@@ -91,10 +91,10 @@ func(s *ExternalMCPReviewStore) write(r externalMCPReviewRecord)error{
 }
 // All review state transitions share the run gate mutex. No browser decision
 // can race terminal settlement and grant a later primary run.
-func(s *ExternalMCPReviewStore) activeLocked(ref agentengine.SessionRef)(string,error){
+func(s *ExternalMCPReviewStore) activeLocked(ctx context.Context,ref agentengine.SessionRef)(string,error){
  g:=s.gate;if g.closed||g.poisoned{return "",operation.ErrStorage}
  key:="";for id,r:=range g.records{if r.Settled||r.Ref!=ref{continue};h:=g.holds[id];if key!=""||h==nil||h.settling{return "",operation.ErrUnknown};key=id}
- if key==""{return "",agentengine.ErrScope};return key,nil
+ if key==""||!externalMCPCallerMatches(ctx,ref,key){return "",agentengine.ErrScope};return key,nil
 }
 func(s *ExternalMCPReviewStore) resolve(ctx context.Context,ref agentengine.SessionRef,req agentengine.MCPRequest)(ExternalMCPReviewTarget,error){
  if s==nil||ctx==nil||ctx.Err()!=nil||s.gate.authorizeEffect(ctx,ref)!=nil||!validExternalEffectID(req.OperationID)||len(req.Arguments)>96<<10||inspectExternalJSON(ctx,req.Arguments)!=nil{return ExternalMCPReviewTarget{},agentengine.ErrScope}
@@ -104,7 +104,7 @@ func(s *ExternalMCPReviewStore) resolve(ctx context.Context,ref agentengine.Sess
 func(s *ExternalMCPReviewStore) prepare(ctx context.Context,ref agentengine.SessionRef,req agentengine.MCPRequest)error{
  target,e:=s.resolve(ctx,ref,req);if e!=nil{return e}
  g:=s.gate;g.mu.Lock();defer g.mu.Unlock()
- key,e:=s.activeLocked(ref);if e!=nil{return e}
+ key,e:=s.activeLocked(ctx,ref);if e!=nil{return e}
  r,e:=s.read(req.OperationID)
  if os.IsNotExist(e){
   entries,e:=os.ReadDir(s.root);if e!=nil||len(entries)>=externalMCPReviewMax{return operation.ErrStorage}
@@ -127,7 +127,7 @@ func(s *ExternalMCPReviewStore) PrepareReview(ctx context.Context,ref agentengin
 func(s *ExternalMCPReviewStore) ConsumeReview(ctx context.Context,ref agentengine.SessionRef,req agentengine.MCPRequest)error{
  target,e:=s.resolve(ctx,ref,req);if e!=nil{return e}
  g:=s.gate;g.mu.Lock();defer g.mu.Unlock()
- key,e:=s.activeLocked(ref);if e!=nil{return e}
+ key,e:=s.activeLocked(ctx,ref);if e!=nil{return e}
  r,e:=s.read(req.OperationID);if e!=nil{return e}
  candidate:=r;candidate.Ref=ref;candidate.RunKey=key;candidate.Request=req;candidate.Target=target
  digest,e:=reviewFingerprint(candidate);effect,ok:=g.effects[req.OperationID];reqDigest,hashErr:=operation.Digest(req)
@@ -139,7 +139,7 @@ func(s *ExternalMCPReviewStore) ListReviews(ctx context.Context,ref agentengine.
  if s==nil||ctx==nil||s.gate.auth.Authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID)!=nil{return nil,agentengine.ErrScope}
  g:=s.gate;g.mu.Lock();defer g.mu.Unlock()
  out:=[]agentengine.MCPReviewView{}
- key,e:=s.activeLocked(ref);if e!=nil{return out,nil}
+ key,e:=s.activeLocked(ctx,ref);if e!=nil{return out,nil}
  entries,e:=os.ReadDir(s.root);if e!=nil||len(entries)>externalMCPReviewMax{return nil,operation.ErrStorage}
  for _,entry:=range entries{
   name:=entry.Name();if filepath.Ext(name)!=".json"{continue}
@@ -156,7 +156,7 @@ func(s *ExternalMCPReviewStore) DecideReview(ctx context.Context,ref agentengine
  r,e:=s.read(d.ID);if e!=nil||r.Ref!=ref||r.Fingerprint!=d.Fingerprint{return agentengine.ErrScope}
  target,e:=s.resolve(ctx,ref,r.Request);if e!=nil&&*d.Allow{return e}
  g:=s.gate;g.mu.Lock();defer g.mu.Unlock()
- key,e:=s.activeLocked(ref);if e!=nil{return e}
+ key,e:=s.activeLocked(ctx,ref);if e!=nil{return e}
  current,e:=s.read(d.ID);if e!=nil||current.Ref!=ref||current.RunKey!=key||current.Fingerprint!=d.Fingerprint||
  current.State!="pending"||current.ExpiresAt<=time.Now().Unix(){return agentengine.ErrConflict}
  if *d.Allow{if current.Target!=target{return agentengine.ErrConflict};current.State="approved"}else{current.State="rejected"}
