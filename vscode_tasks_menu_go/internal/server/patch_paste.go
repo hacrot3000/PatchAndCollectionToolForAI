@@ -149,6 +149,39 @@ func ensurePastedIdentity(project json.RawMessage, identity patchtool.ProjectIde
 	return nil
 }
 
+// Manual UCC has no conversation registry. Require the external project
+// identity and resolve only literal paths/aliases declared in this program.
+// Native queue preflight and operator approval remain mandatory.
+func pastedUCCPackage(input string, identity patchtool.ProjectIdentity, name string) ([]byte, error) {
+ text := unwrapPasteFence(input)
+ if err := ucc.ValidateUniqueJSON(text); err != nil { return nil, err }
+ dec := json.NewDecoder(strings.NewReader(text))
+ dec.DisallowUnknownFields()
+ var req struct {
+  Project json.RawMessage `json:"project"`
+  C string `json:"c"`
+  Limits map[string]any `json:"limits,omitempty"`
+ }
+ if err := dec.Decode(&req); err != nil { return nil, fmt.Errorf("invalid manual UCC: %w",err) }
+ var extra any
+ if dec.Decode(&extra) != io.EOF { return nil, fmt.Errorf("manual UCC requires one JSON object") }
+ if err := ensurePastedIdentity(req.Project, identity); err != nil { return nil, err }
+ compiled, err := ucc.CompileRequest(req.C)
+ if err != nil { return nil, fmt.Errorf("manual UCC: %s",ucc.FormatRepairHint(err)) }
+ rejectRef := func(string)(string,error){return "",fmt.Errorf("manual UCC cannot resolve conversation references; use literal project paths")}
+ compiled, err = ucc.ResolveActionPathsWithOptions(compiled,ucc.ResolveOptions{Dir:rejectRef,Current:rejectRef})
+ if err != nil { return nil,err }
+ compiled,err = ucc.MergeLimits(compiled,req.Limits)
+ if err != nil {return nil,err}
+ var native map[string]json.RawMessage
+ if err = json.Unmarshal(compiled,&native);err!=nil{return nil,err}
+ native["project"],err=json.Marshal(identity)
+ if err!=nil{return nil,err}
+ data,err:=json.Marshal(native)
+ if err!=nil{return nil,err}
+ return pastedCollectionPackage(data,identity,name)
+}
+
 func pastedCollectionPackage(data []byte, identity patchtool.ProjectIdentity, name string) ([]byte, error) {
 	var request struct {
 		Project json.RawMessage   `json:"project"`
