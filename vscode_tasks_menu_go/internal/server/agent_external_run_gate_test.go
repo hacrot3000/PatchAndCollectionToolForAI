@@ -65,3 +65,27 @@ func TestExternalRunLedgerExclusiveAndClosed(t *testing.T){
  engine:=&externalGateEngine{};ref:=gateRef(t.TempDir(),"one")
  if _,e=first.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"m",Text:"fresh"});!errors.Is(e,operation.ErrStorage)||engine.calls!=0{t.Fatal(e,engine.calls)}
 }
+
+func TestExternalRunControlFencesSettlementAndSibling(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ proof:=&gateProof{terminal:true};g,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)}
+ defer func(){if e:=g.Close();e!=nil{t.Error(e)}}()
+ engine:=&externalGateEngine{};work:=t.TempDir();ref:=gateRef(work,"one");sibling:=gateRef(work,"two")
+ if _,e=g.BeginControl(ctx,engine,ref,agentengine.ActionPermission);e==nil{t.Fatal("permission without active run")}
+ if _,e=g.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"m",Text:"fresh"});e!=nil{t.Fatal(e)}
+ defer g.Settle(ctx,ref,"m")
+ for _,action:=range []agentengine.Action{agentengine.ActionForm,agentengine.ActionPermission,agentengine.ActionInterrupt}{
+  if _,e=g.BeginControl(ctx,engine,sibling,action);e==nil{t.Fatal("sibling control accepted")}
+  release,e:=g.BeginControl(ctx,engine,ref,action);if e!=nil{t.Fatal(e)}
+  if _,e=g.BeginControl(ctx,engine,ref,action);e==nil{t.Fatal("concurrent control accepted")}
+  if e=g.Settle(ctx,ref,"m");!errors.Is(e,operation.ErrUnknown){t.Fatal("settled during control",e)}
+  release();release()
+ }
+ if _,e=g.BeginControl(ctx,engine,ref,agentengine.ActionSelection);e==nil{t.Fatal("selection during run")}
+ if e=g.Settle(ctx,ref,"m");e!=nil{t.Fatal(e)}
+ release,e:=g.BeginControl(ctx,engine,ref,agentengine.ActionSelection);if e!=nil{t.Fatal(e)};defer release()
+ if _,e=g.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"next",Text:"fresh"});e==nil{t.Fatal("submit during idle selection")}
+ if e=g.Close();!errors.Is(e,operation.ErrUnknown){t.Fatal("closed with idle selection",e)}
+ release()
+ if engine.calls!=1{t.Fatal(engine.calls)}
+}

@@ -36,7 +36,7 @@ type externalRunRecord struct {
  Evidence string
 }
 type externalRunLedger struct{Version int; Records map[string]externalRunRecord; Attempts map[string]externalProviderAttempt}
-type externalRunHold struct{release func(); inflight,settling,egressSeen bool; egressActive int; activeAttempts map[string]bool}
+type externalRunHold struct{release func(); inflight,settling,egressSeen,control bool; egressActive int; activeAttempts map[string]bool}
 
 // ExternalRunGate reuses the actual Native global admission and workspace
 // exclusion functions. No new worker pool or agent loop. Construct/recover
@@ -52,6 +52,7 @@ type ExternalRunGate struct{
  proof ExternalRunTerminalProof
  poisoned bool
  closed bool
+ idleControls int
  unlockLedger func()
 }
 var _ agentengine.RunDispatcher=(*ExternalRunGate)(nil)
@@ -145,7 +146,7 @@ func(g *ExternalRunGate) Reconcile(ctx context.Context,engine agentengine.Engine
  g.mu.Lock()
  if g.poisoned||g.closed{g.mu.Unlock();return unknown,operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{g.mu.Unlock();return unknown,agentengine.ErrScope}
  if r.Receipt.Certainty==agentengine.Accepted{g.mu.Unlock();return r.Receipt,nil}
- hold:=g.holds[key];if r.Settled||hold==nil||hold.inflight{g.mu.Unlock();return unknown,operation.ErrUnknown}
+ hold:=g.holds[key];if r.Settled||hold==nil||hold.inflight||hold.control||hold.settling{g.mu.Unlock();return unknown,operation.ErrUnknown}
  reconciler,ok:=engine.(agentengine.SubmitReconciler);if !ok{g.mu.Unlock();return unknown,agentengine.ErrUnsupported}
  hold.inflight=true;g.mu.Unlock()
  defer func(){g.mu.Lock();hold.inflight=false;g.mu.Unlock()}()
@@ -163,7 +164,7 @@ func(g *ExternalRunGate) Settle(ctx context.Context,ref agentengine.SessionRef,i
  if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.ErrScope}
  key,e:=externalRunKey(ref,id);if e!=nil{return e};g.mu.Lock()
  if g.poisoned||g.closed{g.mu.Unlock();return operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{g.mu.Unlock();return agentengine.ErrScope};if r.Settled{g.mu.Unlock();return nil}
- hold:=g.holds[key];if hold==nil||hold.inflight||hold.settling||hold.egressActive!=0||g.unresolvedProviderAttempt(key)||r.Receipt.Certainty!=agentengine.Accepted{g.mu.Unlock();return operation.ErrUnknown}
+ hold:=g.holds[key];if hold==nil||hold.inflight||hold.control||hold.settling||hold.egressActive!=0||g.unresolvedProviderAttempt(key)||r.Receipt.Certainty!=agentengine.Accepted{g.mu.Unlock();return operation.ErrUnknown}
  // Fence new provider requests while proving terminal state. An existing
  // request prevents settlement; a failed proof reopens admission.
  hold.settling=true
@@ -173,7 +174,7 @@ func(g *ExternalRunGate) Settle(ctx context.Context,ref agentengine.SessionRef,i
  g.mu.Lock();defer g.mu.Unlock()
  if g.poisoned||g.closed{return operation.ErrStorage}
  current,ok:=g.records[key];if !ok||current.Ref!=ref{return agentengine.ErrScope};if current.Settled{return nil}
- if current!=r||g.holds[key]!=hold||hold.inflight||hold.egressActive!=0||g.unresolvedProviderAttempt(key){return operation.ErrUnknown}
+ if current!=r||g.holds[key]!=hold||hold.inflight||hold.control||hold.egressActive!=0||g.unresolvedProviderAttempt(key){return operation.ErrUnknown}
  r.Settled=true;r.Evidence=evidence;g.records[key]=r
  if e=g.persist();e!=nil{g.poisoned=true;return operation.ErrStorage};delete(g.holds,key);hold.release();return nil
 }
@@ -231,7 +232,7 @@ func(g *ExternalRunGate) Monitor(ctx context.Context,interval time.Duration)erro
 func(g *ExternalRunGate) Close()error{
  if g==nil{return nil};g.mu.Lock();defer g.mu.Unlock()
  if g.closed{return nil}
- if g.poisoned||len(g.holds)!=0{return operation.ErrUnknown}
+ if g.poisoned||len(g.holds)!=0||g.idleControls!=0{return operation.ErrUnknown}
  g.closed=true;if g.unlockLedger!=nil{g.unlockLedger();g.unlockLedger=nil};return nil
 }
 
@@ -281,4 +282,36 @@ func(g *ExternalRunGate) pinnedProviderRef(ctx context.Context,grant egress.Gran
  g.mu.Lock();defer g.mu.Unlock()
  r,found:=g.records[lease.key];if g.poisoned||g.closed||!lease.active||!found||r.Settled||r.Ref!=lease.ref||g.holds[lease.key]!=lease.hold||lease.hold.egressActive<=0{return agentengine.SessionRef{},egress.ErrDenied}
  return lease.ref,nil
+}
+
+var _ agentengine.RunControlAdmission=(*ExternalRunGate)(nil)
+
+// BeginControl serializes native continuation controls with terminal proof.
+// The active run keeps its workspace/slot even if the control HTTP request
+// disconnects; its operation journal remains the source of outcome certainty.
+// Selection is idle-only and temporarily shares Native workspace exclusion.
+func(g *ExternalRunGate) BeginControl(ctx context.Context,engine agentengine.Engine,ref agentengine.SessionRef,action agentengine.Action)(func(),error){
+ switch action{case agentengine.ActionPermission,agentengine.ActionForm,agentengine.ActionInterrupt,agentengine.ActionSelection:default:return nil,agentengine.ErrUnsupported}
+ if e:=g.authorize(ctx,engine,ref,action);e!=nil{return nil,e}
+ g.mu.Lock();defer g.mu.Unlock()
+ if g.poisoned||g.closed{return nil,operation.ErrStorage}
+ var active *externalRunHold
+ for key,r:=range g.records{
+  if r.Settled||r.Ref.Scope.WorkspaceRoot!=ref.Scope.WorkspaceRoot{continue}
+  // A sibling conversation cannot control an active workspace, even if
+  // it happens to share the same external runtime or provider token.
+  if action==agentengine.ActionSelection||r.Ref!=ref||active!=nil{return nil,errExternalRunBusy}
+  active=g.holds[key];if active==nil{return nil,operation.ErrStorage}
+ }
+ if action==agentengine.ActionSelection{
+  if active!=nil{return nil,errExternalRunBusy}
+  release,e:=acquireExternalPrimary(ctx,ref.Scope.WorkspaceRoot);if e!=nil{return nil,e}
+  g.idleControls++
+  var once sync.Once
+  return func(){once.Do(func(){release();g.mu.Lock();g.idleControls--;g.mu.Unlock()})},nil
+ }
+ if active==nil||active.inflight||active.settling||active.control{return nil,errExternalRunBusy}
+ active.control=true
+ var once sync.Once
+ return func(){once.Do(func(){g.mu.Lock();active.control=false;g.mu.Unlock()})},nil
 }

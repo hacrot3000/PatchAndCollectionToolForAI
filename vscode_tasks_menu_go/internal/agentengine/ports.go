@@ -67,3 +67,11 @@ type PrimaryRunView struct {
 type PrimaryRunInspector interface {
  ActiveRun(context.Context,SessionRef)(*PrimaryRunView,error)
 }
+
+// RunControlAdmission fences native control operations against terminal proof.
+// Permission/form/interrupt must belong to the exact active reservation;
+// model/agent selection is a separate idle-only operation. The release
+// function ends the control admission, never the primary run itself.
+type RunControlAdmission interface {
+ BeginControl(context.Context, Engine, SessionRef, Action) (func(), error)
+}
