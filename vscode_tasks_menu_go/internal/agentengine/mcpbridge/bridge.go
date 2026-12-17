@@ -30,9 +30,19 @@ type Policy interface{
  ProjectResult(context.Context,agentengine.SessionRef,string,[]byte)([]byte,error)
 }
 type Reconciler interface{ LookupOperation(context.Context,agentengine.SessionRef,string)(agentengine.MCPReceipt,error) }
+// EffectAdmission persists run-scoped host effect intent before dispatch.
+// FinishEffect may settle only a durable classified backend receipt. An
+// Accepted receipt for a mutating/asynchronous tool must mean its external
+// work has settled, not merely that a remote job was started. Backends which
+// cannot establish that contract must return Unknown and reconcile later.
+type EffectAdmission interface{
+ BeginEffect(context.Context,agentengine.SessionRef,agentengine.MCPRequest)error
+ FinishEffect(context.Context,agentengine.SessionRef,string,string,agentengine.SubmitReceipt)error
+}
 type Bridge struct{
  Auth Authenticator;Policy Policy;Executor agentengine.MCPExecutor;Journal *operation.Journal;Receipts *ReceiptStore
  Reconciler Reconciler
+ Effects EffectAdmission
 }
 type rpcRequest struct{JSONRPC string `json:"jsonrpc"`;ID json.RawMessage `json:"id,omitempty"`;Method string `json:"method"`;Params json.RawMessage `json:"params,omitempty"`}
 type rpcError struct{Code int `json:"code"`;Message string `json:"message"`}
@@ -43,7 +53,7 @@ func validID(id json.RawMessage)bool{if len(id)==0||len(id)>256||!validJSON(id){
 func resource(ref agentengine.SessionRef)(string,error){digest,e:=operation.Digest([]string{ref.ConversationID,ref.ExternalID});return "mcp:"+digest,e}
 func backendID(ref agentengine.SessionRef,id string)(string,error){digest,e:=operation.Digest(struct{Ref agentengine.SessionRef;ID string}{ref,id});return "tdmcp_"+digest,e}
 func validRef(ref agentengine.SessionRef)bool{return ref.Engine!=agentengine.NativeEngine&&ref.Engine!=""&&ref.ConversationID!=""&&ref.Validate(ref.Scope,ref.Engine)==nil}
-func(b *Bridge) ready()bool{return b!=nil&&b.Auth!=nil&&b.Policy!=nil&&b.Executor!=nil&&b.Journal!=nil&&b.Receipts!=nil}
+func(b *Bridge) ready()bool{return b!=nil&&b.Auth!=nil&&b.Policy!=nil&&b.Executor!=nil&&b.Journal!=nil&&b.Receipts!=nil&&b.Effects!=nil}
 func(b *Bridge) live(r *http.Request,ref agentengine.SessionRef)error{current,e:=b.Auth.Authenticate(r);if e!=nil||current!=ref||!validRef(current){return agentengine.ErrScope};return nil}
 
 // ServeHTTP is a stateless JSON-only Streamable HTTP MCP endpoint. Host must
@@ -83,8 +93,14 @@ func(b *Bridge) call(r *http.Request,ref agentengine.SessionRef,name,id string,a
  receipt,e:=b.Journal.Do(ctx,ref.Scope,res,id,"mcp:"+name,digest,func()(agentengine.SubmitReceipt,error){
   rejected:=agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted};unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown}
   if e:=b.live(r,ref);e!=nil{return rejected,e};if !b.Policy.Allowed(ctx,ref,name){return rejected,agentengine.ErrScope};if e:=b.Policy.Authorize(ctx,ref,req);e!=nil{return rejected,e}
+  if e:=b.Effects.BeginEffect(ctx,ref,req);e!=nil{return rejected,e}
   result,e:=b.Executor.Execute(ctx,ref,req);if e!=nil{return unknown,operation.ErrUnknown};return b.persist(ctx,ref,name,id,backend,result)
- });if e!=nil{return nil,e};return b.projectReceipt(r,ref,name,id,receipt)
+ });if e!=nil{return nil,e}
+ // The operation journal and sanitized result are already durable. A crash
+ // before finishing the run ledger can be repaired by replaying the receipt
+ // only; the backend must never be dispatched again.
+ if e=b.Effects.FinishEffect(ctx,ref,backend,name,receipt);e!=nil{return nil,e}
+ return b.projectReceipt(r,ref,name,id,receipt)
 }
 func(b *Bridge) projectReceipt(r *http.Request,ref agentengine.SessionRef,name,id string,receipt agentengine.SubmitReceipt)(any,error){
  if e:=b.live(r,ref);e!=nil{return nil,e};ctx:=r.Context();if !b.Policy.Allowed(ctx,ref,name){return nil,agentengine.ErrScope};if e:=b.Policy.AuthorizeReceipt(ctx,ref,name,id);e!=nil{return nil,e}
@@ -95,5 +111,7 @@ func(b *Bridge) status(r *http.Request,ref agentengine.SessionRef,id string)(any
  ctx:=r.Context();res,e:=resource(ref);if e!=nil{return nil,e};record,e:=b.Journal.Lookup(ref.Scope,res,id);if e!=nil{return nil,e};name:=strings.TrimPrefix(record.Kind,"mcp:");if _,ok:=findTool(name);!ok||!b.Policy.Allowed(ctx,ref,name){return nil,agentengine.ErrScope};if e=b.Policy.AuthorizeReceipt(ctx,ref,name,id);e!=nil{return nil,e}
  receipt:=record.Receipt
  if receipt.Certainty==agentengine.Unknown&&b.Reconciler!=nil{backend,e:=backendID(ref,id);if e!=nil{return nil,e};receipt,e=b.Journal.ReconcileAccepted(ctx,ref.Scope,res,id,record.Kind,func()(agentengine.SubmitReceipt,error){unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown};if e:=b.live(r,ref);e!=nil{return unknown,e};if e:=b.Policy.AuthorizeReceipt(ctx,ref,name,id);e!=nil{return unknown,e};result,e:=b.Reconciler.LookupOperation(ctx,ref,backend);if e!=nil||result.Certainty!=agentengine.Accepted{return unknown,operation.ErrUnknown};return b.persist(ctx,ref,name,id,backend,result)});if e!=nil{return nil,e}}
+ backend,e:=backendID(ref,id);if e!=nil{return nil,e}
+ if receipt.Certainty!=agentengine.Unknown{if e=b.Effects.FinishEffect(ctx,ref,backend,name,receipt);e!=nil{return nil,e}}
  return b.projectReceipt(r,ref,name,id,receipt)
 }
