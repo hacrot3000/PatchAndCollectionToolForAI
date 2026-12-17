@@ -20,6 +20,7 @@ import (
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine/opencode/api/v2"
+ "bletonfc/vscode_tasks_menu/internal/agentengine/opencode/netns"
 )
 
 // LaunchPlan is supplied by trusted host composition, not a project or client.
@@ -35,6 +36,7 @@ type LaunchPlan struct {
  UID, GID uint32
  Port uint16
  Paths map[string]string
+ Network netns.Ref
 }
 
 // LaunchBoundary is the OS containment implementation. PrepareLaunch must actually
@@ -71,6 +73,7 @@ func(d *LinuxDriver) plan(ctx context.Context,i LaunchIntent,l Layout)(LaunchPla
  if p.Launcher==d.Binary||p.UID==0||p.Port<1024||!hexDigest(p.LauncherSHA256)||len(p.Paths)==0||len(p.Prefix)>128{return LaunchPlan{},"",ErrBoundary}
  for _,arg:=range p.Prefix{if len(arg)>8192||strings.ContainsRune(arg,0){return LaunchPlan{},"",ErrBoundary}}
  if _,e=VerifyExecutable(p.Launcher,p.LauncherSHA256);e!=nil{return LaunchPlan{},"",ErrBoundary};st,e:=os.Stat(p.Launcher);if e!=nil||st.Mode()&(os.ModeSetuid|os.ModeSetgid)!=0{return LaunchPlan{},"",ErrBoundary}
+ if p.Network!=(netns.Ref{})&&!p.Network.Valid(){return LaunchPlan{},"",ErrBoundary}
  if _,e=l.Environment(p.ToolchainPath);e!=nil{return LaunchPlan{},"",e}
  raw,e:=json.Marshal(p);if e!=nil{return LaunchPlan{},"",ErrBoundary};sum:=sha256.Sum256(raw);return p,hex.EncodeToString(sum[:]),nil
 }
@@ -97,24 +100,24 @@ func(d *LinuxDriver) Start(ctx context.Context,i LaunchIntent,l Layout,binary st
   cmd.SysProcAttr.UseCgroupFD=true;cmd.SysProcAttr.CgroupFD=int(fd.Fd())
  }
  if e=ctx.Err();e!=nil{return ProcessIdentity{},e}
- if e=cmd.Start();e!=nil{return ProcessIdentity{},ErrLaunchUnknown};exited:=make(chan struct{});go func(){_ = cmd.Wait();close(exited)}()
+ if p.Network!=(netns.Ref{}){e=netns.Run(ctx,p.Network,cmd.Start)}else{e=cmd.Start()};if e!=nil{return ProcessIdentity{},ErrLaunchUnknown};exited:=make(chan struct{});go func(){_ = cmd.Wait();close(exited)}()
  tick:=time.NewTicker(100*time.Millisecond);defer tick.Stop();var identity ProcessIdentity
  // Wrapper must have exec'ed OpenCode; never record a launcher PID as ready.
- for{if ev,err:=ObserveProcess(cmd.Process.Pid);err==nil&&ev.BinarySHA256==i.BinarySHA256&&ev.UID==p.UID{identity=ProcessIdentity{PID:cmd.Process.Pid,StartMarker:ev.StartMarker,Endpoint:endpoint(p),Version:i.Version,BinarySHA256:i.BinarySHA256};break};select{case <-ctx.Done():return ProcessIdentity{},ErrLaunchUnknown;case <-exited:return ProcessIdentity{},ErrLaunchUnknown;case <-tick.C:}}
+ for{if ev,err:=ObserveProcess(cmd.Process.Pid);err==nil&&ev.BinarySHA256==i.BinarySHA256&&ev.UID==p.UID{identity=ProcessIdentity{PID:cmd.Process.Pid,StartMarker:ev.StartMarker,Endpoint:endpoint(p),Version:i.Version,BinarySHA256:i.BinarySHA256,Network:p.Network};break};select{case <-ctx.Done():return ProcessIdentity{},ErrLaunchUnknown;case <-exited:return ProcessIdentity{},ErrLaunchUnknown;case <-tick.C:}}
  if e=d.Private.publish(i.Key+".driver-process.json",driverReceipt{i,identity});e!=nil{return ProcessIdentity{},ErrLaunchUnknown}
  // Inspect may require a listening endpoint; wait within startup deadline.
  // Never publish ready merely because the port listens.
- for{probe,cancel:=context.WithTimeout(ctx,2*time.Second);guard,expected,err:=d.Verify(probe,i,l,identity);if err==nil{var client *v2.Client;client,err=v2.NewClient(identity.Endpoint,expected,guard);if err==nil{err=client.VerifyAuthentication(probe);if err==nil{err=client.Probe(probe)}}};cancel();e=err;if e==nil{complete=true;return identity,nil};select{case <-ctx.Done():return ProcessIdentity{},ErrLaunchUnknown;case <-exited:return ProcessIdentity{},ErrLaunchUnknown;case <-tick.C:}}
+ for{probe,cancel:=context.WithTimeout(ctx,2*time.Second);guard,expected,err:=d.Verify(probe,i,l,identity);if err==nil{var client *v2.Client;client,err=clientForProcess(identity,expected,guard);if err==nil{err=client.VerifyAuthentication(probe);if err==nil{err=client.Probe(probe)}}};cancel();e=err;if e==nil{complete=true;return identity,nil};select{case <-ctx.Done():return ProcessIdentity{},ErrLaunchUnknown;case <-exited:return ProcessIdentity{},ErrLaunchUnknown;case <-tick.C:}}
 }
 func(d *LinuxDriver) Recover(ctx context.Context,i LaunchIntent,l Layout)(ProcessIdentity,error){
  if d==nil||d.Private==nil||!validIntent(i){return ProcessIdentity{},ErrBoundary};var r driverReceipt;if e:=d.Private.read(i.Key+".driver-process.json",&r);e!=nil||r.Intent!=i{return ProcessIdentity{},ErrLaunchUnknown};if _,_,e:=d.Verify(ctx,i,l,r.Process);e!=nil{return ProcessIdentity{},e};return r.Process,nil
 }
 type linuxGuard struct {driver *LinuxDriver; intent LaunchIntent; layout Layout; process ProcessIdentity; planDigest string}
 func(g linuxGuard) Authorization(ctx context.Context)(string,error){
- p,digest,e:=g.driver.plan(ctx,g.intent,g.layout);if e!=nil||digest!=g.planDigest||g.process.Endpoint!=endpoint(p){return "",ErrBoundary};s,e:=g.driver.secret(g.intent,digest);if e!=nil{return "",e};pin,e:=PinProcess(g.process,p.UID);if e!=nil{return "",e};defer pin.Close();if e=g.driver.Boundary.Inspect(ctx,g.intent,g.layout,p,g.process,pin.Evidence);e!=nil{return "",ErrBoundary};if e=g.driver.inspectCgroup(g.intent,pin.Evidence);e!=nil{return "",ErrBoundary};return "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+s.Password)),nil
+ p,digest,e:=g.driver.plan(ctx,g.intent,g.layout);if e!=nil||digest!=g.planDigest||g.process.Endpoint!=endpoint(p)||g.process.Network!=p.Network{return "",ErrBoundary};s,e:=g.driver.secret(g.intent,digest);if e!=nil{return "",e};pin,e:=PinProcess(g.process,p.UID);if e!=nil{return "",e};defer pin.Close();if p.Network!=(netns.Ref{}){if pin.Evidence.NetNS!=p.Network.Marker()||netns.Verify(ctx,p.Network)!=nil{return "",ErrBoundary}};if e=g.driver.Boundary.Inspect(ctx,g.intent,g.layout,p,g.process,pin.Evidence);e!=nil{return "",ErrBoundary};if e=g.driver.inspectCgroup(g.intent,pin.Evidence);e!=nil{return "",ErrBoundary};return "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+s.Password)),nil
 }
 func(d *LinuxDriver) Verify(ctx context.Context,i LaunchIntent,l Layout,identity ProcessIdentity)(v2.RuntimeGuard,v2.ExpectedIdentity,error){
- if !validProcess(i,identity){return nil,v2.ExpectedIdentity{},ErrBoundary};p,digest,e:=d.plan(ctx,i,l);if e!=nil||identity.Endpoint!=endpoint(p){return nil,v2.ExpectedIdentity{},ErrBoundary};var receipt driverReceipt;if e=d.Private.read(i.Key+".driver-process.json",&receipt);e!=nil||receipt.Intent!=i||receipt.Process!=identity{return nil,v2.ExpectedIdentity{},ErrBoundary};guard:=linuxGuard{d,i,l,identity,digest};if _,e=guard.Authorization(ctx);e!=nil{return nil,v2.ExpectedIdentity{},e};return guard,v2.ExpectedIdentity{Version:i.Version,PID:identity.PID,Paths:p.Paths},nil
+ if !validProcess(i,identity){return nil,v2.ExpectedIdentity{},ErrBoundary};p,digest,e:=d.plan(ctx,i,l);if e!=nil||identity.Endpoint!=endpoint(p)||identity.Network!=p.Network{return nil,v2.ExpectedIdentity{},ErrBoundary};var receipt driverReceipt;if e=d.Private.read(i.Key+".driver-process.json",&receipt);e!=nil||receipt.Intent!=i||receipt.Process!=identity{return nil,v2.ExpectedIdentity{},ErrBoundary};guard:=linuxGuard{d,i,l,identity,digest};if _,e=guard.Authorization(ctx);e!=nil{return nil,v2.ExpectedIdentity{},e};return guard,v2.ExpectedIdentity{Version:i.Version,PID:identity.PID,Paths:p.Paths},nil
 }
 func(d *LinuxDriver) Stop(ctx context.Context,i LaunchIntent,l Layout,identity ProcessIdentity)error{
  if _,_,e:=d.Verify(ctx,i,l,identity);e!=nil{return e};p,_,e:=d.plan(ctx,i,l);if e!=nil{return e};pin,e:=PinProcess(identity,p.UID);if e!=nil{return e};defer pin.Close();if e=d.Boundary.Inspect(ctx,i,l,p,identity,pin.Evidence);e!=nil{return ErrBoundary};stopErr:=d.Boundary.Stop(ctx,i,l,p,identity,pin);if d.Cgroups!=nil{var cg CgroupReceipt;if e=d.Private.read(i.Key+".driver-cgroup.json",&cg);e!=nil{return ErrBoundary};if e=d.Cgroups.Kill(ctx,i,cg);e!=nil{return e}};return stopErr

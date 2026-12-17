@@ -4,6 +4,9 @@ import (
  "context"
  "errors"
  "os"
+ "net/url"
+ "strconv"
+ "bletonfc/vscode_tasks_menu/internal/agentengine/opencode/netns"
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
@@ -99,5 +102,6 @@ func(s *Supervisor) Stop(ctx context.Context,scope agentengine.Scope)error{
 // clientForProcess does not permit fallback between the verified transports.
 func clientForProcess(p ProcessIdentity,expected v2.ExpectedIdentity,guard v2.RuntimeGuard)(*v2.Client,error){
  if p.Unix!=(v2.UnixEndpoint{}){if p.Endpoint!=""{return nil,ErrBoundary};return v2.NewUnixClient(p.Unix,expected,guard)}
+ if p.Network!=(netns.Ref{}){u,e:=url.Parse(p.Endpoint);if e!=nil||u.Hostname()!="127.0.0.1"{return nil,ErrBoundary};port,e:=strconv.ParseUint(u.Port(),10,16);if e!=nil{return nil,ErrBoundary};return v2.NewNamespaceClient(p.Network,uint16(port),expected,guard)}
  return v2.NewClient(p.Endpoint,expected,guard)
 }
