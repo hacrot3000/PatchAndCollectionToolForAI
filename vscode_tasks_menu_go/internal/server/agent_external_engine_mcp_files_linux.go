@@ -51,8 +51,7 @@ func(s *StrictSFTPService) resolve(ctx context.Context,ref agentengine.SessionRe
  p,e=store.Get(id);if e!=nil||p.ID!=id{return p,none,agentengine.ErrScope}
  if _,e=sftpclient.BuildStrictFileCommand(c.Executable,p,c.KnownHosts);e!=nil{return p,none,e}
  for file,pin:=range map[string]string{c.Executable:c.ExecutableSHA256,c.LimitExecutable:c.LimitSHA256}{
-  if localRootOwnedPath(file,true)!=nil||!validAttemptHex(pin,32){return p,none,agentengine.ErrScope}
-  if _,e=runtimehost.VerifyExecutable(file,pin);e!=nil{return p,none,e}
+  if e=strictSFTPExecutablePin(file,pin);e!=nil{return p,none,e}
  }
  if strictSFTPFilePin(c.KnownHosts,c.KnownHostsSHA256)!=nil||strictSFTPFilePin(p.IdentityFile,c.KeySHA256)!=nil{return p,none,agentengine.ErrScope}
  if e=s.Authority.VerifySFTP(ctx,ref,tool,remote,p,c);e!=nil{return p,none,e}
@@ -105,4 +104,14 @@ func(s *StrictSFTPService)UploadFile(ctx context.Context,ref agentengine.Session
  data,e:=s.download(ctx,ref,b);if e!=nil||sha256.Sum256(data)!=sum{return "",operation.ErrUnknown}
  if e=s.Authority.VerifySFTPUploadSettlement(ctx,ref,b);e!=nil{return "",operation.ErrUnknown}
  return operation.Digest(struct{Binding ExternalMCPFileBinding;SHA string}{b,strings.ToLower(b.SourceSHA256)})
+}
+
+// Unlike private credential files, system executables may be mode 0755.
+// Keep the entire parent chain root-owned, deny symlinks and privileged
+// mode bits, and verify the exact binary digest before every dispatch.
+func strictSFTPExecutablePin(file,pin string)error{
+ if !filepath.IsAbs(file)||filepath.Clean(file)!=file||!validAttemptHex(pin,32)||localRootOwnedPath(filepath.Dir(file),false)!=nil{return agentengine.ErrScope}
+ st,e:=os.Lstat(file);if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0022!=0||st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky)!=0{return agentengine.ErrScope}
+ owner,ok:=st.Sys().(*syscall.Stat_t);if !ok||owner.Uid!=0{return agentengine.ErrScope}
+ _,e=runtimehost.VerifyExecutable(file,pin);return e
 }
