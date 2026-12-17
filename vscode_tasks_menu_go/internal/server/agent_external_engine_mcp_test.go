@@ -10,6 +10,7 @@ import (
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/patchtool"
+ "bletonfc/vscode_tasks_menu/internal/session"
 )
 
 type externalCatalogAuth struct{deny bool}
@@ -33,4 +34,20 @@ func TestExternalMCPReadBackendUsesRealTaskCatalog(t *testing.T){
  req.Tool="run_task";if _,e=b.Execute(ctx,ref,req);!errors.Is(e,agentengine.ErrUnsupported){t.Fatal(e)};req.Tool="list_tasks"
  auth.deny=true;if _,e=b.Execute(ctx,ref,req);!errors.Is(e,agentengine.ErrScope){t.Fatal(e)};auth.deny=false
  path:=filepath.Join(root,".vscode","tasks.json");outside:=filepath.Join(t.TempDir(),"tasks.json");if e=os.Rename(path,outside);e!=nil{t.Fatal(e)};if e=os.Symlink(outside,path);e!=nil{t.Fatal(e)};if _,e=b.Execute(ctx,ref,req);!errors.Is(e,agentengine.ErrScope){t.Fatal(e)}
+}
+
+type externalObservationSession struct{session.Service;meta session.Metadata;window session.OutputWindow;reads int}
+func(s *externalObservationSession)Metadata(id string)(session.Metadata,bool){return s.meta,id==s.meta.ID}
+func(s *externalObservationSession)ReadOutputWindow(id string,offset int64,limit int)(session.OutputWindow,error){s.reads++;return s.window,nil}
+func TestExternalMCPTaskObservationUsesNativeMetadata(t *testing.T){
+ root:=t.TempDir();root,e:=filepath.EvalSymlinks(root);if e!=nil{t.Fatal(e)}
+ scope:=agentengine.Scope{WorkspaceRoot:root,ProjectID:"p"};ref:=agentengine.SessionRef{Scope:scope}
+ fixture:=&externalObservationSession{meta:session.Metadata{ID:"task-1",TaskID:1,Kind:"task",Status:"running",Cwd:root,OutputBytes:2,RetainedBytes:2,CommandPreview:"PRIVATE_COMMAND"},window:session.OutputWindow{Offset:0,Next:2,Total:2,Data:[]byte("ok")}}
+ backend:=&ExternalMCPReadBackend{Server:&Server{Sessions:fixture}}
+ ctx:=context.Background();v,e:=backend.taskObservation(ctx,ref,"task_status","task-1");if e!=nil||v.Status!="running"||v.Output!=nil||fixture.reads!=0{t.Fatal(v,e)}
+ v,e=backend.taskObservation(ctx,ref,"task_logs","task-1");if e!=nil||v.Output==nil||v.Output.Text!="ok"||v.Output.Partial||fixture.reads!=1{t.Fatal(v,e)}
+ fixture.meta.OwnerUserID="other";if _,e=backend.taskObservation(ctx,ref,"task_logs","task-1");e==nil||fixture.reads!=1{t.Fatal("foreign task read",e)}
+ fixture.meta.OwnerUserID="";fixture.window.Next=1;if _,e=backend.taskObservation(ctx,ref,"task_logs","task-1");e==nil{t.Fatal("unverified output offsets")}
+ for _,raw:=range []string{`{"run_id":"one","run_id":"two"}`,`{"run_id":"one","owner":"local"}`,`{"run_id":"../bad"}`}{if _,e:=externalMCPTaskResource([]byte(raw));e==nil{t.Fatal(raw)}}
+ if id,e:=externalMCPTaskResource([]byte(`{"run_id":"task-1"}`));e!=nil||id!="task-1"{t.Fatal(id,e)}
 }
