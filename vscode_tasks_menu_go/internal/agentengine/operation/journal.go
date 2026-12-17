@@ -57,3 +57,18 @@ func(j *Journal) Do(ctx context.Context,scope agentengine.Scope,resource,id,kind
  receipt,dispatchErr:=dispatch();candidate.Receipt=receipt;if !validRecord(candidate){return unknown,ErrUnknown};if receipt.Certainty==agentengine.Unknown{return unknown,ErrUnknown}
  s.Records[len(s.Records)-1]=candidate;if e=j.write(path,s);e!=nil{return unknown,e};return receipt,dispatchErr
 }
+
+// Pending returns the unresolved operation metadata, if any. It does not
+// assert whether the upstream accepted it and does not expose original input.
+func(j *Journal) Pending(scope agentengine.Scope,resource string)(Record,bool,error){
+ if j==nil||scope.Validate()!=nil||resource==""||len(resource)>256{return Record{},false,agentengine.ErrScope};k,e:=key(scope,resource);if e!=nil{return Record{},false,e};unlock,e:=lock(filepath.Join(j.root,k+".lock"));if e!=nil{return Record{},false,e};defer unlock();s,e:=j.read(filepath.Join(j.root,k+".json"),scope,resource);if e!=nil{return Record{},false,e};if len(s.Records)==0{return Record{},false,nil};last:=s.Records[len(s.Records)-1];return last,last.Receipt.Certainty==agentengine.Unknown,nil
+}
+
+// ReconcileAccepted resolves an ambiguous intent only from positive,
+// authoritative native evidence. The proof callback MUST be read-only.
+// Absence, a timeout or a partial listing can never authorize a replay.
+// This deliberately has no generic 'not accepted' escape hatch.
+func(j *Journal) ReconcileAccepted(ctx context.Context,scope agentengine.Scope,resource,id,kind string,proof func()(agentengine.SubmitReceipt,error))(agentengine.SubmitReceipt,error){
+ unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown};if j==nil||scope.Validate()!=nil||resource==""||len(resource)>256||id==""||kind==""||proof==nil{return unknown,agentengine.ErrScope};if e:=ctx.Err();e!=nil{return unknown,e};k,e:=key(scope,resource);if e!=nil{return unknown,e};unlock,e:=lock(filepath.Join(j.root,k+".lock"));if e!=nil{return unknown,e};defer unlock();path:=filepath.Join(j.root,k+".json");s,e:=j.read(path,scope,resource);if e!=nil{return unknown,e}
+ for i,r:=range s.Records{if r.ID!=id{continue};if r.Kind!=kind{return unknown,agentengine.ErrConflict};if r.Receipt.Certainty==agentengine.Accepted{return r.Receipt,nil};if r.Receipt.Certainty!=agentengine.Unknown{return r.Receipt,agentengine.ErrConflict};receipt,e:=proof();if e!=nil{return unknown,e};r.Receipt=receipt;if receipt.Certainty!=agentengine.Accepted||!validRecord(r){return unknown,ErrUnknown};s.Records[i]=r;if e=j.write(path,s);e!=nil{return unknown,e};return receipt,nil};return unknown,agentengine.ErrScope
+}
