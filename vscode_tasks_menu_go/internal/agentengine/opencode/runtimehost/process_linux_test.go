@@ -1,0 +1,7 @@
+//go:build linux && (amd64 || arm64)
+
+package runtimehost
+
+import("os";"os/exec";"strings";"testing")
+func TestLinuxProcessPinRejectsWrongIdentity(t *testing.T){bin,e:=exec.LookPath("sleep");if e!=nil{t.Skip("sleep missing")};cmd:=exec.Command(bin,"30");if e=cmd.Start();e!=nil{t.Fatal(e)};defer func(){cmd.Process.Kill();cmd.Wait()}();ev,e:=ObserveProcess(cmd.Process.Pid);if e!=nil{t.Fatal(e)};p:=ProcessIdentity{PID:cmd.Process.Pid,StartMarker:ev.StartMarker,BinarySHA256:ev.BinarySHA256};wrong:=p;wrong.StartMarker+="-stale";if h,e:=PinProcess(wrong,uint32(os.Getuid()));e==nil{h.Close();t.Fatal("wrong start marker accepted")};wrong=p;wrong.BinarySHA256=strings.Repeat("0",64);if h,e:=PinProcess(wrong,uint32(os.Getuid()));e==nil{h.Close();t.Fatal("wrong binary accepted")};if h,e:=PinProcess(p,uint32(os.Getuid())+1);e==nil{h.Close();t.Fatal("wrong uid accepted")};h,e:=PinProcess(p,uint32(os.Getuid()));if e!=nil{t.Fatal(e)};if h.Evidence!=ev{t.Fatal(h.Evidence,ev)};if e=h.Terminate();e!=nil{t.Fatal(e)};if e=h.Close();e!=nil{t.Fatal(e)};if e=h.Terminate();e==nil{t.Fatal("closed descriptor reused")}}
+func TestProcStartHandlesProcessNames(t *testing.T){raw:="123 (a strange ) name) S "+strings.Repeat("1 ",18)+"12345 0";v,e:=procStart(raw);if e!=nil||v!="12345"{t.Fatal(v,e)};for _,s:=range []string{"bad",strings.Replace(raw," S "," Z ",1)}{if _,e=procStart(s);e==nil{t.Fatal("invalid stat accepted")}}}
