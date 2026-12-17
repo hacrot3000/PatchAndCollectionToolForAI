@@ -143,7 +143,7 @@ func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer zr.Close()
-	wantZip := len(aiPackRequiredDocs) + len(aiPackRootDocs) + 4
+	wantZip := len(aiPackRequiredDocs) + len(aiPackRootDocs) + 5
 	if len(zr.File) != wantZip {
 		t.Fatalf("AI Pack file count=%d want=%d", len(zr.File), wantZip)
 	}
@@ -339,4 +339,35 @@ func TestAIPackRulesRejectMalformedAndForeignIdentity(t *testing.T){
     loaded,err:=ReadAIPackProjectRules(workspace)
     if err!=nil||loaded.ProjectIdentity!=identity||loaded.Rules!="PHP 5.5 only" {t.Fatalf("wrong saved project rules: %+v %v",loaded,err)}
     if _,err:=SaveAIPackProjectRules(workspace,strings.Repeat("x",maxProjectRulesBytes+1));err==nil{t.Fatal("oversized rules accepted")}
+}
+
+func TestExternalManualPasteGuideIsZIPOnly(t *testing.T) {
+ root:=t.TempDir()
+ workspace:=filepath.Join(root,"workspace")
+ if err:=os.MkdirAll(workspace,0755);err!=nil{t.Fatal(err)}
+ entry:=writeAIPackFixture(t,root,"fixture")
+ t.Setenv("TASKDECK_PATCH_RUNTIME",entry)
+ executable:=filepath.Join(root,"taskdeck")
+ pack,err:=BuildAIPack(workspace,executable)
+ if err!=nil{t.Fatal(err)}
+ zipFile,err:=zip.OpenReader(filepath.Join(workspace,filepath.FromSlash(pack.Path)))
+ if err!=nil{t.Fatal(err)}
+ defer zipFile.Close()
+ var guide string
+ for _,f:=range zipFile.File {
+  if f.Name!=manualPasteZIPDocName{continue}
+  r,err:=f.Open();if err!=nil{t.Fatal(err)}
+  b,err:=io.ReadAll(r);r.Close();if err!=nil{t.Fatal(err)}
+  guide=string(b)
+ }
+ if !strings.Contains(guide,pack.ProjectIdentity.ID)||!strings.Contains(guide,"cmd execution=run")||!strings.Contains(guide,"Compact OPS")||!strings.Contains(guide,"legacy_strict"){t.Fatal("ZIP guide incomplete")}
+ for _,v:=range []string{pack.Prompt,pack.TextContent,pack.ProviderTextContent}{
+  if strings.Contains(v,manualPasteZIPDocName)||strings.Contains(v,"# External AI — manual TaskDeck Paste"){t.Fatal("ZIP-only guidance leaked into text prompt")}
+ }
+ catalog,_:=json.Marshal(pack.Catalog)
+ if strings.Contains(string(catalog),manualPasteZIPDocName){t.Fatal("ZIP-only guidance leaked into catalog")}
+ doc,err:=ReadAIDoc(workspace,executable,manualPasteZIPDocName,1)
+ if err==nil&&(doc.Status=="delivered_part"||strings.Contains(doc.Content,"# External AI — manual TaskDeck Paste")){t.Fatal("ZIP-only guide available via manifest")}
+ cached,err:=BuildAIPack(workspace,executable)
+ if err!=nil||!cached.Cached||cached.Fingerprint!=pack.Fingerprint{t.Fatal("ZIP guide invalidated stable cache",err)}
 }
