@@ -712,10 +712,11 @@ function installPatchPanel(){
       let obj;
       try{obj=JSON.parse(text);}catch{return '';}
       if(!obj||typeof obj!=='object'||Array.isArray(obj))return '';
-      const files=Object.prototype.hasOwnProperty.call(obj,'files');
-      const actions=Object.prototype.hasOwnProperty.call(obj,'actions');
-      if(files===actions)return '';
-      return files?'patch-ops':'collect';
+      const kinds={files:'patch-ops',actions:'collect',c:'collect-ucc',post_patch:'patch-manifest',e:'unsupported-uce'};
+      const matches=Object.keys(kinds).filter(key=>Object.prototype.hasOwnProperty.call(obj,key));
+      if(matches.length>1)return '';
+      if(obj.type==='taskdeck_command_request'||Object.prototype.hasOwnProperty.call(obj,'blocks'))return 'unsupported-cer';
+      return matches.length===1?kinds[matches[0]]:'';
     }
     if(/^\s*COLLECT_REQUEST_JSON\s*=/m.test(text))return 'collect';
     if(/^\s*#\s*TASKDECK_PROJECT_KEY:\s*\S+\s*$/m.test(text)&&/^\s*#\s*TASKDECK_PROJECT_ID:\s*\S+\s*$/m.test(text))return 'patch-python';
@@ -724,15 +725,18 @@ function installPatchPanel(){
   const pasteFormatLabels={
     'patch-ops':'PATCH · Compact OPS (recommended)',
     'collect':'COLLECT · JSON / Python JSON literal',
+    'collect-ucc':'COLLECT · UCC (project-bound)',
+    'patch-manifest':'COMMAND · Command-only manifest',
     'patch-python':'PATCH · Legacy manual Python'
   };
-  pasteHelp.textContent='Paste one PATCH Compact OPS JSON, COLLECT JSON / Python JSON literal, or legacy manual Python with project identity headers. Format is detected automatically. Nothing runs until normal queue confirmation.';
+  pasteHelp.textContent='Paste project-bound UCC, Compact OPS, COLLECT JSON / Python literal, command-only manifest, or manual Python. Format is detected automatically. Nothing runs until normal queue confirmation. External AI examples are in the AI Pack ZIP.';
   const updatePasteDetection=()=>{
     const text=pasteSource.value;
     const oversized=new TextEncoder().encode(text).length>8*1024*1024;
     const kind=oversized?'':detectPasteInputKind(text);
-    pasteKindStatus.textContent=oversized?'Input exceeds 8 MiB.':!text.trim()?'Detected format: —':kind?'Detected format: '+pasteFormatLabels[kind]:'Unrecognized or incomplete input format.';
-    pasteSubmit.disabled=uploadBusy||!kind;
+    const unsupported=kind==='unsupported-uce'?'Raw UCE requires verified conversation references. Use Compact OPS from the AI Pack ZIP.':kind==='unsupported-cer'?'Reviewed shell scripts require Agent Chat review. Eligible commands can use project-bound UCC or a command-only manifest.':'';
+    pasteKindStatus.textContent=oversized?'Input exceeds 8 MiB.':!text.trim()?'Detected format: —':unsupported|| (kind?'Detected format: '+pasteFormatLabels[kind]:'Unrecognized or incomplete input format.');
+    pasteSubmit.disabled=uploadBusy||!kind||Boolean(unsupported);
   };
   pasteKindStatus.textContent='Detected format: —';
   pasteSource.oninput=updatePasteDetection;
