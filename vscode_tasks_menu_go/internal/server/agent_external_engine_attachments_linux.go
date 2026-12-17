@@ -170,3 +170,24 @@ func(p *localExternalAttachments) resolve(ctx context.Context,ref agentengine.Se
  if e!=nil||idErr!=nil||id!=item.ID||media!=item.MediaType||pin!=record.SHA256||int64(len(raw))!=record.Size{return none,agentengine.ErrScope}
  return agentengine.ResolvedAttachment{Ref:item,NativePath:filepath.Join(dir,"content"),Name:record.Name,SHA256:pin,Size:record.Size},nil
 }
+
+var _ ExternalMCPAttachmentReader=(*localExternalAttachments)(nil)
+
+// ReadMCPAttachment reuses the same immutable snapshot and conversation
+// validator as native URI submission. No arbitrary project path is accepted.
+func(p *localExternalAttachments) ReadMCPAttachment(ctx context.Context,ref agentengine.SessionRef,id string)(ExternalMCPAttachment,error){
+ var none ExternalMCPAttachment
+ if !validExternalAttachmentID(id){return none,agentengine.ErrScope}
+ var item agentengine.ResolvedAttachment;var e error
+ for _,media:=range []string{"text/plain","application/json"}{
+  item,e=p.resolve(ctx,ref,agentengine.AttachmentRef{ID:id,MediaType:media});if e==nil{break}
+ }
+ if e!=nil{return none,agentengine.ErrScope}
+ f,e:=os.Open(item.NativePath);if e!=nil{return none,agentengine.ErrScope};defer f.Close()
+ st,e:=f.Stat();if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()!=0444||st.Size()!=item.Size||st.Size()>agentMaxAttachmentBytes{return none,agentengine.ErrScope}
+ sys,ok:=st.Sys().(*syscall.Stat_t);if !ok||sys.Uid!=0||sys.Nlink!=1{return none,agentengine.ErrScope}
+ raw,e:=io.ReadAll(io.LimitReader(f,agentMaxAttachmentBytes+1));if e!=nil||int64(len(raw))!=item.Size{return none,agentengine.ErrScope}
+ sum:=sha256.Sum256(raw);if hex.EncodeToString(sum[:])!=item.SHA256{return none,agentengine.ErrScope}
+ if _,e=p.validateRef(ctx,ref);e!=nil{return none,e}
+ return ExternalMCPAttachment{ID:id,Name:item.Name,MediaType:item.Ref.MediaType,Size:item.Size,SHA256:item.SHA256,Text:string(raw)},nil
+}

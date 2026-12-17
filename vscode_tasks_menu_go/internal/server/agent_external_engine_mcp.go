@@ -39,6 +39,7 @@ type ExternalMCPReadBackend struct {
  Policy ExternalCatalogPolicy
  Bindings *agentengine.BindingStore
  DatabaseReads ExternalDatabaseReadPolicy
+ AttachmentReads ExternalMCPAttachmentReader
 }
 var _ agentengine.MCPExecutor=(*ExternalMCPReadBackend)(nil)
 
@@ -66,6 +67,11 @@ func(b *ExternalMCPReadBackend) Execute(ctx context.Context,ref agentengine.Sess
   if strings.TrimSpace(string(req.Arguments))!="{}"{return rejected,agentengine.ErrScope}
  case "task_status","task_logs":
   var e error;resource,e=externalMCPTaskResource(req.Arguments);if e!=nil{return rejected,e}
+ case "list_attachments":
+  if strings.TrimSpace(string(req.Arguments))!="{}"||b.AttachmentReads==nil{return rejected,agentengine.ErrUnsupported}
+ case "read_attachment":
+  var e error;resource,e=externalMCPAttachmentID(req.Arguments);if e!=nil{return rejected,e}
+  if b.AttachmentReads==nil{return rejected,agentengine.ErrUnsupported}
  case "database_query":
   var e error;resource,query,e=externalMCPDatabaseArguments(req.Arguments);if e!=nil{return rejected,e}
   if b.DatabaseReads==nil{return rejected,agentengine.ErrUnsupported}
@@ -75,6 +81,8 @@ func(b *ExternalMCPReadBackend) Execute(ctx context.Context,ref agentengine.Sess
  scope:=ref.Scope;s:=b.Server
  var value any
  switch req.Tool{
+ case "list_attachments","read_attachment":
+  result,e:=b.attachmentObservation(ctx,ref,req.Tool,resource);if e!=nil{return rejected,e};value=result
  case "database_query":
   // Unlike local metadata observation, the database service may be reached
   // before a transport error. Its typed receipt preserves that uncertainty.

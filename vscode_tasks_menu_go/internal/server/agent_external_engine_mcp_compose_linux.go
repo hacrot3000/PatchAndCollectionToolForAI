@@ -29,6 +29,7 @@ type ExternalMCPComposition struct{
  GrantPin string
  PrivateRoot string
  SSHSettlement ExternalSSHSettlementVerifier
+ AttachmentReads ExternalMCPAttachmentReader
  Reconciler mcpbridge.Reconciler
 }
 type ExternalMCPHost struct{
@@ -47,8 +48,8 @@ func ComposeExternalMCP(c ExternalMCPComposition)(*ExternalMCPHost,error){
  }
  journal,e:=operation.Open(dirs["mcp-operations"]);if e!=nil{return nil,e}
  receipts,e:=mcpbridge.OpenReceipts(dirs["mcp-results"]);if e!=nil{return nil,e}
- policy:=&ExternalMCPPolicy{Gate:c.Gate,Bindings:c.Bindings,Source:c.Grants,GrantPin:c.GrantPin,SSHSettlement:c.SSHSettlement!=nil}
- reads:=&ExternalMCPReadBackend{Server:c.Server,Authz:c.Gate.auth,Policy:policy,Bindings:c.Bindings}
+ policy:=&ExternalMCPPolicy{Gate:c.Gate,Bindings:c.Bindings,Source:c.Grants,GrantPin:c.GrantPin,SSHSettlement:c.SSHSettlement!=nil,AttachmentReads:c.AttachmentReads!=nil}
+ reads:=&ExternalMCPReadBackend{Server:c.Server,Authz:c.Gate.auth,Policy:policy,Bindings:c.Bindings,AttachmentReads:c.AttachmentReads}
  reviews,e:=OpenExternalMCPReviews(dirs["mcp-reviews"],c.Gate,&ExternalServiceReviewResolver{Reads:reads});if e!=nil{return nil,e}
  reviews.SSHSettlement=c.SSHSettlement
  reads.DatabaseReads=reviews

@@ -29,13 +29,14 @@ type ExternalMCPPolicy struct{
  Source ExternalMCPGrantSource
  GrantPin string
  SSHSettlement bool
+ AttachmentReads bool
 }
 var _ mcpbridge.Policy=(*ExternalMCPPolicy)(nil)
 var _ ExternalCatalogPolicy=(*ExternalMCPPolicy)(nil)
 
 func externalMCPImplementedTool(name string,ssh bool)bool{
  switch name{
- case "project_info","list_tasks","list_ssh_profiles","list_database_profiles","task_status","task_logs","database_query":return true
+ case "project_info","list_tasks","list_ssh_profiles","list_database_profiles","task_status","task_logs","database_query","list_attachments","read_attachment":return true
  case "ssh_execute":return ssh
  default:return false
  }
@@ -48,6 +49,7 @@ func externalMCPGrantPin(g ExternalMCPCapabilityGrant,ssh bool)(string,error){
   seen:=map[string]bool{}
   for _,id:=range ids{
    if id==""||len(id)>256||strings.TrimSpace(id)!=id||strings.ContainsAny(id,"*?[]/\\\x00\r\n")||seen[id]{return "",agentengine.ErrScope}
+   if (name=="list_attachments"||name=="read_attachment")&&!validExternalAttachmentID(id){return "",agentengine.ErrScope}
    seen[id]=true
   }
  }
@@ -69,6 +71,7 @@ func(p *ExternalMCPPolicy) grant(ctx context.Context,ref agentengine.SessionRef,
  g,e:=p.Source.CurrentMCPGrant(ctx,ref);if e!=nil{return none,"",e}
  pin,e:=externalMCPGrantPin(g,p.SSHSettlement)
  if e!=nil||pin!=p.GrantPin||g.Scope!=ref.Scope||g.RuntimeID!=ref.RuntimeID||g.RuntimeGeneration!=ref.RuntimeGeneration{return none,"",agentengine.ErrScope}
+ for _,tool:=range []string{"list_attachments","read_attachment"}{if _,ok:=g.Tools[tool];ok&&!p.AttachmentReads{return none,"",agentengine.ErrDisabled}}
  gate:=p.Gate;gate.mu.Lock();defer gate.mu.Unlock()
  if gate.closed||gate.poisoned{return none,"",operation.ErrStorage}
  if present{
@@ -98,9 +101,10 @@ func(p *ExternalMCPPolicy)AuthorizeCatalog(ctx context.Context,ref agentengine.S
 func externalMCPPolicyResource(req agentengine.MCPRequest)(string,error){
  if !validExternalEffectID(req.OperationID){return "",agentengine.ErrScope}
  switch req.Tool{
- case "project_info","list_tasks","list_ssh_profiles","list_database_profiles":
+ case "project_info","list_tasks","list_ssh_profiles","list_database_profiles","list_attachments":
   if strings.TrimSpace(string(req.Arguments))!="{}"{return "",agentengine.ErrScope};return "",nil
  case "task_status","task_logs":return externalMCPTaskResource(req.Arguments)
+ case "read_attachment":return externalMCPAttachmentID(req.Arguments)
  case "database_query":id,_,e:=externalMCPDatabaseArguments(req.Arguments);return id,e
  case "ssh_execute":id,_,e:=externalMCPSSHArguments(req.Arguments);return id,e
  default:return "",agentengine.ErrUnsupported
@@ -126,4 +130,10 @@ func(p *ExternalMCPPolicy)AuthorizeReceipt(ctx context.Context,ref agentengine.S
 func(p *ExternalMCPPolicy)ProjectResult(ctx context.Context,ref agentengine.SessionRef,tool string,raw []byte)([]byte,error){
  if !p.Allowed(ctx,ref,tool)||len(raw)==0||len(raw)>256<<10||!json.Valid(raw)||inspectExternalJSON(ctx,raw)!=nil{return nil,agentengine.ErrScope}
  return append([]byte(nil),raw...),nil
+}
+
+func(p *ExternalMCPPolicy) AttachmentIDs(ctx context.Context,ref agentengine.SessionRef)([]string,error){
+ g,_,e:=p.grant(ctx,ref,true);if e!=nil{return nil,e}
+ ids,ok:=g.Tools["list_attachments"];if !ok||!p.AttachmentReads{return nil,agentengine.ErrScope}
+ return append([]string(nil),ids...),nil
 }
