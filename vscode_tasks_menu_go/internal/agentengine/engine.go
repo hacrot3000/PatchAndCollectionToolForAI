@@ -3,6 +3,7 @@ package agentengine
 
 import (
  "context"
+ "encoding/json"
  "errors"
  "fmt"
  "sort"
@@ -49,7 +50,7 @@ type Status string
 const ( Queued Status="queued"; Submitting Status="submitting"; Running Status="running"; WaitingPermission Status="waiting_permission"; WaitingUser Status="waiting_user"; RetryingNative Status="retrying_native"; Idle Status="idle"; Interrupted Status="interrupted"; OutcomeUnknown Status="outcome_unknown"; Failed Status="failed"; Cancelled Status="cancelled" )
 type Cursor string
 type Projection struct { ID, ParentID, Role, Kind, Text, Status string }
-type Interaction struct { ID, SessionID, Kind, Title string; Fingerprint string; Resources []string }
+type Interaction struct { ID, SessionID, Kind, Title string; Fingerprint string; Resources []string; Fields []FormField; Unsupported bool }
 type ChildSession struct { ID, ParentID string; Status Status }
 type Snapshot struct { Status Status; Messages []Projection; Pending []Interaction; Children []ChildSession; Cursor Cursor }
 type Event struct { Kind, SessionID string; Cursor Cursor; Projection *Projection }
@@ -67,7 +68,9 @@ type Engine interface {
  Interrupt(context.Context,SessionRef)error
 }
 type PermissionDecision struct { RequestID string; Fingerprint string; Allow bool }
-type FormAnswer struct { FormID string; Answers [][]string }
+type FormOption struct { Value, Label, Description string }
+type FormField struct { Key, Type, Title, Description string; Required, Custom bool; Options []FormOption }
+type FormAnswer struct { FormID, Fingerprint string; Answer map[string]json.RawMessage }
 type ForkSpec struct { MessageID, ConversationID string }
 type ResumeSpec struct{}
 type PermissionResponder interface { ReplyPermission(context.Context,SessionRef,PermissionDecision)error }
