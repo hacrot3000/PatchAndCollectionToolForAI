@@ -37,7 +37,7 @@ func decodeLocalExternalDeployment(raw []byte,workspace string)(localExternalDep
  decoder:=json.NewDecoder(bytes.NewReader(raw));decoder.DisallowUnknownFields();var extra any
  if decoder.Decode(&d)!=nil||decoder.Decode(&extra)!=io.EOF||d.Version!=1||
   d.WorkspaceRoot!=workspace||!filepath.IsAbs(workspace)||filepath.Clean(workspace)!=workspace||
-  !validAttemptHex(d.ProfileSHA256,64)||d.UIDFirst<10000||d.UIDLast<d.UIDFirst||
+  !validAttemptHex(d.ProfileSHA256,32)||d.UIDFirst<10000||d.UIDLast<d.UIDFirst||
   d.Limits.MemoryBytes<64<<20||d.Limits.PIDs<16||d.Limits.CPUQuota<1000{return localExternalDeployment{},agentengine.ErrScope}
  for _,path:=range []string{d.ProfilePath,d.PrivateRoot,d.IdentityRoot,d.CgroupRoot}{
   if !filepath.IsAbs(path)||filepath.Clean(path)!=path||path=="/"||localStartupOverlap(path,workspace){return localExternalDeployment{},agentengine.ErrScope}
