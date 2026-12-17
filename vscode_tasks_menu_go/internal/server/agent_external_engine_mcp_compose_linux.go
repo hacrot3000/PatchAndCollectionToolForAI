@@ -30,6 +30,7 @@ type ExternalMCPComposition struct{
  PrivateRoot string
  SSHSettlement ExternalSSHSettlementVerifier
  AttachmentReads ExternalMCPAttachmentReader
+ TaskService ExternalContainedTaskService
  Reconciler mcpbridge.Reconciler
 }
 type ExternalMCPHost struct{
@@ -48,15 +49,17 @@ func ComposeExternalMCP(c ExternalMCPComposition)(*ExternalMCPHost,error){
  }
  journal,e:=operation.Open(dirs["mcp-operations"]);if e!=nil{return nil,e}
  receipts,e:=mcpbridge.OpenReceipts(dirs["mcp-results"]);if e!=nil{return nil,e}
- policy:=&ExternalMCPPolicy{Gate:c.Gate,Bindings:c.Bindings,Source:c.Grants,GrantPin:c.GrantPin,SSHSettlement:c.SSHSettlement!=nil,AttachmentReads:c.AttachmentReads!=nil}
+ policy:=&ExternalMCPPolicy{Gate:c.Gate,Bindings:c.Bindings,Source:c.Grants,GrantPin:c.GrantPin,SSHSettlement:c.SSHSettlement!=nil,AttachmentReads:c.AttachmentReads!=nil,TaskExecution:c.TaskService!=nil}
  reads:=&ExternalMCPReadBackend{Server:c.Server,Authz:c.Gate.auth,Policy:policy,Bindings:c.Bindings,AttachmentReads:c.AttachmentReads}
- reviews,e:=OpenExternalMCPReviews(dirs["mcp-reviews"],c.Gate,&ExternalServiceReviewResolver{Reads:reads});if e!=nil{return nil,e}
+ reviews,e:=OpenExternalMCPReviews(dirs["mcp-reviews"],c.Gate,&ExternalServiceReviewResolver{Reads:reads,TaskService:c.TaskService});if e!=nil{return nil,e}
  reviews.SSHSettlement=c.SSHSettlement
  reads.DatabaseReads=reviews
  executor:=&ExternalMCPExecutionBackend{Reads:reads}
+ reconciler:=c.Reconciler
+ if c.TaskService!=nil{executor.Tasks=&ExternalMCPTaskExecutor{Reads:reads,Reviews:reviews,Service:c.TaskService};reconciler=&externalTaskReconciler{tasks:executor.Tasks,other:c.Reconciler}}
  if c.SSHSettlement!=nil{executor.SSH=reviews}
  caller:=&ExternalMCPCallerAdmission{Gate:c.Gate,Bindings:c.Bindings,Supervisor:c.Supervisor,Dialect:c.Dialect}
- return &ExternalMCPHost{Bridge:mcpbridge.Bridge{Policy:policy,Executor:executor,Journal:journal,Receipts:receipts,Reconciler:c.Reconciler,Effects:c.Gate,Reviews:reviews},Reviews:reviews,Caller:caller},nil
+ return &ExternalMCPHost{Bridge:mcpbridge.Bridge{Policy:policy,Executor:executor,Journal:journal,Receipts:receipts,Reconciler:reconciler,Effects:c.Gate,Reviews:reviews},Reviews:reviews,Caller:caller},nil
 }
 // Listen requires an independently trusted attestor key, not a runtime
 // bearer token. No automatic invocation from LocalExternalStartup exists.

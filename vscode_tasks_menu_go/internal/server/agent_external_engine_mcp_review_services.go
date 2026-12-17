@@ -14,7 +14,7 @@ import (
 // ExternalServiceReviewResolver uses actual saved profiles and existing
 // service validators. It resolves targets, not permission to execute.
 // Only the implemented reviewed tools are admitted; all others fail closed.
-type ExternalServiceReviewResolver struct{Reads *ExternalMCPReadBackend}
+type ExternalServiceReviewResolver struct{Reads *ExternalMCPReadBackend;TaskService ExternalContainedTaskService}
 var _ ExternalMCPReviewResolver=(*ExternalServiceReviewResolver)(nil)
 func sshReviewTargetPin(binding ExternalSSHReviewBinding)(string,error){return operation.Digest(binding)}
 func dbReviewTargetPin(binding ExternalDatabaseReadBinding)(string,error){return operation.Digest(binding)}
@@ -22,6 +22,13 @@ func(r *ExternalServiceReviewResolver)ResolveMCPReview(ctx context.Context,ref a
  var none ExternalMCPReviewTarget
  if r==nil||r.Reads==nil||ctx==nil||ctx.Err()!=nil{return none,agentengine.ErrDisabled}
  switch req.Tool{
+ case "run_task":
+  if r.TaskService==nil{return none,agentengine.ErrUnsupported}
+  plan,e:=r.Reads.prepareTaskLaunch(ctx,ref,req);if e!=nil{return none,e}
+  if e=r.TaskService.VerifyTaskAdmission(ctx,plan);e!=nil{return none,e}
+  label:=fmt.Sprintf("Task %d: %s | cwd: %s | command: %s",plan.Spec.TaskID,plan.Spec.Label,plan.Spec.Cwd,plan.Spec.Preview)
+  if len(label)>1024{return none,agentengine.ErrUnsupported}
+  return ExternalMCPReviewTarget{Label:label,Fingerprint:plan.ExecutionPin},nil
  case "ssh_execute":
   id,script,e:=externalMCPSSHArguments(req.Arguments);if e!=nil{return none,e}
   block,e:=externalSSHBlock(req.OperationID,id,script);if e!=nil{return none,e}
