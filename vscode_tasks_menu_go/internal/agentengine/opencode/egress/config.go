@@ -91,3 +91,9 @@ func(p modelPolicy) BeginRequest(ctx context.Context,g Grant)(context.Context,fu
  if a,ok:=p.inner.(RequestAdmission);ok{return a.BeginRequest(ctx,g)}
  return ctx,func(){},nil
 }
+
+func(p modelPolicy) BeginAttempt(ctx context.Context,g Grant,digest string)(func(AttemptOutcome)error,error){
+ if g!=p.grant{return nil,ErrDenied}
+ if a,ok:=p.inner.(AttemptJournal);ok{return a.BeginAttempt(ctx,g,digest)}
+ return func(AttemptOutcome)error{return nil},nil
+}

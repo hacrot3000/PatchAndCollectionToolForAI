@@ -85,3 +85,9 @@ func(p namespacePolicy) BeginRequest(ctx context.Context,g Grant)(context.Contex
  if a,ok:=p.inner.(RequestAdmission);ok{return a.BeginRequest(ctx,g)}
  return ctx,func(){},nil
 }
+
+func(p namespacePolicy) BeginAttempt(ctx context.Context,g Grant,digest string)(func(AttemptOutcome)error,error){
+ if e:=netns.Verify(ctx,p.namespace);e!=nil{return nil,ErrDenied}
+ if a,ok:=p.inner.(AttemptJournal);ok{return a.BeginAttempt(ctx,g,digest)}
+ return func(AttemptOutcome)error{return nil},nil
+}

@@ -8,6 +8,8 @@ import (
  "bytes"
  "context"
  "crypto/tls"
+ "crypto/sha256"
+ "encoding/hex"
  "encoding/json"
  "errors"
  "io"
@@ -51,6 +53,11 @@ type Policy interface {
 // runs after transport and response streaming have stopped.
 type RequestAdmission interface {
  BeginRequest(context.Context,Grant)(context.Context,func(),error)
+}
+// AttemptJournal durably records the exact request digest before upstream I/O.
+type AttemptOutcome struct { HTTPStatus int; Complete bool }
+type AttemptJournal interface {
+ BeginAttempt(context.Context,Grant,string)(func(AttemptOutcome)error,error)
 }
 type CredentialBroker interface { Bearer(context.Context,Grant)(string,error) }
 type Gateway struct {
@@ -102,11 +109,15 @@ func(g *Gateway) ServeHTTP(w http.ResponseWriter,r *http.Request){
  if e=g.Policy.CheckLive(ctx,grant);e!=nil{failure(w,403);return};done:=make(chan struct{});defer close(done);go func(){tick:=time.NewTicker(500*time.Millisecond);defer tick.Stop();for{select{case <-done:return;case <-ctx.Done():return;case <-tick.C:check,stop:=context.WithTimeout(ctx,500*time.Millisecond);e:=g.Policy.CheckLive(check,grant);stop();if e!=nil{cancel();return}}}}()
  // RoundTrip rather than Client.Do: no redirects or automatic retries. No
  // caller cookies, API keys, custom routing headers or raw provider errors.
- resp,e:=tr.RoundTrip(req);if e!=nil||resp==nil{failure(w,502);return};defer resp.Body.Close();if resp.StatusCode<200||resp.StatusCode>=300{status:=resp.StatusCode;if status<400||status>599{status=502};failure(w,status);return};if resp.Header.Get("Content-Encoding")!=""{failure(w,502);return};kind,_,e:=mime.ParseMediaType(resp.Header.Get("Content-Type"));if e!=nil{failure(w,502);return}
- if kind=="application/json"{data,e:=io.ReadAll(io.LimitReader(resp.Body,maxJSONResponse+1));if e!=nil||len(data)>maxJSONResponse||!json.Valid(data)||containsCredential(data,key)||ctx.Err()!=nil{failure(w,502);return};w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store");w.WriteHeader(resp.StatusCode);_,_=w.Write(data);return}
+ finish:=func(AttemptOutcome)error{return nil}
+ if journal,ok:=g.Policy.(AttemptJournal);ok{
+  digest:=sha256.Sum256(body);finish,e=journal.BeginAttempt(ctx,grant,hex.EncodeToString(digest[:]));if e!=nil||finish==nil{failure(w,503);return}
+ }
+ resp,e:=tr.RoundTrip(req);if e!=nil||resp==nil{failure(w,502);return};defer resp.Body.Close();if resp.StatusCode<200||resp.StatusCode>=300{status:=resp.StatusCode;if e=finish(AttemptOutcome{HTTPStatus:status});e!=nil{failure(w,503);return};if status<400||status>599{status=502};failure(w,status);return};if resp.Header.Get("Content-Encoding")!=""{failure(w,502);return};kind,_,e:=mime.ParseMediaType(resp.Header.Get("Content-Type"));if e!=nil{failure(w,502);return}
+ if kind=="application/json"{data,e:=io.ReadAll(io.LimitReader(resp.Body,maxJSONResponse+1));if e!=nil||len(data)>maxJSONResponse||!json.Valid(data)||containsCredential(data,key)||ctx.Err()!=nil{failure(w,502);return};if e=finish(AttemptOutcome{HTTPStatus:resp.StatusCode,Complete:true});e!=nil{failure(w,503);return};w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store");w.WriteHeader(resp.StatusCode);_,_=w.Write(data);return}
  if kind!="text/event-stream"{failure(w,502);return};w.Header().Set("Content-Type","text/event-stream");w.Header().Set("Cache-Control","no-store");w.WriteHeader(resp.StatusCode)
  // Preserve native SSE bytes, including usage and tool-call deltas. Inspect
  // complete wire frames before forwarding; abort on credential match,
  // malformed or oversized frame. Do not fabricate a final event.
- if e=copyStream(ctx,w,resp.Body,key);e!=nil{panic(http.ErrAbortHandler)}
+ if e=copyStream(ctx,w,resp.Body,key,true);e!=nil{panic(http.ErrAbortHandler)};if e=finish(AttemptOutcome{HTTPStatus:resp.StatusCode,Complete:true});e!=nil{panic(http.ErrAbortHandler)}
 }

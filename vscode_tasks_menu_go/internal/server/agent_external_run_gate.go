@@ -35,7 +35,7 @@ type externalRunRecord struct {
  Settled bool
  Evidence string
 }
-type externalRunLedger struct{Version int; Records map[string]externalRunRecord}
+type externalRunLedger struct{Version int; Records map[string]externalRunRecord; Attempts map[string]externalProviderAttempt}
 type externalRunHold struct{release func(); inflight,settling,egressSeen bool; egressActive int}
 
 // ExternalRunGate reuses the actual Native global admission and workspace
@@ -46,6 +46,7 @@ type ExternalRunGate struct{
  mu sync.Mutex
  root string
  records map[string]externalRunRecord
+ attempts map[string]externalProviderAttempt
  holds map[string]*externalRunHold
  auth agentengine.Authz
  proof ExternalRunTerminalProof
@@ -70,7 +71,7 @@ func OpenExternalRunGate(ctx context.Context,root string,auth agentengine.Authz,
  real,e:=filepath.EvalSymlinks(root);if e!=nil||real!=root{return nil,agentengine.ErrScope};st,e:=os.Lstat(root);if e!=nil||!st.IsDir()||st.Mode().Perm()&0077!=0{return nil,agentengine.ErrScope}
  unlock,e:=lockExternalRunLedger(root);if e!=nil{return nil,e}
  keep:=false;defer func(){if !keep{unlock()}}()
- g:=&ExternalRunGate{root:root,records:map[string]externalRunRecord{},holds:map[string]*externalRunHold{},auth:auth,proof:proof,unlockLedger:unlock}
+ g:=&ExternalRunGate{root:root,records:map[string]externalRunRecord{},attempts:map[string]externalProviderAttempt{},holds:map[string]*externalRunHold{},auth:auth,proof:proof,unlockLedger:unlock}
  path:=filepath.Join(root,"primary-runs.json");st,e=os.Lstat(path)
  if errors.Is(e,os.ErrNotExist){keep=true;return g,nil}
  if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()>maxExternalRunBytes{return nil,operation.ErrStorage}
@@ -81,8 +82,9 @@ func OpenExternalRunGate(ctx context.Context,root string,auth agentengine.Authz,
  // Reacquire reservations without resending, even for revoked or unknown
  // operations. If recovery fails, caller must not start the server. Releasing
  // partial in-process holds here does not authorize a replacement run.
- g.records=state.Records
- for key,r:=range g.records{if r.Settled{continue};release,e:=acquireExternalPrimary(ctx,r.Ref.Scope.WorkspaceRoot);if e!=nil{for _,h:=range g.holds{h.release()};return nil,e};g.holds[key]=&externalRunHold{release:release}}
+ if e=validateExternalAttempts(state);e!=nil{return nil,e}
+ g.records=state.Records;if state.Attempts!=nil{g.attempts=state.Attempts}
+ for key,r:=range g.records{if r.Settled{continue};release,e:=acquireExternalPrimary(ctx,r.Ref.Scope.WorkspaceRoot);if e!=nil{for _,h:=range g.holds{h.release()};return nil,e};g.holds[key]=&externalRunHold{release:release,egressSeen:g.hasProviderAttempt(key)}}
  keep=true;return g,nil
 }
 func acquireExternalPrimary(ctx context.Context,workspace string)(func(),error){
@@ -97,7 +99,7 @@ func acquireExternalPrimary(ctx context.Context,workspace string)(func(),error){
 }
 func(g *ExternalRunGate) persist()error{
  if g.closed||g.unlockLedger==nil{return operation.ErrStorage}
- raw,e:=json.Marshal(externalRunLedger{1,g.records});if e!=nil||len(raw)>maxExternalRunBytes{return operation.ErrStorage}
+ raw,e:=json.Marshal(externalRunLedger{Version:1,Records:g.records,Attempts:g.attempts});if e!=nil||len(raw)>maxExternalRunBytes{return operation.ErrStorage}
  f,e:=os.CreateTemp(g.root,".primary-runs-");if e!=nil{return e};defer os.Remove(f.Name())
  if _,e=f.Write(raw);e!=nil{f.Close();return e};if e=f.Sync();e!=nil{f.Close();return e};if e=f.Close();e!=nil{return e}
  if e=os.Rename(f.Name(),filepath.Join(g.root,"primary-runs.json"));e!=nil{return e};d,e:=os.Open(g.root);if e!=nil{return e};defer d.Close();return d.Sync()
@@ -161,7 +163,7 @@ func(g *ExternalRunGate) Settle(ctx context.Context,ref agentengine.SessionRef,i
  if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.ErrScope}
  key,e:=externalRunKey(ref,id);if e!=nil{return e};g.mu.Lock()
  if g.poisoned||g.closed{g.mu.Unlock();return operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{g.mu.Unlock();return agentengine.ErrScope};if r.Settled{g.mu.Unlock();return nil}
- hold:=g.holds[key];if hold==nil||hold.inflight||hold.settling||hold.egressActive!=0||r.Receipt.Certainty!=agentengine.Accepted{g.mu.Unlock();return operation.ErrUnknown}
+ hold:=g.holds[key];if hold==nil||hold.inflight||hold.settling||hold.egressActive!=0||g.unresolvedProviderAttempt(key)||r.Receipt.Certainty!=agentengine.Accepted{g.mu.Unlock();return operation.ErrUnknown}
  // Fence new provider requests while proving terminal state. An existing
  // request prevents settlement; a failed proof reopens admission.
  hold.settling=true
@@ -171,7 +173,7 @@ func(g *ExternalRunGate) Settle(ctx context.Context,ref agentengine.SessionRef,i
  g.mu.Lock();defer g.mu.Unlock()
  if g.poisoned||g.closed{return operation.ErrStorage}
  current,ok:=g.records[key];if !ok||current.Ref!=ref{return agentengine.ErrScope};if current.Settled{return nil}
- if current!=r||g.holds[key]!=hold||hold.inflight||hold.egressActive!=0{return operation.ErrUnknown}
+ if current!=r||g.holds[key]!=hold||hold.inflight||hold.egressActive!=0||g.unresolvedProviderAttempt(key){return operation.ErrUnknown}
  r.Settled=true;r.Evidence=evidence;g.records[key]=r
  if e=g.persist();e!=nil{g.poisoned=true;return operation.ErrStorage};delete(g.holds,key);hold.release();return nil
 }
@@ -250,7 +252,7 @@ func(g *ExternalRunGate) providerRunRef(ctx context.Context,grant egress.Grant)(
 }
 
 type externalEgressContextKey struct{}
-type externalEgressLease struct{gate *ExternalRunGate; key string; hold *externalRunHold; ref agentengine.SessionRef; grant egress.Grant; active bool}
+type externalEgressLease struct{gate *ExternalRunGate; key string; hold *externalRunHold; ref agentengine.SessionRef; grant egress.Grant; active,attemptStarted bool}
 
 // beginProviderRequest pins the exact durable reservation for the request
 // lifetime. No new request may enter while terminal proof is in progress.
