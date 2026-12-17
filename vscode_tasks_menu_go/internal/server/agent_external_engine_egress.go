@@ -35,6 +35,7 @@ type ExternalProviderAccess struct {
 }
 var _ egress.Policy=(*ExternalProviderAccess)(nil)
 var _ egress.CredentialBroker=(*ExternalProviderAccess)(nil)
+var _ egress.RequestAdmission=(*ExternalProviderAccess)(nil)
 
 func externalProviderVersion(p agentchat.ProviderConfig)(string,error){return operation.Digest(p)}
 func(a *ExternalProviderAccess) current(ctx context.Context,g egress.Grant)(agentchat.ProviderConfig,[]byte,error){
@@ -61,6 +62,9 @@ func(a *ExternalProviderAccess) current(ctx context.Context,g egress.Grant)(agen
 // of which require an active reservation. No key is returned by CheckLive.
 func(a *ExternalProviderAccess) CheckLive(ctx context.Context,g egress.Grant)error{
  if _,_,e:=a.current(ctx,g);e!=nil{return e}
+ if ctx.Value(externalEgressContextKey{})!=nil{
+  ref,e:=a.Runs.pinnedProviderRef(ctx,g);if e!=nil{return e};return a.Authz.Authorize(ctx,ref.Scope,agentengine.ActionSubmit,ref.ConversationID)
+ }
  // An existing active run must still be authorized. An absent run is
  // allowed here only so the isolated listener can be provisioned.
  ref,found,e:=a.Runs.providerRunRef(ctx,g);if e!=nil{return e}
@@ -69,7 +73,7 @@ func(a *ExternalProviderAccess) CheckLive(ctx context.Context,g egress.Grant)err
 }
 func(a *ExternalProviderAccess) Inspect(ctx context.Context,g egress.Grant,raw []byte)error{
  p,_,e:=a.current(ctx,g);if e!=nil{return e}
- ref,found,e:=a.Runs.providerRunRef(ctx,g);if e!=nil||!found{return egress.ErrDenied}
+ ref,e:=a.Runs.pinnedProviderRef(ctx,g);if e!=nil{return egress.ErrDenied}
  if e=a.Authz.Authorize(ctx,ref.Scope,agentengine.ActionSubmit,ref.ConversationID);e!=nil{return egress.ErrDenied}
  var body struct{Model string `json:"model"`}
  if json.Unmarshal(raw,&body)!=nil{return egress.ErrDenied};if _,ok:=p.FindModel(body.Model);!ok{return egress.ErrDenied}
@@ -77,6 +81,14 @@ func(a *ExternalProviderAccess) Inspect(ctx context.Context,g egress.Grant,raw [
 }
 func(a *ExternalProviderAccess) Bearer(ctx context.Context,g egress.Grant)(string,error){
  _,key,e:=a.current(ctx,g);if e!=nil{return "",e}
- ref,found,e:=a.Runs.providerRunRef(ctx,g);if e!=nil||!found{return "",egress.ErrDenied}
+ ref,e:=a.Runs.pinnedProviderRef(ctx,g);if e!=nil{return "",egress.ErrDenied}
  if e=a.Authz.Authorize(ctx,ref.Scope,agentengine.ActionSubmit,ref.ConversationID);e!=nil{return "",egress.ErrDenied};return string(key),nil
+}
+
+func(a *ExternalProviderAccess) BeginRequest(ctx context.Context,g egress.Grant)(context.Context,func(),error){
+ if _,_,e:=a.current(ctx,g);e!=nil{return nil,nil,e}
+ pinned,release,e:=a.Runs.beginProviderRequest(ctx,g);if e!=nil{return nil,nil,e}
+ ref,e:=a.Runs.pinnedProviderRef(pinned,g);if e!=nil{release();return nil,nil,e}
+ if e=a.Authz.Authorize(pinned,ref.Scope,agentengine.ActionSubmit,ref.ConversationID);e!=nil{release();return nil,nil,egress.ErrDenied}
+ return pinned,release,nil
 }

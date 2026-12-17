@@ -46,6 +46,12 @@ type Policy interface {
  Inspect(context.Context,Grant,[]byte)error
  CheckLive(context.Context,Grant)error
 }
+// RequestAdmission pins an exact host run for the lifetime of one provider
+// request. The context carries only trusted admission metadata. Release
+// runs after transport and response streaming have stopped.
+type RequestAdmission interface {
+ BeginRequest(context.Context,Grant)(context.Context,func(),error)
+}
 type CredentialBroker interface { Bearer(context.Context,Grant)(string,error) }
 type Gateway struct {
  Auth Authenticator
@@ -86,7 +92,11 @@ func(g *Gateway) ServeHTTP(w http.ResponseWriter,r *http.Request){
  if g==nil||g.Auth==nil||g.Policy==nil||g.Credentials==nil||g.transport==nil{failure(w,503);return};if r.Method!=http.MethodPost||r.URL.RawQuery!=""||r.URL.ForceQuery||r.URL.RawPath!=""||r.Header.Get("Content-Encoding")!=""{failure(w,400);return}
  grant,e:=g.Auth.Authenticate(r);if e!=nil||grant.Route!=r.URL.Path{failure(w,403);return};u,_,e:=target(grant);if e!=nil{failure(w,403);return}
  ct,_,e:=mime.ParseMediaType(r.Header.Get("Content-Type"));if e!=nil||ct!="application/json"{failure(w,415);return};r.Body=http.MaxBytesReader(w,r.Body,maxRequest);body,e:=io.ReadAll(r.Body);if e!=nil||!safeJSON(body,"")||!bytes.HasPrefix(bytes.TrimSpace(body),[]byte("{")){failure(w,400);return}
- ctx,cancel:=context.WithTimeout(r.Context(),30*time.Minute);defer cancel();if e=g.Policy.CheckLive(ctx,grant);e!=nil{failure(w,403);return};if e=g.Policy.Inspect(ctx,grant,append([]byte(nil),body...));e!=nil{failure(w,403);return}
+ ctx,cancel:=context.WithTimeout(r.Context(),30*time.Minute);defer cancel()
+ if admission,ok:=g.Policy.(RequestAdmission);ok{
+  pinned,release,err:=admission.BeginRequest(ctx,grant);if err!=nil||pinned==nil||release==nil{failure(w,403);return};defer release();ctx=pinned
+ }
+ if e=g.Policy.CheckLive(ctx,grant);e!=nil{failure(w,403);return};if e=g.Policy.Inspect(ctx,grant,append([]byte(nil),body...));e!=nil{failure(w,403);return}
  key,e:=g.Credentials.Bearer(ctx,grant);if e!=nil||key==""||len(key)>8192||strings.ContainsAny(key,"\r\n\x00")||containsCredential(body,key){failure(w,403);return};tr,e:=g.transport(grant);if e!=nil{failure(w,503);return};if closer,ok:=tr.(interface{CloseIdleConnections()});ok{defer closer.CloseIdleConnections()}
  req,e:=http.NewRequestWithContext(ctx,http.MethodPost,u.String(),bytes.NewReader(body));if e!=nil{failure(w,400);return};req.GetBody=nil;req.Header.Set("Content-Type","application/json");req.Header.Set("Accept","application/json, text/event-stream");req.Header.Set("Authorization","Bearer "+key)
  if e=g.Policy.CheckLive(ctx,grant);e!=nil{failure(w,403);return};done:=make(chan struct{});defer close(done);go func(){tick:=time.NewTicker(500*time.Millisecond);defer tick.Stop();for{select{case <-done:return;case <-ctx.Done():return;case <-tick.C:check,stop:=context.WithTimeout(ctx,500*time.Millisecond);e:=g.Policy.CheckLive(check,grant);stop();if e!=nil{cancel();return}}}}()

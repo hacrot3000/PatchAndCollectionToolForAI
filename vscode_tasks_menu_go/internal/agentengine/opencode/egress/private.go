@@ -79,3 +79,9 @@ func servePrivate(ctx context.Context,listener net.Listener,port uint16,grant Gr
  go func(){<-life.Done();p.Close()}()
  return p,nil
 }
+
+func(p namespacePolicy) BeginRequest(ctx context.Context,g Grant)(context.Context,func(),error){
+ if e:=netns.Verify(ctx,p.namespace);e!=nil{return nil,nil,ErrDenied}
+ if a,ok:=p.inner.(RequestAdmission);ok{return a.BeginRequest(ctx,g)}
+ return ctx,func(){},nil
+}

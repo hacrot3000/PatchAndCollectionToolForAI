@@ -85,3 +85,9 @@ func(m ManagedProvider) ListenConfigured(ctx context.Context,ns netns.Ref,port u
  policy,e:=m.RestrictedPolicy(g,port,token,inner);if e!=nil{return nil,e}
  return ListenPrivate(ctx,ns,port,g,token,policy,credentials)
 }
+
+func(p modelPolicy) BeginRequest(ctx context.Context,g Grant)(context.Context,func(),error){
+ if g!=p.grant{return nil,nil,ErrDenied}
+ if a,ok:=p.inner.(RequestAdmission);ok{return a.BeginRequest(ctx,g)}
+ return ctx,func(){},nil
+}

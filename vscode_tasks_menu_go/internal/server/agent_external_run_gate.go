@@ -36,7 +36,7 @@ type externalRunRecord struct {
  Evidence string
 }
 type externalRunLedger struct{Version int; Records map[string]externalRunRecord}
-type externalRunHold struct{release func(); inflight bool}
+type externalRunHold struct{release func(); inflight,settling,egressSeen bool; egressActive int}
 
 // ExternalRunGate reuses the actual Native global admission and workspace
 // exclusion functions. No new worker pool or agent loop. Construct/recover
@@ -129,7 +129,7 @@ func(g *ExternalRunGate) Submit(ctx context.Context,engine agentengine.Engine,re
  if dispatchErr==nil{receipt,dispatchErr=engine.Submit(ctx,ref,req)}
  g.mu.Lock();defer g.mu.Unlock()
  r.Receipt=receipt;r.Settled=receipt.Certainty==agentengine.NotAccepted
- if !validExternalRun(r){r.Receipt=unknown;r.Settled=false;dispatchErr=operation.ErrUnknown}
+ if !validExternalRun(r)||(r.Settled&&hold.egressSeen){r.Receipt=unknown;r.Settled=false;dispatchErr=operation.ErrUnknown}
  g.records[key]=r
  if e=g.persist();e!=nil{g.poisoned=true;return unknown,operation.ErrStorage}
  if r.Settled{delete(g.holds,key);hold.release()}
@@ -161,14 +161,17 @@ func(g *ExternalRunGate) Settle(ctx context.Context,ref agentengine.SessionRef,i
  if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.ErrScope}
  key,e:=externalRunKey(ref,id);if e!=nil{return e};g.mu.Lock()
  if g.poisoned||g.closed{g.mu.Unlock();return operation.ErrStorage};r,ok:=g.records[key];if !ok||r.Ref!=ref{g.mu.Unlock();return agentengine.ErrScope};if r.Settled{g.mu.Unlock();return nil}
- hold:=g.holds[key];if hold==nil||hold.inflight||r.Receipt.Certainty!=agentengine.Accepted{g.mu.Unlock();return operation.ErrUnknown}
- // Do not hold the global admission mutex during native verification.
+ hold:=g.holds[key];if hold==nil||hold.inflight||hold.settling||hold.egressActive!=0||r.Receipt.Certainty!=agentengine.Accepted{g.mu.Unlock();return operation.ErrUnknown}
+ // Fence new provider requests while proving terminal state. An existing
+ // request prevents settlement; a failed proof reopens admission.
+ hold.settling=true
  g.mu.Unlock()
+ defer func(){g.mu.Lock();hold.settling=false;g.mu.Unlock()}()
  evidence,e:=g.proof.VerifyTerminal(ctx,ref,id,r.Receipt);if e!=nil||ctx.Err()!=nil||evidence==""||len(evidence)>1024{return operation.ErrUnknown}
  g.mu.Lock();defer g.mu.Unlock()
  if g.poisoned||g.closed{return operation.ErrStorage}
  current,ok:=g.records[key];if !ok||current.Ref!=ref{return agentengine.ErrScope};if current.Settled{return nil}
- if current!=r||g.holds[key]!=hold||hold.inflight{return operation.ErrUnknown}
+ if current!=r||g.holds[key]!=hold||hold.inflight||hold.egressActive!=0{return operation.ErrUnknown}
  r.Settled=true;r.Evidence=evidence;g.records[key]=r
  if e=g.persist();e!=nil{g.poisoned=true;return operation.ErrStorage};delete(g.holds,key);hold.release();return nil
 }
@@ -244,4 +247,36 @@ func(g *ExternalRunGate) providerRunRef(ctx context.Context,grant egress.Grant)(
   ref=r.Ref
  }
  return ref,ref.ExternalID!="",nil
+}
+
+type externalEgressContextKey struct{}
+type externalEgressLease struct{gate *ExternalRunGate; key string; hold *externalRunHold; ref agentengine.SessionRef; grant egress.Grant; active bool}
+
+// beginProviderRequest pins the exact durable reservation for the request
+// lifetime. No new request may enter while terminal proof is in progress.
+func(g *ExternalRunGate) beginProviderRequest(ctx context.Context,grant egress.Grant)(context.Context,func(),error){
+ if g==nil||ctx==nil||ctx.Err()!=nil||grant.Scope.Validate()!=nil{return nil,nil,egress.ErrDenied}
+ g.mu.Lock();defer g.mu.Unlock()
+ if g.poisoned||g.closed{return nil,nil,egress.ErrDenied}
+ var lease *externalEgressLease
+ for key,r:=range g.records{
+  if r.Settled||r.Ref.Scope!=grant.Scope||r.Ref.RuntimeID!=grant.RuntimeID||r.Ref.RuntimeGeneration!=grant.RuntimeGeneration{continue}
+  h:=g.holds[key]
+  if lease!=nil||h==nil||h.settling||h.egressActive>=32||r.Ref.Engine!=agentengine.OpenCodeEngine{return nil,nil,egress.ErrDenied}
+  lease=&externalEgressLease{gate:g,key:key,hold:h,ref:r.Ref,grant:grant,active:true}
+ }
+ if lease==nil{return nil,nil,egress.ErrDenied}
+ lease.hold.egressActive++;lease.hold.egressSeen=true
+ return context.WithValue(ctx,externalEgressContextKey{},lease),func(){
+  g.mu.Lock();defer g.mu.Unlock()
+  if lease.active{lease.active=false;lease.hold.egressActive--}
+ },nil
+}
+func(g *ExternalRunGate) pinnedProviderRef(ctx context.Context,grant egress.Grant)(agentengine.SessionRef,error){
+ if g==nil||ctx==nil||ctx.Err()!=nil{return agentengine.SessionRef{},egress.ErrDenied}
+ lease,ok:=ctx.Value(externalEgressContextKey{}).(*externalEgressLease)
+ if !ok||lease==nil||lease.gate!=g||lease.grant!=grant{return agentengine.SessionRef{},egress.ErrDenied}
+ g.mu.Lock();defer g.mu.Unlock()
+ r,found:=g.records[lease.key];if g.poisoned||g.closed||!lease.active||!found||r.Settled||r.Ref!=lease.ref||g.holds[lease.key]!=lease.hold||lease.hold.egressActive<=0{return agentengine.SessionRef{},egress.ErrDenied}
+ return lease.ref,nil
 }

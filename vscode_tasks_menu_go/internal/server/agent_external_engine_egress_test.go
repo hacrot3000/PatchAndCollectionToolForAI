@@ -29,3 +29,20 @@ func TestExternalProviderVersionCoversCurrentCatalog(t *testing.T){
  p.Models[0].ToolCalling=true;b,e:=externalProviderVersion(p);if e!=nil||a==b{t.Fatal(b,e)}
  access:=&ExternalProviderAccess{};if _,e=access.Bearer(context.Background(),egress.Grant{});e==nil{t.Fatal("missing live authority allowed")}
 }
+
+func TestExternalProviderRequestLeaseFencesTerminalRelease(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ proof:=&gateProof{terminal:true};gate,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)};defer gate.Close()
+ ref:=gateRef(t.TempDir(),"one");grant:=egress.Grant{Scope:ref.Scope,RuntimeID:ref.RuntimeID,RuntimeGeneration:ref.RuntimeGeneration}
+ if _,_,e=gate.beginProviderRequest(ctx,grant);e==nil{t.Fatal("unreserved provider request")}
+ engine:=&externalGateEngine{};if _,e=gate.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"m",Text:"fresh"});e!=nil{t.Fatal(e)}
+ defer gate.Settle(ctx,ref,"m")
+ pinned,release,e:=gate.beginProviderRequest(ctx,grant);if e!=nil{t.Fatal(e)};defer release()
+ if got,e:=gate.pinnedProviderRef(pinned,grant);e!=nil||got!=ref{t.Fatal(got,e)}
+ if e=gate.Settle(ctx,ref,"m");e==nil{t.Fatal("released active provider request")}
+ bad:=grant;bad.ProviderID="other";if _,e=gate.pinnedProviderRef(pinned,bad);e==nil{t.Fatal("changed grant")}
+ release();release()
+ if _,e=gate.pinnedProviderRef(pinned,grant);e==nil{t.Fatal("released request still authorized")}
+ if e=gate.Settle(ctx,ref,"m");e!=nil{t.Fatal(e)}
+ if _,_,e=gate.beginProviderRequest(ctx,grant);e==nil{t.Fatal("settled run admitted")}
+}
