@@ -16,6 +16,8 @@ import(
 )
 
 type compositionFixture struct{calls int}
+func(f *compositionFixture)VerifyTerminalDialect(context.Context,agentengine.SessionRef,runtimehost.Runtime)error{return agentengine.ErrScope}
+func(f *compositionFixture)SealEffects(context.Context,agentengine.SessionRef,string,[]v2.TerminalWitness)(string,error){return "",agentengine.ErrScope}
 func(f *compositionFixture)Submit(context.Context,agentengine.Engine,agentengine.SessionRef,agentengine.SubmitRequest)(agentengine.SubmitReceipt,error){return agentengine.SubmitReceipt{},agentengine.ErrScope}
 func(f *compositionFixture)Reconcile(context.Context,agentengine.Engine,agentengine.SessionRef,string)(agentengine.SubmitReceipt,error){return agentengine.SubmitReceipt{},agentengine.ErrScope}
 func(f *compositionFixture)Authorize(context.Context,agentengine.Scope,agentengine.Action,string)error{f.calls++;return agentengine.ErrScope}
@@ -37,7 +39,7 @@ func TestComposeWiresConcreteAdapterWithoutLaunch(t *testing.T){
  root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)};work:=t.TempDir()
  bin:=filepath.Join(t.TempDir(),"fixture");if e:=os.WriteFile(bin,[]byte("fixture"),0700);e!=nil{t.Fatal(e)};digest,e:=runtimehost.VerifyExecutable(bin,"");if e!=nil{t.Fatal(e)}
  f:=&compositionFixture{};scope:=agentengine.Scope{ProjectID:"p",NativeUUID:"n",OwnerID:"local",WorkspaceID:"w",WorkspaceRoot:work,PolicyGeneration:"1",CredentialGeneration:"1"}
- c:=HostComposition{Enabled:true,PrivateRoot:root,Binary:bin,Version:"2.5.1",SHA256:digest,WorkspaceRoots:[]string{work},Runs:f,Authz:f,Workspaces:f,RuntimePolicy:f,Credentials:f,Boundary:f,Dialect:f,Scope:func(*http.Request,string,agentengine.Action)(agentengine.Scope,error){return scope,nil}}
+ c:=HostComposition{Enabled:true,PrivateRoot:root,Binary:bin,Version:"2.5.1",SHA256:digest,WorkspaceRoots:[]string{work},Runs:f,Terminal:f,Authz:f,Workspaces:f,RuntimePolicy:f,Credentials:f,Boundary:f,Dialect:f,Scope:func(*http.Request,string,agentengine.Action)(agentengine.Scope,error){return scope,nil}}
  h,e:=Compose(c);if e!=nil||h.API==nil||h.Supervisor==nil||h.Adapter==nil||f.calls!=0{t.Fatal(h,e,f.calls)}
  resolved,e:=h.API.Registry.Resolve(agentengine.OpenCodeEngine);if e!=nil||resolved!=h.Adapter{t.Fatal(resolved,e)}
  if _,e=h.API.Scope(nil,"conv",agentengine.ActionObserve);e!=nil{t.Fatal(e)}

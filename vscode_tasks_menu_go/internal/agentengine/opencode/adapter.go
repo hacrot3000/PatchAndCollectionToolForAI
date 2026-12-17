@@ -38,6 +38,7 @@ type Adapter struct {
  ChildrenPolicy ChildPolicy
  Selection SelectionPolicy
  Attachments AttachmentPolicy
+ Terminal TerminalPolicy
 }
 var _ agentengine.Engine=(*Adapter)(nil)
 

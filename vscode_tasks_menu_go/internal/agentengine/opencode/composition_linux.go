@@ -37,6 +37,7 @@ type HostComposition struct {
  Children ChildPolicy
  Selection SelectionPolicy
  Attachments AttachmentPolicy
+ Terminal TerminalPolicy
 }
 
 type ComposedHost struct {
@@ -65,7 +66,7 @@ func privateSubdir(root,name string)(string,error){
 // are implemented and validated. No unrestricted default ports are supplied.
 func Compose(c HostComposition)(*ComposedHost,error){
  if !c.Enabled{return &ComposedHost{},nil}
- if c.Runs==nil||c.Scope==nil||c.Authz==nil||c.Workspaces==nil||c.RuntimePolicy==nil||c.Credentials==nil||c.Boundary==nil||c.Dialect==nil||!canonicalPrivateRoot(c.PrivateRoot,c.WorkspaceRoots)||len(c.SHA256)!=64||!strings.HasPrefix(c.Version,"2."){return nil,agentengine.ErrDisabled}
+ if c.Terminal==nil||c.Runs==nil||c.Scope==nil||c.Authz==nil||c.Workspaces==nil||c.RuntimePolicy==nil||c.Credentials==nil||c.Boundary==nil||c.Dialect==nil||!canonicalPrivateRoot(c.PrivateRoot,c.WorkspaceRoots)||len(c.SHA256)!=64||!strings.HasPrefix(c.Version,"2."){return nil,agentengine.ErrDisabled}
  digest,e:=runtimehost.VerifyExecutable(c.Binary,c.SHA256);if e!=nil||digest!=c.SHA256{return nil,agentengine.ErrDisabled}
  roots:=map[string]string{};for _,name:=range []string{"bindings","operations","launch","driver","runtime","preferences"}{dir,e:=privateSubdir(c.PrivateRoot,name);if e!=nil{return nil,e};roots[name]=dir}
  bindings,e:=agentengine.NewBindingStore(roots["bindings"]);if e!=nil{return nil,e}
@@ -75,7 +76,7 @@ func Compose(c HostComposition)(*ComposedHost,error){
  driverState,e:=runtimehost.NewLaunchJournal(roots["driver"]);if e!=nil{return nil,e}
  driver:=&runtimehost.LinuxDriver{Binary:c.Binary,Private:driverState,Boundary:c.Boundary}
  supervisor:=&runtimehost.Supervisor{Journal:launches,Root:roots["runtime"],Binary:c.Binary,Version:c.Version,Digest:digest,Policy:c.RuntimePolicy,Workspaces:c.Workspaces,Credentials:c.Credentials,Driver:driver,StartupTimeout:c.StartupTimeout}
- adapter:=&Adapter{Runtimes:supervisor,Dialect:c.Dialect,Authz:c.Authz,Bindings:bindings,Operations:operations,Permissions:c.Permissions,Forms:c.Forms,ChildrenPolicy:c.Children,Selection:c.Selection,Attachments:c.Attachments}
+ adapter:=&Adapter{Runtimes:supervisor,Dialect:c.Dialect,Authz:c.Authz,Bindings:bindings,Operations:operations,Permissions:c.Permissions,Forms:c.Forms,ChildrenPolicy:c.Children,Selection:c.Selection,Attachments:c.Attachments,Terminal:c.Terminal}
  registry:=agentengine.NewRegistry();if e=registry.Register(adapter);e!=nil{return nil,e};if e=registry.Enable(adapter.ID(),true);e!=nil{return nil,e}
  // Restrict HTTP scope to the provisioned workspace roots as a second check.
  // The scope resolver remains responsible for authoritative user/project/ACL.
