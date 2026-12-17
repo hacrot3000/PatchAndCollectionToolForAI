@@ -290,3 +290,8 @@ func stripSQLQuotedAndComments(statement string) string {
 	}
 	return strings.Join(strings.Fields(builder.String()), " ")
 }
+
+// ValidateExternalReadOnlyStatement reuses the adapter's existing SQL gate
+// for the host MCP boundary. This is defense in depth, not an authorization
+// policy for arbitrary SELECT statements; the host must approve exact SQL.
+func ValidateExternalReadOnlyStatement(statement string) error { return readOnlyStatement(statement) }

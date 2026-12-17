@@ -38,6 +38,7 @@ type ExternalMCPReadBackend struct {
  Authz agentengine.Authz
  Policy ExternalCatalogPolicy
  Bindings *agentengine.BindingStore
+ DatabaseReads ExternalDatabaseReadPolicy
 }
 var _ agentengine.MCPExecutor=(*ExternalMCPReadBackend)(nil)
 
@@ -59,17 +60,25 @@ func(b *ExternalMCPReadBackend) Execute(ctx context.Context,ref agentengine.Sess
  rejected:=agentengine.MCPReceipt{OperationID:req.OperationID,Certainty:agentengine.NotAccepted}
  if !externalMCPOperationID.MatchString(req.OperationID){return rejected,agentengine.ErrScope}
  var resource string
+ var query string
  switch req.Tool{
  case "project_info","list_tasks","list_ssh_profiles","list_database_profiles":
   if strings.TrimSpace(string(req.Arguments))!="{}"{return rejected,agentengine.ErrScope}
  case "task_status","task_logs":
   var e error;resource,e=externalMCPTaskResource(req.Arguments);if e!=nil{return rejected,e}
+ case "database_query":
+  var e error;resource,query,e=externalMCPDatabaseArguments(req.Arguments);if e!=nil{return rejected,e}
+  if b.DatabaseReads==nil{return rejected,agentengine.ErrUnsupported}
  default:return rejected,agentengine.ErrUnsupported
  }
  if e:=b.validate(ctx,ref,req.Tool);e!=nil{return rejected,e}
  scope:=ref.Scope;s:=b.Server
  var value any
  switch req.Tool{
+ case "database_query":
+  // Unlike local metadata observation, the database service may be reached
+  // before a transport error. Its typed receipt preserves that uncertainty.
+  return b.executeDatabaseRead(ctx,ref,req,resource,query)
  case "task_status","task_logs":
   if e:=b.Policy.AuthorizeCatalog(ctx,ref,req.Tool,resource);e!=nil{return rejected,e}
   result,e:=b.taskObservation(ctx,ref,req.Tool,resource);if e!=nil{return rejected,e};value=result

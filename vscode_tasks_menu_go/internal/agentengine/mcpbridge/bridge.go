@@ -94,7 +94,12 @@ func(b *Bridge) call(r *http.Request,ref agentengine.SessionRef,name,id string,a
   rejected:=agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted};unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown}
   if e:=b.live(r,ref);e!=nil{return rejected,e};if !b.Policy.Allowed(ctx,ref,name){return rejected,agentengine.ErrScope};if e:=b.Policy.Authorize(ctx,ref,req);e!=nil{return rejected,e}
   if e:=b.Effects.BeginEffect(ctx,ref,req);e!=nil{return rejected,e}
-  result,e:=b.Executor.Execute(ctx,ref,req);if e!=nil{return unknown,operation.ErrUnknown};return b.persist(ctx,ref,name,id,backend,result)
+  result,e:=b.Executor.Execute(ctx,ref,req)
+  // Only an explicit matching negative receipt is proof that no service
+  // dispatch occurred. Transport failures and unclassified errors stay
+  // Unknown. Finish the durable run fence even when denial carries an error.
+  if e!=nil&&(result.OperationID!=backend||result.Certainty!=agentengine.NotAccepted){return unknown,operation.ErrUnknown}
+  return b.persist(ctx,ref,name,id,backend,result)
  });if e!=nil{return nil,e}
  // The operation journal and sanitized result are already durable. A crash
  // before finishing the run ledger can be repaired by replaying the receipt
