@@ -135,3 +135,20 @@ func(b *ManagedBoundary) Abort(_ context.Context,i runtimehost.LaunchIntent,_ ru
 func(b *ManagedBoundary) Stop(ctx context.Context,i runtimehost.LaunchIntent,_ runtimehost.Layout,_ runtimehost.LaunchPlan,_ runtimehost.ProcessIdentity,p *runtimehost.PinnedProcess)error{
  b.closeGateway(i);if ctx.Err()!=nil||p==nil{return runtimehost.ErrBoundary};return p.Terminate()
 }
+
+// RestoreGateway is invoked only by explicit startup recovery after the
+// LinuxDriver independently attests the exact existing process. Never call
+// Resolve, Provision or PrepareLaunch here. A failed bind leaves the runtime
+// inaccessible and its reservations intact.
+func(b *ManagedBoundary) RestoreGateway(ctx context.Context,i runtimehost.LaunchIntent,l runtimehost.Layout,p runtimehost.LaunchPlan,identity runtimehost.ProcessIdentity,ev runtimehost.ProcessEvidence)(func(),error){
+ r,e:=b.read(ctx,i,l);if e!=nil{return nil,e}
+ expected,e:=managedPlan(r);if e!=nil||!reflect.DeepEqual(expected,p)||identity.Network!=r.Spec.Network||ev.NetNS!=r.Spec.Network.Marker()||ev.UID!=r.Spec.UID||identity.MountNS==""||identity.MountNS!=ev.MountNS{return nil,agentengine.ErrScope}
+ if e=netns.Verify(ctx,r.Spec.Network);e!=nil{return nil,e}
+ b.mu.Lock();defer b.mu.Unlock()
+ if old:=b.gateways[i.Key];old!=nil{
+  select{case <-old.Done():delete(b.gateways,i.Key);default:return func(){},nil}
+ }
+ g,e:=b.configs.ListenPrepared(b.life,r.Spec.Network,r.Spec.Grant,i.LaunchID,r.Spec.Catalog,r.Spec.GatewayPort,b.policy,b.keys);if e!=nil{return nil,e}
+ b.gateways[i.Key]=g
+ return func(){b.mu.Lock();if b.gateways[i.Key]==g{delete(b.gateways,i.Key)};b.mu.Unlock();g.Close()},nil
+}

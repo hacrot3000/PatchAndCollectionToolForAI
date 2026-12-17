@@ -112,3 +112,24 @@ func clientForProcess(p ProcessIdentity,expected v2.ExpectedIdentity,guard v2.Ru
  if p.Network!=(netns.Ref{}){u,e:=url.Parse(p.Endpoint);if e!=nil||u.Hostname()!="127.0.0.1"{return nil,ErrBoundary};port,e:=strconv.ParseUint(u.Port(),10,16);if e!=nil{return nil,ErrBoundary};return v2.NewNamespaceClient(p.Network,uint16(port),expected,guard)}
  return v2.NewClient(p.Endpoint,expected,guard)
 }
+
+// ReadyRuntimeRestorer is an explicit host startup operation, never invoked
+// by Ensure, Lookup or an HTTP conversation read. It must not spawn a process,
+// rotate credentials, or replay a native/provider request.
+type ReadyRuntimeRestorer interface {
+ RestoreReady(context.Context,LaunchIntent,Layout,ProcessIdentity)(func(),error)
+}
+
+// RestoreReadyRuntime must run under the host's exclusive startup ownership,
+// after restoring run reservations and before accepting requests. Only a
+// previously recorded ready identity is eligible; a pending launch stays
+// unresolved. Rollback closes only the gateway opened by this restoration.
+func(s *Supervisor) RestoreReadyRuntime(ctx context.Context,scope agentengine.Scope)(Runtime,error){
+ l,a,e:=s.admission(ctx,scope);if e!=nil{return Runtime{},e}
+ record,e:=s.Journal.Lookup(scope);if e!=nil||record.Process==nil{return Runtime{},ErrLaunchUnknown}
+ i:=record.Intent;if i.RuntimeID!=a.RuntimeID||i.Generation!=a.Generation||i.Version!=s.Version||i.BinarySHA256!=s.Digest{return Runtime{},ErrBoundary}
+ restorer,ok:=s.Driver.(ReadyRuntimeRestorer);if !ok{return Runtime{},agentengine.ErrUnsupported}
+ rollback,e:=restorer.RestoreReady(ctx,i,l,*record.Process);if e!=nil||rollback==nil{return Runtime{},ErrLaunchUnknown}
+ r,e:=s.connect(ctx,i,l,*record.Process);if e!=nil{rollback();return Runtime{},e}
+ return r,nil
+}

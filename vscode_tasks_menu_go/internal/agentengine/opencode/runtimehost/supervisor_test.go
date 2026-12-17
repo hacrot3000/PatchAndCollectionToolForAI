@@ -30,3 +30,24 @@ func(d *driverFixture)Stop(context.Context,LaunchIntent,Layout,ProcessIdentity)e
 func supervisorFixture(t *testing.T)(*Supervisor,*driverFixture,*hostFixture,agentengine.Scope){t.Helper();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)};journal:=t.TempDir();if e:=os.Chmod(journal,0700);e!=nil{t.Fatal(e)};j,e:=NewLaunchJournal(journal);if e!=nil{t.Fatal(e)};bin:=filepath.Join(t.TempDir(),"fake-opencode");if e=os.WriteFile(bin,[]byte("fake"),0700);e!=nil{t.Fatal(e)};digest,e:=VerifyExecutable(bin,"");if e!=nil{t.Fatal(e)};server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){if r.Header.Get("Authorization")!="Basic synthetic"||r.URL.Path!="/api/info"{t.Error("unexpected call");w.WriteHeader(401);return};w.Header().Set("Content-Type","application/json");fmt.Fprint(w,`{"version":"2.5.1","pid":42,"paths":{"data":"/fake"}}`)}));t.Cleanup(server.Close);d:=&driverFixture{endpoint:server.URL};h:=&hostFixture{admission:agentengine.RuntimeAdmission{RuntimeID:"r",Generation:1,IsolationVerified:true,EgressVerified:true}};s:=&Supervisor{Journal:j,Root:root,Binary:bin,Version:"2.5.1",Digest:digest,Policy:h,Workspaces:h,Credentials:h,Driver:d};return s,d,h,fixtureScope(t.TempDir())}
 func TestSupervisorLostStartReconcilesWithoutDuplicate(t *testing.T){s,d,h,scope:=supervisorFixture(t);d.failStart=true;ctx:=context.Background();if _,e:=s.Ensure(ctx,scope);!errors.Is(e,ErrLaunchUnknown){t.Fatal(e)};if _,e:=s.Lookup(ctx,scope);!errors.Is(e,ErrLaunchUnknown){t.Fatal(e)};r,e:=s.Ensure(ctx,scope);if e!=nil||r.Process.PID!=42{t.Fatal(r,e)};if d.start.Load()!=1||h.provision.Load()!=1{t.Fatal("duplicate side effect")};r,e=s.Lookup(ctx,scope);if e!=nil||r.Client==nil{t.Fatal(r,e)};d.wrongIdentity=true;if e=s.Stop(ctx,scope);e==nil||d.stop.Load()!=0{t.Fatal("stopped unverified process",e)};d.wrongIdentity=false;if e=s.Stop(ctx,scope);e!=nil||d.stop.Load()!=1{t.Fatal(e)} }
 func TestSupervisorConcurrentAdmissionAndRevocation(t *testing.T){s,d,h,scope:=supervisorFixture(t);ctx:=context.Background();var wg sync.WaitGroup;for i:=0;i<12;i++{wg.Add(1);go func(){defer wg.Done();_,e:=s.Ensure(ctx,scope);if e!=nil&&!errors.Is(e,ErrLaunchUnknown){t.Error(e)}}()};wg.Wait();if d.start.Load()!=1||h.provision.Load()!=1{t.Fatal("duplicate start")};h.admission.EgressVerified=false;if _,e:=s.Lookup(ctx,scope);!errors.Is(e,ErrBoundary){t.Fatal(e)};if _,e:=s.Ensure(ctx,scope);!errors.Is(e,ErrBoundary){t.Fatal(e)}}
+
+type restoreFixture struct{*driverFixture; restored,rolledBack atomic.Int32; reject bool}
+func(d *restoreFixture)RestoreReady(_ context.Context,_ LaunchIntent,_ Layout,p ProcessIdentity)(func(),error){
+ if p!=d.p{return nil,ErrBoundary};d.restored.Add(1)
+ if d.reject{return nil,ErrBoundary};return func(){d.rolledBack.Add(1)},nil
+}
+func TestSupervisorExplicitReadyRestoreNeverStartsOrProvisions(t *testing.T){
+ s,d,h,scope:=supervisorFixture(t);ctx:=context.Background();f:=&restoreFixture{driverFixture:d};s.Driver=f
+ if _,e:=s.RestoreReadyRuntime(ctx,scope);!errors.Is(e,ErrLaunchUnknown)||f.restored.Load()!=0||d.start.Load()!=0{t.Fatal(e)}
+ if _,e:=s.Ensure(ctx,scope);e!=nil{t.Fatal(e)}
+ if _,e:=s.Lookup(ctx,scope);e!=nil||f.restored.Load()!=0{t.Fatal(e)}
+ if _,e:=s.RestoreReadyRuntime(ctx,scope);e!=nil||f.restored.Load()!=1||h.provision.Load()!=1||d.start.Load()!=1{t.Fatal(e)}
+ d.wrongIdentity=true;if _,e:=s.RestoreReadyRuntime(ctx,scope);e==nil||f.rolledBack.Load()!=1{t.Fatal(e)}
+ d.wrongIdentity=false;h.admission.EgressVerified=false
+ if _,e:=s.RestoreReadyRuntime(ctx,scope);e==nil||f.restored.Load()!=2{t.Fatal(e)}
+}
+func TestSupervisorPendingLaunchNotEligibleForGatewayRestore(t *testing.T){
+ s,d,_,scope:=supervisorFixture(t);ctx:=context.Background();f:=&restoreFixture{driverFixture:d};s.Driver=f;d.failStart=true
+ if _,e:=s.Ensure(ctx,scope);!errors.Is(e,ErrLaunchUnknown){t.Fatal(e)}
+ if _,e:=s.RestoreReadyRuntime(ctx,scope);!errors.Is(e,ErrLaunchUnknown)||f.restored.Load()!=0||d.start.Load()!=1{t.Fatal(e)}
+}

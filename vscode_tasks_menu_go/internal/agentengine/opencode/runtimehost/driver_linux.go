@@ -160,3 +160,28 @@ func(d *LinuxDriver) PrepareReserved(ctx context.Context,scope agentengine.Scope
  if p,ok:=d.Boundary.(ReservedLaunchPreparer);ok{return p.PrepareReserved(ctx,scope,a,i,l,binary)}
  return nil
 }
+
+// GatewayRestorer restores only the previously provisioned gateway. The
+// caller already verified the exact process and containment independently.
+type GatewayRestorer interface {
+ RestoreGateway(context.Context,LaunchIntent,Layout,LaunchPlan,ProcessIdentity,ProcessEvidence)(func(),error)
+}
+
+func(d *LinuxDriver) RestoreReady(ctx context.Context,i LaunchIntent,l Layout,identity ProcessIdentity)(func(),error){
+ if ctx==nil||ctx.Err()!=nil||!validProcess(i,identity){return nil,ErrBoundary}
+ p,digest,e:=d.plan(ctx,i,l);if e!=nil||p.RootFS==nil||!p.Network.Valid()||identity.Network!=p.Network||identity.Endpoint!=endpoint(p){return nil,ErrBoundary}
+ var receipt driverReceipt;if e=d.Private.read(i.Key+".driver-process.json",&receipt);e!=nil||receipt.Intent!=i||receipt.Process!=identity{return nil,ErrBoundary}
+ if _,e=d.secret(i,digest);e!=nil{return nil,e}
+ pin,e:=PinProcess(identity,p.UID);if e!=nil{return nil,e};defer pin.Close()
+ if pin.Evidence.NetNS!=p.Network.Marker()||netns.Verify(ctx,p.Network)!=nil{return nil,ErrBoundary}
+ if e=d.Identities.VerifyLayoutIdentity(i,l,p.UID,p.GID);e!=nil{return nil,e}
+ if e=d.inspectRootFS(i,p,identity,pin.Evidence);e!=nil{return nil,e}
+ if e=d.inspectCgroup(i,pin.Evidence);e!=nil{return nil,e}
+ restore,ok:=d.Boundary.(GatewayRestorer);if !ok{return nil,agentengine.ErrUnsupported}
+ rollback,e:=restore.RestoreGateway(ctx,i,l,p,identity,pin.Evidence);if e!=nil||rollback==nil{return nil,ErrBoundary}
+ // A restored listener is not enough: verify native authentication and
+ // exact native identity again. Close only the new listener on failure.
+ guard,expected,e:=d.Verify(ctx,i,l,identity)
+ if e==nil{var c *v2.Client;c,e=clientForProcess(identity,expected,guard);if e==nil{e=c.VerifyAuthentication(ctx);if e==nil{e=c.Probe(ctx)}}}
+ if e!=nil{rollback();return nil,ErrBoundary};return rollback,nil
+}
