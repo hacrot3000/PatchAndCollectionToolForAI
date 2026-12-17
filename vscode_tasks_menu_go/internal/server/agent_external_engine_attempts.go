@@ -34,6 +34,15 @@ func validateExternalAttempts(state externalRunLedger)error{
 func(g *ExternalRunGate) hasProviderAttempt(key string)bool{for _,a:=range g.attempts{if a.RunKey==key{return true}};return false}
 func(g *ExternalRunGate) unresolvedProviderAttempt(key string)bool{for _,a:=range g.attempts{if a.RunKey==key&&a.State=="sending"{return true}};return false}
 
+// Caller holds the gate mutex. A sending record without a live request
+// is ambiguous, not a retry candidate. All sending records are orphaned
+// after restart, because no old transport lease can be restored.
+func(g *ExternalRunGate) orphanedProviderAttempts(key string,h *externalRunHold)int{
+ n:=0
+ for id,a:=range g.attempts{if a.RunKey==key&&a.State=="sending"&&(h==nil||!h.activeAttempts[id]){n++}}
+ return n
+}
+
 // Sending is durable before RoundTrip. Never replay or infer rejection
 // from timeout, disconnect or native idle.
 func(g *ExternalRunGate) beginProviderAttempt(ctx context.Context,grant egress.Grant,digest string)(func(egress.AttemptOutcome)error,error){
@@ -42,10 +51,15 @@ func(g *ExternalRunGate) beginProviderAttempt(ctx context.Context,grant egress.G
  lease,_:=ctx.Value(externalEgressContextKey{}).(*externalEgressLease)
  var random [16]byte;if _,e:=rand.Read(random[:]);e!=nil{return nil,egress.ErrDenied};id:=hex.EncodeToString(random[:])
  g.mu.Lock()
- if g.poisoned||g.closed||!lease.active||g.holds[lease.key]!=lease.hold||lease.hold.settling||len(g.attempts)>=maxExternalProviderAttempts{g.mu.Unlock();return nil,egress.ErrDenied}
+ if g.poisoned||g.closed||!lease.active||g.holds[lease.key]!=lease.hold||lease.hold.settling||g.orphanedProviderAttempts(lease.key,lease.hold)>0||len(g.attempts)>=maxExternalProviderAttempts{g.mu.Unlock();return nil,egress.ErrDenied}
  if _,exists:=g.attempts[id];exists{g.mu.Unlock();return nil,egress.ErrDenied}
  if lease.attemptStarted{g.mu.Unlock();return nil,egress.ErrDenied}
- lease.attemptStarted=true
+ // Independent simultaneous requests are allowed, but identical unresolved
+ // payloads must not be dispatched twice while the first is in flight.
+ for _,prior:=range g.attempts{if prior.RunKey==lease.key&&prior.State=="sending"&&prior.PayloadSHA256==digest{g.mu.Unlock();return nil,egress.ErrDenied}}
+ lease.attemptStarted=true;lease.attemptID=id
+ if lease.hold.activeAttempts==nil{lease.hold.activeAttempts=map[string]bool{}}
+ lease.hold.activeAttempts[id]=true
  a:=externalProviderAttempt{RunKey:lease.key,PayloadSHA256:digest,State:"sending"};g.attempts[id]=a
  if e:=g.persist();e!=nil{g.poisoned=true;g.mu.Unlock();return nil,operation.ErrStorage};g.mu.Unlock()
  return func(outcome egress.AttemptOutcome)error{

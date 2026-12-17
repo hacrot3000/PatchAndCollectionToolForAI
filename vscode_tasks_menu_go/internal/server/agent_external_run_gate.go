@@ -36,7 +36,7 @@ type externalRunRecord struct {
  Evidence string
 }
 type externalRunLedger struct{Version int; Records map[string]externalRunRecord; Attempts map[string]externalProviderAttempt}
-type externalRunHold struct{release func(); inflight,settling,egressSeen bool; egressActive int}
+type externalRunHold struct{release func(); inflight,settling,egressSeen bool; egressActive int; activeAttempts map[string]bool}
 
 // ExternalRunGate reuses the actual Native global admission and workspace
 // exclusion functions. No new worker pool or agent loop. Construct/recover
@@ -189,7 +189,7 @@ func(g *ExternalRunGate) ActiveRun(ctx context.Context,ref agentengine.SessionRe
  var view *agentengine.PrimaryRunView
  for key,r:=range g.records{
   if r.Settled||r.Ref!=ref{continue};hold:=g.holds[key];if view!=nil||hold==nil{return nil,operation.ErrStorage}
-  view=&agentengine.PrimaryRunView{MessageID:r.MessageID,Certainty:r.Receipt.Certainty,Submitting:hold.inflight}
+  view=&agentengine.PrimaryRunView{MessageID:r.MessageID,Certainty:r.Receipt.Certainty,Submitting:hold.inflight,UnresolvedProviderAttempts:g.orphanedProviderAttempts(key,hold)}
  }
  return view,nil
 }
@@ -252,7 +252,7 @@ func(g *ExternalRunGate) providerRunRef(ctx context.Context,grant egress.Grant)(
 }
 
 type externalEgressContextKey struct{}
-type externalEgressLease struct{gate *ExternalRunGate; key string; hold *externalRunHold; ref agentengine.SessionRef; grant egress.Grant; active,attemptStarted bool}
+type externalEgressLease struct{gate *ExternalRunGate; key string; hold *externalRunHold; ref agentengine.SessionRef; grant egress.Grant; active,attemptStarted bool; attemptID string}
 
 // beginProviderRequest pins the exact durable reservation for the request
 // lifetime. No new request may enter while terminal proof is in progress.
@@ -264,14 +264,14 @@ func(g *ExternalRunGate) beginProviderRequest(ctx context.Context,grant egress.G
  for key,r:=range g.records{
   if r.Settled||r.Ref.Scope!=grant.Scope||r.Ref.RuntimeID!=grant.RuntimeID||r.Ref.RuntimeGeneration!=grant.RuntimeGeneration{continue}
   h:=g.holds[key]
-  if lease!=nil||h==nil||h.settling||h.egressActive>=32||r.Ref.Engine!=agentengine.OpenCodeEngine{return nil,nil,egress.ErrDenied}
+  if lease!=nil||h==nil||h.settling||h.egressActive>=32||g.orphanedProviderAttempts(key,h)>0||r.Ref.Engine!=agentengine.OpenCodeEngine{return nil,nil,egress.ErrDenied}
   lease=&externalEgressLease{gate:g,key:key,hold:h,ref:r.Ref,grant:grant,active:true}
  }
  if lease==nil{return nil,nil,egress.ErrDenied}
  lease.hold.egressActive++;lease.hold.egressSeen=true
  return context.WithValue(ctx,externalEgressContextKey{},lease),func(){
   g.mu.Lock();defer g.mu.Unlock()
-  if lease.active{lease.active=false;lease.hold.egressActive--}
+  if lease.active{lease.active=false;lease.hold.egressActive--;if lease.attemptID!=""{delete(lease.hold.activeAttempts,lease.attemptID)}}
  },nil
 }
 func(g *ExternalRunGate) pinnedProviderRef(ctx context.Context,grant egress.Grant)(agentengine.SessionRef,error){

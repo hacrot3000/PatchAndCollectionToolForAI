@@ -73,7 +73,7 @@ function open({app,nativeCreate}){
  }
  function render(result){
   if(closed||!result?.snapshot)return;const snap=result.snapshot;
-  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+(activeRun?' · Primary run '+activeRun.certainty+' (slot held)':'');
+  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+(activeRun?' · Primary run '+activeRun.certainty+' (slot held)':'')+(activeRun?.unresolved_provider_attempts>0?' · Provider outcome unknown ('+activeRun.unresolved_provider_attempts+'); reconciliation required, do not resend':'');
   transcript.replaceChildren();for(const message of (Array.isArray(snap.Messages)?snap.Messages:[])){const line=el('p',String(message.Role||'')+' · '+String(message.Kind||'')+'\n'+String(message.Text||''));transcript.append(line);}
   interactions.replaceChildren();for(const item of (Array.isArray(snap.Pending)?snap.Pending:[])){
    const card=el('section');card.append(el('strong',String(item.Title||item.Kind||'Pending interaction')));

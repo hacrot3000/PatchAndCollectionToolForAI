@@ -62,6 +62,7 @@ type PrimaryRunView struct {
  MessageID string `json:"message_id"`
  Certainty Certainty `json:"certainty"`
  Submitting bool `json:"submitting"`
+ UnresolvedProviderAttempts int `json:"unresolved_provider_attempts"`
 }
 type PrimaryRunInspector interface {
  ActiveRun(context.Context,SessionRef)(*PrimaryRunView,error)
