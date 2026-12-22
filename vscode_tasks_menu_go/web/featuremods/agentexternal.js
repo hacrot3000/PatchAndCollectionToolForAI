@@ -13,6 +13,7 @@ function createClient(jsonFetch){
   savePreference:engine=>call(prefix+'preference','PUT',{engine}),
   create:(id,engine,title)=>{if(!engine||engine===NATIVE)throw new Error('Explicit external engine required');return call(route(id),'POST',{engine,title});},
   snapshot:id=>call(route(id)),
+  exportProjection:id=>call(route(id)+'/export'),
   run:id=>call(route(id)+'/run'),
   reconcile:(id,message_id)=>call(route(id)+'/reconcile','POST',{message_id}),
   capabilities:id=>call(route(id)+'/capabilities'),
@@ -81,6 +82,14 @@ function open({app,nativeCreate}){
  const stop=button('Request interrupt',async()=>{await client.interrupt(controller.active());notice.textContent='Interrupt requested. Refresh to verify native state.';});
  const inspect=button('Inspect state',async()=>{const result=await controller.inspect();if(result)render(result);if(controller.uncertain())notice.textContent='Submission or creation remains unresolved. Inspect native state; do not resend.';});
  const reconcile=button('Reconcile submission',async()=>{await controller.reconcile();attachmentDrafts.delete(controller.active());prompt.value='';notice.textContent='Native message admission verified. This does not prove completion.';await refresh();});
+ const exportProjection=button('Export text projection',async()=>{
+  const id=controller.active();if(!id)throw new Error('No conversation');
+  const result=await client.exportProjection(id);
+  if(closed||controller.active()!==id||result?.conversation_id!==id||result?.format!=='taskdeck.external.projection.v1'||result?.coverage!=='bounded_text_projection_not_canonical_history')throw new Error('Export target changed');
+  const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));
+  try{const link=el('a');link.href=url;link.download=id+'-projection.json';document.body.append(link);try{link.click();}finally{link.remove();}}finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  notice.textContent='Exported the bounded text projection, not the complete native context or workflow evidence.';
+ });
  const close=button('Close',()=>dialog.close());
  function update(){
   if(closed)return;
@@ -96,6 +105,7 @@ function open({app,nativeCreate}){
    const line=row();line.append(el('span',item.name),button('Remove',()=>{if(controller.busy()||controller.uncertain()||attachmentPicking)return;attachmentDrafts.set(controller.active(),staged().filter(x=>x.ref.ID!==item.ref.ID));}));
    attachmentList.append(line);
   }
+  exportProjection.disabled=!controller.active()||controller.busy();
   stop.disabled=!controller.active();reconcile.disabled=controller.busy()||controller.uncertain()?.kind!=='message';
  }
  function render(result,reviews=[]){
@@ -154,7 +164,7 @@ function open({app,nativeCreate}){
  }
  selector.onchange=update;catalog.onchange=update;
  const controls=row();controls.append(selector,save,name,create,native);
- const sessions=row();sessions.append(catalog,load,inspect,reconcile,close);
+ const sessions=row();sessions.append(catalog,load,inspect,reconcile,exportProjection,close);
  const sendRow=row();sendRow.append(attach,send,stop);
  dialog.append(title,notice,controls,sessions,status,transcript,interactions,prompt,attachmentList,sendRow);
  dialog.addEventListener('close',()=>{closed=true;if(timer!==null)clearInterval(timer);dialog.remove();});

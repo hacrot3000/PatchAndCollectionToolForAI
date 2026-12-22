@@ -31,3 +31,11 @@ test('reopened conversation restores unknown message without resending',async()=
  let sends=0;const c=createController({run:async(i)=>({id:i,run:{message_id:'old-msg',certainty:'unknown',submitting:false}}),send:async()=>{sends++;return {certainty:'accepted'};},reconcile:async(i,m)=>{assert.equal(m,'old-msg');return {certainty:'accepted'};}},()=> 'new-msg');
  c.select(id);await c.run();assert.equal(c.uncertain().message,'old-msg');await assert.rejects(c.send('new'));await c.reconcile();assert.equal(c.uncertain(),null);assert.equal(sends,0);
 });
+
+test('projection export is a read-only scoped request',async()=>{
+ const calls=[],c=createClient(async(p,o)=>{calls.push([p,o]);return {};});
+ await c.exportProjection(id);
+ assert.equal(calls.length,1);assert.equal(calls[0][0],'/api/agent/external/conversations/'+id+'/export');
+ assert.equal(calls[0][1].method,'GET');assert.equal(calls[0][1].body,undefined);
+ assert.throws(()=>c.exportProjection('../bad'));
+});
