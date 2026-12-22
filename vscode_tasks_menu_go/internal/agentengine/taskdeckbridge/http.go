@@ -98,7 +98,12 @@ func(a *API) ServeHTTP(w http.ResponseWriter,r *http.Request){
   item,e:=a.Attachments.StageAttachment(r.Context(),binding.Ref,input.Path);if e!=nil{engineFailure(w,e);return}
   write(w,201,map[string]any{"attachment":item});return
  }
- var req struct{MessageID string `json:"message_id"`;Text string `json:"text"`;Attachments []agentengine.AttachmentRef `json:"attachments"`};if !decode(w,r,&req){return};if req.MessageID==""||len(req.MessageID)>200||(strings.TrimSpace(req.Text)==""&&len(req.Attachments)==0)||len(req.Attachments)>16{fail(w,400,"invalid_message");return};receipt,e:=a.Runs.Submit(r.Context(),engine,binding.Ref,agentengine.SubmitRequest{MessageID:req.MessageID,Text:req.Text,Attachments:req.Attachments});if e!=nil{if receipt.Certainty==agentengine.Unknown{write(w,409,map[string]string{"certainty":"unknown","error":"reconciliation_required"});return};engineFailure(w,e);return};write(w,202,map[string]any{"certainty":receipt.Certainty})
+ var req struct{MessageID string `json:"message_id"`;Text string `json:"text"`;Attachments []agentengine.AttachmentRef `json:"attachments"`};if !decode(w,r,&req){return};if req.MessageID==""||len(req.MessageID)>200||(strings.TrimSpace(req.Text)==""&&len(req.Attachments)==0)||len(req.Attachments)>16{fail(w,400,"invalid_message");return};receipt,e:=a.Runs.Submit(r.Context(),engine,binding.Ref,agentengine.SubmitRequest{MessageID:req.MessageID,Text:req.Text,Attachments:req.Attachments});// Explicit NOT_ACCEPTED is a positive non-dispatch receipt. Return it
+ // successfully at the HTTP transport level so clients which throw on
+ // non-2xx status do not lose the outcome classification. Never replay.
+ if receipt.Certainty==agentengine.NotAccepted{write(w,200,map[string]string{"certainty":"not_accepted","error":"message_not_admitted"});return}
+ if e!=nil||receipt.Certainty!=agentengine.Accepted{write(w,409,map[string]string{"certainty":"unknown","error":"reconciliation_required"});return}
+ write(w,202,map[string]any{"certainty":receipt.Certainty})
  case agentengine.ActionPermission:
  if len(parts)==2&&parts[1]=="mcp-review"{
   if a.Reviews==nil{engineFailure(w,agentengine.ErrUnsupported);return}

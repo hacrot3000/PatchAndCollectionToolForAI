@@ -39,3 +39,12 @@ test('projection export is a read-only scoped request',async()=>{
  assert.equal(calls[0][1].method,'GET');assert.equal(calls[0][1].body,undefined);
  assert.throws(()=>c.exportProjection('../bad'));
 });
+
+test('definitely rejected admission retains no unknown fence and never retries automatically',async()=>{
+ let sends=0;const c=createController({send:async()=>({certainty:++sends===1?'not_accepted':'accepted'})},()=> 'msg'+sends);
+ c.select(id);
+ assert.equal((await c.send('first')).certainty,'not_accepted');
+ assert.equal(c.uncertain(),null);assert.equal(sends,1);
+ assert.equal((await c.send('second explicit input')).certainty,'accepted');
+ assert.equal(sends,2);
+});

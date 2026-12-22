@@ -40,7 +40,7 @@ function createController(client,idFactory){
    return result;
   },
   async create(engine,title){if(busy||uncertain)throw new Error('Resolve the pending request first');busy=true;const id='ext_'+idFactory();try{const result=await client.create(id,engine,title);if(result?.id!==id||result?.engine!==engine)throw new Error('Unverified creation receipt');active=id;epoch++;return result;}catch(e){uncertain={kind:'create',id,engine,title};throw e;}finally{busy=false;}},
-  async send(text,attachments=[]){if(!active||busy||uncertain||(!text.trim()&&!attachments.length))throw new Error('Message not admitted');busy=true;const id=active,message=idFactory();try{const result=await client.send(id,message,text,attachments);if(result?.certainty!=='accepted')throw new Error('Submission unresolved');return result;}catch(e){uncertain={kind:'message',id,message};throw e;}finally{busy=false;}},
+  async send(text,attachments=[]){if(!active||busy||uncertain||(!text.trim()&&!attachments.length))throw new Error('Message not admitted');busy=true;const id=active,message=idFactory();try{const result=await client.send(id,message,text,attachments);if(result?.certainty==='not_accepted')return result;if(result?.certainty!=='accepted')throw new Error('Submission unresolved');return result;}catch(e){uncertain={kind:'message',id,message};throw e;}finally{busy=false;}},
   // Inspect only. An idle snapshot is not evidence that an ambiguous message
   // was accepted or rejected; the uncertainty fence is intentionally retained.
   async inspect(){const id=uncertain?.id||active;return id?client.snapshot(id):null;},
@@ -78,7 +78,7 @@ function open({app,nativeCreate}){
    notice.textContent='File attached. Review and Send when ready.';
   }finally{attachmentPicking=false;update();}
  });
- const send=button('Send',async()=>{const text=prompt.value,id=controller.active();await controller.send(text,staged().map(x=>x.ref));attachmentDrafts.delete(id);runKnown=false;prompt.value='';update();await refresh();});
+ const send=button('Send',async()=>{const text=prompt.value,id=controller.active();const receipt=await controller.send(text,staged().map(x=>x.ref));if(receipt.certainty==='not_accepted'){notice.textContent='Message was not admitted. Draft retained; refresh state and send manually when ready.';await refresh();return;}attachmentDrafts.delete(id);runKnown=false;prompt.value='';update();await refresh();});
  const stop=button('Request interrupt',async()=>{await client.interrupt(controller.active());notice.textContent='Interrupt requested. Refresh to verify native state.';});
  const inspect=button('Inspect state',async()=>{const result=await controller.inspect();if(result)render(result);if(controller.uncertain())notice.textContent='Submission or creation remains unresolved. Inspect native state; do not resend.';});
  const reconcile=button('Reconcile submission',async()=>{await controller.reconcile();attachmentDrafts.delete(controller.active());prompt.value='';notice.textContent='Native message admission verified. This does not prove completion.';await refresh();});
