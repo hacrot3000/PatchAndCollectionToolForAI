@@ -34,13 +34,14 @@ type ExternalMCPPolicy struct{
  TaskExecution bool
  FileReads,FileTransfers bool
  DatabaseWrites bool
+ TaskReceipts bool
 }
 var _ mcpbridge.Policy=(*ExternalMCPPolicy)(nil)
 var _ ExternalCatalogPolicy=(*ExternalMCPPolicy)(nil)
 
 func externalMCPImplementedTool(name string,ssh bool)bool{
  switch name{
- case "project_info","list_tasks","list_ssh_profiles","list_database_profiles","task_status","task_logs","database_query","list_attachments","read_attachment","run_task","ssh_read_file","ssh_transfer","database_execute":return true
+ case "project_info","list_tasks","list_ssh_profiles","list_database_profiles","task_status","task_logs","database_query","list_attachments","read_attachment","run_task","ssh_read_file","ssh_transfer","database_execute","collect_specialized":return true
  case "ssh_execute":return ssh
  default:return false
  }
@@ -54,6 +55,7 @@ func externalMCPGrantPin(g ExternalMCPCapabilityGrant,ssh bool)(string,error){
   for _,id:=range ids{
    if id==""||len(id)>256||strings.TrimSpace(id)!=id||strings.ContainsAny(id,"*?[]/\\\x00\r\n")||seen[id]{return "",agentengine.ErrScope}
    if (name=="list_attachments"||name=="read_attachment")&&!validExternalAttachmentID(id){return "",agentengine.ErrScope}
+   if name=="collect_specialized"{prefix:=externalTaskReceiptCollector+":";if !strings.HasPrefix(id,prefix)||!externalCollectorRunID.MatchString(strings.TrimPrefix(id,prefix)){return "",agentengine.ErrScope}}
    if name=="run_task"{raw,_:=json.Marshal(map[string]string{"task_id":id});if _,e:=externalMCPTaskID(raw);e!=nil{return "",e}}
    seen[id]=true
   }
@@ -77,6 +79,7 @@ func(p *ExternalMCPPolicy) grant(ctx context.Context,ref agentengine.SessionRef,
  pin,e:=externalMCPGrantPin(g,p.SSHSettlement)
  if e!=nil||pin!=p.GrantPin||g.Scope!=ref.Scope||g.RuntimeID!=ref.RuntimeID||g.RuntimeGeneration!=ref.RuntimeGeneration{return none,"",agentengine.ErrScope}
  for _,tool:=range []string{"list_attachments","read_attachment"}{if _,ok:=g.Tools[tool];ok&&!p.AttachmentReads{return none,"",agentengine.ErrDisabled}}
+ if _,ok:=g.Tools["collect_specialized"];ok&&!p.TaskReceipts{return none,"",agentengine.ErrDisabled}
  if _,ok:=g.Tools["database_execute"];ok&&!p.DatabaseWrites{return none,"",agentengine.ErrDisabled}
  if _,ok:=g.Tools["run_task"];ok&&!p.TaskExecution{return none,"",agentengine.ErrDisabled}
  if _,ok:=g.Tools["ssh_read_file"];ok&&!p.FileReads{return none,"",agentengine.ErrDisabled}
@@ -115,6 +118,7 @@ func externalMCPPolicyResource(req agentengine.MCPRequest)(string,error){
  case "task_status","task_logs":return externalMCPTaskResource(req.Arguments)
  case "read_attachment":return externalMCPAttachmentID(req.Arguments)
  case "run_task":id,e:=externalMCPTaskID(req.Arguments);if e!=nil{return "",e};return strconv.Itoa(id),nil
+ case "collect_specialized":id,_,e:=externalCollectorArguments(req.Arguments);return id,e
  case "database_query":id,_,e:=externalMCPDatabaseArguments(req.Arguments);return id,e
  case "database_execute":write,e:=parseExternalDBMutation(req.Arguments);return write.ProfileID,e
  case "ssh_execute":id,_,e:=externalMCPSSHArguments(req.Arguments);return id,e

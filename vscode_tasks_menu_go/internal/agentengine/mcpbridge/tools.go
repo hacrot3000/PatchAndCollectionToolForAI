@@ -27,7 +27,7 @@ var tools=[]tool{
  {"task_logs","Read bounded logs of an authorized task run.",[]field{{"run_id",true,256}}},
  {"list_attachments","List authorized attachment references.",nil},
  {"read_attachment","Read an authorized attachment reference.",[]field{{"attachment_id",true,256}}},
- {"collect_specialized","Run a host-authorized specialized collector.",[]field{{"collector_id",true,128},{"input_ref",false,256}}},
+ {"collect_specialized","Collect an existing authenticated native Task completion receipt. Requires exact grant and owner review; no Task execution.",[]field{{"collector_id",true,128},{"input_ref",true,128}}},
 }
 const statusTool="operation_status"
 var opPattern=regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)

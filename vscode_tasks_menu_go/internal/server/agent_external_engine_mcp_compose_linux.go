@@ -34,6 +34,7 @@ type ExternalMCPComposition struct{
  FileService ExternalMCPFileService
  FileTransfers bool
  DatabaseWrites bool
+ TaskReceipts bool
  Reconciler mcpbridge.Reconciler
 }
 type ExternalMCPHost struct{
@@ -52,19 +53,22 @@ func ComposeExternalMCP(c ExternalMCPComposition)(*ExternalMCPHost,error){
  }
  journal,e:=operation.Open(dirs["mcp-operations"]);if e!=nil{return nil,e}
  receipts,e:=mcpbridge.OpenReceipts(dirs["mcp-results"]);if e!=nil{return nil,e}
- policy:=&ExternalMCPPolicy{Gate:c.Gate,Bindings:c.Bindings,Source:c.Grants,GrantPin:c.GrantPin,SSHSettlement:c.SSHSettlement!=nil,AttachmentReads:c.AttachmentReads!=nil,TaskExecution:c.TaskService!=nil,FileReads:c.FileService!=nil,FileTransfers:c.FileService!=nil&&c.FileTransfers&&c.AttachmentReads!=nil,DatabaseWrites:c.DatabaseWrites}
+ policy:=&ExternalMCPPolicy{Gate:c.Gate,Bindings:c.Bindings,Source:c.Grants,GrantPin:c.GrantPin,SSHSettlement:c.SSHSettlement!=nil,AttachmentReads:c.AttachmentReads!=nil,TaskExecution:c.TaskService!=nil,FileReads:c.FileService!=nil,FileTransfers:c.FileService!=nil&&c.FileTransfers&&c.AttachmentReads!=nil,DatabaseWrites:c.DatabaseWrites,TaskReceipts:c.TaskReceipts}
  reads:=&ExternalMCPReadBackend{Server:c.Server,Authz:c.Gate.auth,Policy:policy,Bindings:c.Bindings,AttachmentReads:c.AttachmentReads}
  resolver:=&ExternalServiceReviewResolver{Reads:reads,TaskService:c.TaskService}
  var files *ExternalMCPFileExecutor
  if c.FileService!=nil{files=&ExternalMCPFileExecutor{Reads:reads,Service:c.FileService,Transfers:c.FileTransfers&&c.AttachmentReads!=nil};resolver.Files=files}
  var writes *ExternalMCPDatabaseExecutor
  if c.DatabaseWrites{writes=&ExternalMCPDatabaseExecutor{Reads:reads};resolver.DatabaseWrites=writes}
+ var collector *ExternalMCPCollector
+ if c.TaskReceipts{collector=&ExternalMCPCollector{Reads:reads};resolver.Collector=collector}
  reviews,e:=OpenExternalMCPReviews(dirs["mcp-reviews"],c.Gate,resolver);if e!=nil{return nil,e}
  reviews.SSHSettlement=c.SSHSettlement
  reads.DatabaseReads=reviews
  if files!=nil{files.Reviews=reviews}
  if writes!=nil{writes.Reviews=reviews}
- executor:=&ExternalMCPExecutionBackend{Reads:reads,Files:files,DatabaseWrites:writes}
+ if collector!=nil{collector.Reviews=reviews}
+ executor:=&ExternalMCPExecutionBackend{Reads:reads,Files:files,DatabaseWrites:writes,Collector:collector}
  reconciler:=c.Reconciler
  if c.TaskService!=nil{executor.Tasks=&ExternalMCPTaskExecutor{Reads:reads,Reviews:reviews,Service:c.TaskService};reconciler=&externalTaskReconciler{tasks:executor.Tasks,other:c.Reconciler}}
  if c.SSHSettlement!=nil{executor.SSH=reviews}
