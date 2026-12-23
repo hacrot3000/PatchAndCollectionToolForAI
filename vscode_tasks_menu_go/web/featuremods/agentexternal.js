@@ -50,6 +50,7 @@ function createClient(jsonFetch){
 // A failed dispatch preserves the exact operation and does not retry. Only a
 // fresh explicit user action may inspect or send a different message.
 const queueStates=new Set(['queued','paused','submitting','accepted','settled','not_accepted','outcome_unknown','cancelled']);
+const retiredControlNotice=kind=>['permission','form'].includes(kind)?' · Prior '+kind+' reply outcome unknown; native turn verified terminal, old reply cannot be resent.':'';
 const durationLabel=seconds=>Number.isSafeInteger(seconds)&&seconds>=0?seconds+'s':'unknown';
 const validQueueItem=(item,message)=>item?.message_id===message&&Number.isSafeInteger(item.sequence)&&item.sequence>0&&queueStates.has(item.state);
 const validHistory=h=>h?.coverage==='settled_root_text_only'&&/^[a-f0-9]{64}$/.test(h.fingerprint)&&Array.isArray(h.rows)&&h.rows.length>0&&h.rows.every(r=>['user','assistant'].includes(r.role)&&typeof r.text==='string');
@@ -427,7 +428,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  }
  function render(result,reviews=[]){
   if(closed||!result?.snapshot)return;const snap=result.snapshot;
-  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+(activeRun?' · Primary run '+activeRun.certainty+' (slot held; wall-clock reservation: '+durationLabel(activeRun.reservation_seconds)+')':'')+(activeRun?.unresolved_provider_attempts>0?' · Provider outcome unknown ('+activeRun.unresolved_provider_attempts+'); reconciliation required, do not resend':'')+(activeRun?.progress_state?' · Observation: '+activeRun.progress_state:'')+(activeRun?.inactivity_detected_at?' · No observable progress for the configured '+activeRun.inactivity_timeout_seconds+'s interval. Queue paused; native execution may still be active. Inspect or request interrupt; do not resend.':'');
+  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+retiredControlNotice(snap.RetiredControl)+(activeRun?' · Primary run '+activeRun.certainty+' (slot held; wall-clock reservation: '+durationLabel(activeRun.reservation_seconds)+')':'')+(activeRun?.unresolved_provider_attempts>0?' · Provider outcome unknown ('+activeRun.unresolved_provider_attempts+'); reconciliation required, do not resend':'')+(activeRun?.progress_state?' · Observation: '+activeRun.progress_state:'')+(activeRun?.inactivity_detected_at?' · No observable progress for the configured '+activeRun.inactivity_timeout_seconds+'s interval. Queue paused; native execution may still be active. Inspect or request interrupt; do not resend.':'');
   transcript.replaceChildren();for(const message of (Array.isArray(snap.Messages)?snap.Messages:[])){const line=el('p',String(message.Role||'')+' · '+String(message.Kind||'')+'\n'+String(message.Text||''));transcript.append(line);}
   const nativeChildren=Array.isArray(snap.Children)?snap.Children:[];
   if(nativeChildren.length){

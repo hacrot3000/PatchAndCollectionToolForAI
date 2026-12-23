@@ -3,6 +3,7 @@ package opencode
 import (
  "context"
  "reflect"
+ "strings"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/opencode/api/v2"
@@ -38,7 +39,13 @@ func(a *Adapter) VerifyTerminal(ctx context.Context,ref agentengine.SessionRef,m
  mid,e:=operation.Digest([]string{ref.ExternalID,messageID});if e!=nil{return "",e};mid="msg_"+mid
  if receipt.ExternalMessageID!=mid{return "",agentengine.ErrScope}
  stored,e:=a.Operations.Lookup(ref.Scope,ref.ConversationID,"message:"+messageID);if e!=nil||stored.Kind!="session.submit"||stored.Receipt!=receipt{return "",operation.ErrUnknown}
- if _,pending,e:=a.Operations.Pending(ref.Scope,ref.ConversationID);e!=nil||pending{return "",operation.ErrUnknown}
+ pendingRecord,pending,e:=a.Operations.Pending(ref.Scope,ref.ConversationID);if e!=nil{return "",operation.ErrUnknown}
+ // Only a response to a permission/form may become irrelevant after a
+ // positive terminal seal. Unknown submit/selection/create stays fenced.
+ if pending{
+  if !((pendingRecord.Kind=="session.permission"&&strings.HasPrefix(pendingRecord.ID,"permission:"))||(pendingRecord.Kind=="session.form"&&strings.HasPrefix(pendingRecord.ID,"form:"))){return "",operation.ErrUnknown}
+  if _,ok:=a.Terminal.(TerminalSealVerifier);!ok{return "",operation.ErrUnknown}
+ }
  observe:=func()([]v2.TerminalWitness,error){
   if e:=r.Client.CheckRootSession(ctx,ref.ExternalID,loc);e!=nil{return nil,e}
   root,e:=r.Client.TerminalTurn(ctx,ref.ExternalID,mid,loc);if e!=nil{return nil,e}
@@ -61,9 +68,11 @@ func(a *Adapter) VerifyTerminal(ctx context.Context,ref agentengine.SessionRef,m
  before,e:=observe();if e!=nil{return "",e}
  sealed,e:=a.Terminal.SealEffects(ctx,ref,messageID,before);if e!=nil||sealed==""||len(sealed)>512{return "",operation.ErrUnknown}
  after,e:=observe();if e!=nil||!reflect.DeepEqual(before,after){return "",operation.ErrUnknown}
- if _,pending,e:=a.Operations.Pending(ref.Scope,ref.ConversationID);e!=nil||pending{return "",operation.ErrUnknown}
+ current,stillPending,e:=a.Operations.Pending(ref.Scope,ref.ConversationID);if e!=nil||stillPending!=pending||(pending&&current!=pendingRecord){return "",operation.ErrUnknown}
  if e=a.authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID);e!=nil{return "",e}
  if verifier,ok:=a.Terminal.(TerminalSealVerifier);ok{if e=verifier.VerifySeal(ctx,ref,messageID,after,sealed);e!=nil{return "",operation.ErrUnknown}}
  digest,e:=operation.Digest(struct{Ref agentengine.SessionRef;MessageID,Seal string;Witnesses []v2.TerminalWitness}{ref,messageID,sealed,after});if e!=nil{return "",e}
- return "native-terminal:"+digest,nil
+ evidence:="native-terminal:"+digest
+ if pending{if e=a.authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID);e!=nil{return "",e};if e=a.Operations.RetireTerminalInteraction(ctx,ref.Scope,ref.ConversationID,"message:"+messageID,pendingRecord,evidence);e!=nil{return "",e}}
+ return evidence,nil
 }

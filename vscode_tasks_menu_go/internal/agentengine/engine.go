@@ -52,7 +52,7 @@ type Cursor string
 type Projection struct { ID, ParentID, Role, Kind, Text, Status string }
 type Interaction struct { ID, SessionID, Kind, Title string; Fingerprint string; Resources []string; Fields []FormField; Unsupported bool }
 type ChildSession struct { ID, ParentID string; Status Status }
-type Snapshot struct { Status Status; Messages []Projection; Pending []Interaction; Children []ChildSession; Cursor Cursor }
+type Snapshot struct { Status Status; Messages []Projection; Pending []Interaction; Children []ChildSession; Cursor Cursor; RetiredControl string `json:",omitempty"` }
 type Event struct { Kind, SessionID string; Cursor Cursor; Projection *Projection }
 type EventSubscription struct { Events <-chan Event; Errors <-chan error; Close func() }
 type EngineError struct { Category string; Retryable bool; Certainty Certainty; SafeDetail string }
