@@ -34,6 +34,9 @@ type externalRunRecord struct {
  Receipt agentengine.SubmitReceipt
  Settled bool
  Evidence string
+ // Host wall-clock accounting only; legacy records have unknown times.
+ ReservedAt int64 `json:",omitempty"`
+ SettledAt int64 `json:",omitempty"`
  // Positive observation of prolonged inactivity, not terminal proof.
  InactivityDetectedAt int64 `json:",omitempty"`
 }
@@ -67,7 +70,12 @@ var _ agentengine.RunDispatcher=(*ExternalRunGate)(nil)
 func externalRunKey(ref agentengine.SessionRef,id string)(string,error){
  return operation.Digest(struct{Scope agentengine.Scope; Conversation,Message string}{ref.Scope,ref.ConversationID,id})
 }
+// Unknown legacy, absent endpoints or reversed wall-clock observations are
+// never represented as zero elapsed time. These values do not drive admission.
+func externalElapsedSeconds(start,end int64)*int64{if start<=0||end<start{return nil};v:=end-start;return &v}
+func externalEndTime(start int64)int64{now:=time.Now().Unix();if externalElapsedSeconds(start,now)==nil{return 0};return now}
 func validExternalRun(r externalRunRecord)bool{
+ if r.ReservedAt<0||r.SettledAt<0||(r.SettledAt!=0&&(!r.Settled||externalElapsedSeconds(r.ReservedAt,r.SettledAt)==nil)){return false}
  if r.InactivityDetectedAt<0||(r.InactivityDetectedAt!=0&&r.Receipt.Certainty!=agentengine.Accepted){return false}
  if r.Ref.Engine==""||r.Ref.Engine==agentengine.NativeEngine||r.Ref.Validate(r.Ref.Scope,r.Ref.Engine)!=nil||r.Ref.ConversationID==""||r.MessageID==""||len(r.MessageID)>200||len(r.Digest)!=64||len(r.Evidence)>1024||len(r.Receipt.ExternalMessageID)>256||len(r.Receipt.Correlation)>256{return false}
  switch r.Receipt.Certainty{case agentengine.Unknown:return !r.Settled&&r.Receipt.ExternalMessageID==""&&r.Evidence==""
@@ -144,7 +152,7 @@ func(g *ExternalRunGate) submit(ctx context.Context,engine agentengine.Engine,re
  // conversations. Existing leases also exclude Native Agent execution.
  release,e:=acquireExternalPrimary(ctx,ref.Scope.WorkspaceRoot);if e!=nil{g.mu.Unlock();return rejected,e}
  hold:=&externalRunHold{release:release,inflight:true}
- r:=externalRunRecord{Ref:ref,MessageID:req.MessageID,Digest:digest,Receipt:unknown}
+ r:=externalRunRecord{Ref:ref,MessageID:req.MessageID,Digest:digest,Receipt:unknown,ReservedAt:time.Now().Unix()}
  g.records[key]=r;g.holds[key]=hold
  // A queued payload is consumed in the SAME durable transaction as the
  // unknown admission receipt. A restarted host can never resend it.
@@ -159,6 +167,7 @@ func(g *ExternalRunGate) submit(ctx context.Context,engine agentengine.Engine,re
  g.mu.Lock();defer g.mu.Unlock()
  r.Receipt=receipt;r.Settled=receipt.Certainty==agentengine.NotAccepted
  if !validExternalRun(r)||(r.Settled&&(hold.egressSeen||g.hasMCPEffect(key))){r.Receipt=unknown;r.Settled=false;dispatchErr=operation.ErrUnknown}
+ if r.Settled{r.SettledAt=externalEndTime(r.ReservedAt)}
  g.records[key]=r
  // Restore only after a positive no-admission receipt with no observed
  // side effect. The unknown crash window still has no replayable payload.
@@ -204,7 +213,7 @@ func(g *ExternalRunGate) Settle(ctx context.Context,ref agentengine.SessionRef,i
  if g.poisoned||g.closed{return operation.ErrStorage}
  current,ok:=g.records[key];if !ok||current.Ref!=ref{return agentengine.ErrScope};if current.Settled{return nil}
  if current!=r||g.holds[key]!=hold||hold.inflight||hold.control||hold.egressActive!=0||(g.unresolvedProviderAttempt(key)||g.unresolvedMCPEffect(key)){return operation.ErrUnknown}
- r.Settled=true;r.Evidence=evidence;g.records[key]=r
+ r.Settled=true;r.Evidence=evidence;r.SettledAt=externalEndTime(r.ReservedAt);g.records[key]=r
  if e=g.persist();e!=nil{g.poisoned=true;return operation.ErrStorage};delete(g.holds,key);hold.release();return nil
 }
 
@@ -219,7 +228,7 @@ func(g *ExternalRunGate) ActiveRun(ctx context.Context,ref agentengine.SessionRe
  var view *agentengine.PrimaryRunView
  for key,r:=range g.records{
   if r.Settled||r.Ref!=ref{continue};hold:=g.holds[key];if view!=nil||hold==nil{return nil,operation.ErrStorage}
-  view=&agentengine.PrimaryRunView{MessageID:r.MessageID,Certainty:r.Receipt.Certainty,Submitting:hold.inflight,UnresolvedProviderAttempts:g.orphanedProviderAttempts(key,hold),InactivityDetectedAt:r.InactivityDetectedAt,InactivityTimeoutSeconds:int64(g.inactivityTimeout/time.Second),ProgressState:hold.watchdog.state}
+  view=&agentengine.PrimaryRunView{MessageID:r.MessageID,Certainty:r.Receipt.Certainty,Submitting:hold.inflight,ReservationSeconds:externalElapsedSeconds(r.ReservedAt,time.Now().Unix()),UnresolvedProviderAttempts:g.orphanedProviderAttempts(key,hold),InactivityDetectedAt:r.InactivityDetectedAt,InactivityTimeoutSeconds:int64(g.inactivityTimeout/time.Second),ProgressState:hold.watchdog.state}
   if hold.inflight{view.ProgressState="submitting"}else if r.Receipt.Certainty!=agentengine.Accepted{view.ProgressState="outcome_unknown"}else if view.ProgressState==""{view.ProgressState="unobserved"}
  }
  return view,nil

@@ -50,6 +50,7 @@ function createClient(jsonFetch){
 // A failed dispatch preserves the exact operation and does not retry. Only a
 // fresh explicit user action may inspect or send a different message.
 const queueStates=new Set(['queued','paused','submitting','accepted','settled','not_accepted','outcome_unknown','cancelled']);
+const durationLabel=seconds=>Number.isSafeInteger(seconds)&&seconds>=0?seconds+'s':'unknown';
 const validQueueItem=(item,message)=>item?.message_id===message&&Number.isSafeInteger(item.sequence)&&item.sequence>0&&queueStates.has(item.state);
 const validHistory=h=>h?.coverage==='settled_root_text_only'&&/^[a-f0-9]{64}$/.test(h.fingerprint)&&Array.isArray(h.rows)&&h.rows.length>0&&h.rows.every(r=>['user','assistant'].includes(r.role)&&typeof r.text==='string');
 const validShared=v=>/^share_[a-f0-9]{64}$/.test(v?.id)&&Number.isSafeInteger(v.revision)&&v.revision>0&&v.read_only===true&&validHistory(v.history)&&v.fingerprint===v.history.fingerprint;
@@ -405,7 +406,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
   if(pauseSupported){const control=button(queuePaused?'Resume queue':'Pause queue',async()=>{if(controller.active()!==id||queueControlBusy.has(id)||(queuePaused&&!!activeRun?.inactivity_detected_at))throw Error('Queue target changed or awaiting settlement');const next=!queuePaused;queueControlBusy.add(id);control.disabled=true;try{const r=await client.pauseQueue(id,next);if(r?.id!==id||r.paused!==next)throw Error('Queue control unresolved');}finally{queueControlBusy.delete(id);await refresh();}});control.disabled=queueControlBusy.has(id)||(queuePaused&&!!activeRun?.inactivity_detected_at);queueList.append(control);}
   for(const item of [...waiting,...rejected,...recent].sort((a,b)=>a.sequence-b.sequence)){
    const line=row(),key=id+':'+item.message_id;
-   line.append(el('span','#'+item.sequence+' · '+item.message_id+' · '+item.state));
+   line.append(el('span','#'+item.sequence+' · '+item.message_id+' · '+item.state+' · Queue wait: '+durationLabel(item.wait_seconds)+(['queued','paused','cancelled'].includes(item.state)?'':' · Reservation: '+durationLabel(item.reservation_seconds))));
    if(['queued','paused'].includes(item.state)){
     const cancel=button('Cancel queued message',async()=>{
      if(controller.active()!==id||queueCancelBusy.has(key)||!queueItems.some(x=>x.message_id===item.message_id&&['queued','paused'].includes(x.state)))throw Error('Queue target changed');
@@ -426,7 +427,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  }
  function render(result,reviews=[]){
   if(closed||!result?.snapshot)return;const snap=result.snapshot;
-  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+(activeRun?' · Primary run '+activeRun.certainty+' (slot held)':'')+(activeRun?.unresolved_provider_attempts>0?' · Provider outcome unknown ('+activeRun.unresolved_provider_attempts+'); reconciliation required, do not resend':'')+(activeRun?.progress_state?' · Observation: '+activeRun.progress_state:'')+(activeRun?.inactivity_detected_at?' · No observable progress for the configured '+activeRun.inactivity_timeout_seconds+'s interval. Queue paused; native execution may still be active. Inspect or request interrupt; do not resend.':'');
+  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+(activeRun?' · Primary run '+activeRun.certainty+' (slot held; wall-clock reservation: '+durationLabel(activeRun.reservation_seconds)+')':'')+(activeRun?.unresolved_provider_attempts>0?' · Provider outcome unknown ('+activeRun.unresolved_provider_attempts+'); reconciliation required, do not resend':'')+(activeRun?.progress_state?' · Observation: '+activeRun.progress_state:'')+(activeRun?.inactivity_detected_at?' · No observable progress for the configured '+activeRun.inactivity_timeout_seconds+'s interval. Queue paused; native execution may still be active. Inspect or request interrupt; do not resend.':'');
   transcript.replaceChildren();for(const message of (Array.isArray(snap.Messages)?snap.Messages:[])){const line=el('p',String(message.Role||'')+' · '+String(message.Kind||'')+'\n'+String(message.Text||''));transcript.append(line);}
   const nativeChildren=Array.isArray(snap.Children)?snap.Children:[];
   if(nativeChildren.length){

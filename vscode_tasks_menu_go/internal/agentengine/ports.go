@@ -62,6 +62,8 @@ type PrimaryRunView struct {
  MessageID string `json:"message_id"`
  Certainty Certainty `json:"certainty"`
  Submitting bool `json:"submitting"`
+ // Wall-clock reservation duration, not native compute time. nil is unknown.
+ ReservationSeconds *int64 `json:"reservation_seconds"`
  UnresolvedProviderAttempts int `json:"unresolved_provider_attempts"`
  // A timeout is only an inactivity observation; it never releases a lease.
  ProgressState string `json:"progress_state,omitempty"`
@@ -111,6 +113,8 @@ type QueuedMessageView struct {
  State string `json:"state"`
  RetryAvailable bool `json:"retry_available,omitempty"`
  RetriedAs string `json:"retried_as,omitempty"`
+ WaitSeconds *int64 `json:"wait_seconds"`
+ ReservationSeconds *int64 `json:"reservation_seconds"`
 }
 // RejectedQueueRetry moves a positively non-admitted fresh input into a new
 // explicit host queue entry. An unknown admission is never retryable.

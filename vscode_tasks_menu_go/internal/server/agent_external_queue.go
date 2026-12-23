@@ -24,6 +24,8 @@ type externalQueuedMessage struct {
  Sequence uint64
  Request *agentengine.SubmitRequest `json:",omitempty"`
  RetriedAs string `json:",omitempty"`
+ EnqueuedAt int64 `json:",omitempty"`
+ CancelledAt int64 `json:",omitempty"`
 }
 var _ agentengine.MessageQueue=(*ExternalRunGate)(nil)
 
@@ -42,6 +44,7 @@ func validateExternalQueue(state externalRunLedger)error{
   expected,e:=externalRunKey(q.Ref,q.MessageID)
   if e!=nil||expected!=key||q.Ref.Engine==""||q.Ref.Engine==agentengine.NativeEngine||q.Ref.Validate(q.Ref.Scope,q.Ref.Engine)!=nil||q.Ref.ConversationID==""||q.MessageID==""||len(q.MessageID)>200||len(q.Digest)!=64||q.Sequence==0||q.Sequence>state.QueueSequence||seen[q.Sequence]{return operation.ErrStorage}
   seen[q.Sequence]=true
+  if q.EnqueuedAt<0||q.CancelledAt<0||(q.CancelledAt!=0&&(q.State!=externalQueueCancelled||externalElapsedSeconds(q.EnqueuedAt,q.CancelledAt)==nil)){return operation.ErrStorage}
   r,exists:=state.Records[key]
   switch q.State{
   case externalQueueWaiting:
@@ -89,7 +92,15 @@ func(g *ExternalRunGate) queueViewLocked(key string,q externalQueuedMessage)agen
   default:state="outcome_unknown"
   }
  }
- return agentengine.QueuedMessageView{MessageID:q.MessageID,Sequence:q.Sequence,State:state,RetryAvailable:state=="not_accepted"&&q.Request!=nil,RetriedAs:q.RetriedAs}
+ var wait,reservation *int64
+ now:=time.Now().Unix()
+ switch q.State{
+ case externalQueueWaiting:wait=externalElapsedSeconds(q.EnqueuedAt,now)
+ case externalQueueCancelled:wait=externalElapsedSeconds(q.EnqueuedAt,q.CancelledAt)
+ case externalQueueDispatched:
+  r:=g.records[key];wait=externalElapsedSeconds(q.EnqueuedAt,r.ReservedAt);end:=now;if r.Settled{end=r.SettledAt};reservation=externalElapsedSeconds(r.ReservedAt,end)
+ }
+ return agentengine.QueuedMessageView{MessageID:q.MessageID,Sequence:q.Sequence,State:state,RetryAvailable:state=="not_accepted"&&q.Request!=nil,RetriedAs:q.RetriedAs,WaitSeconds:wait,ReservationSeconds:reservation}
 }
 func(g *ExternalRunGate) Enqueue(ctx context.Context,engine agentengine.Engine,ref agentengine.SessionRef,req agentengine.SubmitRequest)(agentengine.QueuedMessageView,error){
  var zero agentengine.QueuedMessageView
@@ -104,7 +115,7 @@ func(g *ExternalRunGate) Enqueue(ctx context.Context,engine agentengine.Engine,r
  pending:=g.pendingQueueLocked()
  if g.retainedQueueLocked()>=maxExternalQueuePending||len(g.queue)>=maxExternalRunRecords||len(g.records)+pending>=maxExternalRunRecords||g.queueSequence==^uint64(0){return zero,agentengine.ErrConflict}
  g.queueSequence++
- q:=externalQueuedMessage{Ref:ref,MessageID:req.MessageID,Digest:digest,State:externalQueueWaiting,Sequence:g.queueSequence,Request:&req}
+ q:=externalQueuedMessage{Ref:ref,MessageID:req.MessageID,Digest:digest,State:externalQueueWaiting,Sequence:g.queueSequence,Request:&req,EnqueuedAt:time.Now().Unix()}
  g.queue[key]=q
  if e=g.persist();e!=nil{g.poisoned=true;return zero,operation.ErrStorage}
  return g.queueViewLocked(key,q),nil
@@ -131,7 +142,7 @@ func(g *ExternalRunGate) CancelQueued(ctx context.Context,ref agentengine.Sessio
  q,ok:=g.queue[key];if !ok||q.Ref!=ref{return zero,agentengine.ErrScope}
  if q.State==externalQueueCancelled{return g.queueViewLocked(key,q),nil}
  if q.State!=externalQueueWaiting{return zero,agentengine.ErrConflict}
- q.State=externalQueueCancelled;q.Request=nil;g.queue[key]=q
+ q.State=externalQueueCancelled;q.Request=nil;q.CancelledAt=externalEndTime(q.EnqueuedAt);g.queue[key]=q
  if e=g.persist();e!=nil{g.poisoned=true;return zero,operation.ErrStorage}
  return g.queueViewLocked(key,q),nil
 }
@@ -253,7 +264,7 @@ func(g *ExternalRunGate) RetryRejected(ctx context.Context,engine agentengine.En
  if !validQueuedInput(req){return zero,agentengine.ErrScope}
  digest,e:=operation.Digest(req);if e!=nil{return zero,e}
  g.queueSequence++
- next:=externalQueuedMessage{Ref:ref,MessageID:newID,Digest:digest,State:externalQueueWaiting,Sequence:g.queueSequence,Request:&req}
+ next:=externalQueuedMessage{Ref:ref,MessageID:newID,Digest:digest,State:externalQueueWaiting,Sequence:g.queueSequence,Request:&req,EnqueuedAt:time.Now().Unix()}
  q.Request=nil;q.RetriedAs=newID;g.queue[oldKey]=q;g.queue[newKey]=next
  if e=g.persist();e!=nil{g.poisoned=true;return zero,operation.ErrStorage}
  return g.queueViewLocked(newKey,next),nil

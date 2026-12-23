@@ -107,3 +107,27 @@ func TestExternalTerminalReservationOnlyDuringSettlement(t *testing.T){
  if e=g.Settle(ctx,ref,"m");e!=nil||!proof.seen{t.Fatal(e,proof.seen)}
  if _,e=g.terminalReservation(ctx,ref,"m");e==nil{t.Fatal("sealed settled reservation")}
 }
+
+func TestExternalRunTimingReflectsHostReservationOnly(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();proof:=&gateProof{terminal:true};g,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)}
+ defer g.Close()
+ engine:=&externalGateEngine{};ref:=gateRef(t.TempDir(),"timing");req:=agentengine.SubmitRequest{MessageID:"m",Text:"fresh"}
+ key,e:=externalRunKey(ref,req.MessageID);if e!=nil{t.Fatal(e)}
+ if externalElapsedSeconds(0,100)!=nil||externalElapsedSeconds(100,99)!=nil||*externalElapsedSeconds(100,100)!=0{t.Fatal("legacy or reversed time fabricated")}
+ item,e:=g.Enqueue(ctx,engine,ref,req);if e!=nil||item.WaitSeconds==nil||item.ReservationSeconds!=nil{t.Fatal(item,e)}
+ g.mu.Lock();queued:=g.queue[key];queued.EnqueuedAt=time.Now().Unix()-60;g.queue[key]=queued;g.mu.Unlock()
+ if r,e:=g.submit(ctx,engine,ref,req,true);e!=nil||r.Certainty!=agentengine.Accepted{t.Fatal(r,e)}
+ defer g.Settle(ctx,ref,req.MessageID)
+ view,e:=g.ActiveRun(ctx,ref);if e!=nil||view==nil||view.ReservationSeconds==nil{t.Fatal(view,e)}
+ rows,e:=g.QueuedMessages(ctx,ref);if e!=nil||len(rows)!=1||rows[0].WaitSeconds==nil||*rows[0].WaitSeconds<60||rows[0].ReservationSeconds==nil{t.Fatal(rows,e)}
+ if e=g.Settle(ctx,ref,req.MessageID);e!=nil{t.Fatal(e)}
+ rows,e=g.QueuedMessages(ctx,ref);if e!=nil||len(rows)!=1||rows[0].State!="settled"||rows[0].ReservationSeconds==nil{t.Fatal(rows,e)}
+ wait,duration:=*rows[0].WaitSeconds,*rows[0].ReservationSeconds
+ if e=g.Close();e!=nil{t.Fatal(e)}
+ reopened,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)};defer reopened.Close()
+ rows,e=reopened.QueuedMessages(ctx,ref);if e!=nil||len(rows)!=1||rows[0].WaitSeconds==nil||rows[0].ReservationSeconds==nil||*rows[0].WaitSeconds!=wait||*rows[0].ReservationSeconds!=duration{t.Fatal(rows,e)}
+ sibling:=gateRef(ref.Scope.WorkspaceRoot,"sibling");if rows,e=reopened.QueuedMessages(ctx,sibling);e!=nil||len(rows)!=0{t.Fatal(rows,e)}
+ reopened.mu.Lock();record:=reopened.records[key];record.ReservedAt=0;record.SettledAt=0;reopened.records[key]=record;queued=reopened.queue[key];queued.EnqueuedAt=0;reopened.queue[key]=queued;reopened.mu.Unlock()
+ rows,e=reopened.QueuedMessages(ctx,ref);if e!=nil||len(rows)!=1||rows[0].WaitSeconds!=nil||rows[0].ReservationSeconds!=nil{t.Fatal(rows,e)}
+ if engine.calls!=1{t.Fatal("observation dispatched a message",engine.calls)}
+}

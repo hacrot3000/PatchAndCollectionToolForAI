@@ -26,13 +26,13 @@ func TestExternalRunQueueDurableFIFOAndNoReplay(t *testing.T){
  second:=agentengine.SubmitRequest{MessageID:"second",Text:"PRIVATE_SECOND"}
  third:=agentengine.SubmitRequest{MessageID:"third",Text:"PRIVATE_CANCELLED"}
  one,e:=g.Enqueue(ctx,engine,ref,first);if e!=nil||one.State!="queued"{t.Fatal(one,e)}
- if same,e:=g.Enqueue(ctx,engine,ref,first);e!=nil||same!=one{t.Fatal(same,e)}
+ if same,e:=g.Enqueue(ctx,engine,ref,first);e!=nil||!sameExternalQueuedAdmission(same,one){t.Fatal(same,e)}
  changed:=first;changed.Text="changed";if _,e=g.Enqueue(ctx,engine,ref,changed);!errors.Is(e,agentengine.ErrConflict){t.Fatal(e)}
  two,e:=g.Enqueue(ctx,engine,other,second);if e!=nil||two.Sequence<=one.Sequence{t.Fatal(two,e)}
  if _,e=g.Enqueue(ctx,engine,ref,third);e!=nil{t.Fatal(e)}
  if _,e=g.CancelQueued(ctx,other,third.MessageID);!errors.Is(e,agentengine.ErrScope){t.Fatal(e)}
  if v,e:=g.CancelQueued(ctx,ref,third.MessageID);e!=nil||v.State!="cancelled"{t.Fatal(v,e)}
- if got,e:=g.QueuedMessages(ctx,other);e!=nil||len(got)!=1||got[0]!=two{t.Fatal(got,e)}
+ if got,e:=g.QueuedMessages(ctx,other);e!=nil||len(got)!=1||!sameExternalQueuedAdmission(got[0],two){t.Fatal(got,e)}
  if _,e=g.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"bypass",Text:"new"});!errors.Is(e,errExternalRunBusy)||engine.calls!=0{t.Fatal(e,engine.calls)}
  if e=g.Close();e!=nil{t.Fatal(e)}
  g,e=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)}
@@ -150,7 +150,7 @@ func TestExternalRunQueueExplicitRetryAfterPositiveRejection(t *testing.T){
  if _,e=g.RetryRejected(ctx,engine,gateRef(ref.Scope.WorkspaceRoot,"other"),"first","new");e==nil{t.Fatal("cross-root retry")}
  if e=g.SetQueuePaused(ctx,ref,true);e!=nil{t.Fatal(e)}
  replacement,e:=g.RetryRejected(ctx,engine,ref,"first","second");if e!=nil||replacement.State!="paused"||replacement.Sequence<=items[0].Sequence{t.Fatal(replacement,e)}
- if same,e:=g.RetryRejected(ctx,engine,ref,"first","second");e!=nil||same!=replacement{t.Fatal(same,e)}
+ if same,e:=g.RetryRejected(ctx,engine,ref,"first","second");e!=nil||!sameExternalQueuedAdmission(same,replacement){t.Fatal(same,e)}
  if _,e=g.RetryRejected(ctx,engine,ref,"first","duplicate");!errors.Is(e,agentengine.ErrConflict){t.Fatal(e)}
  if _,e=g.DiscardRejected(ctx,ref,"first");!errors.Is(e,agentengine.ErrConflict){t.Fatal(e)}
  if e=g.Close();e!=nil{t.Fatal(e)}
@@ -170,4 +170,11 @@ func TestExternalRunQueueExplicitRetryAfterPositiveRejection(t *testing.T){
  if _,e=g.Reconcile(ctx,engine,ref,"ambiguous");e!=nil{t.Fatal(e)}
  if e=g.ReconcileTerminals(ctx);e!=nil{t.Fatal(e)}
  if e=g.Close();e!=nil{t.Fatal(e)}
+}
+
+// Elapsed observations may change between idempotent lookups; the stable
+// queue identity/state/lineage still must compare exactly.
+func sameExternalQueuedAdmission(a,b agentengine.QueuedMessageView)bool{
+ a.WaitSeconds=nil;a.ReservationSeconds=nil;b.WaitSeconds=nil;b.ReservationSeconds=nil
+ return a==b
 }
