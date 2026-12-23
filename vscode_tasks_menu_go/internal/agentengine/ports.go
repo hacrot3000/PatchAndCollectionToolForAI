@@ -136,3 +136,24 @@ type SelectionOptionsReader interface {
 type FreshMessageReadiness interface {
  CheckFreshMessage(context.Context,SessionRef)error
 }
+
+// SettledTextRow is inert historical display text, not native context or a
+// sequence of executable tool calls. No native IDs, attachments or grants.
+type SettledTextRow struct { Role string `json:"role"`; Text string `json:"text"` }
+type SettledText struct {
+ Coverage string `json:"coverage"`
+ Fingerprint string `json:"fingerprint"`
+ Rows []SettledTextRow `json:"rows"`
+}
+const SettledRootTextCoverage = "settled_root_text_only"
+const MaxSettledTextBytes = 256 << 10
+// Native reader receives private, positively settled native user message IDs
+// from the host reservation ledger. It must reject partial/unknown history.
+type SettledTextReader interface {
+ ReadSettledText(context.Context,SessionRef,[]string)([]SettledTextRow,error)
+}
+// Host controls the reservation fence, redaction, and fingerprint. An
+// ordinary Snapshot or idle status cannot satisfy this port.
+type SettledTextAdmission interface {
+ ReadSettledHistory(context.Context,Engine,SessionRef)(SettledText,error)
+}
