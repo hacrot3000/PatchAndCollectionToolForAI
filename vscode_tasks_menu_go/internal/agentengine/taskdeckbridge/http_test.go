@@ -57,3 +57,24 @@ func TestReadSelectionReceiptRouteNeverMutates(t *testing.T){
  }
  if engine.reads!=1||f.submits!=0{t.Fatal(engine.reads,f.submits)}
 }
+
+type creationReceiptFixture struct{*fakeEngine;checks int}
+func(f *creationReceiptFixture)ReconcileCreation(_ context.Context,s agentengine.SessionSpec)(agentengine.SessionRef,agentengine.Certainty,error){
+ f.checks++
+ if s.Title=="rejected"{return agentengine.SessionRef{},agentengine.NotAccepted,nil}
+ b,e:=f.store.Get(s.Scope,s.ConversationID);if e!=nil{return agentengine.SessionRef{},agentengine.Unknown,e}
+ return b.Ref,agentengine.Accepted,nil
+}
+func TestCreationReceiptRouteDoesNotCallCreate(t *testing.T){
+ a,f:=fixture(t);p:=ExternalPrefix+"ext_1234567890123456";receipt:=p+"/creation-receipt"
+ if w:=request(a,"POST",receipt,`{"engine":"third"}`,"owner");w.Code!=422||f.creates!=0{t.Fatal(w.Code,w.Body)}
+ registry:=agentengine.NewRegistry();engine:=&creationReceiptFixture{fakeEngine:f};if e:=registry.Register(engine);e!=nil{t.Fatal(e)};if e:=registry.Enable(engine.ID(),true);e!=nil{t.Fatal(e)};a.Registry=registry
+ if w:=request(a,"POST",receipt,`{"engine":"third"}`,"other");w.Code!=404{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"POST",receipt,`{"engine":"third","owner":"other"}`,"owner");w.Code!=400{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"POST",receipt,`{"engine":"third","title":"rejected"}`,"owner");w.Code!=200||!strings.Contains(w.Body.String(),`"certainty":"not_accepted"`){t.Fatal(w.Code,w.Body)}
+ if f.creates!=0||f.submits!=0{t.Fatal("receipt dispatched work")}
+ if w:=request(a,"POST",p,`{"engine":"third"}`,"owner");w.Code!=201{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"POST",receipt,`{"engine":"third"}`,"owner");w.Code!=200||!strings.Contains(w.Body.String(),`"certainty":"accepted"`)||strings.Contains(w.Body.String(),"private"){t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"POST",receipt,`{"engine":"third","title":"rejected"}`,"owner");w.Code!=409{t.Fatal(w.Code,w.Body)}
+ if f.creates!=1||f.submits!=0||engine.checks!=3{t.Fatal(f.creates,f.submits,engine.checks)}
+}

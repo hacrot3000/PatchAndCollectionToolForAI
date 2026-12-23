@@ -13,6 +13,7 @@ function createClient(jsonFetch){
   preference:()=>call(prefix+'preference'),
   savePreference:engine=>call(prefix+'preference','PUT',{engine}),
   create:(id,engine,title)=>{if(!engine||engine===NATIVE)throw new Error('Explicit external engine required');return call(route(id),'POST',{engine,title});},
+  creationReceipt:(id,engine,title)=>call(route(id)+'/creation-receipt','POST',{engine,title}),
   snapshot:id=>call(route(id)),
   exportProjection:id=>call(route(id)+'/export'),
   settledHistory:id=>call(route(id)+'/settled-history'),
@@ -72,6 +73,15 @@ function createController(client,idFactory){
    return result;
   },
   async create(engine,title){if(busy||uncertain)throw new Error('Resolve the pending request first');busy=true;const id='ext_'+idFactory();try{const result=await client.create(id,engine,title);if(result?.id!==id||result?.engine!==engine)throw new Error('Unverified creation receipt');active=id;epoch++;return result;}catch(e){uncertain={kind:'create',id,engine,title};throw e;}finally{busy=false;}},
+  async reconcileCreation(){
+   if(busy||uncertain?.kind!=='create')throw Error('No uncertain creation');
+   const pending=uncertain;busy=true;
+   try{const receipt=await client.creationReceipt(pending.id,pending.engine,pending.title);
+    if(receipt?.id!==pending.id||receipt.engine!==pending.engine||!['accepted','not_accepted'].includes(receipt.certainty))throw Error('Creation remains unresolved');
+    if(receipt.certainty==='accepted'){active=pending.id;epoch++;}
+    uncertain=null;return receipt.certainty;
+   }finally{busy=false;}
+  },
   async continueSettled(history,engine){
    if(!active||busy||uncertain||!validHistory(history)||!engine||engine===NATIVE)throw Error('Import not admitted');
    const source=active;busy=true;
@@ -167,7 +177,14 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  function button(label,fn){const b=el('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(()=>{if(!closed)notice.textContent='Operation unavailable or unresolved. No automatic retry was sent.';}).finally(update);return b;}
  const native=button('New Native session',async()=>{dialog.close();await nativeCreate();});
  const save=button('Save default',async()=>{const result=await client.savePreference(selector.value);notice.textContent=result.available?'Default engine saved for new conversations.':'Saved engine unavailable.';});
- const create=button('New external session',async()=>{await controller.create(selector.value,name.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;retrySupported=false;renderQueue();renderSelection(null);update();await refreshCatalog();await refresh();});
+ const creationWorkspace=String(app.taskData?.workspace||'');
+ const create=button('New external session',async()=>{if(String(app.taskData?.workspace||'')!==creationWorkspace)throw Error('Workspace changed');const pending=controller.create(selector.value,name.value);update();await pending;runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;retrySupported=false;renderQueue();renderSelection(null);update();await refreshCatalog();await refresh();});
+ const reconcileCreation=button('Verify creation receipt',async()=>{
+  if(String(app.taskData?.workspace||'')!==creationWorkspace)throw Error('Workspace changed');
+  const pending=controller.reconcileCreation();update();const certainty=await pending;
+  if(certainty==='accepted'){runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;retrySupported=false;renderQueue();renderSelection(null);update();await refreshCatalog();await refresh();notice.textContent='Exact native session verified and selected. No creation request resent.';}
+  else notice.textContent='Original creation was proven not accepted. You may explicitly create a new session.';
+ });
  const load=button('Open selected',async()=>{controller.select(catalog.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;retrySupported=false;renderQueue();renderSelection(null);update();await refresh();});
  const attach=button('Attach file',async()=>{
   const id=controller.active(),workspace=String(app.taskData?.workspace||'');
@@ -196,7 +213,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
   notice.textContent='Exact queue entry verified: '+item.state+'. No message resent.';await refresh();
  });
  const stop=button('Request interrupt',async()=>{await client.interrupt(controller.active());notice.textContent='Interrupt requested. TaskDeck queue paused; refresh to verify native terminal state.';await refresh();});
- const inspect=button('Inspect state',async()=>{const result=await controller.inspect();if(result)render(result);if(controller.uncertain())notice.textContent='External operation remains unresolved. Inspect native state; do not resend.';});
+ const inspect=button('Inspect state',async()=>{const result=await controller.inspect();if(result&&result.id===controller.active()&&controller.uncertain()?.kind!=='create')render(result);if(controller.uncertain())notice.textContent='External operation remains unresolved. Inspect native state; do not resend.';});
  const reconcile=button('Reconcile submission',async()=>{await controller.reconcile();attachmentDrafts.delete(controller.active());prompt.value='';notice.textContent='Native message admission verified. This does not prove completion.';await refresh();});
  const exportProjection=button('Export text projection',async()=>{
   const id=controller.active();if(!id)throw new Error('No conversation');
@@ -329,6 +346,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
   queueSend.disabled=!controller.active()||!queueKnown||controller.busy()||!!controller.uncertain()||attachmentPicking;
   if(queuePaused||selectionUnresolved||queueItems.some(x=>x.state==='queued'))send.disabled=true;
   if(selectionUnresolved)queueSend.disabled=true;
+  reconcileCreation.hidden=controller.uncertain()?.kind!=='create';reconcileCreation.disabled=controller.busy()||controller.uncertain()?.kind!=='create'||String(app.taskData?.workspace||'')!==creationWorkspace;
   reconcileQueue.disabled=controller.busy()||!['queue','queue_retry'].includes(controller.uncertain()?.kind);
   prompt.disabled=controller.busy()||!!controller.uncertain();
   const selectionBlocked=selectionUnresolved||!controller.active()||!runKnown||!queueKnown||!!activeRun||status.dataset.state!=='idle'||controller.busy()||!!controller.uncertain()||queueItems.some(x=>['queued','paused'].includes(x.state));
@@ -438,7 +456,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  }
  selector.onchange=update;catalog.onchange=update;
  const controls=row();controls.append(selector,save,name,create,native);
- const sessions=row();sessions.append(catalog,load,inspect,reconcile,reconcileQueue,exportProjection,reviewHistory,reviewNative,manageShare,openShared,close);
+ const sessions=row();sessions.append(catalog,load,inspect,reconcileCreation,reconcile,reconcileQueue,exportProjection,reviewHistory,reviewNative,manageShare,openShared,close);
  const sendRow=row();sendRow.append(attach,send,queueSend,stop);
  dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,historyPreview,nativeHistoryPanel,ownerSharePanel,sharedPanel,interactions,queueList,prompt,attachmentList,sendRow);
  dialog.addEventListener('close',()=>{closed=true;if(timer!==null)clearInterval(timer);dialog.remove();});

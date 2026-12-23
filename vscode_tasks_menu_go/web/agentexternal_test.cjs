@@ -199,3 +199,18 @@ test('Native source import uses exact owner source and reviewed fingerprint with
  assert.equal(calls[0][0],'/api/agent/external/conversations/native-history/'+source);assert.equal(calls[1][0],calls[0][0]+'/import');
  assert.deepEqual(JSON.parse(calls[1][1].body),{engine:'opencode',fingerprint:history.fingerprint,confirm_import:true});
 });
+
+test('creation receipt uses distinct route; never invokes create again',async()=>{
+ const calls=[],client=createClient(async(path,options)=>{calls.push([path,options]);if(calls.length===1)throw Error('lost');return {id,engine:'opencode',certainty:calls.length===2?'unknown':'accepted'};});
+ const c=createController(client,()=>id.slice(4));
+ await assert.rejects(c.create('opencode','exact title'));await assert.rejects(c.create('opencode','changed'));
+ await assert.rejects(c.reconcileCreation());assert.equal(c.uncertain().kind,'create');
+ assert.equal(await c.reconcileCreation(),'accepted');assert.equal(c.active(),id);assert.equal(c.uncertain(),null);
+ assert.equal(calls.length,3);assert.equal(calls[0][0],'/api/agent/external/conversations/'+id);
+ for(const [path,options] of calls.slice(1)){assert.equal(path,calls[0][0]+'/creation-receipt');assert.equal(options.method,'POST');assert.deepEqual(JSON.parse(options.body),{engine:'opencode',title:'exact title'});}
+});
+test('creation rejection clears only matching exact receipt and preserves previous selection',async()=>{
+ let receipts=0;const c=createController({create:async()=>{throw Error('lost')},creationReceipt:async()=>({id:++receipts===1?'wrong':id,engine:'opencode',certainty:'not_accepted'})},()=>id.slice(4));
+ const previous='ext_9999999999999999';c.select(previous);await assert.rejects(c.create('opencode','exact'));await assert.rejects(c.reconcileCreation());assert.ok(c.uncertain());
+ assert.equal(await c.reconcileCreation(),'not_accepted');assert.equal(c.active(),previous);assert.equal(c.uncertain(),null);
+});

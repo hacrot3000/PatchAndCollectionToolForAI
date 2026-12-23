@@ -100,3 +100,32 @@ func TestAdapterSelectionReceiptReadOnlyAndUnknownStaysFenced(t *testing.T){
  auth.deny.Store(true);if _,e=a.ReadSelectionReceipt(ctx,ref,"accepted");e==nil{t.Fatal("revoked scope accepted")};auth.deny.Store(false)
  state.mu.Lock();defer state.mu.Unlock();if len(state.prompts)!=0{t.Fatal("prompt replay")}
 }
+
+func TestAdapterCreationReceiptDoesNotCreateOrStart(t *testing.T){
+ a,r,auth,s,scope:=adapterFixture(t);ctx:=context.Background();spec:=agentengine.SessionSpec{Scope:scope,ConversationID:"conv",Title:"fixture"}
+ if _,certainty,e:=a.ReconcileCreation(ctx,spec);!errors.Is(e,operation.ErrUnknown)||certainty!=agentengine.Unknown{t.Fatal(certainty,e)}
+ if r.starts.Load()!=0||s.creates!=0{t.Fatal("receipt lookup dispatched creation")}
+ s.mu.Lock();s.loseCreate=true;s.hideSession=true;s.mu.Unlock()
+ if _,e:=a.CreateSession(ctx,spec);!errors.Is(e,operation.ErrUnknown){t.Fatal(e)}
+ if _,certainty,e:=a.ReconcileCreation(ctx,spec);!errors.Is(e,operation.ErrUnknown)||certainty!=agentengine.Unknown{t.Fatal(certainty,e)}
+ s.mu.Lock();s.hideSession=false;s.child=true;s.mu.Unlock()
+ if _,certainty,e:=a.ReconcileCreation(ctx,spec);!errors.Is(e,operation.ErrUnknown)||certainty!=agentengine.Unknown{t.Fatal(certainty,e)}
+ s.mu.Lock();s.child=false;s.mu.Unlock()
+ wrong:=spec;wrong.Title="different"
+ if _,_,e:=a.ReconcileCreation(ctx,wrong);!errors.Is(e,agentengine.ErrConflict){t.Fatal(e)}
+ auth.deny.Store(true);if _,_,e:=a.ReconcileCreation(ctx,spec);!errors.Is(e,agentengine.ErrScope){t.Fatal(e)};auth.deny.Store(false)
+ ref,certainty,e:=a.ReconcileCreation(ctx,spec);if e!=nil||certainty!=agentengine.Accepted{t.Fatal(ref,certainty,e)}
+ if b,e:=a.Bindings.Get(scope,"conv");e!=nil||b.Ref!=ref{t.Fatal(b,e)}
+ if again,certainty,e:=a.ReconcileCreation(ctx,spec);e!=nil||certainty!=agentengine.Accepted||again!=ref{t.Fatal(again,certainty,e)}
+ if _,_,e:=a.ReconcileCreation(ctx,wrong);!errors.Is(e,agentengine.ErrConflict){t.Fatal(e)}
+ s.mu.Lock();defer s.mu.Unlock();if r.starts.Load()!=1||s.creates!=1||len(s.prompts)!=0{t.Fatal(r.starts.Load(),s.creates,s.prompts)}
+}
+func TestAdapterCreationReceiptExplicitDurableRejection(t *testing.T){
+ a,r,_,s,scope:=adapterFixture(t);ctx:=context.Background();spec:=agentengine.SessionSpec{Scope:scope,ConversationID:"conv",Title:"fixture"}
+ nativeID,e:=operation.Digest([]string{r.r.Intent.Key,spec.ConversationID});if e!=nil{t.Fatal(e)}
+ ref:=agentengine.SessionRef{Engine:agentengine.OpenCodeEngine,ExternalID:"ses_"+nativeID,RuntimeID:r.r.Intent.RuntimeID,RuntimeGeneration:r.r.Intent.Generation,Scope:scope,ConversationID:spec.ConversationID}
+ digest,e:=operation.Digest(struct{Spec agentengine.SessionSpec; Ref agentengine.SessionRef}{spec,ref});if e!=nil{t.Fatal(e)}
+ if _,e=a.Operations.Do(ctx,scope,spec.ConversationID,"create","session.create",digest,func()(agentengine.SubmitReceipt,error){return agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted},nil});e!=nil{t.Fatal(e)}
+ got,certainty,e:=a.ReconcileCreation(ctx,spec);if e!=nil||certainty!=agentengine.NotAccepted||got!=(agentengine.SessionRef{}){t.Fatal(got,certainty,e)}
+ if r.starts.Load()!=0||s.creates!=0{t.Fatal("rejection dispatched native creation")}
+}

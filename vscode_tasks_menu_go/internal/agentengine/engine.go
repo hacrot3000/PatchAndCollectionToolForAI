@@ -73,6 +73,9 @@ type FormField struct { Key, Type, Title, Description string; Required, Custom b
 type FormAnswer struct { FormID, Fingerprint string; Answer map[string]json.RawMessage }
 type ForkSpec struct { MessageID, ConversationID string }
 type ResumeSpec struct{}
+// CreationReconciler checks the exact durable creation intent and native root.
+// It must never start a runtime, create a native session or submit a message.
+type CreationReconciler interface { ReconcileCreation(context.Context,SessionSpec)(SessionRef,Certainty,error) }
 // SubmitReconciler may only query authoritative native admission evidence.
 // It must never re-dispatch an ambiguous prompt.
 type SubmitReconciler interface { ReconcileSubmit(context.Context,SessionRef,string)(SubmitReceipt,error) }
