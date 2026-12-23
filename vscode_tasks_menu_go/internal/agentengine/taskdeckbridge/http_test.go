@@ -43,3 +43,17 @@ func TestSelectionOptionsScopedAndReadOnly(t *testing.T){
  if w:=request(a,"GET",p+"/selection","","owner");w.Code!=200||!strings.Contains(w.Body.String(),`"pending_selection":true`)||!strings.Contains(w.Body.String(),`"plan"`)||strings.Contains(w.Body.String(),"private-runtime"){t.Fatal(w.Code,w.Body)}
  if f.submits!=0||f.creates!=1{t.Fatal(f.submits,f.creates)}
 }
+
+type selectionReceiptFixture struct{*fakeEngine;reads int}
+func(f *selectionReceiptFixture)ReadSelectionReceipt(_ context.Context,ref agentengine.SessionRef,id string)(agentengine.Certainty,error){
+ if ref.Engine!=f.ID()||id!="op"{return agentengine.Unknown,agentengine.ErrScope};f.reads++;return agentengine.Unknown,nil
+}
+func TestReadSelectionReceiptRouteNeverMutates(t *testing.T){
+ a,f:=fixture(t);registry:=agentengine.NewRegistry();engine:=&selectionReceiptFixture{fakeEngine:f};if e:=registry.Register(engine);e!=nil{t.Fatal(e)};if e:=registry.Enable(engine.ID(),true);e!=nil{t.Fatal(e)};a.Registry=registry
+ p:=ExternalPrefix+"ext_1234567890123456";if w:=request(a,"POST",p,`{"engine":"third"}`,"owner");w.Code!=201{t.Fatal(w.Code,w.Body)}
+ for _,tc:=range []struct{body,owner string;code int}{{`{"operation_id":"op"}`,"other",404},{`{"operation_id":"op","agent":"injected"}`,"owner",400},{`{}`,"owner",400},{`{"operation_id":"op"}`,"owner",200}}{
+  w:=request(a,"POST",p+"/selection-receipt",tc.body,tc.owner);if w.Code!=tc.code||strings.Contains(w.Body.String(),"private-runtime"){t.Fatal(tc,w.Code,w.Body)}
+  if tc.code==200&&(!strings.Contains(w.Body.String(),`"certainty":"unknown"`)||!strings.Contains(w.Body.String(),`"operation_id":"op"`)){t.Fatal(w.Body)}
+ }
+ if engine.reads!=1||f.submits!=0{t.Fatal(engine.reads,f.submits)}
+}

@@ -121,3 +121,17 @@ test('lost retry receipt requires old-to-new lineage and keeps a no-replay fence
  await assert.rejects(c.retryRejected(old));await assert.rejects(c.reconcileQueue());
  assert.equal((await c.reconcileQueue()).message_id,'new');assert.equal(c.uncertain(),null);assert.equal(writes,1);
 });
+
+test('selection receipt inspection clears lost browser acknowledgement only with exact terminal receipt',async()=>{
+ let mutations=0,reads=0;
+ const c=createController({changeSelection:async()=>{mutations++;throw Error('lost');},selectionReceipt:async(i,o)=>({id:i,operation_id:++reads===1?'other':o,certainty:reads===2?'unknown':'accepted'})},()=> 'selection-op');
+ c.select(id);await assert.rejects(c.changeSelection({agent:'plan'}));await assert.rejects(c.inspectSelectionReceipt('wrong-op'));
+ await assert.rejects(c.inspectSelectionReceipt('selection-op'));assert.ok(c.uncertain());
+ assert.equal(await c.inspectSelectionReceipt('selection-op'),'unknown');assert.ok(c.uncertain());
+ assert.equal(await c.inspectSelectionReceipt('selection-op'),'accepted');assert.equal(c.uncertain(),null);assert.equal(mutations,1);
+});
+test('selection receipt transport is metadata-only and explicit',async()=>{
+ const calls=[],c=createClient(async(path,opts)=>{calls.push([path,opts]);return {};});
+ await c.selectionReceipt(id,'pending');
+ assert.ok(calls[0][0].endsWith('/selection-receipt'));assert.deepEqual(JSON.parse(calls[0][1].body),{operation_id:'pending'});
+});

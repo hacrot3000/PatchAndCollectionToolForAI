@@ -60,5 +60,22 @@ func(a *Adapter) SelectionOptions(ctx context.Context,ref agentengine.SessionRef
  if len(options.Models)>4096||len(options.Agents)>128{return empty,agentengine.ErrScope}
  pending,unresolved,e:=a.Operations.Pending(ref.Scope,ref.ConversationID);if e!=nil{return empty,e}
  options.PendingSelection=unresolved&&pending.Kind=="session.selection"
+ options.ReceiptSupported=true
+ if options.PendingSelection&&strings.HasPrefix(pending.ID,"selection:"){options.PendingOperationID=strings.TrimPrefix(pending.ID,"selection:")}
  if e=a.authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID);e!=nil{return empty,e};return options,nil
+}
+
+// ReadSelectionReceipt is distinct from native read-back of desired model
+// state. An already-selected model is not proof of a lost native mutation;
+// only a journal receipt written after positive native acknowledgement and
+// verification (or classified pre-dispatch rejection) settles this lookup.
+var _ agentengine.SelectionReceiptReader=(*Adapter)(nil)
+func(a *Adapter) ReadSelectionReceipt(ctx context.Context,ref agentengine.SessionRef,id string)(agentengine.Certainty,error){
+ if id==""||len(id)>200||strings.TrimSpace(id)!=id{return agentengine.Unknown,agentengine.ErrScope}
+ r,_,_,e:=a.resolve(ctx,ref,agentengine.ActionObserve);if e!=nil{return agentengine.Unknown,e}
+ if !a.selectionEnabled(ctx,ref.Scope,r){return agentengine.Unknown,agentengine.ErrUnsupported}
+ record,e:=a.Operations.Lookup(ref.Scope,ref.ConversationID,"selection:"+id);if e!=nil{return agentengine.Unknown,e}
+ if record.Kind!="session.selection"||record.ID!="selection:"+id{return agentengine.Unknown,agentengine.ErrConflict}
+ if e=a.authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID);e!=nil{return agentengine.Unknown,e}
+ return record.Receipt.Certainty,nil
 }

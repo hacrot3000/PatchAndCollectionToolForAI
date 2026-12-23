@@ -133,9 +133,17 @@ type SelectionOptions struct {
  Models []ModelRef `json:"models"`
  Agents []string `json:"agents"`
  PendingSelection bool `json:"pending_selection"`
+ PendingOperationID string `json:"pending_operation_id,omitempty"`
+ ReceiptSupported bool `json:"receipt_supported,omitempty"`
 }
 type SelectionOptionsReader interface {
  SelectionOptions(context.Context,SessionRef)(SelectionOptions,error)
+}
+
+// SelectionReceiptReader observes a durable exact control receipt without
+// calling the native mutation endpoint or inferring acceptance from state.
+type SelectionReceiptReader interface {
+ ReadSelectionReceipt(context.Context,SessionRef,string)(Certainty,error)
 }
 
 // FreshMessageReadiness optionally performs a read-only check before a host

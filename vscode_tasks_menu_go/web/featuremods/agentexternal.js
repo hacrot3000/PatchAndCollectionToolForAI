@@ -32,6 +32,7 @@ function createClient(jsonFetch){
   reconcile:(id,message_id)=>call(route(id)+'/reconcile','POST',{message_id}),
   capabilities:id=>call(route(id)+'/capabilities'),
   selectionOptions:id=>call(route(id)+'/selection'),
+  selectionReceipt:(id,operation_id)=>call(route(id)+'/selection-receipt','POST',{operation_id}),
   changeSelection:(id,operation_id,choice)=>call(route(id)+'/selection','POST',{operation_id,...choice}),
   reviews:id=>call(route(id)+'/mcp-review'),
   decideReview:(id,review,allow,confirm_result)=>call(route(id)+'/mcp-review','POST',{id:review.id,fingerprint:review.fingerprint,allow,confirm_result}),
@@ -80,6 +81,12 @@ function createController(client,idFactory){
    try{const result=await client.changeSelection(id,operation,choice);if(!['selection_accepted','selection_not_admitted'].includes(result?.status))throw Error('Selection outcome unresolved');return result;}
    catch(e){uncertain={kind:'selection',id,operation};throw e;}finally{busy=false;}
   },
+  async inspectSelectionReceipt(operation){
+   if(!active||busy||typeof operation!=='string'||!operation||operation.length>200||(uncertain&&(uncertain.kind!=='selection'||uncertain.id!==active||uncertain.operation!==operation)))throw Error('No matching selection receipt');
+   const id=active;busy=true;
+   try{const result=await client.selectionReceipt(id,operation);if(result?.id!==id||result.operation_id!==operation||!['accepted','not_accepted','unknown'].includes(result.certainty))throw Error('Unverified selection receipt');if(result.certainty!=='unknown'&&uncertain?.kind==='selection')uncertain=null;return result.certainty;}
+   finally{busy=false;}
+  },
   async enqueue(text,attachments=[]){
    if(!active||busy||uncertain||(!text.trim()&&!attachments.length))throw new Error('Message not queued');
    busy=true;const id=active,message=idFactory();
@@ -117,7 +124,7 @@ function open({app,nativeCreate}){
  let closed=false,reading=false,choices=[],timer=null,runKnown=false,activeRun=null,attachmentTypes=[],attachmentPicking=false,queueKnown=false,queueItems=[],queuePaused=false,pauseSupported=false,retrySupported=false;
  const queueList=el('div'),selectionPanel=row(),modelOptions=el('select'),agentOptions=el('select');
  modelOptions.setAttribute('aria-label','Allowed model and variant');agentOptions.setAttribute('aria-label','Allowed native agent');
- let allowedModels=[],allowedAgents=[],selectionUnresolved=false;selectionPanel.hidden=true;
+ let allowedModels=[],allowedAgents=[],selectionUnresolved=false,selectionScope='',pendingSelectionOperation='',selectionReceiptSupported=false;selectionPanel.hidden=true;
  const attachmentDrafts=new Map(),attachmentList=el('div');
  const historyPreview=el('section');historyPreview.hidden=true;let reviewedHistory=null,historyReading=false;
  const historyText=el('pre');historyText.style.cssText='max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
@@ -243,9 +250,16 @@ function open({app,nativeCreate}){
   const pending=controller.changeSelection({agent:choice});update();const result=await pending;
   notice.textContent=result.status==='selection_accepted'?'Native agent selection verified.':'Selection not admitted; no native change was sent.';await refresh();
  });
- modelOptions.onchange=update;agentOptions.onchange=update;selectionPanel.append(modelOptions,changeModel,agentOptions,changeAgent);
+ const inspectSelection=button('Inspect selection receipt',async()=>{
+  const op=controller.uncertain()?.kind==='selection'?controller.uncertain().operation:pendingSelectionOperation;if(!op||inspectSelection.disabled)throw Error('Selection receipt unavailable');
+  const pending=controller.inspectSelectionReceipt(op);update();const certainty=await pending;
+  notice.textContent=certainty==='accepted'?'Durable native selection acknowledgement verified.':certainty==='not_accepted'?'Durable pre-dispatch rejection verified; no selection was sent.':'Native selection still unresolved; no mutation was resent.';await refresh();
+ });
+ modelOptions.onchange=update;agentOptions.onchange=update;selectionPanel.append(modelOptions,changeModel,agentOptions,changeAgent,inspectSelection);
  function renderSelection(result){
-  const opts=result?.id===controller.active()?result.options:null;selectionUnresolved=opts?.pending_selection===true;
+  const scope=controller.active(),opts=result?.id===scope?result.options:null;
+  if(scope!==selectionScope){selectionScope=scope;selectionUnresolved=false;pendingSelectionOperation='';selectionReceiptSupported=false;}
+  if(opts){selectionUnresolved=opts.pending_selection===true;pendingSelectionOperation=selectionUnresolved&&typeof opts.pending_operation_id==='string'?opts.pending_operation_id:'';selectionReceiptSupported=opts.receipt_supported===true;}
   if(selectionUnresolved)notice.textContent='Native selection outcome is unresolved. New input is blocked; do not replay the selection.';
   const models=Array.isArray(opts?.models)?opts.models.filter(m=>typeof m?.Provider==='string'&&m.Provider&&typeof m?.Model==='string'&&m.Model&&typeof m?.Variant==='string'):[],agents=Array.isArray(opts?.agents)?opts.agents.filter(x=>typeof x==='string'&&x):[];
   // Preserve the user's pending choice on a read-only refresh; these are
@@ -256,7 +270,7 @@ function open({app,nativeCreate}){
   agentOptions.replaceChildren(el('option','Choose agent'));agentOptions.firstChild.value='';
   for(const a of agents){const option=el('option',a);option.value=a;agentOptions.append(option);}
   modelOptions.value=models.some(m=>JSON.stringify(m)===prevModel)?prevModel:'';agentOptions.value=agents.includes(prevAgent)?prevAgent:'';
-  selectionPanel.hidden=!models.length&&!agents.length;
+  selectionPanel.hidden=!models.length&&!agents.length&&!pendingSelectionOperation&&controller.uncertain()?.kind!=='selection';
  }
  const close=button('Close',()=>dialog.close());
  function update(){
@@ -275,6 +289,7 @@ function open({app,nativeCreate}){
   const selectionBlocked=selectionUnresolved||!controller.active()||!runKnown||!queueKnown||!!activeRun||status.dataset.state!=='idle'||controller.busy()||!!controller.uncertain()||queueItems.some(x=>['queued','paused'].includes(x.state));
   modelOptions.disabled=selectionBlocked||!allowedModels.length;agentOptions.disabled=selectionBlocked||!allowedAgents.length;
   changeModel.disabled=modelOptions.disabled||!modelOptions.value;changeAgent.disabled=agentOptions.disabled||!agentOptions.value;
+  const uncertainSelection=controller.uncertain();inspectSelection.disabled=controller.busy()||!controller.active()||(!selectionReceiptSupported&&uncertainSelection?.kind!=='selection')||(!pendingSelectionOperation&&uncertainSelection?.kind!=='selection')||(!!uncertainSelection&&uncertainSelection.kind!=='selection');
   if(attachmentPicking){create.disabled=true;load.disabled=true;send.disabled=true;}
   attachmentList.replaceChildren();
   for(const item of staged()){

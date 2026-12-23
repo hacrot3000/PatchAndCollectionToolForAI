@@ -77,3 +77,26 @@ func TestAdapterFreshMessageReadinessNeverDispatchesOrClearsUnknown(t *testing.T
  auth.deny.Store(true);if e=a.CheckFreshMessage(ctx,ref);!errors.Is(e,agentengine.ErrScope){t.Fatal(e)}
  state.mu.Lock();defer state.mu.Unlock();if state.creates!=1||len(state.prompts)!=0||rt.starts.Load()!=1{t.Fatal("readiness dispatched")}
 }
+
+type receiptSelectionPolicy struct{}
+func(receiptSelectionPolicy) VerifySelection(context.Context,agentengine.Scope,runtimehost.Runtime)error{return nil}
+func(receiptSelectionPolicy) AuthorizeSelection(context.Context,agentengine.Scope,string,agentengine.ModelRef,string)error{return nil}
+func(receiptSelectionPolicy) SelectionOptions(context.Context,agentengine.Scope,string)(agentengine.SelectionOptions,error){return agentengine.SelectionOptions{Agents:[]string{"plan"}},nil}
+func TestAdapterSelectionReceiptReadOnlyAndUnknownStaysFenced(t *testing.T){
+ a,_,auth,state,scope:=adapterFixture(t);a.Selection=receiptSelectionPolicy{};ctx:=context.Background()
+ ref,e:=a.CreateSession(ctx,agentengine.SessionSpec{Scope:scope,ConversationID:"conv"});if e!=nil{t.Fatal(e)}
+ // Existing durable receipts are the only proof; the fixture has no native
+ // mutation or selection read-back route, so any accidental call fails.
+ for _,tc:=range []struct{id string;certainty agentengine.Certainty}{{"accepted",agentengine.Accepted},{"rejected",agentengine.NotAccepted},{"unknown",agentengine.Unknown}}{
+  digest,e:=operation.Digest(agentengine.SelectionChange{OperationID:tc.id,Agent:"plan"});if e!=nil{t.Fatal(e)}
+  _,e=a.Operations.Do(ctx,scope,"conv","selection:"+tc.id,"session.selection",digest,func()(agentengine.SubmitReceipt,error){return agentengine.SubmitReceipt{Certainty:tc.certainty},nil})
+  if tc.certainty==agentengine.Unknown{if !errors.Is(e,operation.ErrUnknown){t.Fatal(e)}}else if e!=nil{t.Fatal(e)}
+  if v,e:=a.ReadSelectionReceipt(ctx,ref,tc.id);e!=nil||v!=tc.certainty{t.Fatal(v,e)}
+ }
+ options,e:=a.SelectionOptions(ctx,ref);if e!=nil||!options.PendingSelection||options.PendingOperationID!="unknown"||!options.ReceiptSupported{t.Fatal(options,e)}
+ if _,e=a.ReadSelectionReceipt(ctx,ref,"unrecorded");e==nil{t.Fatal("absence was inferred as receipt")}
+ if e=a.CheckFreshMessage(ctx,ref);!errors.Is(e,operation.ErrUnknown){t.Fatal(e)}
+ forged:=ref;forged.ExternalID="other";if _,e=a.ReadSelectionReceipt(ctx,forged,"accepted");e==nil{t.Fatal("wrong native root accepted")}
+ auth.deny.Store(true);if _,e=a.ReadSelectionReceipt(ctx,ref,"accepted");e==nil{t.Fatal("revoked scope accepted")};auth.deny.Store(false)
+ state.mu.Lock();defer state.mu.Unlock();if len(state.prompts)!=0{t.Fatal("prompt replay")}
+}
