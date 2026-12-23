@@ -65,3 +65,15 @@ func TestAdapterSSEFiltersSessionAndRequiresSnapshot(t *testing.T){a,_,_,_,scope
 func TestAdapterReconcileAcceptedWithoutReplay(t *testing.T){a,_,_,s,scope:=adapterFixture(t);ctx:=context.Background();ref,e:=a.CreateSession(ctx,agentengine.SessionSpec{Scope:scope,ConversationID:"conv"});if e!=nil{t.Fatal(e)};s.mu.Lock();s.lost=true;s.mu.Unlock();req:=agentengine.SubmitRequest{MessageID:"1",Text:"edit"};if _,e=a.Submit(ctx,ref,req);!errors.Is(e,operation.ErrUnknown){t.Fatal(e)};snap,e:=a.Snapshot(ctx,ref);if e!=nil||snap.Status!=agentengine.OutcomeUnknown{t.Fatal(snap,e)};receipt,e:=a.ReconcileSubmit(ctx,ref,"1");if e!=nil||receipt.Certainty!=agentengine.Accepted{t.Fatal(receipt,e)};if r,e:=a.Submit(ctx,ref,req);e!=nil||r!=receipt{t.Fatal(r,e)};s.mu.Lock();defer s.mu.Unlock();if len(s.prompts)!=1{t.Fatal(s.prompts)}}
 
 func TestAdapterRecoverLostCreateWithoutReplay(t *testing.T){a,_,_,s,scope:=adapterFixture(t);ctx:=context.Background();s.mu.Lock();s.loseCreate=true;s.hideSession=true;s.mu.Unlock();spec:=agentengine.SessionSpec{Scope:scope,ConversationID:"conv",Title:"fixture"};if _,e:=a.CreateSession(ctx,spec);!errors.Is(e,operation.ErrUnknown){t.Fatal(e)};if _,e:=a.Bindings.Get(scope,"conv");!errors.Is(e,os.ErrNotExist){t.Fatal(e)};s.mu.Lock();s.hideSession=false;s.child=true;s.mu.Unlock();if _,e:=a.CreateSession(ctx,spec);!errors.Is(e,operation.ErrUnknown){t.Fatal(e)};s.mu.Lock();s.child=false;s.mu.Unlock();wrong:=spec;wrong.Title="changed";if _,e:=a.CreateSession(ctx,wrong);!errors.Is(e,agentengine.ErrConflict){t.Fatal(e)};ref,e:=a.CreateSession(ctx,spec);if e!=nil{t.Fatal(e)};b,e:=a.Bindings.Get(scope,"conv");if e!=nil||b.Ref!=ref{t.Fatal(b,e)};s.mu.Lock();defer s.mu.Unlock();if s.creates!=1||ref.ExternalID!=s.id{t.Fatal(s.creates,ref)}}
+
+func TestAdapterFreshMessageReadinessNeverDispatchesOrClearsUnknown(t *testing.T){
+ a,rt,auth,state,scope:=adapterFixture(t);ctx:=context.Background()
+ ref,e:=a.CreateSession(ctx,agentengine.SessionSpec{Scope:scope,ConversationID:"conv",Title:"fixture"});if e!=nil{t.Fatal(e)}
+ if e=a.CheckFreshMessage(ctx,ref);e!=nil{t.Fatal(e)}
+ digest,e:=operation.Digest("fixture-selection");if e!=nil{t.Fatal(e)}
+ if _,e=a.Operations.Do(ctx,scope,ref.ConversationID,"selection:op","session.selection",digest,func()(agentengine.SubmitReceipt,error){return agentengine.SubmitReceipt{Certainty:agentengine.Unknown},operation.ErrUnknown});!errors.Is(e,operation.ErrUnknown){t.Fatal(e)}
+ if e=a.CheckFreshMessage(ctx,ref);!errors.Is(e,operation.ErrUnknown){t.Fatal(e)}
+ record,pending,e:=a.Operations.Pending(scope,ref.ConversationID);if e!=nil||!pending||record.ID!="selection:op"{t.Fatal(record,pending,e)}
+ auth.deny.Store(true);if e=a.CheckFreshMessage(ctx,ref);!errors.Is(e,agentengine.ErrScope){t.Fatal(e)}
+ state.mu.Lock();defer state.mu.Unlock();if state.creates!=1||len(state.prompts)!=0||rt.starts.Load()!=1{t.Fatal("readiness dispatched")}
+}

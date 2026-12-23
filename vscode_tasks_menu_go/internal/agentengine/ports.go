@@ -129,3 +129,10 @@ type SelectionOptions struct {
 type SelectionOptionsReader interface {
  SelectionOptions(context.Context,SessionRef)(SelectionOptions,error)
 }
+
+// FreshMessageReadiness optionally performs a read-only check before a host
+// consumes a durable waiting message. Denial leaves the original input queued;
+// the engine and primary run gate still authorize actual submission separately.
+type FreshMessageReadiness interface {
+ CheckFreshMessage(context.Context,SessionRef)error
+}

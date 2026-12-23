@@ -102,3 +102,24 @@ func TestExternalRunQueueStopPauseSurvivesRestart(t *testing.T){
  if got,e:=g.QueuedMessages(ctx,ref);e!=nil||len(got)!=1||got[0].State!="settled"{t.Fatal(got,e)}
  if e=g.Close();e!=nil{t.Fatal(e)}
 }
+
+type readinessGateEngine struct{externalGateEngine; blocked bool;checks int}
+func(e *readinessGateEngine) CheckFreshMessage(context.Context,agentengine.SessionRef)error{e.checks++;if e.blocked{return agentengine.ErrConflict};return nil}
+func TestExternalRunQueueWaitsForReadOnlyReadiness(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ g,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},&gateProof{terminal:true});if e!=nil{t.Fatal(e)}
+ defer func(){if !g.closed{for _,h:=range g.holds{h.release()};g.unlockLedger()}}()
+ ref:=gateRef(t.TempDir(),"one");engine:=&readinessGateEngine{blocked:true};registry:=agentengine.NewRegistry()
+ if e=registry.Register(engine);e!=nil{t.Fatal(e)};if e=registry.Enable(engine.ID(),true);e!=nil{t.Fatal(e)}
+ bindingRoot:=t.TempDir();if e=os.Chmod(bindingRoot,0700);e!=nil{t.Fatal(e)}
+ bindings,e:=agentengine.NewBindingStore(bindingRoot);if e!=nil{t.Fatal(e)}
+ if e=bindings.Create(ref.Scope,agentengine.Binding{SchemaVersion:1,ConversationID:ref.ConversationID,Ref:ref});e!=nil{t.Fatal(e)}
+ if _,e=g.Enqueue(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"m",Text:"PENDING_INPUT"});e!=nil{t.Fatal(e)}
+ if e=g.DispatchQueued(ctx,registry,bindings);e!=nil||engine.calls!=0||engine.checks!=1{t.Fatal(e,engine.calls,engine.checks)}
+ if got,e:=g.QueuedMessages(ctx,ref);e!=nil||len(got)!=1||got[0].State!="queued"{t.Fatal(got,e)}
+ raw,e:=os.ReadFile(root+"/primary-runs.json");if e!=nil||!strings.Contains(string(raw),"PENDING_INPUT"){t.Fatal("waiting payload lost",e)}
+ engine.blocked=false
+ if e=g.DispatchQueued(ctx,registry,bindings);e!=nil||engine.calls!=1||engine.checks!=2{t.Fatal(e,engine.calls,engine.checks)}
+ if e=g.ReconcileTerminals(ctx);e!=nil{t.Fatal(e)}
+ if e=g.Close();e!=nil{t.Fatal(e)}
+}

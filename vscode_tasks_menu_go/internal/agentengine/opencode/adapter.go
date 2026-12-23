@@ -89,3 +89,13 @@ func(a *Adapter) ReconcileSubmit(ctx context.Context,ref agentengine.SessionRef,
  unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown};if messageID==""||len(messageID)>200{return unknown,agentengine.ErrScope};r,loc,_,e:=a.resolve(ctx,ref,agentengine.ActionObserve);if e!=nil{return unknown,e};mid,e:=operation.Digest([]string{ref.ExternalID,messageID});if e!=nil{return unknown,e};mid="msg_"+mid
  return a.Operations.ReconcileAccepted(ctx,ref.Scope,ref.ConversationID,"message:"+messageID,"session.submit",func()(agentengine.SubmitReceipt,error){if e:=a.authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID);e!=nil{return unknown,e};found,e:=r.Client.AcceptedPrompt(ctx,ref.ExternalID,mid,loc);if e!=nil{return unknown,e};if !found{return unknown,operation.ErrUnknown};return agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:mid,Correlation:mid},nil})
 }
+
+var _ agentengine.FreshMessageReadiness=(*Adapter)(nil)
+// A prior unknown operation (selection, permission, form, create or submit)
+// may still be executing natively. Inspect the journal before the host turns
+// a waiting fresh input into an unknown admission intent. No provider call,
+// prompt, session creation, retry or journal write occurs here.
+func(a *Adapter) CheckFreshMessage(ctx context.Context,ref agentengine.SessionRef)error{
+ if _,_,_,e:=a.resolve(ctx,ref,agentengine.ActionSubmit);e!=nil{return e}
+ _,pending,e:=a.Operations.Pending(ref.Scope,ref.ConversationID);if e!=nil{return e};if pending{return operation.ErrUnknown};return nil
+}

@@ -134,7 +134,9 @@ func(g *ExternalRunGate) DispatchQueued(ctx context.Context,registry *agentengin
  g.mu.Lock()
  if g.closed||g.poisoned{g.mu.Unlock();return operation.ErrStorage}
  candidates:=[]externalQueuedMessage{}
- for key,q:=range g.queue{if q.State==externalQueueWaiting&&g.oldestQueuedLocked(q.Ref.Scope.WorkspaceRoot)==key{candidates=append(candidates,q)}}
+ occupied:=map[string]bool{}
+ for _,r:=range g.records{if !r.Settled{occupied[r.Ref.Scope.WorkspaceRoot]=true}}
+ for key,q:=range g.queue{if q.State==externalQueueWaiting&&!occupied[q.Ref.Scope.WorkspaceRoot]&&g.oldestQueuedLocked(q.Ref.Scope.WorkspaceRoot)==key{candidates=append(candidates,q)}}
  g.mu.Unlock()
  sort.Slice(candidates,func(i,j int)bool{return candidates[i].Sequence<candidates[j].Sequence})
  for _,q:=range candidates{
@@ -143,6 +145,7 @@ func(g *ExternalRunGate) DispatchQueued(ctx context.Context,registry *agentengin
   b,e:=bindings.Get(q.Ref.Scope,q.Ref.ConversationID);if e!=nil||b.Ref!=q.Ref{continue}
   engine,e:=registry.Resolve(q.Ref.Engine);if e!=nil||engine==nil{continue}
   call,cancel:=context.WithTimeout(ctx,30*time.Second)
+  if ready,ok:=engine.(agentengine.FreshMessageReadiness);ok{if e=ready.CheckFreshMessage(call,q.Ref);e!=nil{cancel();continue}}
   _,_ = g.submit(call,engine,q.Ref,*q.Request,true)
   cancel()
   g.mu.Lock();unavailable:=g.closed||g.poisoned;g.mu.Unlock()
