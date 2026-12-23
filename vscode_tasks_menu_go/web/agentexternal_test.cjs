@@ -73,3 +73,15 @@ test('queue pause is separate from native interruption and never sends a prompt'
  assert.deepEqual(JSON.parse(calls[0][1].body),{paused:true});
  assert.deepEqual(JSON.parse(calls[2][1].body),{paused:false});
 });
+
+test('selection options and changes use explicit native controls only',async()=>{
+ const calls=[],c=createClient(async(p,o)=>{calls.push([p,o]);return {};});
+ await c.selectionOptions(id);await c.changeSelection(id,'operation',{model:{Provider:'p',Model:'m',Variant:'v'}});
+ assert.deepEqual(calls.map(([p,o])=>[p.split('/').pop(),o.method]),[['selection','GET'],['selection','POST']]);
+ assert.deepEqual(JSON.parse(calls[1][1].body),{operation_id:'operation',model:{Provider:'p',Model:'m',Variant:'v'}});
+});
+test('ambiguous selection blocks later sends without replay',async()=>{
+ let changes=0,sends=0;const c=createController({changeSelection:async()=>{changes++;throw Error('lost');},send:async()=>{sends++;}},()=> 'operation');
+ c.select(id);await assert.rejects(c.changeSelection({agent:'plan'}));await assert.rejects(c.changeSelection({agent:'plan'}));await assert.rejects(c.send('input'));
+ assert.equal(c.uncertain().kind,'selection');assert.equal(changes,1);assert.equal(sends,0);
+});

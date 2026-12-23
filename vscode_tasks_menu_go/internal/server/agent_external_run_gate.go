@@ -325,6 +325,9 @@ func(g *ExternalRunGate) BeginControl(ctx context.Context,engine agentengine.Eng
   active=g.holds[key];if active==nil{return nil,operation.ErrStorage}
  }
  if action==agentengine.ActionSelection{
+  // Queued fresh input was admitted under the current session selection.
+  // Do not change it out from under waiting or paused input.
+  for _,q:=range g.queue{if q.Ref==ref&&q.State==externalQueueWaiting{return nil,errExternalRunBusy}}
   if active!=nil{return nil,errExternalRunBusy}
   release,e:=acquireExternalPrimary(ctx,ref.Scope.WorkspaceRoot);if e!=nil{return nil,e}
   g.idleControls++

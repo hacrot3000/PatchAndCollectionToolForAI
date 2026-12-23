@@ -29,3 +29,17 @@ func TestExternalAPIThirdEngineScopeAndNoInternalIdentifiers(t *testing.T){a,f:=
 func TestInteractionRoutesFailClosed(t *testing.T){a,_:=fixture(t);p:=ExternalPrefix+"ext_1234567890123456";if r:=request(a,"POST",p,`{"engine":"third"}`,"owner");r.Code!=201{t.Fatal(r.Code,r.Body)};fingerprint:=strings.Repeat("a",64);for _,tc:=range []struct{path,body,owner string;code int}{{"permission",`{"request_id":"p","fingerprint":"`+fingerprint+`"}`,"owner",400},{"permission",`{"request_id":"p","fingerprint":"`+fingerprint+`","allow":false}`,"other",404},{"permission",`{"request_id":"p","fingerprint":"`+fingerprint+`","allow":false}`,"owner",422},{"form",`{"form_id":"f","fingerprint":"`+fingerprint+`","answer":{}}`,"owner",422},{"form",`{"form_id":"f","fingerprint":"`+fingerprint+`","answer":{},"scope":"other"}`,"owner",400}}{if r:=request(a,"POST",p+"/"+tc.path,tc.body,tc.owner);r.Code!=tc.code{t.Fatal(tc,r.Code,r.Body)}}}
 
 func TestSelectionRouteRejectsUnsupportedAndAmbiguous(t *testing.T){a,_:=fixture(t);p:=ExternalPrefix+"ext_1234567890123456";if r:=request(a,"POST",p,`{"engine":"third"}`,"owner");r.Code!=201{t.Fatal(r.Code,r.Body)};for _,tc:=range []struct{body,owner string;code int}{{`{"operation_id":"1","agent":"plan"}`,"owner",422},{`{"operation_id":"1","agent":"plan"}`,"other",404},{`{"operation_id":"1","agent":"plan","model":{"Provider":"p","Model":"m"}}`,"owner",400},{`{"agent":"plan"}`,"owner",400}}{if r:=request(a,"POST",p+"/selection",tc.body,tc.owner);r.Code!=tc.code{t.Fatal(tc,r.Code,r.Body)}}}
+
+type optionsFixtureEngine struct{*fakeEngine}
+func(e *optionsFixtureEngine)SelectionOptions(_ context.Context,ref agentengine.SessionRef)(agentengine.SelectionOptions,error){
+ if ref.Engine!=e.ID(){return agentengine.SelectionOptions{},agentengine.ErrScope}
+ return agentengine.SelectionOptions{Models:[]agentengine.ModelRef{{Provider:"p",Model:"m"}},Agents:[]string{"plan"},PendingSelection:true},nil
+}
+func TestSelectionOptionsScopedAndReadOnly(t *testing.T){
+ a,f:=fixture(t);registry:=agentengine.NewRegistry();engine:=&optionsFixtureEngine{f};if e:=registry.Register(engine);e!=nil{t.Fatal(e)};if e:=registry.Enable(engine.ID(),true);e!=nil{t.Fatal(e)};a.Registry=registry
+ p:=ExternalPrefix+"ext_1234567890123456";if w:=request(a,"POST",p,`{"engine":"third"}`,"owner");w.Code!=201{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"GET",p+"/selection","","other");w.Code!=404{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"GET",p+"/selection?owner=other","","owner");w.Code!=400{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"GET",p+"/selection","","owner");w.Code!=200||!strings.Contains(w.Body.String(),`"pending_selection":true`)||!strings.Contains(w.Body.String(),`"plan"`)||strings.Contains(w.Body.String(),"private-runtime"){t.Fatal(w.Code,w.Body)}
+ if f.submits!=0||f.creates!=1{t.Fatal(f.submits,f.creates)}
+}

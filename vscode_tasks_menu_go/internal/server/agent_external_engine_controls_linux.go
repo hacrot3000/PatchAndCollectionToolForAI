@@ -130,3 +130,25 @@ func(p *localExternalControls) AuthorizeSelection(ctx context.Context,s agenteng
  current,catalog,e:=p.live(ctx,s,"selection");if e!=nil{return e}
  if !localSelectionAllowed(current.Controls,catalog,m,agent){return agentengine.ErrScope};return nil
 }
+
+var _ opencode.SelectionOptionPolicy=(*localExternalControls)(nil)
+func(p *localExternalControls) SelectionOptions(ctx context.Context,scope agentengine.Scope,id string)(agentengine.SelectionOptions,error){
+ empty:=agentengine.SelectionOptions{}
+ if p==nil||p.authority==nil{return empty,agentengine.ErrDisabled}
+ if e:=p.authority.Authorize(ctx,scope,agentengine.ActionSelection,id);e!=nil{return empty,e}
+ current,catalog,e:=p.live(ctx,scope,"selection");if e!=nil{return empty,e}
+ return localSelectionOptions(current.Controls,catalog),nil
+}
+func localSelectionOptions(c LocalExternalControls,catalog egress.ManagedProvider)agentengine.SelectionOptions{
+ out:=agentengine.SelectionOptions{Models:[]agentengine.ModelRef{},Agents:[]string{}}
+ if !c.Selection{return out}
+ seen:=map[agentengine.ModelRef]bool{}
+ for _,model:=range catalog.Models{
+  for _,variant:=range append([]string{""},c.Variants[model.ID]...){
+   m:=agentengine.ModelRef{Provider:catalog.ProviderID,Model:model.ID,Variant:variant}
+   if !seen[m]&&localSelectionAllowed(c,catalog,m,""){seen[m]=true;out.Models=append(out.Models,m)}
+  }
+ }
+ for _,agent:=range c.Agents{if localSelectionAllowed(c,catalog,agentengine.ModelRef{},agent){out.Agents=append(out.Agents,agent)}}
+ return out
+}

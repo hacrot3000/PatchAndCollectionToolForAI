@@ -44,3 +44,21 @@ func(a *Adapter) SwitchSelection(ctx context.Context,ref agentengine.SessionRef,
   return agentengine.SubmitReceipt{Certainty:agentengine.Accepted},nil
  });if e!=nil{return e};if receipt.Certainty!=agentengine.Accepted{return operation.ErrUnknown};return nil
 }
+
+// SelectionOptionPolicy optionally projects the same live host allowlist
+// used for actual selection authorization. No guessed native model IDs.
+type SelectionOptionPolicy interface {
+ SelectionOptions(context.Context,agentengine.Scope,string)(agentengine.SelectionOptions,error)
+}
+var _ agentengine.SelectionOptionsReader=(*Adapter)(nil)
+func(a *Adapter) SelectionOptions(ctx context.Context,ref agentengine.SessionRef)(agentengine.SelectionOptions,error){
+ empty:=agentengine.SelectionOptions{}
+ r,_,_,e:=a.resolve(ctx,ref,agentengine.ActionObserve);if e!=nil{return empty,e}
+ if !a.selectionEnabled(ctx,ref.Scope,r){return empty,agentengine.ErrUnsupported}
+ policy,ok:=a.Selection.(SelectionOptionPolicy);if !ok{return empty,agentengine.ErrUnsupported}
+ options,e:=policy.SelectionOptions(ctx,ref.Scope,ref.ConversationID);if e!=nil{return empty,e}
+ if len(options.Models)>4096||len(options.Agents)>128{return empty,agentengine.ErrScope}
+ pending,unresolved,e:=a.Operations.Pending(ref.Scope,ref.ConversationID);if e!=nil{return empty,e}
+ options.PendingSelection=unresolved&&pending.Kind=="session.selection"
+ if e=a.authorize(ctx,ref.Scope,agentengine.ActionObserve,ref.ConversationID);e!=nil{return empty,e};return options,nil
+}

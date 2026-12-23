@@ -21,6 +21,8 @@ function createClient(jsonFetch){
   pauseQueue:(id,paused)=>call(route(id)+'/queue-control','POST',{paused}),
   reconcile:(id,message_id)=>call(route(id)+'/reconcile','POST',{message_id}),
   capabilities:id=>call(route(id)+'/capabilities'),
+  selectionOptions:id=>call(route(id)+'/selection'),
+  changeSelection:(id,operation_id,choice)=>call(route(id)+'/selection','POST',{operation_id,...choice}),
   reviews:id=>call(route(id)+'/mcp-review'),
   decideReview:(id,review,allow,confirm_result)=>call(route(id)+'/mcp-review','POST',{id:review.id,fingerprint:review.fingerprint,allow,confirm_result}),
   stageAttachment:(id,path)=>call(route(id)+'/attachments','POST',{path}),
@@ -47,6 +49,12 @@ function createController(client,idFactory){
   },
   async create(engine,title){if(busy||uncertain)throw new Error('Resolve the pending request first');busy=true;const id='ext_'+idFactory();try{const result=await client.create(id,engine,title);if(result?.id!==id||result?.engine!==engine)throw new Error('Unverified creation receipt');active=id;epoch++;return result;}catch(e){uncertain={kind:'create',id,engine,title};throw e;}finally{busy=false;}},
   async send(text,attachments=[]){if(!active||busy||uncertain||(!text.trim()&&!attachments.length))throw new Error('Message not admitted');busy=true;const id=active,message=idFactory();try{const result=await client.send(id,message,text,attachments);if(result?.certainty==='not_accepted')return result;if(result?.certainty!=='accepted')throw new Error('Submission unresolved');return result;}catch(e){uncertain={kind:'message',id,message};throw e;}finally{busy=false;}},
+  async changeSelection(choice){
+   if(!active||busy||uncertain)throw new Error('Selection not admitted');
+   const id=active,operation=idFactory();busy=true;
+   try{const result=await client.changeSelection(id,operation,choice);if(!['selection_accepted','selection_not_admitted'].includes(result?.status))throw Error('Selection outcome unresolved');return result;}
+   catch(e){uncertain={kind:'selection',id,operation};throw e;}finally{busy=false;}
+  },
   async enqueue(text,attachments=[]){
    if(!active||busy||uncertain||(!text.trim()&&!attachments.length))throw new Error('Message not queued');
    busy=true;const id=active,message=idFactory();
@@ -76,15 +84,17 @@ function open({app,nativeCreate}){
  const title=el('h3','Agent engines'),notice=el('p','Loading engine availability…'),selector=el('select'),catalog=el('select'),name=el('input'),transcript=el('div'),status=el('p'),prompt=el('textarea'),interactions=el('div');
  selector.setAttribute('aria-label','Engine for new conversation');catalog.setAttribute('aria-label','External conversation');name.placeholder='Conversation title';prompt.placeholder='New input only';prompt.rows=4;prompt.style.width='100%';transcript.style.cssText='max-height:36vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
  let closed=false,reading=false,choices=[],timer=null,runKnown=false,activeRun=null,attachmentTypes=[],attachmentPicking=false,queueKnown=false,queueItems=[],queuePaused=false,pauseSupported=false;
- const queueList=el('div');
+ const queueList=el('div'),selectionPanel=row(),modelOptions=el('select'),agentOptions=el('select');
+ modelOptions.setAttribute('aria-label','Allowed model and variant');agentOptions.setAttribute('aria-label','Allowed native agent');
+ let allowedModels=[],allowedAgents=[],selectionUnresolved=false;selectionPanel.hidden=true;
  const attachmentDrafts=new Map(),attachmentList=el('div');
  const reviewConsent=new Set(),reviewBusy=new Set();
  const staged=()=>attachmentDrafts.get(controller.active())||[];
  function button(label,fn){const b=el('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(()=>{if(!closed)notice.textContent='Operation unavailable or unresolved. No automatic retry was sent.';}).finally(update);return b;}
  const native=button('New Native session',async()=>{dialog.close();await nativeCreate();});
  const save=button('Save default',async()=>{const result=await client.savePreference(selector.value);notice.textContent=result.available?'Default engine saved for new conversations.':'Saved engine unavailable.';});
- const create=button('New external session',async()=>{await controller.create(selector.value,name.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;renderQueue();update();await refreshCatalog();await refresh();});
- const load=button('Open selected',async()=>{controller.select(catalog.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;renderQueue();update();await refresh();});
+ const create=button('New external session',async()=>{await controller.create(selector.value,name.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;renderQueue();renderSelection(null);update();await refreshCatalog();await refresh();});
+ const load=button('Open selected',async()=>{controller.select(catalog.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;renderQueue();renderSelection(null);update();await refresh();});
  const attach=button('Attach file',async()=>{
   const id=controller.active(),workspace=String(app.taskData?.workspace||'');
   const checkTarget=()=>{if(closed||controller.active()!==id||String(app.taskData?.workspace||'')!==workspace||controller.busy()||controller.uncertain()||staged().length>=4)throw new Error('Attachment target changed or limit reached');};
@@ -112,7 +122,7 @@ function open({app,nativeCreate}){
   notice.textContent='Exact queue entry verified: '+item.state+'. No message resent.';await refresh();
  });
  const stop=button('Request interrupt',async()=>{await client.interrupt(controller.active());notice.textContent='Interrupt requested. TaskDeck queue paused; refresh to verify native terminal state.';await refresh();});
- const inspect=button('Inspect state',async()=>{const result=await controller.inspect();if(result)render(result);if(controller.uncertain())notice.textContent='Submission or creation remains unresolved. Inspect native state; do not resend.';});
+ const inspect=button('Inspect state',async()=>{const result=await controller.inspect();if(result)render(result);if(controller.uncertain())notice.textContent='External operation remains unresolved. Inspect native state; do not resend.';});
  const reconcile=button('Reconcile submission',async()=>{await controller.reconcile();attachmentDrafts.delete(controller.active());prompt.value='';notice.textContent='Native message admission verified. This does not prove completion.';await refresh();});
  const exportProjection=button('Export text projection',async()=>{
   const id=controller.active();if(!id)throw new Error('No conversation');
@@ -122,6 +132,31 @@ function open({app,nativeCreate}){
   try{const link=el('a');link.href=url;link.download=id+'-projection.json';document.body.append(link);try{link.click();}finally{link.remove();}}finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
   notice.textContent='Exported the bounded text projection, not the complete native context or workflow evidence.';
  });
+ const changeModel=button('Switch model',async()=>{
+  const choice=allowedModels.find(x=>JSON.stringify(x)===modelOptions.value);if(!choice||changeModel.disabled)throw Error('Model unavailable');
+  const pending=controller.changeSelection({model:choice});update();const result=await pending;
+  notice.textContent=result.status==='selection_accepted'?'Native model selection verified.':'Selection not admitted; no native change was sent.';await refresh();
+ });
+ const changeAgent=button('Switch agent',async()=>{
+  const choice=allowedAgents.find(x=>x===agentOptions.value);if(!choice||changeAgent.disabled)throw Error('Agent unavailable');
+  const pending=controller.changeSelection({agent:choice});update();const result=await pending;
+  notice.textContent=result.status==='selection_accepted'?'Native agent selection verified.':'Selection not admitted; no native change was sent.';await refresh();
+ });
+ modelOptions.onchange=update;agentOptions.onchange=update;selectionPanel.append(modelOptions,changeModel,agentOptions,changeAgent);
+ function renderSelection(result){
+  const opts=result?.id===controller.active()?result.options:null;selectionUnresolved=opts?.pending_selection===true;
+  if(selectionUnresolved)notice.textContent='Native selection outcome is unresolved. New input is blocked; do not replay the selection.';
+  const models=Array.isArray(opts?.models)?opts.models.filter(m=>typeof m?.Provider==='string'&&m.Provider&&typeof m?.Model==='string'&&m.Model&&typeof m?.Variant==='string'):[],agents=Array.isArray(opts?.agents)?opts.agents.filter(x=>typeof x==='string'&&x):[];
+  // Preserve the user's pending choice on a read-only refresh; these are
+  // allowed choices, not an inferred current native selection.
+  const prevModel=modelOptions.value,prevAgent=agentOptions.value;allowedModels=models;allowedAgents=agents;
+  modelOptions.replaceChildren(el('option','Choose model / variant'));modelOptions.firstChild.value='';
+  for(const m of models){const option=el('option',m.Provider+' / '+m.Model+(m.Variant?' · '+m.Variant:''));option.value=JSON.stringify(m);modelOptions.append(option);}
+  agentOptions.replaceChildren(el('option','Choose agent'));agentOptions.firstChild.value='';
+  for(const a of agents){const option=el('option',a);option.value=a;agentOptions.append(option);}
+  modelOptions.value=models.some(m=>JSON.stringify(m)===prevModel)?prevModel:'';agentOptions.value=agents.includes(prevAgent)?prevAgent:'';
+  selectionPanel.hidden=!models.length&&!agents.length;
+ }
  const close=button('Close',()=>dialog.close());
  function update(){
   if(closed)return;
@@ -132,9 +167,13 @@ function open({app,nativeCreate}){
   send.disabled=!controller.active()||!runKnown||!!activeRun||controller.busy()||!!controller.uncertain()||['running','submitting','waiting_permission','waiting_user','outcome_unknown','retrying_native'].includes(status.dataset.state);
   attach.disabled=!controller.active()||!attachmentTypes.length||attachmentPicking||controller.busy()||!!controller.uncertain()||staged().length>=4;
   queueSend.disabled=!controller.active()||!queueKnown||controller.busy()||!!controller.uncertain()||attachmentPicking;
-  if(queuePaused||queueItems.some(x=>x.state==='queued'))send.disabled=true;
+  if(queuePaused||selectionUnresolved||queueItems.some(x=>x.state==='queued'))send.disabled=true;
+  if(selectionUnresolved)queueSend.disabled=true;
   reconcileQueue.disabled=controller.busy()||controller.uncertain()?.kind!=='queue';
   prompt.disabled=controller.busy()||!!controller.uncertain();
+  const selectionBlocked=selectionUnresolved||!controller.active()||!runKnown||!queueKnown||!!activeRun||status.dataset.state!=='idle'||controller.busy()||!!controller.uncertain()||queueItems.some(x=>['queued','paused'].includes(x.state));
+  modelOptions.disabled=selectionBlocked||!allowedModels.length;agentOptions.disabled=selectionBlocked||!allowedAgents.length;
+  changeModel.disabled=modelOptions.disabled||!modelOptions.value;changeAgent.disabled=agentOptions.disabled||!agentOptions.value;
   if(attachmentPicking){create.disabled=true;load.disabled=true;send.disabled=true;}
   attachmentList.replaceChildren();
   for(const item of staged()){
@@ -210,7 +249,7 @@ function open({app,nativeCreate}){
   update();
  }
  async function refresh(){
-  if(closed||reading||!controller.active())return;reading=true;const current=controller.active();try{const [result,run,caps,reviewResult,queueResult]=await Promise.all([controller.snapshot().catch(()=>null),controller.run().catch(()=>null),client.capabilities(current).catch(()=>null),client.reviews(current).catch(()=>null),client.queue(current).catch(()=>null)]);if(!closed&&current===controller.active()){queueKnown=queueResult?.id===current&&Array.isArray(queueResult.queue)&&queueResult.queue.every(x=>typeof x?.message_id==='string'&&validQueueItem(x,x.message_id));queueItems=queueKnown?queueResult.queue:[];queuePaused=queueKnown&&queueResult.paused===true;pauseSupported=queueKnown&&queueResult.pause_supported===true;renderQueue();if(!result||!run){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}if(!closed&&current===controller.active()&&result&&run){activeRun=run.run||null;attachmentTypes=Array.isArray(caps?.capabilities?.AttachmentTypes)?caps.capabilities.AttachmentTypes:[];runKnown=true;render(result,reviewResult?.id===current&&Array.isArray(reviewResult.reviews)?reviewResult.reviews:[]);}}catch{if(!closed&&current===controller.active()){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}finally{reading=false;update();}
+  if(closed||reading||!controller.active())return;reading=true;const current=controller.active();try{const [result,run,caps,reviewResult,queueResult,selectionResult]=await Promise.all([controller.snapshot().catch(()=>null),controller.run().catch(()=>null),client.capabilities(current).catch(()=>null),client.reviews(current).catch(()=>null),client.queue(current).catch(()=>null),client.selectionOptions(current).catch(()=>null)]);if(!closed&&current===controller.active()){queueKnown=queueResult?.id===current&&Array.isArray(queueResult.queue)&&queueResult.queue.every(x=>typeof x?.message_id==='string'&&validQueueItem(x,x.message_id));queueItems=queueKnown?queueResult.queue:[];queuePaused=queueKnown&&queueResult.paused===true;pauseSupported=queueKnown&&queueResult.pause_supported===true;renderQueue();renderSelection(selectionResult);if(!result||!run){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}if(!closed&&current===controller.active()&&result&&run){activeRun=run.run||null;attachmentTypes=Array.isArray(caps?.capabilities?.AttachmentTypes)?caps.capabilities.AttachmentTypes:[];runKnown=true;render(result,reviewResult?.id===current&&Array.isArray(reviewResult.reviews)?reviewResult.reviews:[]);}}catch{if(!closed&&current===controller.active()){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}finally{reading=false;update();}
  }
  async function refreshCatalog(){
   const result=await client.catalog();if(closed)return;
@@ -222,7 +261,7 @@ function open({app,nativeCreate}){
  const controls=row();controls.append(selector,save,name,create,native);
  const sessions=row();sessions.append(catalog,load,inspect,reconcile,reconcileQueue,exportProjection,close);
  const sendRow=row();sendRow.append(attach,send,queueSend,stop);
- dialog.append(title,notice,controls,sessions,status,transcript,interactions,queueList,prompt,attachmentList,sendRow);
+ dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,interactions,queueList,prompt,attachmentList,sendRow);
  dialog.addEventListener('close',()=>{closed=true;if(timer!==null)clearInterval(timer);dialog.remove();});
  document.body.append(dialog);dialog.showModal();update();
  (async()=>{try{const info=await client.discover();if(closed)return;choices=Array.isArray(info.engines)?info.engines:[];selector.replaceChildren();for(const item of choices){const option=el('option',item.id+(item.enabled?'':' — '+(item.diagnostic||'unavailable')));option.value=item.id;option.disabled=!item.enabled;selector.append(option);}

@@ -118,3 +118,14 @@ type QueueControl interface {
  QueuePaused(context.Context,SessionRef)(bool,error)
  SetQueuePaused(context.Context,SessionRef,bool)error
 }
+
+// SelectionOptions is an owner-scoped live allowlist, not secret provider
+// configuration or a claim about the native session's current selection.
+type SelectionOptions struct {
+ Models []ModelRef `json:"models"`
+ Agents []string `json:"agents"`
+ PendingSelection bool `json:"pending_selection"`
+}
+type SelectionOptionsReader interface {
+ SelectionOptions(context.Context,SessionRef)(SelectionOptions,error)
+}
