@@ -108,7 +108,7 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
  }else if !errors.Is(e,os.ErrNotExist)||len(gate.holds)!=0{return nil,nil,nil,runtimehost.ErrLaunchUnknown}
  var once sync.Once
  closeHost:=func(){once.Do(func(){cancel();_ = gate.Close()})}
- monitor:=func(ctx context.Context)error{return gate.Monitor(ctx,2*time.Second)}
+ monitor:=func(ctx context.Context)error{return gate.MonitorQueue(ctx,host.API.Registry,host.API.Bindings,2*time.Second)}
  success=true
  return host.API,monitor,closeHost,nil
 }

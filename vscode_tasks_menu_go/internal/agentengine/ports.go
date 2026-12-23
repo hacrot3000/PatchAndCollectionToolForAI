@@ -97,3 +97,17 @@ type MCPReviewController interface{
  ListReviews(context.Context,SessionRef)([]MCPReviewView,error)
  DecideReview(context.Context,SessionRef,MCPReviewDecision)error
 }
+
+// QueuedMessageView contains only host-owned user-message queue metadata.
+// "accepted" is admission, not native completion; "settled" is terminal
+// lease proof, not workflow success. No canonical transcript is kept here.
+type QueuedMessageView struct {
+ MessageID string `json:"message_id"`
+ Sequence uint64 `json:"sequence"`
+ State string `json:"state"`
+}
+type MessageQueue interface {
+ Enqueue(context.Context,Engine,SessionRef,SubmitRequest)(QueuedMessageView,error)
+ QueuedMessages(context.Context,SessionRef)([]QueuedMessageView,error)
+ CancelQueued(context.Context,SessionRef,string)(QueuedMessageView,error)
+}
