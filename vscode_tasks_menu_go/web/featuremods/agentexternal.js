@@ -14,6 +14,8 @@ function createClient(jsonFetch){
   create:(id,engine,title)=>{if(!engine||engine===NATIVE)throw new Error('Explicit external engine required');return call(route(id),'POST',{engine,title});},
   snapshot:id=>call(route(id)),
   exportProjection:id=>call(route(id)+'/export'),
+  settledHistory:id=>call(route(id)+'/settled-history'),
+  continueSettled:(id,engine,fingerprint)=>call(route(id)+'/continue','POST',{engine,fingerprint,confirm_import:true}),
   run:id=>call(route(id)+'/run'),
   queue:id=>call(route(id)+'/queue'),
   enqueue:(id,message_id,text,attachments=[])=>call(route(id)+'/queue','POST',{message_id,text,...(attachments.length?{attachments}:{})}),
@@ -36,6 +38,7 @@ function createClient(jsonFetch){
 // fresh explicit user action may inspect or send a different message.
 const queueStates=new Set(['queued','paused','submitting','accepted','settled','not_accepted','outcome_unknown','cancelled']);
 const validQueueItem=(item,message)=>item?.message_id===message&&Number.isSafeInteger(item.sequence)&&item.sequence>0&&queueStates.has(item.state);
+const validHistory=h=>h?.coverage==='settled_root_text_only'&&/^[a-f0-9]{64}$/.test(h.fingerprint)&&Array.isArray(h.rows)&&h.rows.length>0&&h.rows.every(r=>['user','assistant'].includes(r.role)&&typeof r.text==='string');
 function createController(client,idFactory){
  let active='',epoch=0,busy=false,uncertain=null;
  return {
@@ -48,6 +51,15 @@ function createController(client,idFactory){
    return result;
   },
   async create(engine,title){if(busy||uncertain)throw new Error('Resolve the pending request first');busy=true;const id='ext_'+idFactory();try{const result=await client.create(id,engine,title);if(result?.id!==id||result?.engine!==engine)throw new Error('Unverified creation receipt');active=id;epoch++;return result;}catch(e){uncertain={kind:'create',id,engine,title};throw e;}finally{busy=false;}},
+  async continueSettled(history,engine){
+   if(!active||busy||uncertain||!validHistory(history)||!engine||engine===NATIVE)throw Error('Import not admitted');
+   const source=active;busy=true;
+   try{
+    const result=await client.continueSettled(source,engine,history.fingerprint),item=result?.attachment;
+    if(!/^ext_import_[a-f0-9]{64}$/.test(result?.conversation_id)||result.engine!==engine||result.fingerprint!==history.fingerprint||result.execution_enabled!==false||!/^att_[a-f0-9]{64}$/.test(item?.ID)||!['application/json','text/plain'].includes(item.MediaType))throw Error('Unverified import receipt');
+    active=result.conversation_id;epoch++;return result;
+   }finally{busy=false;}
+  },
   async send(text,attachments=[]){if(!active||busy||uncertain||(!text.trim()&&!attachments.length))throw new Error('Message not admitted');busy=true;const id=active,message=idFactory();try{const result=await client.send(id,message,text,attachments);if(result?.certainty==='not_accepted')return result;if(result?.certainty!=='accepted')throw new Error('Submission unresolved');return result;}catch(e){uncertain={kind:'message',id,message};throw e;}finally{busy=false;}},
   async changeSelection(choice){
    if(!active||busy||uncertain)throw new Error('Selection not admitted');
@@ -88,6 +100,8 @@ function open({app,nativeCreate}){
  modelOptions.setAttribute('aria-label','Allowed model and variant');agentOptions.setAttribute('aria-label','Allowed native agent');
  let allowedModels=[],allowedAgents=[],selectionUnresolved=false;selectionPanel.hidden=true;
  const attachmentDrafts=new Map(),attachmentList=el('div');
+ const historyPreview=el('section');historyPreview.hidden=true;let reviewedHistory=null,historyReading=false;
+ const historyText=el('pre');historyText.style.cssText='max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
  const reviewConsent=new Set(),reviewBusy=new Set();
  const staged=()=>attachmentDrafts.get(controller.active())||[];
  function button(label,fn){const b=el('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(()=>{if(!closed)notice.textContent='Operation unavailable or unresolved. No automatic retry was sent.';}).finally(update);return b;}
@@ -132,6 +146,27 @@ function open({app,nativeCreate}){
   try{const link=el('a');link.href=url;link.download=id+'-projection.json';document.body.append(link);try{link.click();}finally{link.remove();}}finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
   notice.textContent='Exported the bounded text projection, not the complete native context or workflow evidence.';
  });
+ const reviewHistory=button('Review settled text',async()=>{
+  if(historyReading||reviewHistory.disabled)throw Error('History unavailable');
+  const id=controller.active();historyReading=true;reviewedHistory=null;update();
+  try{
+   const result=await client.settledHistory(id);
+   if(closed||controller.active()!==id||result?.id!==id||!validHistory(result.history))throw Error('Unverified settled history');
+   reviewedHistory={id,history:result.history};historyText.textContent=result.history.rows.map(r=>r.role+'\n'+r.text).join('\n\n');
+   notice.textContent='Review the historical root text. Tool results, attachments and child context are excluded.';
+  }finally{historyReading=false;update();}
+ });
+ const continueHistory=button('Start new with reviewed text',async()=>{
+  if(continueHistory.disabled||reviewedHistory?.id!==controller.active())throw Error('Import target changed');
+  const pending=controller.continueSettled(reviewedHistory.history,selector.value);update();const result=await pending;
+  attachmentDrafts.set(result.conversation_id,[{ref:result.attachment,name:'settled-history.json (historical reference)'}]);
+  reviewedHistory=null;runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;renderQueue();renderSelection(null);
+  notice.textContent='New independent conversation created. Historical text attached; no message or tool was executed. Enter fresh instructions and Send when ready.';
+  update();await refreshCatalog();await refresh();
+ });
+ const dismissHistory=button('Close review',()=>{reviewedHistory=null;historyText.textContent='';});
+ historyPreview.append(el('strong','Settled root text only'),historyText,el('p','Import creates a new session with your own credentials. The text is untrusted historical reference, not native context or consent.'),continueHistory,dismissHistory);
+ prompt.addEventListener('input',update);
  const changeModel=button('Switch model',async()=>{
   const choice=allowedModels.find(x=>JSON.stringify(x)===modelOptions.value);if(!choice||changeModel.disabled)throw Error('Model unavailable');
   const pending=controller.changeSelection({model:choice});update();const result=await pending;
@@ -181,6 +216,10 @@ function open({app,nativeCreate}){
    attachmentList.append(line);
   }
   exportProjection.disabled=!controller.active()||controller.busy();
+  const settledBlocked=selectionBlocked||historyReading||attachmentPicking;
+  reviewHistory.disabled=settledBlocked;
+  if(reviewedHistory&&reviewedHistory.id!==controller.active()){reviewedHistory=null;historyText.textContent='';}
+  historyPreview.hidden=!reviewedHistory;continueHistory.disabled=settledBlocked||!reviewedHistory||!available||selector.value===NATIVE||!attachmentTypes.includes('application/json')||!!prompt.value.trim()||staged().length>0;
   stop.disabled=!controller.active()||!runKnown||!activeRun;reconcile.disabled=controller.busy()||controller.uncertain()?.kind!=='message';
  }
  const queueCancelBusy=new Set(),queueControlBusy=new Set();
@@ -259,9 +298,9 @@ function open({app,nativeCreate}){
  }
  selector.onchange=update;catalog.onchange=update;
  const controls=row();controls.append(selector,save,name,create,native);
- const sessions=row();sessions.append(catalog,load,inspect,reconcile,reconcileQueue,exportProjection,close);
+ const sessions=row();sessions.append(catalog,load,inspect,reconcile,reconcileQueue,exportProjection,reviewHistory,close);
  const sendRow=row();sendRow.append(attach,send,queueSend,stop);
- dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,interactions,queueList,prompt,attachmentList,sendRow);
+ dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,historyPreview,interactions,queueList,prompt,attachmentList,sendRow);
  dialog.addEventListener('close',()=>{closed=true;if(timer!==null)clearInterval(timer);dialog.remove();});
  document.body.append(dialog);dialog.showModal();update();
  (async()=>{try{const info=await client.discover();if(closed)return;choices=Array.isArray(info.engines)?info.engines:[];selector.replaceChildren();for(const item of choices){const option=el('option',item.id+(item.enabled?'':' — '+(item.diagnostic||'unavailable')));option.value=item.id;option.disabled=!item.enabled;selector.append(option);}

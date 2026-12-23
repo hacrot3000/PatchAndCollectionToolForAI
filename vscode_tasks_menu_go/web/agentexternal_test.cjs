@@ -85,3 +85,12 @@ test('ambiguous selection blocks later sends without replay',async()=>{
  c.select(id);await assert.rejects(c.changeSelection({agent:'plan'}));await assert.rejects(c.changeSelection({agent:'plan'}));await assert.rejects(c.send('input'));
  assert.equal(c.uncertain().kind,'selection');assert.equal(changes,1);assert.equal(sends,0);
 });
+
+test('settled continuation creates only an independent attachment draft',async()=>{
+ const calls=[],client=createClient(async(path,options)=>{calls.push([path,options]);return {conversation_id:'ext_import_'+ 'a'.repeat(64),engine:'opencode',fingerprint:'b'.repeat(64),attachment:{ID:'att_'+ 'c'.repeat(64),MediaType:'application/json'},execution_enabled:false};});
+ const c=createController(client,()=> 'unused');c.select('ext_1234567890123456');
+ const history={coverage:'settled_root_text_only',fingerprint:'b'.repeat(64),rows:[{role:'user',text:'historical'}]};
+ const result=await c.continueSettled(history,'opencode');
+ assert.equal(c.active(),result.conversation_id);assert.equal(calls.length,1);assert.ok(calls[0][0].endsWith('/continue'));
+ assert.deepEqual(JSON.parse(calls[0][1].body),{engine:'opencode',fingerprint:history.fingerprint,confirm_import:true});
+});
