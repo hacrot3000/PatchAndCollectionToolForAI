@@ -12,11 +12,21 @@ func(a *API) messageQueue(w http.ResponseWriter,r *http.Request,id string,scope 
  queue,ok:=a.Runs.(agentengine.MessageQueue);if !ok{engineFailure(w,agentengine.ErrUnsupported);return}
  if r.Method==http.MethodGet&&route=="queue"{
   items,e:=queue.QueuedMessages(r.Context(),binding.Ref);if e!=nil{engineFailure(w,e);return}
+  paused:=false;control,supported:=a.Runs.(agentengine.QueueControl)
+  if supported{paused,e=control.QueuePaused(r.Context(),binding.Ref);if e!=nil{engineFailure(w,e);return}}
   if !a.liveObservation(w,r,id,scope,binding){return}
   if items==nil{items=[]agentengine.QueuedMessageView{}}
-  write(w,200,map[string]any{"id":id,"queue":items});return
+  write(w,200,map[string]any{"id":id,"queue":items,"paused":paused,"pause_supported":supported});return
  }
  if r.Method!=http.MethodPost{fail(w,405,"method_not_allowed");return}
+ if route=="queue-control"{
+  control,ok:=a.Runs.(agentengine.QueueControl);if !ok{engineFailure(w,agentengine.ErrUnsupported);return}
+  var req struct{Paused *bool `json:"paused"`}
+  if !decode(w,r,&req){return};if req.Paused==nil{fail(w,400,"invalid_queue_control");return}
+  if e:=control.SetQueuePaused(r.Context(),binding.Ref,*req.Paused);e!=nil{engineFailure(w,e);return}
+  if !a.liveObservation(w,r,id,scope,binding){return}
+  write(w,200,map[string]any{"id":id,"paused":*req.Paused});return
+ }
  var item agentengine.QueuedMessageView
  var message string
  if route=="queue-cancel"{

@@ -65,3 +65,11 @@ test('lost queue acknowledgement requires exact durable entry, never resends',as
  assert.equal(c.uncertain().kind,'queue');await assert.rejects(c.reconcileQueue());assert.ok(c.uncertain());
  const item=await c.reconcileQueue();assert.equal(item.message_id,'msg');assert.equal(c.uncertain(),null);assert.equal(writes,1);
 });
+
+test('queue pause is separate from native interruption and never sends a prompt',async()=>{
+ const calls=[],c=createClient(async(p,o)=>{calls.push([p,o]);return {};});
+ await c.pauseQueue(id,true);await c.interrupt(id);await c.pauseQueue(id,false);
+ assert.deepEqual(calls.map(([p,o])=>[p.split('/').pop(),o.method]),[['queue-control','POST'],['interrupt','POST'],['queue-control','POST']]);
+ assert.deepEqual(JSON.parse(calls[0][1].body),{paused:true});
+ assert.deepEqual(JSON.parse(calls[2][1].body),{paused:false});
+});

@@ -34,7 +34,8 @@ func validQueuedInput(req agentengine.SubmitRequest)bool{
  raw,e:=json.Marshal(req);return e==nil&&len(raw)<=maxExternalQueuePayload
 }
 func validateExternalQueue(state externalRunLedger)error{
- if len(state.Queue)>maxExternalRunRecords{return operation.ErrStorage}
+ if len(state.Queue)>maxExternalRunRecords||len(state.PausedQueue)>maxExternalRunRecords{return operation.ErrStorage}
+ for key,ref:=range state.PausedQueue{expected,e:=externalRunKey(ref,"");if e!=nil||expected!=key||ref.Engine==""||ref.Engine==agentengine.NativeEngine||ref.ConversationID==""||ref.Validate(ref.Scope,ref.Engine)!=nil{return operation.ErrStorage}}
  seen:=map[uint64]bool{};pending:=0
  for key,q:=range state.Queue{
   expected,e:=externalRunKey(q.Ref,q.MessageID)
@@ -61,11 +62,12 @@ func(g *ExternalRunGate) pendingQueueLocked()int{
 }
 func(g *ExternalRunGate) oldestQueuedLocked(workspace string)string{
  var key string;var seq uint64
- for k,q:=range g.queue{if q.State==externalQueueWaiting&&q.Ref.Scope.WorkspaceRoot==workspace&&(key==""||q.Sequence<seq){key=k;seq=q.Sequence}}
+ for k,q:=range g.queue{if q.State==externalQueueWaiting&&q.Ref.Scope.WorkspaceRoot==workspace&&!g.queuePausedLocked(q.Ref)&&(key==""||q.Sequence<seq){key=k;seq=q.Sequence}}
  return key
 }
 func(g *ExternalRunGate) queueViewLocked(key string,q externalQueuedMessage)agentengine.QueuedMessageView{
  state:=q.State
+ if state==externalQueueWaiting&&g.queuePausedLocked(q.Ref){state="paused"}
  if state==externalQueueDispatched{
   r:=g.records[key];h:=g.holds[key]
   switch{
@@ -155,8 +157,61 @@ func(g *ExternalRunGate) MonitorQueue(ctx context.Context,registry *agentengine.
  if g==nil||ctx==nil||registry==nil||bindings==nil||interval<time.Second||interval>time.Minute{return agentengine.ErrScope}
  tick:=time.NewTicker(interval);defer tick.Stop()
  for{
+  if e:=g.ReconcileUnknownSubmissions(ctx,registry,bindings);e!=nil{return e}
   if e:=g.ReconcileTerminals(ctx);e!=nil{return e}
   if e:=g.DispatchQueued(ctx,registry,bindings);e!=nil{return e}
   select{case <-ctx.Done():return ctx.Err();case <-tick.C:}
  }
+}
+
+// Queue pause is scoped to the immutable root conversation. It changes
+// TaskDeck admission only, never OpenCode's context or native agent loop.
+var _ agentengine.QueueControl=(*ExternalRunGate)(nil)
+func(g *ExternalRunGate) queuePausedLocked(ref agentengine.SessionRef)bool{
+ key,e:=externalRunKey(ref,"");if e!=nil{return true};_,ok:=g.pausedQueue[key];return ok
+}
+func(g *ExternalRunGate) setQueuePausedLocked(ref agentengine.SessionRef,paused bool)error{
+ key,e:=externalRunKey(ref,"");if e!=nil{return e}
+ old,exists:=g.pausedQueue[key];if exists&&old!=ref{return agentengine.ErrConflict}
+ if exists==paused{return nil}
+ if paused{
+  if len(g.pausedQueue)>=maxExternalRunRecords{return operation.ErrStorage}
+  g.pausedQueue[key]=ref
+ }else{
+  for k,r:=range g.records{if !r.Settled&&r.Ref==ref{if h:=g.holds[k];h!=nil&&h.control{return errExternalRunBusy}}}
+  delete(g.pausedQueue,key)
+ }
+ if e=g.persist();e!=nil{g.poisoned=true;return operation.ErrStorage};return nil
+}
+func(g *ExternalRunGate) QueuePaused(ctx context.Context,ref agentengine.SessionRef)(bool,error){
+ if e:=g.authorizeQueue(ctx,ref,agentengine.ActionObserve);e!=nil{return false,e}
+ g.mu.Lock();defer g.mu.Unlock();if g.closed||g.poisoned{return false,operation.ErrStorage}
+ return g.queuePausedLocked(ref),nil
+}
+func(g *ExternalRunGate) SetQueuePaused(ctx context.Context,ref agentengine.SessionRef,paused bool)error{
+ if e:=g.authorizeQueue(ctx,ref,agentengine.ActionSubmit);e!=nil{return e}
+ g.mu.Lock();defer g.mu.Unlock();if g.closed||g.poisoned{return operation.ErrStorage}
+ return g.setQueuePausedLocked(ref,paused)
+}
+
+// Observe unknown admission from a restored runtime with positive native
+// correlation only. No dispatch, negative inference, new session or retry.
+func(g *ExternalRunGate) ReconcileUnknownSubmissions(ctx context.Context,registry *agentengine.Registry,bindings *agentengine.BindingStore)error{
+ if g==nil||ctx==nil||ctx.Err()!=nil||registry==nil||bindings==nil{return agentengine.ErrScope}
+ g.mu.Lock();if g.closed||g.poisoned{g.mu.Unlock();return operation.ErrStorage}
+ candidates:=[]externalRunRecord{}
+ for key,r:=range g.records{
+  h:=g.holds[key];if !r.Settled&&r.Receipt.Certainty==agentengine.Unknown&&h!=nil&&!h.inflight&&!h.control&&!h.settling{candidates=append(candidates,r)}
+ }
+ g.mu.Unlock()
+ for _,r:=range candidates{
+  if ctx.Err()!=nil{return ctx.Err()}
+  if e:=g.authorizeQueue(ctx,r.Ref,agentengine.ActionObserve);e!=nil{continue}
+  binding,e:=bindings.Get(r.Ref.Scope,r.Ref.ConversationID);if e!=nil||binding.Ref!=r.Ref{continue}
+  engine,e:=registry.Resolve(r.Ref.Engine);if e!=nil||engine==nil{continue}
+  if _,ok:=engine.(agentengine.SubmitReconciler);!ok{continue}
+  probe,cancel:=context.WithTimeout(ctx,5*time.Second);_,_ = g.Reconcile(probe,engine,r.Ref,r.MessageID);cancel()
+  g.mu.Lock();unavailable:=g.closed||g.poisoned;g.mu.Unlock();if unavailable{return operation.ErrStorage}
+ }
+ return nil
 }

@@ -111,3 +111,10 @@ type MessageQueue interface {
  QueuedMessages(context.Context,SessionRef)([]QueuedMessageView,error)
  CancelQueued(context.Context,SessionRef,string)(QueuedMessageView,error)
 }
+
+// QueueControl fences TaskDeck admissions; unpausing does not resume a
+// native tool or bypass an unsettled primary reservation.
+type QueueControl interface {
+ QueuePaused(context.Context,SessionRef)(bool,error)
+ SetQueuePaused(context.Context,SessionRef,bool)error
+}

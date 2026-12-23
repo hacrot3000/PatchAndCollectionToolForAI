@@ -18,6 +18,7 @@ function createClient(jsonFetch){
   queue:id=>call(route(id)+'/queue'),
   enqueue:(id,message_id,text,attachments=[])=>call(route(id)+'/queue','POST',{message_id,text,...(attachments.length?{attachments}:{})}),
   cancelQueued:(id,message_id)=>call(route(id)+'/queue-cancel','POST',{message_id}),
+  pauseQueue:(id,paused)=>call(route(id)+'/queue-control','POST',{paused}),
   reconcile:(id,message_id)=>call(route(id)+'/reconcile','POST',{message_id}),
   capabilities:id=>call(route(id)+'/capabilities'),
   reviews:id=>call(route(id)+'/mcp-review'),
@@ -31,7 +32,7 @@ function createClient(jsonFetch){
 }
 // A failed dispatch preserves the exact operation and does not retry. Only a
 // fresh explicit user action may inspect or send a different message.
-const queueStates=new Set(['queued','submitting','accepted','settled','not_accepted','outcome_unknown','cancelled']);
+const queueStates=new Set(['queued','paused','submitting','accepted','settled','not_accepted','outcome_unknown','cancelled']);
 const validQueueItem=(item,message)=>item?.message_id===message&&Number.isSafeInteger(item.sequence)&&item.sequence>0&&queueStates.has(item.state);
 function createController(client,idFactory){
  let active='',epoch=0,busy=false,uncertain=null;
@@ -74,7 +75,7 @@ function open({app,nativeCreate}){
  const row=()=>{const n=el('div');n.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0';return n;};
  const title=el('h3','Agent engines'),notice=el('p','Loading engine availability…'),selector=el('select'),catalog=el('select'),name=el('input'),transcript=el('div'),status=el('p'),prompt=el('textarea'),interactions=el('div');
  selector.setAttribute('aria-label','Engine for new conversation');catalog.setAttribute('aria-label','External conversation');name.placeholder='Conversation title';prompt.placeholder='New input only';prompt.rows=4;prompt.style.width='100%';transcript.style.cssText='max-height:36vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
- let closed=false,reading=false,choices=[],timer=null,runKnown=false,activeRun=null,attachmentTypes=[],attachmentPicking=false,queueKnown=false,queueItems=[];
+ let closed=false,reading=false,choices=[],timer=null,runKnown=false,activeRun=null,attachmentTypes=[],attachmentPicking=false,queueKnown=false,queueItems=[],queuePaused=false,pauseSupported=false;
  const queueList=el('div');
  const attachmentDrafts=new Map(),attachmentList=el('div');
  const reviewConsent=new Set(),reviewBusy=new Set();
@@ -82,8 +83,8 @@ function open({app,nativeCreate}){
  function button(label,fn){const b=el('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(()=>{if(!closed)notice.textContent='Operation unavailable or unresolved. No automatic retry was sent.';}).finally(update);return b;}
  const native=button('New Native session',async()=>{dialog.close();await nativeCreate();});
  const save=button('Save default',async()=>{const result=await client.savePreference(selector.value);notice.textContent=result.available?'Default engine saved for new conversations.':'Saved engine unavailable.';});
- const create=button('New external session',async()=>{await controller.create(selector.value,name.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];renderQueue();update();await refreshCatalog();await refresh();});
- const load=button('Open selected',async()=>{controller.select(catalog.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];renderQueue();update();await refresh();});
+ const create=button('New external session',async()=>{await controller.create(selector.value,name.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;renderQueue();update();await refreshCatalog();await refresh();});
+ const load=button('Open selected',async()=>{controller.select(catalog.value);runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;renderQueue();update();await refresh();});
  const attach=button('Attach file',async()=>{
   const id=controller.active(),workspace=String(app.taskData?.workspace||'');
   const checkTarget=()=>{if(closed||controller.active()!==id||String(app.taskData?.workspace||'')!==workspace||controller.busy()||controller.uncertain()||staged().length>=4)throw new Error('Attachment target changed or limit reached');};
@@ -110,7 +111,7 @@ function open({app,nativeCreate}){
   if(!['not_accepted','cancelled'].includes(item.state)){attachmentDrafts.delete(controller.active());prompt.value='';}
   notice.textContent='Exact queue entry verified: '+item.state+'. No message resent.';await refresh();
  });
- const stop=button('Request interrupt',async()=>{await client.interrupt(controller.active());notice.textContent='Interrupt requested. Refresh to verify native state.';});
+ const stop=button('Request interrupt',async()=>{await client.interrupt(controller.active());notice.textContent='Interrupt requested. TaskDeck queue paused; refresh to verify native terminal state.';await refresh();});
  const inspect=button('Inspect state',async()=>{const result=await controller.inspect();if(result)render(result);if(controller.uncertain())notice.textContent='Submission or creation remains unresolved. Inspect native state; do not resend.';});
  const reconcile=button('Reconcile submission',async()=>{await controller.reconcile();attachmentDrafts.delete(controller.active());prompt.value='';notice.textContent='Native message admission verified. This does not prove completion.';await refresh();});
  const exportProjection=button('Export text projection',async()=>{
@@ -131,7 +132,7 @@ function open({app,nativeCreate}){
   send.disabled=!controller.active()||!runKnown||!!activeRun||controller.busy()||!!controller.uncertain()||['running','submitting','waiting_permission','waiting_user','outcome_unknown','retrying_native'].includes(status.dataset.state);
   attach.disabled=!controller.active()||!attachmentTypes.length||attachmentPicking||controller.busy()||!!controller.uncertain()||staged().length>=4;
   queueSend.disabled=!controller.active()||!queueKnown||controller.busy()||!!controller.uncertain()||attachmentPicking;
-  if(queueItems.some(x=>x.state==='queued'))send.disabled=true;
+  if(queuePaused||queueItems.some(x=>x.state==='queued'))send.disabled=true;
   reconcileQueue.disabled=controller.busy()||controller.uncertain()?.kind!=='queue';
   prompt.disabled=controller.busy()||!!controller.uncertain();
   if(attachmentPicking){create.disabled=true;load.disabled=true;send.disabled=true;}
@@ -141,19 +142,20 @@ function open({app,nativeCreate}){
    attachmentList.append(line);
   }
   exportProjection.disabled=!controller.active()||controller.busy();
-  stop.disabled=!controller.active();reconcile.disabled=controller.busy()||controller.uncertain()?.kind!=='message';
+  stop.disabled=!controller.active()||!runKnown||!activeRun;reconcile.disabled=controller.busy()||controller.uncertain()?.kind!=='message';
  }
- const queueCancelBusy=new Set();
+ const queueCancelBusy=new Set(),queueControlBusy=new Set();
  function renderQueue(){
   queueList.replaceChildren();if(!queueKnown)return;
-  const id=controller.active(),waiting=queueItems.filter(x=>x.state==='queued'),recent=queueItems.filter(x=>x.state!=='queued').slice(-10);
-  queueList.append(el('strong','TaskDeck queue · '+waiting.length+' waiting'));
+  const id=controller.active(),waiting=queueItems.filter(x=>['queued','paused'].includes(x.state)),recent=queueItems.filter(x=>!['queued','paused'].includes(x.state)).slice(-10);
+  queueList.append(el('strong','TaskDeck queue · '+waiting.length+' waiting'+(queuePaused?' · paused':'')));
+  if(pauseSupported){const control=button(queuePaused?'Resume queue':'Pause queue',async()=>{if(controller.active()!==id||queueControlBusy.has(id))throw Error('Queue target changed');const next=!queuePaused;queueControlBusy.add(id);control.disabled=true;try{const r=await client.pauseQueue(id,next);if(r?.id!==id||r.paused!==next)throw Error('Queue control unresolved');}finally{queueControlBusy.delete(id);await refresh();}});control.disabled=queueControlBusy.has(id);queueList.append(control);}
   for(const item of [...waiting,...recent].sort((a,b)=>a.sequence-b.sequence)){
    const line=row(),key=id+':'+item.message_id;
    line.append(el('span','#'+item.sequence+' · '+item.message_id+' · '+item.state));
-   if(item.state==='queued'){
+   if(['queued','paused'].includes(item.state)){
     const cancel=button('Cancel queued message',async()=>{
-     if(controller.active()!==id||queueCancelBusy.has(key)||!queueItems.some(x=>x.message_id===item.message_id&&x.state==='queued'))throw Error('Queue target changed');
+     if(controller.active()!==id||queueCancelBusy.has(key)||!queueItems.some(x=>x.message_id===item.message_id&&['queued','paused'].includes(x.state)))throw Error('Queue target changed');
      queueCancelBusy.add(key);cancel.disabled=true;
      try{const r=await client.cancelQueued(id,item.message_id);if(r?.id!==id||!validQueueItem(r.item,item.message_id)||r.item.state!=='cancelled')throw Error('Cancellation unresolved');}
      finally{queueCancelBusy.delete(key);await refresh();}
@@ -208,7 +210,7 @@ function open({app,nativeCreate}){
   update();
  }
  async function refresh(){
-  if(closed||reading||!controller.active())return;reading=true;const current=controller.active();try{const [result,run,caps,reviewResult,queueResult]=await Promise.all([controller.snapshot().catch(()=>null),controller.run().catch(()=>null),client.capabilities(current).catch(()=>null),client.reviews(current).catch(()=>null),client.queue(current).catch(()=>null)]);if(!closed&&current===controller.active()){queueKnown=queueResult?.id===current&&Array.isArray(queueResult.queue)&&queueResult.queue.every(x=>typeof x?.message_id==='string'&&validQueueItem(x,x.message_id));queueItems=queueKnown?queueResult.queue:[];renderQueue();if(!result||!run){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}if(!closed&&current===controller.active()&&result&&run){activeRun=run.run||null;attachmentTypes=Array.isArray(caps?.capabilities?.AttachmentTypes)?caps.capabilities.AttachmentTypes:[];runKnown=true;render(result,reviewResult?.id===current&&Array.isArray(reviewResult.reviews)?reviewResult.reviews:[]);}}catch{if(!closed&&current===controller.active()){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}finally{reading=false;update();}
+  if(closed||reading||!controller.active())return;reading=true;const current=controller.active();try{const [result,run,caps,reviewResult,queueResult]=await Promise.all([controller.snapshot().catch(()=>null),controller.run().catch(()=>null),client.capabilities(current).catch(()=>null),client.reviews(current).catch(()=>null),client.queue(current).catch(()=>null)]);if(!closed&&current===controller.active()){queueKnown=queueResult?.id===current&&Array.isArray(queueResult.queue)&&queueResult.queue.every(x=>typeof x?.message_id==='string'&&validQueueItem(x,x.message_id));queueItems=queueKnown?queueResult.queue:[];queuePaused=queueKnown&&queueResult.paused===true;pauseSupported=queueKnown&&queueResult.pause_supported===true;renderQueue();if(!result||!run){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}if(!closed&&current===controller.active()&&result&&run){activeRun=run.run||null;attachmentTypes=Array.isArray(caps?.capabilities?.AttachmentTypes)?caps.capabilities.AttachmentTypes:[];runKnown=true;render(result,reviewResult?.id===current&&Array.isArray(reviewResult.reviews)?reviewResult.reviews:[]);}}catch{if(!closed&&current===controller.active()){runKnown=false;notice.textContent='Snapshot or run admission unavailable. Agent execution is not cancelled.';}}finally{reading=false;update();}
  }
  async function refreshCatalog(){
   const result=await client.catalog();if(closed)return;

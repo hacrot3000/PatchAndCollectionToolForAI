@@ -19,7 +19,8 @@ func TestExternalRunQueueDurableFIFOAndNoReplay(t *testing.T){
  work:=t.TempDir();ref:=gateRef(work,"one");other:=gateRef(work,"two")
  engine:=&externalGateEngine{unknown:true};registry:=agentengine.NewRegistry()
  if e=registry.Register(engine);e!=nil{t.Fatal(e)};if e=registry.Enable(engine.ID(),true);e!=nil{t.Fatal(e)}
- bindings,e:=agentengine.NewBindingStore(t.TempDir());if e!=nil{t.Fatal(e)}
+ bindingRoot:=t.TempDir();if e=os.Chmod(bindingRoot,0700);e!=nil{t.Fatal(e)}
+ bindings,e:=agentengine.NewBindingStore(bindingRoot);if e!=nil{t.Fatal(e)}
  for _,r:=range []agentengine.SessionRef{ref,other}{if e=bindings.Create(r.Scope,agentengine.Binding{SchemaVersion:1,ConversationID:r.ConversationID,Ref:r});e!=nil{t.Fatal(e)}}
  first:=agentengine.SubmitRequest{MessageID:"first",Text:"PRIVATE_FIRST"}
  second:=agentengine.SubmitRequest{MessageID:"second",Text:"PRIVATE_SECOND"}
@@ -60,7 +61,8 @@ func TestExternalRunQueueRequiresLiveBindingAndEnabledEngine(t *testing.T){
  defer g.Close()
  ref:=gateRef(t.TempDir(),"one");engine:=&externalGateEngine{};registry:=agentengine.NewRegistry()
  if e=registry.Register(engine);e!=nil{t.Fatal(e)}
- bindings,e:=agentengine.NewBindingStore(t.TempDir());if e!=nil{t.Fatal(e)}
+ bindingRoot:=t.TempDir();if e=os.Chmod(bindingRoot,0700);e!=nil{t.Fatal(e)}
+ bindings,e:=agentengine.NewBindingStore(bindingRoot);if e!=nil{t.Fatal(e)}
  req:=agentengine.SubmitRequest{MessageID:"m",Text:"fresh"}
  if _,e=g.Enqueue(ctx,engine,ref,req);e!=nil{t.Fatal(e)}
  if e=g.DispatchQueued(ctx,registry,bindings);e!=nil||engine.calls!=0{t.Fatal(e,engine.calls)}
@@ -68,4 +70,35 @@ func TestExternalRunQueueRequiresLiveBindingAndEnabledEngine(t *testing.T){
  if e=g.DispatchQueued(ctx,registry,bindings);e!=nil||engine.calls!=0{t.Fatal(e,engine.calls)}
  if got,e:=g.QueuedMessages(ctx,ref);e!=nil||len(got)!=1||got[0].State!="queued"{t.Fatal(got,e)}
  if _,e=g.CancelQueued(ctx,ref,"m");e!=nil{t.Fatal(e)}
+}
+
+func TestExternalRunQueueStopPauseSurvivesRestart(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ auth:=&externalCatalogAuth{};proof:=&gateProof{terminal:true}
+ g,e:=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)}
+ defer func(){if !g.closed{for _,h:=range g.holds{h.release()};g.unlockLedger()}}()
+ ref:=gateRef(t.TempDir(),"one");engine:=&externalGateEngine{};registry:=agentengine.NewRegistry()
+ if e=registry.Register(engine);e!=nil{t.Fatal(e)};if e=registry.Enable(engine.ID(),true);e!=nil{t.Fatal(e)}
+ bindingRoot:=t.TempDir();if e=os.Chmod(bindingRoot,0700);e!=nil{t.Fatal(e)}
+ bindings,e:=agentengine.NewBindingStore(bindingRoot);if e!=nil{t.Fatal(e)}
+ if e=bindings.Create(ref.Scope,agentengine.Binding{SchemaVersion:1,ConversationID:ref.ConversationID,Ref:ref});e!=nil{t.Fatal(e)}
+ if _,e=g.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"active",Text:"fresh"});e!=nil{t.Fatal(e)}
+ if _,e=g.Enqueue(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"waiting",Text:"queued"});e!=nil{t.Fatal(e)}
+ release,e:=g.BeginControl(ctx,engine,ref,agentengine.ActionInterrupt);if e!=nil{t.Fatal(e)}
+ if e=g.SetQueuePaused(ctx,ref,false);!errors.Is(e,errExternalRunBusy){release();t.Fatal(e)}
+ release()
+ if e=g.Settle(ctx,ref,"active");e!=nil{t.Fatal(e)}
+ if e=g.Close();e!=nil{t.Fatal(e)}
+ g,e=OpenExternalRunGate(ctx,root,auth,proof);if e!=nil{t.Fatal(e)}
+ if paused,e:=g.QueuePaused(ctx,ref);e!=nil||!paused{t.Fatal(paused,e)}
+ if got,e:=g.QueuedMessages(ctx,ref);e!=nil||len(got)!=1||got[0].State!="paused"{t.Fatal(got,e)}
+ if e=g.DispatchQueued(ctx,registry,bindings);e!=nil||engine.calls!=1{t.Fatal(e,engine.calls)}
+ if _,e=g.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"bypass",Text:"fresh"});!errors.Is(e,errExternalRunBusy){t.Fatal(e)}
+ if e=g.SetQueuePaused(ctx,ref,false);e!=nil{t.Fatal(e)}
+ engine.unknown=true
+ if e=g.DispatchQueued(ctx,registry,bindings);e!=nil||engine.calls!=2{t.Fatal(e,engine.calls)}
+ if e=g.ReconcileUnknownSubmissions(ctx,registry,bindings);e!=nil||engine.calls!=2{t.Fatal(e,engine.calls)}
+ if e=g.ReconcileTerminals(ctx);e!=nil{t.Fatal(e)}
+ if got,e:=g.QueuedMessages(ctx,ref);e!=nil||len(got)!=1||got[0].State!="settled"{t.Fatal(got,e)}
+ if e=g.Close();e!=nil{t.Fatal(e)}
 }

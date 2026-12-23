@@ -35,7 +35,7 @@ type externalRunRecord struct {
  Settled bool
  Evidence string
 }
-type externalRunLedger struct{Version int; Records map[string]externalRunRecord; Attempts map[string]externalProviderAttempt; Effects map[string]externalMCPEffect; Queue map[string]externalQueuedMessage `json:",omitempty"`; QueueSequence uint64 `json:",omitempty"`}
+type externalRunLedger struct{Version int; Records map[string]externalRunRecord; Attempts map[string]externalProviderAttempt; Effects map[string]externalMCPEffect; Queue map[string]externalQueuedMessage `json:",omitempty"`; QueueSequence uint64 `json:",omitempty"`; PausedQueue map[string]agentengine.SessionRef `json:",omitempty"`}
 type externalRunHold struct{release func(); inflight,settling,egressSeen,control bool; egressActive int; activeAttempts map[string]bool}
 
 // ExternalRunGate reuses the actual Native global admission and workspace
@@ -50,6 +50,7 @@ type ExternalRunGate struct{
  effects map[string]externalMCPEffect
  queue map[string]externalQueuedMessage
  queueSequence uint64
+ pausedQueue map[string]agentengine.SessionRef
  holds map[string]*externalRunHold
  auth agentengine.Authz
  proof ExternalRunTerminalProof
@@ -75,7 +76,7 @@ func OpenExternalRunGate(ctx context.Context,root string,auth agentengine.Authz,
  real,e:=filepath.EvalSymlinks(root);if e!=nil||real!=root{return nil,agentengine.ErrScope};st,e:=os.Lstat(root);if e!=nil||!st.IsDir()||st.Mode().Perm()&0077!=0{return nil,agentengine.ErrScope}
  unlock,e:=lockExternalRunLedger(root);if e!=nil{return nil,e}
  keep:=false;defer func(){if !keep{unlock()}}()
- g:=&ExternalRunGate{root:root,records:map[string]externalRunRecord{},attempts:map[string]externalProviderAttempt{},effects:map[string]externalMCPEffect{},queue:map[string]externalQueuedMessage{},holds:map[string]*externalRunHold{},auth:auth,proof:proof,unlockLedger:unlock}
+ g:=&ExternalRunGate{root:root,records:map[string]externalRunRecord{},attempts:map[string]externalProviderAttempt{},effects:map[string]externalMCPEffect{},queue:map[string]externalQueuedMessage{},pausedQueue:map[string]agentengine.SessionRef{},holds:map[string]*externalRunHold{},auth:auth,proof:proof,unlockLedger:unlock}
  path:=filepath.Join(root,"primary-runs.json");st,e=os.Lstat(path)
  if errors.Is(e,os.ErrNotExist){keep=true;return g,nil}
  if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()>maxExternalRunBytes{return nil,operation.ErrStorage}
@@ -88,7 +89,7 @@ func OpenExternalRunGate(ctx context.Context,root string,auth agentengine.Authz,
  // partial in-process holds here does not authorize a replacement run.
  if e=validateExternalAttempts(state);e!=nil{return nil,e};if e=validateExternalMCPEffects(state);e!=nil{return nil,e}
  if e=validateExternalQueue(state);e!=nil{return nil,e}
- if state.Queue!=nil{g.queue=state.Queue};g.queueSequence=state.QueueSequence
+ if state.Queue!=nil{g.queue=state.Queue};g.queueSequence=state.QueueSequence;if state.PausedQueue!=nil{g.pausedQueue=state.PausedQueue}
  g.records=state.Records;if state.Attempts!=nil{g.attempts=state.Attempts};if state.Effects!=nil{g.effects=state.Effects}
  for key,r:=range g.records{if r.Settled{continue};release,e:=acquireExternalPrimary(ctx,r.Ref.Scope.WorkspaceRoot);if e!=nil{for _,h:=range g.holds{h.release()};return nil,e};g.holds[key]=&externalRunHold{release:release,egressSeen:g.hasProviderAttempt(key)}}
  keep=true;return g,nil
@@ -105,7 +106,7 @@ func acquireExternalPrimary(ctx context.Context,workspace string)(func(),error){
 }
 func(g *ExternalRunGate) persist()error{
  if g.closed||g.unlockLedger==nil{return operation.ErrStorage}
- raw,e:=json.Marshal(externalRunLedger{Version:1,Records:g.records,Attempts:g.attempts,Effects:g.effects,Queue:g.queue,QueueSequence:g.queueSequence});if e!=nil||len(raw)>maxExternalRunBytes{return operation.ErrStorage}
+ raw,e:=json.Marshal(externalRunLedger{Version:1,Records:g.records,Attempts:g.attempts,Effects:g.effects,Queue:g.queue,QueueSequence:g.queueSequence,PausedQueue:g.pausedQueue});if e!=nil||len(raw)>maxExternalRunBytes{return operation.ErrStorage}
  f,e:=os.CreateTemp(g.root,".primary-runs-");if e!=nil{return e};defer os.Remove(f.Name())
  if _,e=f.Write(raw);e!=nil{f.Close();return e};if e=f.Sync();e!=nil{f.Close();return e};if e=f.Close();e!=nil{return e}
  if e=os.Rename(f.Name(),filepath.Join(g.root,"primary-runs.json"));e!=nil{return e};d,e:=os.Open(g.root);if e!=nil{return e};defer d.Close();return d.Sync()
@@ -124,6 +125,7 @@ func(g *ExternalRunGate) submit(ctx context.Context,engine agentengine.Engine,re
  g.mu.Lock()
  if g.poisoned||g.closed{g.mu.Unlock();return unknown,operation.ErrStorage}
  if old,ok:=g.records[key];ok{g.mu.Unlock();if old.Ref!=ref||old.Digest!=digest{return rejected,agentengine.ErrConflict};if old.Receipt.Certainty==agentengine.Unknown{return unknown,operation.ErrUnknown};return old.Receipt,nil}
+ if g.queuePausedLocked(ref){g.mu.Unlock();return rejected,errExternalRunBusy}
  q,exists:=g.queue[key]
  if queued{
   if !exists||q.State!=externalQueueWaiting||q.Ref!=ref||q.Digest!=digest||g.oldestQueuedLocked(ref.Scope.WorkspaceRoot)!=key{g.mu.Unlock();return rejected,agentengine.ErrConflict}
@@ -329,6 +331,9 @@ func(g *ExternalRunGate) BeginControl(ctx context.Context,engine agentengine.Eng
   var once sync.Once
   return func(){once.Do(func(){release();g.mu.Lock();g.idleControls--;g.mu.Unlock()})},nil
  }
+ // Stop fences new user input before attempting native interruption.
+ // Even a lost or denied native control response must not unpause it.
+ if action==agentengine.ActionInterrupt{if e:=g.setQueuePausedLocked(ref,true);e!=nil{return nil,e}}
  if active==nil||active.inflight||active.settling||active.control{return nil,errExternalRunBusy}
  active.control=true
  var once sync.Once

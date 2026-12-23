@@ -83,6 +83,7 @@ func TestExternalRunControlFencesSettlementAndSibling(t *testing.T){
  }
  if _,e=g.BeginControl(ctx,engine,ref,agentengine.ActionSelection);e==nil{t.Fatal("selection during run")}
  if e=g.Settle(ctx,ref,"m");e!=nil{t.Fatal(e)}
+ if e=g.SetQueuePaused(ctx,ref,false);e!=nil{t.Fatal(e)}
  release,e:=g.BeginControl(ctx,engine,ref,agentengine.ActionSelection);if e!=nil{t.Fatal(e)};defer release()
  if _,e=g.Submit(ctx,engine,ref,agentengine.SubmitRequest{MessageID:"next",Text:"fresh"});e==nil{t.Fatal("submit during idle selection")}
  if e=g.Close();!errors.Is(e,operation.ErrUnknown){t.Fatal("closed with idle selection",e)}
