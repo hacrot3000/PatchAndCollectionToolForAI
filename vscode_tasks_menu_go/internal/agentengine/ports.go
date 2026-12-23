@@ -105,6 +105,14 @@ type QueuedMessageView struct {
  MessageID string `json:"message_id"`
  Sequence uint64 `json:"sequence"`
  State string `json:"state"`
+ RetryAvailable bool `json:"retry_available,omitempty"`
+ RetriedAs string `json:"retried_as,omitempty"`
+}
+// RejectedQueueRetry moves a positively non-admitted fresh input into a new
+// explicit host queue entry. An unknown admission is never retryable.
+type RejectedQueueRetry interface {
+ RetryRejected(context.Context,Engine,SessionRef,string,string)(QueuedMessageView,error)
+ DiscardRejected(context.Context,SessionRef,string)(QueuedMessageView,error)
 }
 type MessageQueue interface {
  Enqueue(context.Context,Engine,SessionRef,SubmitRequest)(QueuedMessageView,error)

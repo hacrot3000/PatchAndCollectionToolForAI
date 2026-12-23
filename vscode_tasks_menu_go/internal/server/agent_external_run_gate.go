@@ -155,6 +155,9 @@ func(g *ExternalRunGate) submit(ctx context.Context,engine agentengine.Engine,re
  r.Receipt=receipt;r.Settled=receipt.Certainty==agentengine.NotAccepted
  if !validExternalRun(r)||(r.Settled&&(hold.egressSeen||g.hasMCPEffect(key))){r.Receipt=unknown;r.Settled=false;dispatchErr=operation.ErrUnknown}
  g.records[key]=r
+ // Restore only after a positive no-admission receipt with no observed
+ // side effect. The unknown crash window still has no replayable payload.
+ if queued&&r.Settled{if d,e:=operation.Digest(req);e==nil&&d==q.Digest&&validQueuedInput(req){q.Request=&req;g.queue[key]=q}}
  if e=g.persist();e!=nil{g.poisoned=true;return unknown,operation.ErrStorage}
  if r.Settled{delete(g.holds,key);hold.release()}
  if r.Receipt.Certainty==agentengine.Unknown{return unknown,operation.ErrUnknown}

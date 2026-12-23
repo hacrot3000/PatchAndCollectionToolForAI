@@ -102,3 +102,22 @@ test('recipient import uses only reviewed share revision and new engine, no sour
  const result=await c.importShared(share,'opencode');assert.equal(c.active(),result.conversation_id);assert.equal(calls.length,1);assert.ok(calls[0][0].endsWith('/'+share.id+'/import'));
  assert.deepEqual(JSON.parse(calls[0][1].body),{engine:'opencode',expected_revision:2,fingerprint:share.fingerprint,confirm_import:true});
 });
+
+test('rejected queue retry uses only explicit replacement id and never retries unknown',async()=>{
+ const calls=[],api=createClient(async(path,opts)=>{calls.push([path,opts]);return {id,item:{message_id:'replacement',sequence:2,state:'queued'}};});
+ const c=createController(api,()=> 'replacement');c.select(id);
+ await assert.rejects(c.retryRejected({message_id:'old',sequence:1,state:'outcome_unknown',retry_available:true}));
+ assert.equal(calls.length,0);
+ const result=await c.retryRejected({message_id:'old',sequence:1,state:'not_accepted',retry_available:true});
+ assert.equal(result.message_id,'replacement');assert.equal(calls.length,1);
+ assert.ok(calls[0][0].endsWith('/queue-retry'));assert.deepEqual(JSON.parse(calls[0][1].body),{message_id:'old',replacement_id:'replacement'});
+ await api.discardRejected(id,'old');assert.ok(calls[1][0].endsWith('/queue-discard'));assert.deepEqual(JSON.parse(calls[1][1].body),{message_id:'old'});
+});
+test('lost retry receipt requires old-to-new lineage and keeps a no-replay fence',async()=>{
+ let writes=0,reads=0;
+ const old={message_id:'old',sequence:1,state:'not_accepted',retry_available:true},next={message_id:'new',sequence:2,state:'queued'};
+ const c=createController({retryRejected:async()=>{writes++;throw Error('lost');},queue:async()=>({id,queue:[next,{...old,retried_as:++reads===1?'other':'new'}]})},()=> 'new');
+ c.select(id);await assert.rejects(c.retryRejected(old));assert.equal(c.uncertain().kind,'queue_retry');
+ await assert.rejects(c.retryRejected(old));await assert.rejects(c.reconcileQueue());
+ assert.equal((await c.reconcileQueue()).message_id,'new');assert.equal(c.uncertain(),null);assert.equal(writes,1);
+});

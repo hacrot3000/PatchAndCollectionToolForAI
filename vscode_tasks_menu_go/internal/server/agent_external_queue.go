@@ -23,6 +23,7 @@ type externalQueuedMessage struct {
  MessageID, Digest, State string
  Sequence uint64
  Request *agentengine.SubmitRequest `json:",omitempty"`
+ RetriedAs string `json:",omitempty"`
 }
 var _ agentengine.MessageQueue=(*ExternalRunGate)(nil)
 
@@ -36,7 +37,7 @@ func validQueuedInput(req agentengine.SubmitRequest)bool{
 func validateExternalQueue(state externalRunLedger)error{
  if len(state.Queue)>maxExternalRunRecords||len(state.PausedQueue)>maxExternalRunRecords{return operation.ErrStorage}
  for key,ref:=range state.PausedQueue{expected,e:=externalRunKey(ref,"");if e!=nil||expected!=key||ref.Engine==""||ref.Engine==agentengine.NativeEngine||ref.ConversationID==""||ref.Validate(ref.Scope,ref.Engine)!=nil{return operation.ErrStorage}}
- seen:=map[uint64]bool{};pending:=0
+ seen:=map[uint64]bool{};replacement:=map[string]bool{};pending,retained:=0,0
  for key,q:=range state.Queue{
   expected,e:=externalRunKey(q.Ref,q.MessageID)
   if e!=nil||expected!=key||q.Ref.Engine==""||q.Ref.Engine==agentengine.NativeEngine||q.Ref.Validate(q.Ref.Scope,q.Ref.Engine)!=nil||q.Ref.ConversationID==""||q.MessageID==""||len(q.MessageID)>200||len(q.Digest)!=64||q.Sequence==0||q.Sequence>state.QueueSequence||seen[q.Sequence]{return operation.ErrStorage}
@@ -44,21 +45,31 @@ func validateExternalQueue(state externalRunLedger)error{
   r,exists:=state.Records[key]
   switch q.State{
   case externalQueueWaiting:
-   pending++
-   if exists||q.Request==nil||q.Request.MessageID!=q.MessageID||!validQueuedInput(*q.Request){return operation.ErrStorage}
+   pending++;retained++
+   if q.RetriedAs!=""||exists||q.Request==nil||q.Request.MessageID!=q.MessageID||!validQueuedInput(*q.Request){return operation.ErrStorage}
    digest,e:=operation.Digest(*q.Request);if e!=nil||digest!=q.Digest{return operation.ErrStorage}
   case externalQueueDispatched:
-   if q.Request!=nil||!exists||r.Ref!=q.Ref||r.Digest!=q.Digest||r.MessageID!=q.MessageID{return operation.ErrStorage}
+   if !exists||r.Ref!=q.Ref||r.Digest!=q.Digest||r.MessageID!=q.MessageID{return operation.ErrStorage}
+   if q.Request!=nil||q.RetriedAs!=""{
+    if r.Receipt.Certainty!=agentengine.NotAccepted||!r.Settled{return operation.ErrStorage}
+    if q.Request!=nil{retained++;if q.RetriedAs!=""||q.Request.MessageID!=q.MessageID||!validQueuedInput(*q.Request){return operation.ErrStorage};d,e:=operation.Digest(*q.Request);if e!=nil||d!=q.Digest{return operation.ErrStorage}}
+    if q.RetriedAs!=""{next,e:=externalRunKey(q.Ref,q.RetriedAs);n,ok:=state.Queue[next];if e!=nil||!ok||n.Ref!=q.Ref||n.Sequence<=q.Sequence||n.MessageID!=q.RetriedAs||replacement[next]{return operation.ErrStorage};replacement[next]=true}
+   }
   case externalQueueCancelled:
-   if q.Request!=nil||exists{return operation.ErrStorage}
+   if q.Request!=nil||q.RetriedAs!=""||exists{return operation.ErrStorage}
   default:return operation.ErrStorage
   }
  }
- if pending>maxExternalQueuePending||pending+len(state.Records)>maxExternalRunRecords{return operation.ErrStorage}
+ if retained>maxExternalQueuePending||pending+len(state.Records)>maxExternalRunRecords{return operation.ErrStorage}
  return nil
 }
 func(g *ExternalRunGate) pendingQueueLocked()int{
  n:=0;for _,q:=range g.queue{if q.State==externalQueueWaiting{n++}};return n
+}
+// Count a transient dispatch slot as retained until its receipt is known; a
+// concurrent enqueue cannot exhaust the recovery budget during that call.
+func(g *ExternalRunGate) retainedQueueLocked()int{
+ n:=0;for k,q:=range g.queue{if q.Request!=nil||(q.State==externalQueueDispatched&&g.holds[k]!=nil&&g.holds[k].inflight){n++}};return n
 }
 func(g *ExternalRunGate) oldestQueuedLocked(workspace string)string{
  var key string;var seq uint64
@@ -78,7 +89,7 @@ func(g *ExternalRunGate) queueViewLocked(key string,q externalQueuedMessage)agen
   default:state="outcome_unknown"
   }
  }
- return agentengine.QueuedMessageView{MessageID:q.MessageID,Sequence:q.Sequence,State:state}
+ return agentengine.QueuedMessageView{MessageID:q.MessageID,Sequence:q.Sequence,State:state,RetryAvailable:state=="not_accepted"&&q.Request!=nil,RetriedAs:q.RetriedAs}
 }
 func(g *ExternalRunGate) Enqueue(ctx context.Context,engine agentengine.Engine,ref agentengine.SessionRef,req agentengine.SubmitRequest)(agentengine.QueuedMessageView,error){
  var zero agentengine.QueuedMessageView
@@ -91,7 +102,7 @@ func(g *ExternalRunGate) Enqueue(ctx context.Context,engine agentengine.Engine,r
  if old,ok:=g.queue[key];ok{if old.Ref!=ref||old.Digest!=digest{return zero,agentengine.ErrConflict};return g.queueViewLocked(key,old),nil}
  if _,ok:=g.records[key];ok{return zero,agentengine.ErrConflict}
  pending:=g.pendingQueueLocked()
- if pending>=maxExternalQueuePending||len(g.queue)>=maxExternalRunRecords||len(g.records)+pending>=maxExternalRunRecords||g.queueSequence==^uint64(0){return zero,agentengine.ErrConflict}
+ if g.retainedQueueLocked()>=maxExternalQueuePending||len(g.queue)>=maxExternalRunRecords||len(g.records)+pending>=maxExternalRunRecords||g.queueSequence==^uint64(0){return zero,agentengine.ErrConflict}
  g.queueSequence++
  q:=externalQueuedMessage{Ref:ref,MessageID:req.MessageID,Digest:digest,State:externalQueueWaiting,Sequence:g.queueSequence,Request:&req}
  g.queue[key]=q
@@ -217,4 +228,46 @@ func(g *ExternalRunGate) ReconcileUnknownSubmissions(ctx context.Context,registr
   g.mu.Lock();unavailable:=g.closed||g.poisoned;g.mu.Unlock();if unavailable{return operation.ErrStorage}
  }
  return nil
+}
+
+var _ agentengine.RejectedQueueRetry=(*ExternalRunGate)(nil)
+
+// RetryRejected is an explicit new user admission. Preserve the old receipt
+// and its one-way lineage; lost acknowledgements may inspect/repeat the
+// exact replacement ID but cannot generate another retry of the old entry.
+func(g *ExternalRunGate) RetryRejected(ctx context.Context,engine agentengine.Engine,ref agentengine.SessionRef,oldID,newID string)(agentengine.QueuedMessageView,error){
+ var zero agentengine.QueuedMessageView
+ if e:=g.authorize(ctx,engine,ref,agentengine.ActionSubmit);e!=nil{return zero,e}
+ if oldID==""||newID==""||oldID==newID||len(oldID)>200||len(newID)>200{return zero,agentengine.ErrScope}
+ oldKey,e:=externalRunKey(ref,oldID);if e!=nil{return zero,e};newKey,e:=externalRunKey(ref,newID);if e!=nil{return zero,e}
+ g.mu.Lock();defer g.mu.Unlock()
+ if g.closed||g.poisoned{return zero,operation.ErrStorage}
+ q,ok:=g.queue[oldKey];if !ok||q.Ref!=ref{return zero,agentengine.ErrScope}
+ r,ok:=g.records[oldKey];if !ok||!r.Settled||r.Receipt.Certainty!=agentengine.NotAccepted||q.State!=externalQueueDispatched{return zero,agentengine.ErrConflict}
+ if q.RetriedAs!=""{if q.RetriedAs!=newID{return zero,agentengine.ErrConflict};n,ok:=g.queue[newKey];if !ok||n.Ref!=ref{return zero,operation.ErrStorage};return g.queueViewLocked(newKey,n),nil}
+ if q.Request==nil{return zero,agentengine.ErrConflict}
+ if _,ok=g.queue[newKey];ok{return zero,agentengine.ErrConflict};if _,ok=g.records[newKey];ok{return zero,agentengine.ErrConflict}
+ if len(g.queue)>=maxExternalRunRecords||len(g.records)+g.pendingQueueLocked()>=maxExternalRunRecords||g.queueSequence==^uint64(0){return zero,agentengine.ErrConflict}
+ req:=*q.Request;req.MessageID=newID
+ if !validQueuedInput(req){return zero,agentengine.ErrScope}
+ digest,e:=operation.Digest(req);if e!=nil{return zero,e}
+ g.queueSequence++
+ next:=externalQueuedMessage{Ref:ref,MessageID:newID,Digest:digest,State:externalQueueWaiting,Sequence:g.queueSequence,Request:&req}
+ q.Request=nil;q.RetriedAs=newID;g.queue[oldKey]=q;g.queue[newKey]=next
+ if e=g.persist();e!=nil{g.poisoned=true;return zero,operation.ErrStorage}
+ return g.queueViewLocked(newKey,next),nil
+}
+
+// DiscardRejected removes the retained unsent text while keeping the
+// terminal rejection tombstone. It does not cancel an admitted run.
+func(g *ExternalRunGate) DiscardRejected(ctx context.Context,ref agentengine.SessionRef,id string)(agentengine.QueuedMessageView,error){
+ var zero agentengine.QueuedMessageView
+ if e:=g.authorizeQueue(ctx,ref,agentengine.ActionSubmit);e!=nil{return zero,e}
+ key,e:=externalRunKey(ref,id);if e!=nil{return zero,e}
+ g.mu.Lock();defer g.mu.Unlock()
+ if g.closed||g.poisoned{return zero,operation.ErrStorage}
+ q,ok:=g.queue[key];if !ok||q.Ref!=ref{return zero,agentengine.ErrScope}
+ r,ok:=g.records[key];if !ok||!r.Settled||r.Receipt.Certainty!=agentengine.NotAccepted||q.State!=externalQueueDispatched||q.RetriedAs!=""{return zero,agentengine.ErrConflict}
+ if q.Request!=nil{q.Request=nil;g.queue[key]=q;if e=g.persist();e!=nil{g.poisoned=true;return zero,operation.ErrStorage}}
+ return g.queueViewLocked(key,q),nil
 }

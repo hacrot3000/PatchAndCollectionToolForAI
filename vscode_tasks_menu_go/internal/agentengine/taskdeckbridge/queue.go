@@ -16,7 +16,8 @@ func(a *API) messageQueue(w http.ResponseWriter,r *http.Request,id string,scope 
   if supported{paused,e=control.QueuePaused(r.Context(),binding.Ref);if e!=nil{engineFailure(w,e);return}}
   if !a.liveObservation(w,r,id,scope,binding){return}
   if items==nil{items=[]agentengine.QueuedMessageView{}}
-  write(w,200,map[string]any{"id":id,"queue":items,"paused":paused,"pause_supported":supported});return
+  _,retrySupported:=a.Runs.(agentengine.RejectedQueueRetry)
+  write(w,200,map[string]any{"id":id,"queue":items,"paused":paused,"pause_supported":supported,"retry_supported":retrySupported});return
  }
  if r.Method!=http.MethodPost{fail(w,405,"method_not_allowed");return}
  if route=="queue-control"{
@@ -29,7 +30,14 @@ func(a *API) messageQueue(w http.ResponseWriter,r *http.Request,id string,scope 
  }
  var item agentengine.QueuedMessageView
  var message string
- if route=="queue-cancel"{
+ if route=="queue-retry"||route=="queue-discard"{
+  retry,ok:=a.Runs.(agentengine.RejectedQueueRetry);if !ok{engineFailure(w,agentengine.ErrUnsupported);return}
+  var req struct{MessageID string `json:"message_id"`;Replacement string `json:"replacement_id,omitempty"`}
+  if !decode(w,r,&req){return};if req.MessageID==""||len(req.MessageID)>200||len(req.Replacement)>200{fail(w,400,"invalid_message");return}
+  var err error
+  if route=="queue-retry"{if req.Replacement==""||req.Replacement==req.MessageID{fail(w,400,"invalid_message");return};message=req.Replacement;item,err=retry.RetryRejected(r.Context(),engine,binding.Ref,req.MessageID,message)}else{if req.Replacement!=""{fail(w,400,"invalid_message");return};message=req.MessageID;item,err=retry.DiscardRejected(r.Context(),binding.Ref,message)}
+  if err!=nil{engineFailure(w,err);return};if route=="queue-discard"&&(item.State!="not_accepted"||item.RetryAvailable){fail(w,409,"queue_outcome_unresolved");return}
+ }else if route=="queue-cancel"{
   var req struct{MessageID string `json:"message_id"`}
   if !decode(w,r,&req){return}
   if req.MessageID==""||len(req.MessageID)>200{fail(w,400,"invalid_message");return}
