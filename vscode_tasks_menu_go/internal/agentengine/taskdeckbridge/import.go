@@ -3,6 +3,7 @@ package taskdeckbridge
 import(
  "context"
  "net/http"
+ "strconv"
  "strings"
  "time"
 
@@ -73,4 +74,20 @@ func(a *API)continueSettled(w http.ResponseWriter,r *http.Request,id string,scop
  }
  result,e:=a.createImportedConversation(r,ctx,target,sharing.Principal{ProjectID:scope.ProjectID,NativeUUID:scope.NativeUUID,OwnerID:scope.OwnerID},req.Engine,history,check)
  if e!=nil{engineFailure(w,e);return};write(w,201,result)
+}
+
+// A recipient never obtains the owner's binding or provider credentials. The
+// store holds the exact reviewed ACL revision through recipient creation and
+// staging. The only returned capability is a recipient-owned attachment.
+func(a *API)importSharedText(w http.ResponseWriter,r *http.Request,p sharing.Principal,shareID string){
+ var req struct{Engine agentengine.EngineID `json:"engine"`;Revision uint64 `json:"expected_revision"`;Fingerprint string `json:"fingerprint"`;Confirm bool `json:"confirm_import"`}
+ if !decode(w,r,&req){return};if !req.Confirm||req.Revision==0||len(req.Fingerprint)!=64||req.Engine==""||req.Engine==agentengine.NativeEngine{fail(w,400,"explicit_import_confirmation_required");return}
+ if _,ok:=a.Attachments.(ImportedTextStager);!ok{engineFailure(w,agentengine.ErrUnsupported);return}
+ ctx,cancel:=context.WithTimeout(r.Context(),45*time.Second);defer cancel();var result ImportedConversation
+ e:=a.Shares.WithReviewedRecipient(ctx,p,shareID,req.Revision,req.Fingerprint,func(view sharing.View,check func()error)error{
+  target,e:=importedID(p.ProjectID,p.NativeUUID,p.OwnerID,shareID+":"+strconv.FormatUint(req.Revision,10),view.History.Fingerprint,req.Engine);if e!=nil{return e}
+  validate:=func()error{current,e:=a.ShareAccess.Principal(r);if e!=nil||current!=p{return agentengine.ErrScope};return check()}
+  result,e=a.createImportedConversation(r,ctx,target,p,req.Engine,view.History,validate);return e
+ });if e!=nil{engineFailure(w,e);return}
+ if !a.liveSharePrincipal(w,r,p){return};write(w,201,result)
 }

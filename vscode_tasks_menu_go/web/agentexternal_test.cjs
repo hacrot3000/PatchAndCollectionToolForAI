@@ -94,3 +94,11 @@ test('settled continuation creates only an independent attachment draft',async()
  assert.equal(c.active(),result.conversation_id);assert.equal(calls.length,1);assert.ok(calls[0][0].endsWith('/continue'));
  assert.deepEqual(JSON.parse(calls[0][1].body),{engine:'opencode',fingerprint:history.fingerprint,confirm_import:true});
 });
+
+test('recipient import uses only reviewed share revision and new engine, no source access',async()=>{
+ const calls=[],api=createClient(async(path,options)=>{calls.push([path,options]);return {conversation_id:'ext_import_'+ 'a'.repeat(64),engine:'opencode',fingerprint:'b'.repeat(64),attachment:{ID:'att_'+ 'c'.repeat(64),MediaType:'application/json'},execution_enabled:false};});
+ const c=createController(api,()=> 'unused');
+ const share={id:'share_'+ 'd'.repeat(64),revision:2,fingerprint:'b'.repeat(64),read_only:true,history:{coverage:'settled_root_text_only',fingerprint:'b'.repeat(64),rows:[{role:'assistant',text:'reference'}]}};
+ const result=await c.importShared(share,'opencode');assert.equal(c.active(),result.conversation_id);assert.equal(calls.length,1);assert.ok(calls[0][0].endsWith('/'+share.id+'/import'));
+ assert.deepEqual(JSON.parse(calls[0][1].body),{engine:'opencode',expected_revision:2,fingerprint:share.fingerprint,confirm_import:true});
+});

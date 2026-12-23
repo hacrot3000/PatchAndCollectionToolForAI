@@ -64,6 +64,7 @@ func(a *API)ownerShare(w http.ResponseWriter,r *http.Request,id string,scope age
 }
 func(a *API)sharedText(w http.ResponseWriter,r *http.Request){
  p,ok:=a.sharePrincipal(w,r);if !ok{return}
+ if r.Method==http.MethodPost&&strings.HasSuffix(r.URL.Path,"/import"){id:=strings.TrimSuffix(strings.TrimPrefix(r.URL.Path,ExternalPrefix+"shares/"),"/import");if id==""||strings.Contains(id,"/"){fail(w,404,"not_found");return};a.importSharedText(w,r,p,id);return}
  if r.Method!=http.MethodGet{fail(w,405,"method_not_allowed");return}
  if r.URL.Path==ExternalPrefix+"shares"{
   views,e:=a.Shares.List(r.Context(),p);if e!=nil{engineFailure(w,e);return}

@@ -179,3 +179,23 @@ func(s *Store)List(ctx context.Context,p Principal)([]Summary,error){
  for _,id:=range ids{if ctx.Err()!=nil{return nil,ctx.Err()};r,e:=s.read(id);if e!=nil{return nil,e};if r.visible(p)&&s.auth.Member(ctx,r.Principal)==nil{out=append(out,r.summary())}}
  if e=s.authorize(ctx,p,false);e!=nil{return nil,e};return out,nil
 }
+
+// WithReviewedRecipient serializes explicit recipient import with the source
+// sharing revision. Callback may create/stage only a separate recipient
+// session; it MUST use deterministic IDs and never submit a native prompt.
+// Keeping the ACL lock through the bounded callback makes revocation or
+// republish win before import or after it, never between review and staging.
+// Independent copies already admitted are not deleted by later revocation.
+func(s *Store)WithReviewedRecipient(ctx context.Context,p Principal,id string,revision uint64,fingerprint string,importText func(View,func()error)error)error{
+ if importText==nil||revision==0||len(fingerprint)!=64{return agentengine.ErrScope}
+ if e:=s.authorize(ctx,p,true);e!=nil{return e}
+ release,e:=lock(s.root);if e!=nil{return e};defer release()
+ r,e:=s.read(id);if e!=nil{return e}
+ check:=func()error{
+  if p.OwnerID==r.Principal.OwnerID||!r.visible(p)||s.auth.Member(ctx,r.Principal)!=nil{return agentengine.ErrScope}
+  if e:=s.authorize(ctx,p,false);e!=nil{return e};return s.authorize(ctx,p,true)
+ }
+ if e=check();e!=nil{return e}
+ if r.Revision!=revision||r.History.Fingerprint!=fingerprint{return agentengine.ErrConflict}
+ if e=importText(r.view(),check);e!=nil{return e};return check()
+}

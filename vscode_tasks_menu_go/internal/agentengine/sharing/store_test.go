@@ -45,3 +45,21 @@ func TestShareACLRevisionRevocationAndIsolation(t *testing.T){
  reopened,e:=Open(root,auth);if e!=nil{t.Fatal(e)}
  if _,e=reopened.Publish(ctx,alice,source,2,ACL{Public:true},history.Fingerprint,history);!errors.Is(e,agentengine.ErrConflict){t.Fatal("stale restart publication",e)}
 }
+
+func TestShareImportFencesRevocationAndRechecksMembership(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ auth:=&shareFixtureAuth{denied:map[Principal]bool{}};s,e:=Open(root,auth);if e!=nil{t.Fatal(e)}
+ owner:=Principal{"p","n","user:owner"};recipient:=owner.member("user:recipient")
+ source:=Source{"ext_1234567890123456",agentengine.OpenCodeEngine};history:=fixtureHistory(t,"reference")
+ published,e:=s.Publish(ctx,owner,source,0,ACL{Public:true},history.Fingerprint,history);if e!=nil{t.Fatal(e)}
+ calls:=0
+ e=s.WithReviewedRecipient(ctx,recipient,published.ID,1,history.Fingerprint,func(v View,check func()error)error{
+  calls++;if v.Owner!=owner.OwnerID||v.History.Fingerprint!=history.Fingerprint{t.Fatal(v)}
+  if _,e:=s.Revoke(ctx,owner,source,1);!errors.Is(e,operation.ErrBusy){t.Fatal("revocation raced import",e)}
+  auth.denied[recipient]=true;if e:=check();e==nil{t.Fatal("revoked recipient admitted")}
+  return check()
+ });if e==nil||calls!=1{t.Fatal(e,calls)}
+ delete(auth.denied,recipient)
+ if _,e=s.Revoke(ctx,owner,source,1);e!=nil{t.Fatal(e)}
+ if e=s.WithReviewedRecipient(ctx,recipient,published.ID,1,history.Fingerprint,func(View,func()error)error{calls++;return nil});e==nil||calls!=1{t.Fatal(e,calls)}
+}

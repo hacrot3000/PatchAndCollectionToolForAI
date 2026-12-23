@@ -16,6 +16,12 @@ function createClient(jsonFetch){
   exportProjection:id=>call(route(id)+'/export'),
   settledHistory:id=>call(route(id)+'/settled-history'),
   continueSettled:(id,engine,fingerprint)=>call(route(id)+'/continue','POST',{engine,fingerprint,confirm_import:true}),
+  ownerShare:id=>call(route(id)+'/share'),
+  publishShare:(id,expected_revision,fingerprint,isPublic,usernames)=>call(route(id)+'/share','POST',{action:'publish',expected_revision,fingerprint,public:isPublic,usernames,confirm_share:true}),
+  revokeShare:(id,expected_revision)=>call(route(id)+'/share','POST',{action:'revoke',expected_revision}),
+  sharedCatalog:()=>call(prefix+'shares'),
+  sharedText:id=>{if(!/^share_[a-f0-9]{64}$/.test(id))throw Error('Invalid share ID');return call(prefix+'shares/'+id);},
+  importShared:(id,engine,expected_revision,fingerprint)=>{if(!/^share_[a-f0-9]{64}$/.test(id))throw Error('Invalid share ID');return call(prefix+'shares/'+id+'/import','POST',{engine,expected_revision,fingerprint,confirm_import:true});},
   run:id=>call(route(id)+'/run'),
   queue:id=>call(route(id)+'/queue'),
   enqueue:(id,message_id,text,attachments=[])=>call(route(id)+'/queue','POST',{message_id,text,...(attachments.length?{attachments}:{})}),
@@ -39,6 +45,8 @@ function createClient(jsonFetch){
 const queueStates=new Set(['queued','paused','submitting','accepted','settled','not_accepted','outcome_unknown','cancelled']);
 const validQueueItem=(item,message)=>item?.message_id===message&&Number.isSafeInteger(item.sequence)&&item.sequence>0&&queueStates.has(item.state);
 const validHistory=h=>h?.coverage==='settled_root_text_only'&&/^[a-f0-9]{64}$/.test(h.fingerprint)&&Array.isArray(h.rows)&&h.rows.length>0&&h.rows.every(r=>['user','assistant'].includes(r.role)&&typeof r.text==='string');
+const validShared=v=>/^share_[a-f0-9]{64}$/.test(v?.id)&&Number.isSafeInteger(v.revision)&&v.revision>0&&v.read_only===true&&validHistory(v.history)&&v.fingerprint===v.history.fingerprint;
+function verifyImported(result,engine,fingerprint){const item=result?.attachment;if(!/^ext_import_[a-f0-9]{64}$/.test(result?.conversation_id)||result.engine!==engine||result.fingerprint!==fingerprint||result.execution_enabled!==false||!/^att_[a-f0-9]{64}$/.test(item?.ID)||!['application/json','text/plain'].includes(item.MediaType))throw Error('Unverified import receipt');return result;}
 function createController(client,idFactory){
  let active='',epoch=0,busy=false,uncertain=null;
  return {
@@ -55,10 +63,13 @@ function createController(client,idFactory){
    if(!active||busy||uncertain||!validHistory(history)||!engine||engine===NATIVE)throw Error('Import not admitted');
    const source=active;busy=true;
    try{
-    const result=await client.continueSettled(source,engine,history.fingerprint),item=result?.attachment;
-    if(!/^ext_import_[a-f0-9]{64}$/.test(result?.conversation_id)||result.engine!==engine||result.fingerprint!==history.fingerprint||result.execution_enabled!==false||!/^att_[a-f0-9]{64}$/.test(item?.ID)||!['application/json','text/plain'].includes(item.MediaType))throw Error('Unverified import receipt');
+    const result=verifyImported(await client.continueSettled(source,engine,history.fingerprint),engine,history.fingerprint);
     active=result.conversation_id;epoch++;return result;
    }finally{busy=false;}
+  },
+  async importShared(view,engine){
+   if(busy||uncertain||!validShared(view)||!engine||engine===NATIVE)throw Error('Import not admitted');
+   busy=true;try{const result=verifyImported(await client.importShared(view.id,engine,view.revision,view.fingerprint),engine,view.fingerprint);active=result.conversation_id;epoch++;return result;}finally{busy=false;}
   },
   async send(text,attachments=[]){if(!active||busy||uncertain||(!text.trim()&&!attachments.length))throw new Error('Message not admitted');busy=true;const id=active,message=idFactory();try{const result=await client.send(id,message,text,attachments);if(result?.certainty==='not_accepted')return result;if(result?.certainty!=='accepted')throw new Error('Submission unresolved');return result;}catch(e){uncertain={kind:'message',id,message};throw e;}finally{busy=false;}},
   async changeSelection(choice){
@@ -102,6 +113,9 @@ function open({app,nativeCreate}){
  const attachmentDrafts=new Map(),attachmentList=el('div');
  const historyPreview=el('section');historyPreview.hidden=true;let reviewedHistory=null,historyReading=false;
  const historyText=el('pre');historyText.style.cssText='max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
+ let shareAvailable=false,ownerShareView=null,sharedView=null,shareBusy=false;
+ const ownerSharePanel=el('section'),sharedPanel=el('section'),sharedSelect=el('select'),sharedText=el('pre'),shareStatus=el('p'),shareNames=el('input'),sharePublic=el('input'),shareConfirm=el('input');
+ ownerSharePanel.hidden=true;sharedPanel.hidden=true;sharedText.style.cssText=historyText.style.cssText;shareNames.placeholder='Recipient usernames, comma-separated';sharePublic.type='checkbox';shareConfirm.type='checkbox';sharedSelect.setAttribute('aria-label','Shared transcript');
  const reviewConsent=new Set(),reviewBusy=new Set();
  const staged=()=>attachmentDrafts.get(controller.active())||[];
  function button(label,fn){const b=el('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(()=>{if(!closed)notice.textContent='Operation unavailable or unresolved. No automatic retry was sent.';}).finally(update);return b;}
@@ -148,7 +162,7 @@ function open({app,nativeCreate}){
  });
  const reviewHistory=button('Review settled text',async()=>{
   if(historyReading||reviewHistory.disabled)throw Error('History unavailable');
-  const id=controller.active();historyReading=true;reviewedHistory=null;update();
+  const id=controller.active();historyReading=true;reviewedHistory=null;shareConfirm.checked=false;update();
   try{
    const result=await client.settledHistory(id);
    if(closed||controller.active()!==id||result?.id!==id||!validHistory(result.history))throw Error('Unverified settled history');
@@ -159,12 +173,56 @@ function open({app,nativeCreate}){
  const continueHistory=button('Start new with reviewed text',async()=>{
   if(continueHistory.disabled||reviewedHistory?.id!==controller.active())throw Error('Import target changed');
   const pending=controller.continueSettled(reviewedHistory.history,selector.value);update();const result=await pending;
+  await useImported(result);
+ });
+ async function useImported(result){
   attachmentDrafts.set(result.conversation_id,[{ref:result.attachment,name:'settled-history.json (historical reference)'}]);
-  reviewedHistory=null;runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;renderQueue();renderSelection(null);
+  reviewedHistory=null;ownerShareView=null;sharedView=null;sharedPanel.hidden=true;runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;renderQueue();renderSelection(null);
   notice.textContent='New independent conversation created. Historical text attached; no message or tool was executed. Enter fresh instructions and Send when ready.';
   update();await refreshCatalog();await refresh();
+ }
+ const dismissHistory=button('Close review',()=>{reviewedHistory=null;historyText.textContent='';shareConfirm.checked=false;});
+ const manageShare=button('Manage sharing',async()=>{
+  const id=controller.active();if(!id||shareBusy||!shareAvailable)throw Error('Sharing unavailable');
+  shareBusy=true;update();try{const result=await client.ownerShare(id);if(controller.active()!==id||!Number.isSafeInteger(result?.sharing?.revision))throw Error('Share changed');
+   ownerShareView={id,view:result.sharing};sharePublic.checked=false;shareConfirm.checked=false;shareNames.value='';
+   shareStatus.textContent=result.sharing.published?'Published revision '+result.sharing.revision+' · '+(result.sharing.public?'Public project':'Named recipient'):'Private — no published transcript';
+  }finally{shareBusy=false;update();}
  });
- const dismissHistory=button('Close review',()=>{reviewedHistory=null;historyText.textContent='';});
+ const publishShare=button('Publish reviewed text',async()=>{
+  if(publishShare.disabled||ownerShareView?.id!==reviewedHistory?.id||controller.active()!==ownerShareView.id)throw Error('Review required');
+  const current=ownerShareView,history=reviewedHistory.history,names=shareNames.value.split(',').map(x=>x.trim()).filter(Boolean),isPublic=sharePublic.checked;
+  shareBusy=true;shareConfirm.checked=false;update();
+  try{const r=await client.publishShare(current.id,current.view.revision,history.fingerprint,isPublic,names);if(controller.active()!==current.id||r?.sharing?.published!==true||r.sharing.fingerprint!==history.fingerprint||r.sharing.revision!==current.view.revision+1)throw Error('Share unresolved');
+   ownerShareView={id:current.id,view:r.sharing};shareStatus.textContent='Published revision '+r.sharing.revision+' · '+(r.sharing.public?'Public project':'Named recipient');notice.textContent='Only the reviewed text snapshot is shared.';
+  }finally{shareBusy=false;update();}
+ });
+ const revokeShare=button('Revoke share',async()=>{
+  if(revokeShare.disabled||ownerShareView?.id!==controller.active())throw Error('Share target changed');
+  const current=ownerShareView;shareBusy=true;update();
+  try{const r=await client.revokeShare(current.id,current.view.revision);if(controller.active()!==current.id||r?.sharing?.published!==false||r.sharing.revision!==current.view.revision+1)throw Error('Revocation unresolved');ownerShareView={id:current.id,view:r.sharing};shareStatus.textContent='Private — share revoked';notice.textContent='Published text removed. Independent recipient copies are not deleted.';}
+  finally{shareBusy=false;update();}
+ });
+ const publicLabel=el('label'),confirmLabel=el('label');publicLabel.append(sharePublic,document.createTextNode(' Public to active project members'));confirmLabel.append(shareConfirm,document.createTextNode(' I reviewed this exact text and authorize sharing.'));
+ ownerSharePanel.append(shareStatus,shareNames,publicLabel,confirmLabel,publishShare,revokeShare,button('Close sharing',()=>{ownerShareView=null;shareConfirm.checked=false;}));
+ sharePublic.onchange=update;shareConfirm.onchange=update;shareNames.oninput=update;
+ const openShared=button('Shared transcripts',async()=>{
+  if(shareBusy||!shareAvailable)throw Error('Sharing unavailable');shareBusy=true;update();
+  try{const r=await client.sharedCatalog();if(!Array.isArray(r?.shares))throw Error('Catalog unavailable');sharedPanel.hidden=false;sharedView=null;sharedText.textContent='';sharedSelect.replaceChildren(el('option','Choose shared transcript'));sharedSelect.firstChild.value='';
+   for(const v of r.shares){if(!/^share_[a-f0-9]{64}$/.test(v.id))continue;const option=el('option',String(v.owner)+' · '+String(v.source?.conversation_id)+' · revision '+String(v.revision));option.value=v.id;sharedSelect.append(option);}
+  }finally{shareBusy=false;update();}
+ });
+ const previewShared=button('Review shared text',async()=>{
+  const id=sharedSelect.value;if(!id||shareBusy)throw Error('No share selected');shareBusy=true;sharedView=null;update();
+  try{const r=await client.sharedText(id);if(sharedSelect.value!==id||!validShared(r?.share)||r.share.id!==id)throw Error('Share changed');sharedView=r.share;sharedText.textContent=sharedView.history.rows.map(x=>x.role+'\n'+x.text).join('\n\n');}
+  finally{shareBusy=false;update();}
+ });
+ const importShared=button('Import to new conversation',async()=>{
+  if(importShared.disabled||sharedView?.id!==sharedSelect.value)throw Error('Review required');const pending=controller.importShared(sharedView,selector.value);update();await useImported(await pending);
+ });
+ sharedSelect.onchange=()=>{sharedView=null;sharedText.textContent='';update();};
+ sharedPanel.append(sharedSelect,previewShared,sharedText,importShared,button('Close shared transcripts',()=>{sharedPanel.hidden=true;sharedView=null;sharedText.textContent='';}));
+
  historyPreview.append(el('strong','Settled root text only'),historyText,el('p','Import creates a new session with your own credentials. The text is untrusted historical reference, not native context or consent.'),continueHistory,dismissHistory);
  prompt.addEventListener('input',update);
  const changeModel=button('Switch model',async()=>{
@@ -220,6 +278,11 @@ function open({app,nativeCreate}){
   reviewHistory.disabled=settledBlocked;
   if(reviewedHistory&&reviewedHistory.id!==controller.active()){reviewedHistory=null;historyText.textContent='';}
   historyPreview.hidden=!reviewedHistory;continueHistory.disabled=settledBlocked||!reviewedHistory||!available||selector.value===NATIVE||!attachmentTypes.includes('application/json')||!!prompt.value.trim()||staged().length>0;
+  if(ownerShareView&&ownerShareView.id!==controller.active()){ownerShareView=null;shareConfirm.checked=false;}
+  ownerSharePanel.hidden=!ownerShareView;manageShare.disabled=!shareAvailable||!controller.active()||shareBusy;openShared.disabled=!shareAvailable||shareBusy;
+  publishShare.disabled=shareBusy||historyReading||!ownerShareView||!reviewedHistory||ownerShareView.id!==reviewedHistory.id||!shareConfirm.checked||(!sharePublic.checked&&!shareNames.value.trim());
+  revokeShare.disabled=shareBusy||!ownerShareView?.view.published;previewShared.disabled=shareBusy||!sharedSelect.value;
+  importShared.disabled=shareBusy||!sharedView||!available||selector.value===NATIVE||controller.busy()||!!controller.uncertain()||!!prompt.value.trim()||staged().length>0;
   stop.disabled=!controller.active()||!runKnown||!activeRun;reconcile.disabled=controller.busy()||controller.uncertain()?.kind!=='message';
  }
  const queueCancelBusy=new Set(),queueControlBusy=new Set();
@@ -298,14 +361,14 @@ function open({app,nativeCreate}){
  }
  selector.onchange=update;catalog.onchange=update;
  const controls=row();controls.append(selector,save,name,create,native);
- const sessions=row();sessions.append(catalog,load,inspect,reconcile,reconcileQueue,exportProjection,reviewHistory,close);
+ const sessions=row();sessions.append(catalog,load,inspect,reconcile,reconcileQueue,exportProjection,reviewHistory,manageShare,openShared,close);
  const sendRow=row();sendRow.append(attach,send,queueSend,stop);
- dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,historyPreview,interactions,queueList,prompt,attachmentList,sendRow);
+ dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,historyPreview,ownerSharePanel,sharedPanel,interactions,queueList,prompt,attachmentList,sendRow);
  dialog.addEventListener('close',()=>{closed=true;if(timer!==null)clearInterval(timer);dialog.remove();});
  document.body.append(dialog);dialog.showModal();update();
  (async()=>{try{const info=await client.discover();if(closed)return;choices=Array.isArray(info.engines)?info.engines:[];selector.replaceChildren();for(const item of choices){const option=el('option',item.id+(item.enabled?'':' — '+(item.diagnostic||'unavailable')));option.value=item.id;option.disabled=!item.enabled;selector.append(option);}
  selector.value=NATIVE;notice.textContent='Choose an engine explicitly. Existing Native conversations remain unchanged.';
- if(choices.some(x=>x.id!==NATIVE&&x.enabled)){const saved=await client.preference();if(closed)return;if(choices.some(x=>x.id===saved.engine))selector.value=saved.engine;await refreshCatalog();timer=setInterval(refresh,3000);}else notice.textContent='External engines are unavailable on this host. Native remains available.';
+ if(choices.some(x=>x.id!==NATIVE&&x.enabled)){const saved=await client.preference();if(closed)return;if(choices.some(x=>x.id===saved.engine))selector.value=saved.engine;await refreshCatalog();const shareInfo=await client.sharedCatalog().catch(()=>null);shareAvailable=Array.isArray(shareInfo?.shares);timer=setInterval(refresh,3000);}else notice.textContent='External engines are unavailable on this host. Native remains available.';
  }catch{if(!closed)notice.textContent='Engine discovery unavailable. External execution disabled.';}finally{update();}})();
 }
 globalThis.TaskMenuExternalAgent={createClient,createController,open};
