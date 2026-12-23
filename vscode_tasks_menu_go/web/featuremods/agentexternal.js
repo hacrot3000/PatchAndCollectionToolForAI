@@ -110,6 +110,20 @@ function createController(client,idFactory){
     return receipt;
    }finally{busy=false;}
   },
+  async importSharedToNative(view,nativeImport){
+   if(busy||uncertain||!validShared(view)||typeof nativeImport!=='function')throw Error('Native share import not admitted');
+   const id=view.id,revision=view.revision,fingerprint=view.fingerprint,attachment=nativeHistoryAttachment(view.history);busy=true;
+   // Recipient authority is re-evaluated by the share endpoint on both reads.
+   // Never access the owner's engine route or copy the original binding/grants.
+   const verify=async()=>{const response=await client.sharedText(id),current=response?.share;
+    if(!validShared(current)||current.id!==id||current.revision!==revision||current.fingerprint!==fingerprint||nativeHistoryAttachment(current.history).text!==attachment.text)throw Error('Shared revision changed or access unavailable');
+   };
+   try{
+    await verify();const receipt=await nativeImport(attachment,verify);
+    if(!nativeIdPattern.test(receipt?.conversation_id||'')||receipt.engine!==NATIVE||receipt.execution_enabled!==false)throw Error('Unverified Native draft receipt');
+    return receipt;
+   }finally{busy=false;}
+  },
   async importShared(view,engine){
    if(busy||uncertain||!validShared(view)||!engine||engine===NATIVE)throw Error('Import not admitted');
    busy=true;try{const result=verifyImported(await client.importShared(view.id,engine,view.revision,view.fingerprint),engine,view.fingerprint);active=result.conversation_id;epoch++;return result;}finally{busy=false;}
@@ -178,6 +192,12 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  const native=button('New Native session',async()=>{dialog.close();await nativeCreate();});
  const save=button('Save default',async()=>{const result=await client.savePreference(selector.value);notice.textContent=result.available?'Default engine saved for new conversations.':'Saved engine unavailable.';});
  const creationWorkspace=String(app.taskData?.workspace||'');
+ const nativeImportScope=()=>JSON.stringify([app.taskData?.workspace||'',app.currentUser?.user_id||'',app.currentUser?.project_id||'',!!app.sharedMode]);
+ const initialNativeImportScope=nativeImportScope();
+ function scopedNativeImport(reviewStillCurrent){
+  const check=()=>{if(closed||nativeImportScope()!==initialNativeImportScope||!reviewStillCurrent())throw Error('Native import review or scope changed');};
+  return async(item,verify)=>{check();return nativeImport(item,async()=>{check();await verify();check();});};
+ }
  const create=button('New external session',async()=>{if(String(app.taskData?.workspace||'')!==creationWorkspace)throw Error('Workspace changed');const pending=controller.create(selector.value,name.value);update();await pending;runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;retrySupported=false;renderQueue();renderSelection(null);update();await refreshCatalog();await refresh();});
  const reconcileCreation=button('Verify creation receipt',async()=>{
   if(String(app.taskData?.workspace||'')!==creationWorkspace)throw Error('Workspace changed');
@@ -235,7 +255,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  });
  const continueHistory=button('Start new with reviewed text',async()=>{
   if(continueHistory.disabled||reviewedHistory?.id!==controller.active())throw Error('Import target changed');
-  if(selector.value===NATIVE){const pending=controller.continueToNative(reviewedHistory.history,nativeImport);update();await pending;dialog.close();return;}
+  if(selector.value===NATIVE){const review=reviewedHistory,pending=controller.continueToNative(review.history,scopedNativeImport(()=>reviewedHistory===review&&controller.active()===review.id));update();await pending;dialog.close();return;}
   const pending=controller.continueSettled(reviewedHistory.history,selector.value);update();const result=await pending;
   await useImported(result);
  });
@@ -295,7 +315,10 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
   finally{shareBusy=false;update();}
  });
  const importShared=button('Import to new conversation',async()=>{
-  if(importShared.disabled||sharedView?.id!==sharedSelect.value)throw Error('Review required');const pending=controller.importShared(sharedView,selector.value);update();await useImported(await pending);
+  if(importShared.disabled||sharedView?.id!==sharedSelect.value)throw Error('Review required');
+  const review=sharedView;
+  if(selector.value===NATIVE){const pending=controller.importSharedToNative(review,scopedNativeImport(()=>sharedView===review&&sharedSelect.value===review.id&&!sharedPanel.hidden));update();await pending;dialog.close();return;}
+  const pending=controller.importShared(review,selector.value);update();await useImported(await pending);
  });
  sharedSelect.onchange=()=>{sharedView=null;sharedText.textContent='';update();};
  sharedPanel.append(sharedSelect,previewShared,sharedText,importShared,button('Close shared transcripts',()=>{sharedPanel.hidden=true;sharedView=null;sharedText.textContent='';}));
@@ -370,7 +393,8 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
   ownerSharePanel.hidden=!ownerShareView;manageShare.disabled=!shareAvailable||!controller.active()||shareBusy;openShared.disabled=!shareAvailable||shareBusy;
   publishShare.disabled=shareBusy||historyReading||!ownerShareView||!reviewedHistory||ownerShareView.id!==reviewedHistory.id||!shareConfirm.checked||(!sharePublic.checked&&!shareNames.value.trim());
   revokeShare.disabled=shareBusy||!ownerShareView?.view.published;previewShared.disabled=shareBusy||!sharedSelect.value;
-  importShared.disabled=shareBusy||!sharedView||!available||selector.value===NATIVE||controller.busy()||!!controller.uncertain()||!!prompt.value.trim()||staged().length>0;
+  sharedSelect.disabled=shareBusy||controller.busy();
+  importShared.disabled=shareBusy||!sharedView||!available||(selector.value===NATIVE?(typeof nativeImport!=='function'||app.sharedMode||nativeImportScope()!==initialNativeImportScope):false)||controller.busy()||!!controller.uncertain()||attachmentPicking||!!prompt.value.trim()||staged().length>0;
   stop.disabled=!controller.active()||!runKnown||!activeRun;reconcile.disabled=controller.busy()||controller.uncertain()?.kind!=='message';
  }
  const queueCancelBusy=new Set(),queueControlBusy=new Set();

@@ -214,3 +214,21 @@ test('creation rejection clears only matching exact receipt and preserves previo
  const previous='ext_9999999999999999';c.select(previous);await assert.rejects(c.create('opencode','exact'));await assert.rejects(c.reconcileCreation());assert.ok(c.uncertain());
  assert.equal(await c.reconcileCreation(),'not_accepted');assert.equal(c.active(),previous);assert.equal(c.uncertain(),null);
 });
+
+test('recipient imports only reviewed shared text into fresh Native draft; rechecks ACL twice',async()=>{
+ const sharedId='share_'+'a'.repeat(64),fingerprint='b'.repeat(64),view={id:sharedId,revision:7,fingerprint,read_only:true,owner:'other',history:{coverage:'settled_root_text_only',fingerprint,rows:[{role:'user',text:'historic',tool_id:'private-tool'},{role:'assistant',text:'answer'}]}};
+ const calls=[];let draft;
+ const c=createController({sharedText:async(id)=>{calls.push(id);return {share:view};}},()=>{throw Error('do not create external');});
+ const receipt=await c.importSharedToNative(view,async(item,recheck)=>{await recheck();draft=item;return {conversation_id:'a'.repeat(32),engine:'taskdeck-native',execution_enabled:false};});
+ assert.equal(receipt.execution_enabled,false);assert.deepEqual(calls,[sharedId,sharedId]);assert.equal(c.active(),'');
+ const data=JSON.parse(draft.text);assert.deepEqual(data.rows,[{role:'user',text:'historic'},{role:'assistant',text:'answer'}]);assert.ok(!draft.text.includes('private-tool'));assert.ok(!draft.text.includes('other'));assert.ok(!draft.text.includes(sharedId));
+});
+test('recipient Native import fails closed if shared ACL revoked or reviewed content changes',async()=>{
+ const id='share_'+'a'.repeat(64),fingerprint='b'.repeat(64),view={id,revision:7,fingerprint,read_only:true,history:{coverage:'settled_root_text_only',fingerprint,rows:[{role:'assistant',text:'answer'}]}};
+ for(const mode of ['stale','revoked','changed']){
+  let reads=0,creates=0,stages=0;
+  const c=createController({sharedText:async()=>{reads++;if(mode==='stale')return {share:{...view,revision:8}};if(reads===2){if(mode==='revoked')throw Error('forbidden');return {share:{...view,history:{...view.history,rows:[{role:'assistant',text:'changed'}]}}};}return {share:view};}},()=> 'unused');
+  await assert.rejects(c.importSharedToNative(view,async(_,recheck)=>{creates++;await recheck();stages++;return {conversation_id:'a'.repeat(32),engine:'taskdeck-native',execution_enabled:false};}));
+  assert.equal(creates,mode==='stale'?0:1);assert.equal(stages,0);assert.equal(c.busy(),false);
+ }
+});
