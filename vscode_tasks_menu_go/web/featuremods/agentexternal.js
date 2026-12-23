@@ -3,6 +3,7 @@
 'use strict';
 const NATIVE='taskdeck-native', prefix='/api/agent/external/conversations/';
 const idPattern=/^ext_[A-Za-z0-9_-]{16,96}$/;
+const nativeIdPattern=/^[a-f0-9]{32}$/;
 function createClient(jsonFetch){
  const call=(path,method='GET',body)=>jsonFetch(path,{method,...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
  const route=id=>{if(!idPattern.test(id))throw new Error('Invalid conversation ID');return prefix+encodeURIComponent(id);};
@@ -15,6 +16,8 @@ function createClient(jsonFetch){
   snapshot:id=>call(route(id)),
   exportProjection:id=>call(route(id)+'/export'),
   settledHistory:id=>call(route(id)+'/settled-history'),
+  nativeHistory:id=>{if(!nativeIdPattern.test(id))throw Error('Invalid Native source');return call(prefix+'native-history/'+id);},
+  importNativeHistory:(id,engine,fingerprint)=>{if(!nativeIdPattern.test(id))throw Error('Invalid Native source');return call(prefix+'native-history/'+id+'/import','POST',{engine,fingerprint,confirm_import:true});},
   continueSettled:(id,engine,fingerprint)=>call(route(id)+'/continue','POST',{engine,fingerprint,confirm_import:true}),
   ownerShare:id=>call(route(id)+'/share'),
   publishShare:(id,expected_revision,fingerprint,isPublic,usernames)=>call(route(id)+'/share','POST',{action:'publish',expected_revision,fingerprint,public:isPublic,usernames,confirm_share:true}),
@@ -77,6 +80,12 @@ function createController(client,idFactory){
     active=result.conversation_id;epoch++;return result;
    }finally{busy=false;}
   },
+  async importNativeReviewed(source,history,engine){
+   if(busy||uncertain||!nativeIdPattern.test(source)||!validHistory(history)||!engine||engine===NATIVE)throw Error('Native import not admitted');
+   busy=true;
+   try{const result=verifyImported(await client.importNativeHistory(source,engine,history.fingerprint),engine,history.fingerprint);active=result.conversation_id;epoch++;return result;}
+   finally{busy=false;}
+  },
   async continueToNative(history,nativeImport){
    if(!active||busy||uncertain||!validHistory(history)||typeof nativeImport!=='function')throw Error('Native import not admitted');
    const source=active,attachment=nativeHistoryAttachment(history);busy=true;
@@ -133,7 +142,7 @@ function createController(client,idFactory){
   async reconcile(){if(busy||uncertain?.kind!=='message')throw new Error('No uncertain message');busy=true;const pending=uncertain;try{const result=await client.reconcile(pending.id,pending.message);if(result?.certainty!=='accepted')throw new Error('Still unresolved');uncertain=null;return result;}finally{busy=false;}}
  };
 }
-function open({app,nativeCreate,nativeImport}){
+function open({app,nativeCreate,nativeImport,nativeSource}){
  if(!app?.jsonFetch||typeof nativeCreate!=='function')return;
  const client=createClient(app.jsonFetch.bind(app)),controller=createController(client,()=>globalThis.crypto.randomUUID().replaceAll('-',''));
  const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Agent engines and external conversations');
@@ -148,6 +157,7 @@ function open({app,nativeCreate,nativeImport}){
  let allowedModels=[],allowedAgents=[],selectionUnresolved=false,selectionScope='',pendingSelectionOperation='',selectionReceiptSupported=false;selectionPanel.hidden=true;
  const attachmentDrafts=new Map(),attachmentList=el('div');
  const historyPreview=el('section');historyPreview.hidden=true;let reviewedHistory=null,historyReading=false;
+ const nativeSourceID=typeof nativeSource==='function'?nativeSource():null,nativeHistoryPanel=el('section'),nativeHistoryText=el('pre');nativeHistoryPanel.hidden=true;let reviewedNative=null,nativeHistoryReading=false;
  const historyText=el('pre');historyText.style.cssText='max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
  let shareAvailable=false,ownerShareView=null,sharedView=null,shareBusy=false;
  const ownerSharePanel=el('section'),sharedPanel=el('section'),sharedSelect=el('select'),sharedText=el('pre'),shareStatus=el('p'),shareNames=el('input'),sharePublic=el('input'),shareConfirm=el('input');
@@ -214,11 +224,24 @@ function open({app,nativeCreate,nativeImport}){
  });
  async function useImported(result){
   attachmentDrafts.set(result.conversation_id,[{ref:result.attachment,name:'settled-history.json (historical reference)'}]);
-  reviewedHistory=null;ownerShareView=null;sharedView=null;sharedPanel.hidden=true;runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;retrySupported=false;renderQueue();renderSelection(null);
+  reviewedHistory=null;reviewedNative=null;nativeHistoryText.textContent='';ownerShareView=null;sharedView=null;sharedPanel.hidden=true;runKnown=false;activeRun=null;attachmentTypes=[];queueKnown=false;queueItems=[];queuePaused=false;pauseSupported=false;retrySupported=false;renderQueue();renderSelection(null);
   notice.textContent='New independent conversation created. Historical text attached; no message or tool was executed. Enter fresh instructions and Send when ready.';
   update();await refreshCatalog();await refresh();
  }
  const dismissHistory=button('Close review',()=>{reviewedHistory=null;historyText.textContent='';shareConfirm.checked=false;});
+ const reviewNative=button('Review Native conversation text',async()=>{
+  if(reviewNative.disabled||!nativeIdPattern.test(nativeSourceID))throw Error('No Native source');
+  nativeHistoryReading=true;reviewedNative=null;nativeHistoryText.textContent='';update();
+  try{const result=await client.nativeHistory(nativeSourceID);if(closed||result?.id!==nativeSourceID||!validHistory(result.history))throw Error('Native history unavailable');reviewedNative=result.history;nativeHistoryText.textContent=result.history.rows.map(x=>x.role+'\n'+x.text).join('\n\n');}
+  finally{nativeHistoryReading=false;update();}
+ });
+ const importNative=button('Start external conversation with reviewed Native text',async()=>{
+  if(importNative.disabled||!reviewedNative)throw Error('Choose an external engine and review Native text');
+  const pending=controller.importNativeReviewed(nativeSourceID,reviewedNative,selector.value);update();await useImported(await pending);
+ });
+ nativeHistoryText.style.cssText=historyText.style.cssText;
+ nativeHistoryPanel.append(el('strong','Native settled root text only'),nativeHistoryText,el('p','Tool records, automatic feedback and attached file data are excluded. New session uses the selected external engine and fresh instructions.'),importNative,button('Close Native review',()=>{reviewedNative=null;nativeHistoryText.textContent='';}));
+
  const manageShare=button('Manage sharing',async()=>{
   const id=controller.active();if(!id||shareBusy||!shareAvailable)throw Error('Sharing unavailable');
   shareBusy=true;update();try{const result=await client.ownerShare(id);if(controller.active()!==id||!Number.isSafeInteger(result?.sharing?.revision))throw Error('Share changed');
@@ -321,6 +344,8 @@ function open({app,nativeCreate,nativeImport}){
   exportProjection.disabled=!controller.active()||controller.busy();
   const settledBlocked=selectionBlocked||historyReading||attachmentPicking;
   reviewHistory.disabled=settledBlocked;
+  reviewNative.hidden=!nativeIdPattern.test(nativeSourceID||'');reviewNative.disabled=nativeHistoryReading||controller.busy()||!!controller.uncertain()||!choices.some(x=>x.id!==NATIVE&&x.enabled);
+  nativeHistoryPanel.hidden=!reviewedNative;importNative.disabled=nativeHistoryReading||!reviewedNative||!available||selector.value===NATIVE||controller.busy()||!!controller.uncertain()||attachmentPicking||!!prompt.value.trim()||staged().length>0;
   if(reviewedHistory&&reviewedHistory.id!==controller.active()){reviewedHistory=null;historyText.textContent='';}
   historyPreview.hidden=!reviewedHistory;continueHistory.disabled=settledBlocked||!reviewedHistory||!available||(selector.value===NATIVE?typeof nativeImport!=='function':!attachmentTypes.includes('application/json'))||!!prompt.value.trim()||staged().length>0;
   if(ownerShareView&&ownerShareView.id!==controller.active()){ownerShareView=null;shareConfirm.checked=false;}
@@ -413,9 +438,9 @@ function open({app,nativeCreate,nativeImport}){
  }
  selector.onchange=update;catalog.onchange=update;
  const controls=row();controls.append(selector,save,name,create,native);
- const sessions=row();sessions.append(catalog,load,inspect,reconcile,reconcileQueue,exportProjection,reviewHistory,manageShare,openShared,close);
+ const sessions=row();sessions.append(catalog,load,inspect,reconcile,reconcileQueue,exportProjection,reviewHistory,reviewNative,manageShare,openShared,close);
  const sendRow=row();sendRow.append(attach,send,queueSend,stop);
- dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,historyPreview,ownerSharePanel,sharedPanel,interactions,queueList,prompt,attachmentList,sendRow);
+ dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,historyPreview,nativeHistoryPanel,ownerSharePanel,sharedPanel,interactions,queueList,prompt,attachmentList,sendRow);
  dialog.addEventListener('close',()=>{closed=true;if(timer!==null)clearInterval(timer);dialog.remove();});
  document.body.append(dialog);dialog.showModal();update();
  (async()=>{try{const info=await client.discover();if(closed)return;choices=Array.isArray(info.engines)?info.engines:[];selector.replaceChildren();for(const item of choices){const option=el('option',item.id+(item.enabled?'':' — '+(item.diagnostic||'unavailable')));option.value=item.id;option.disabled=!item.enabled;selector.append(option);}

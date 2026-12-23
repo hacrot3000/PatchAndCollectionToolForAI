@@ -9,6 +9,8 @@ on:
       - 'vscode_tasks_menu_go/internal/server/agent_external_watchdog*.go'
       - 'vscode_tasks_menu_go/internal/server/agent_external_queue*.go'
       - 'vscode_tasks_menu_go/internal/server/agent_external_startup*.go'
+      - 'vscode_tasks_menu_go/internal/server/agent_external_native_history.go'
+      - 'vscode_tasks_menu_go/internal/agentchat/external_settled_text*.go'
       - 'vscode_tasks_menu_go/web/featuremods/agentexternal.js'
       - 'vscode_tasks_menu_go/web/featuremods/agentchat.js'
       - 'vscode_tasks_menu_go/web/featuremods/next.js'
@@ -26,6 +28,8 @@ on:
       - 'vscode_tasks_menu_go/internal/server/agent_external_watchdog*.go'
       - 'vscode_tasks_menu_go/internal/server/agent_external_queue*.go'
       - 'vscode_tasks_menu_go/internal/server/agent_external_startup*.go'
+      - 'vscode_tasks_menu_go/internal/server/agent_external_native_history.go'
+      - 'vscode_tasks_menu_go/internal/agentchat/external_settled_text*.go'
       - 'vscode_tasks_menu_go/web/featuremods/agentexternal.js'
       - 'vscode_tasks_menu_go/web/featuremods/agentchat.js'
       - 'vscode_tasks_menu_go/web/featuremods/next.js'
@@ -56,6 +60,7 @@ jobs:
           test "$(id -u)" -ne 0
           go test -v -race -count=1 ./internal/agentengine/...
           go vet ./internal/agentengine/...
+          go test -v -race -count=1 ./internal/agentchat -run '^TestExternalSettledText'
       - name: Execute actual unprivileged kernel sandbox fixture
         working-directory: vscode_tasks_menu_go
         run: |

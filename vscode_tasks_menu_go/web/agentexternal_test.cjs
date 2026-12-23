@@ -186,3 +186,16 @@ test('Native UI import rejects oversize before creation and rejects changed targ
  await assert.rejects(changed.fixture.importExternalHistoryDraft(item,async()=>changed.order.push('review')));
  assert.deepEqual(changed.order,['create','review']);assert.equal(changed.drafts.size,0);
 });
+
+test('Native source import uses exact owner source and reviewed fingerprint without prompt dispatch',async()=>{
+ const source='a'.repeat(32),history={coverage:'settled_root_text_only',fingerprint:'b'.repeat(64),rows:[{role:'user',text:'reviewed'},{role:'assistant',text:'answer'}]};
+ const calls=[],api=createClient(async(path,opts)=>{calls.push([path,opts]);if(opts.method==='GET')return {id:source,history};return {conversation_id:'ext_import_'+ 'c'.repeat(64),engine:'opencode',fingerprint:history.fingerprint,attachment:{ID:'att_'+ 'd'.repeat(64),MediaType:'application/json'},execution_enabled:false};});
+ const c=createController(api,()=> 'unused');
+ assert.throws(()=>api.nativeHistory('../bad'));
+ assert.equal((await api.nativeHistory(source)).history,history);
+ await assert.rejects(c.importNativeReviewed(source,history,'taskdeck-native'));
+ const receipt=await c.importNativeReviewed(source,history,'opencode');
+ assert.equal(c.active(),receipt.conversation_id);assert.equal(calls.length,2);
+ assert.equal(calls[0][0],'/api/agent/external/conversations/native-history/'+source);assert.equal(calls[1][0],calls[0][0]+'/import');
+ assert.deepEqual(JSON.parse(calls[1][1].body),{engine:'opencode',fingerprint:history.fingerprint,confirm_import:true});
+});
