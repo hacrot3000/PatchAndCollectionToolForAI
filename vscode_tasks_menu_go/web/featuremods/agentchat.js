@@ -672,7 +672,7 @@ function makeAgentHeaderGroup(label,items){
  });
  return group;
 }
-const externalEnginesButton=agentButton('Agent engines / external sessions',()=>globalThis.TaskMenuExternalAgent?.open({app:agentApp,nativeCreate:()=>createSession().catch(showAgentError)}));
+const externalEnginesButton=agentButton('Agent engines / external sessions',()=>globalThis.TaskMenuExternalAgent?.open({app:agentApp,nativeCreate:()=>createSession().catch(showAgentError),nativeImport:importExternalHistoryDraft}));
 externalEnginesButton.hidden=!globalThis.TaskMenuExternalAgent;
 const conversationGroup=makeAgentHeaderGroup('Conversation',[newChat,externalEnginesButton,rename,archive,deleteChat,privateStorage,refresh]);
 const automationGroup=makeAgentHeaderGroup('Automation',[autoPatch,autoCollection,maskSensitiveData,autoExecuteCollection,commandRequestToggle,commandExecutionPermissions,autoFeedback,autoContinueText,retryMenu,databasePermissions]);
@@ -4328,6 +4328,27 @@ async function createSession(){
  await selectAgentSession(result.session.id);
  prompt.focus();
  if(agentPendingAttachments.length){const pending=agentPendingAttachments.slice();try{const merged=normalizeStagedAttachments(mergeStagedContexts(agentAttachments,pending));agentAttachments=merged;agentAttachmentDrafts.set(result.session.id,merged.map(a=>({...a})));agentSaveComposerDraft(result.session.id);agentPendingAttachments.splice(0,pending.length);renderAgentAttachments();}catch(error){setAgentStatusNotice('Pending attachments need room in this session: '+String(error?.message||error));}}
+ return result.session.id;
+}
+// Additive external-engine seam: create a normal Native conversation with
+// the currently selected Native provider, then stage a regular untrusted
+// attachment draft. No historical message/tool state or automatic Send.
+async function importExternalHistoryDraft(item,recheck){
+ if(agentBusy||agentApp.sharedMode||agentPendingAttachments.length||typeof recheck!=='function'||item?.kind!=='file'||item.name!=='settled-history.json'||item.mime!=='application/json'||item.source?.content_source!=='external_settled_history')throw new Error('Native import unavailable or pending attachments must be resolved first.');
+ // Preflight the existing Native attachment limits before any creation.
+ const staged=normalizeStagedAttachments([item]);
+ const scope=()=>JSON.stringify([agentApp.taskData?.workspace||'',agentApp.currentUser?.user_id||'',agentApp.currentUser?.project_id||'',!!agentApp.sharedMode]);
+ const initialScope=scope();
+ const id=await createSession();
+ if(!/^[a-f0-9]{32}$/.test(id||''))throw new Error('Native conversation creation not confirmed.');
+ await recheck();
+ if(scope()!==initialScope||agentActive!==id||agentCurrentSession?.id!==id||agentCurrentSession.status!=='created'||!Array.isArray(agentCurrentSession.history)||agentCurrentSession.history.length||agentCurrentSession.tool_calls?.length||agentBusy||prompt.value.trim()||agentAttachments.length||agentPendingAttachments.length)throw new Error('Native import target changed. No attachment was staged.');
+ agentAttachments=staged;
+ agentAttachmentDrafts.set(id,staged.map(a=>({...a})));
+ agentSaveComposerDraft(id);renderAgentAttachments();
+ setAgentStatusNotice('Reviewed historical text attached. Enter fresh instructions and Send when ready; no historical message was executed.');
+ prompt.focus();
+ return {conversation_id:id,engine:'taskdeck-native',execution_enabled:false};
 }
 // The server owns this queue. Only a current, authenticated conversation
 // snapshot can enable enqueue/dispatch; no cross-user localStorage payload.

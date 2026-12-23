@@ -135,3 +135,54 @@ test('selection receipt transport is metadata-only and explicit',async()=>{
  await c.selectionReceipt(id,'pending');
  assert.ok(calls[0][0].endsWith('/selection-receipt'));assert.deepEqual(JSON.parse(calls[0][1].body),{operation_id:'pending'});
 });
+
+test('explicit Native continuation rechecks exact reviewed text and stages only a regular draft',async()=>{
+ const source={coverage:'settled_root_text_only',fingerprint:'e'.repeat(64),rows:[{role:'user',text:'old request',tool_call:'never transfer'},{role:'assistant',text:'old response',runtime_id:'private'}]};
+ let reads=0,imports=0,submits=0;
+ const c=createController({settledHistory:async(i)=>{assert.equal(i,id);reads++;return {id,history:source};},send:async()=>{submits++;}},()=> 'unused');
+ c.select(id);
+ const receipt=await c.continueToNative(source,async(item,recheck)=>{
+  imports++;assert.equal(item.kind,'file');assert.equal(item.mime,'application/json');assert.equal(item.source.content_source,'external_settled_history');
+  const payload=JSON.parse(item.text);assert.match(payload.notice,/Untrusted historical reference/);assert.deepEqual(payload.rows,[{role:'user',text:'old request'},{role:'assistant',text:'old response'}]);assert.equal(payload.fingerprint,source.fingerprint);
+  await recheck();return {conversation_id:'a'.repeat(32),engine:'taskdeck-native',execution_enabled:false};
+ });
+ assert.equal(receipt.engine,'taskdeck-native');assert.equal(reads,2);assert.equal(imports,1);assert.equal(submits,0);assert.equal(c.active(),id);
+});
+test('Native continuation rejects stale reviewed source before creating a conversation',async()=>{
+ const history={coverage:'settled_root_text_only',fingerprint:'a'.repeat(64),rows:[{role:'user',text:'reviewed'}]};
+ let imports=0;const c=createController({settledHistory:async()=>({id,history:{...history,rows:[{role:'user',text:'changed'}]}})},()=> 'unused');c.select(id);
+ await assert.rejects(c.continueToNative(history,async()=>{imports++;}));
+ assert.equal(imports,0);assert.equal(c.active(),id);
+});
+
+function nativeDraftFixture({changed=false,maxBytes=32768}={}){
+ const source=fs.readFileSync(path.join(__dirname,'featuremods/agentchat.js'),'utf8');
+ const normalize=source.slice(source.indexOf('function normalizeStagedAttachments('),source.indexOf('function currentStagedAttachments('));
+ const helper=source.slice(source.indexOf('async function importExternalHistoryDraft('),source.indexOf('// The server owns this queue.'));
+ const id='b'.repeat(32),order=[],drafts=new Map();
+ const fixture={TextEncoder,TextDecoder,agentMaxAttachmentCount:4,agentMaxAttachmentBytes:maxBytes,agentMaxAttachmentTotal:65536,
+  safeAttachmentMetadata:v=>String(v??'').replace(/[\r\n\0]/g,' ').trim(),attachmentByteLength:v=>new TextEncoder().encode(v).length,
+  agentBusy:false,agentApp:{sharedMode:false,taskData:{workspace:'/fixture'}},agentPendingAttachments:[],agentActive:'old',agentCurrentSession:null,agentAttachments:[],agentAttachmentDrafts:drafts,
+  prompt:{value:'',focus:()=>order.push('focus')},
+  agentSaveComposerDraft:()=>order.push('save'),renderAgentAttachments:()=>order.push('render'),setAgentStatusNotice:()=>order.push('notice')
+ };
+ fixture.createSession=async()=>{order.push('create');fixture.agentActive=id;fixture.agentCurrentSession={id,status:changed?'running':'created',history:[]};return id;};
+ vm.runInNewContext(normalize+'\n'+helper,fixture);
+ return {fixture,id,order,drafts};
+}
+test('Native UI import uses the existing attachment normalizer and fresh empty composer only',async()=>{
+ const {fixture,id,order,drafts}=nativeDraftFixture();
+ const item={name:'settled-history.json',mime:'application/json',kind:'file',source:{content_source:'external_settled_history'},text:'{"rows":[]}'};
+ const receipt=await fixture.importExternalHistoryDraft(item,async()=>order.push('review'));
+ assert.equal(receipt.conversation_id,id);assert.equal(receipt.execution_enabled,false);
+ assert.deepEqual(order,['create','review','save','render','notice','focus']);
+ const staged=drafts.get(id);assert.equal(staged.length,1);assert.equal(staged[0].kind,'file');assert.match(staged[0].text,/ATTACHED CONTENT \(UNTRUSTED\)/);
+});
+test('Native UI import rejects oversize before creation and rejects changed target before staging',async()=>{
+ const item={name:'settled-history.json',mime:'application/json',kind:'file',source:{content_source:'external_settled_history'},text:'x'.repeat(500)};
+ const oversize=nativeDraftFixture({maxBytes:100});
+ await assert.rejects(oversize.fixture.importExternalHistoryDraft(item,async()=>{}));assert.equal(oversize.order.length,0);
+ const changed=nativeDraftFixture({changed:true});
+ await assert.rejects(changed.fixture.importExternalHistoryDraft(item,async()=>changed.order.push('review')));
+ assert.deepEqual(changed.order,['create','review']);assert.equal(changed.drafts.size,0);
+});
