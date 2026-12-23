@@ -63,6 +63,10 @@ type PrimaryRunView struct {
  Certainty Certainty `json:"certainty"`
  Submitting bool `json:"submitting"`
  UnresolvedProviderAttempts int `json:"unresolved_provider_attempts"`
+ // A timeout is only an inactivity observation; it never releases a lease.
+ ProgressState string `json:"progress_state,omitempty"`
+ InactivityDetectedAt int64 `json:"inactivity_detected_at,omitempty"`
+ InactivityTimeoutSeconds int64 `json:"inactivity_timeout_seconds,omitempty"`
 }
 type PrimaryRunInspector interface {
  ActiveRun(context.Context,SessionRef)(*PrimaryRunView,error)

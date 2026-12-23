@@ -34,9 +34,11 @@ type externalRunRecord struct {
  Receipt agentengine.SubmitReceipt
  Settled bool
  Evidence string
+ // Positive observation of prolonged inactivity, not terminal proof.
+ InactivityDetectedAt int64 `json:",omitempty"`
 }
 type externalRunLedger struct{Version int; Records map[string]externalRunRecord; Attempts map[string]externalProviderAttempt; Effects map[string]externalMCPEffect; Queue map[string]externalQueuedMessage `json:",omitempty"`; QueueSequence uint64 `json:",omitempty"`; PausedQueue map[string]agentengine.SessionRef `json:",omitempty"`}
-type externalRunHold struct{release func(); inflight,settling,egressSeen,control bool; egressActive int; activeAttempts map[string]bool}
+type externalRunHold struct{release func(); inflight,settling,egressSeen,control bool; egressActive int; activeAttempts map[string]bool; watchdog externalProgressWatch; progressEpoch uint64}
 
 // ExternalRunGate reuses the actual Native global admission and workspace
 // exclusion functions. No new worker pool or agent loop. Construct/recover
@@ -57,6 +59,7 @@ type ExternalRunGate struct{
  poisoned bool
  closed bool
  idleControls int
+ inactivityTimeout time.Duration
  unlockLedger func()
 }
 var _ agentengine.RunDispatcher=(*ExternalRunGate)(nil)
@@ -65,6 +68,7 @@ func externalRunKey(ref agentengine.SessionRef,id string)(string,error){
  return operation.Digest(struct{Scope agentengine.Scope; Conversation,Message string}{ref.Scope,ref.ConversationID,id})
 }
 func validExternalRun(r externalRunRecord)bool{
+ if r.InactivityDetectedAt<0||(r.InactivityDetectedAt!=0&&r.Receipt.Certainty!=agentengine.Accepted){return false}
  if r.Ref.Engine==""||r.Ref.Engine==agentengine.NativeEngine||r.Ref.Validate(r.Ref.Scope,r.Ref.Engine)!=nil||r.Ref.ConversationID==""||r.MessageID==""||len(r.MessageID)>200||len(r.Digest)!=64||len(r.Evidence)>1024||len(r.Receipt.ExternalMessageID)>256||len(r.Receipt.Correlation)>256{return false}
  switch r.Receipt.Certainty{case agentengine.Unknown:return !r.Settled&&r.Receipt.ExternalMessageID==""&&r.Evidence==""
  case agentengine.NotAccepted:return r.Settled&&r.Evidence==""&&r.Receipt.ExternalMessageID==""
@@ -76,7 +80,7 @@ func OpenExternalRunGate(ctx context.Context,root string,auth agentengine.Authz,
  real,e:=filepath.EvalSymlinks(root);if e!=nil||real!=root{return nil,agentengine.ErrScope};st,e:=os.Lstat(root);if e!=nil||!st.IsDir()||st.Mode().Perm()&0077!=0{return nil,agentengine.ErrScope}
  unlock,e:=lockExternalRunLedger(root);if e!=nil{return nil,e}
  keep:=false;defer func(){if !keep{unlock()}}()
- g:=&ExternalRunGate{root:root,records:map[string]externalRunRecord{},attempts:map[string]externalProviderAttempt{},effects:map[string]externalMCPEffect{},queue:map[string]externalQueuedMessage{},pausedQueue:map[string]agentengine.SessionRef{},holds:map[string]*externalRunHold{},auth:auth,proof:proof,unlockLedger:unlock}
+ g:=&ExternalRunGate{root:root,records:map[string]externalRunRecord{},attempts:map[string]externalProviderAttempt{},effects:map[string]externalMCPEffect{},queue:map[string]externalQueuedMessage{},pausedQueue:map[string]agentengine.SessionRef{},holds:map[string]*externalRunHold{},auth:auth,proof:proof,unlockLedger:unlock,inactivityTimeout:defaultExternalInactivityTimeout}
  path:=filepath.Join(root,"primary-runs.json");st,e=os.Lstat(path)
  if errors.Is(e,os.ErrNotExist){keep=true;return g,nil}
  if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0077!=0||st.Size()>maxExternalRunBytes{return nil,operation.ErrStorage}
@@ -89,6 +93,7 @@ func OpenExternalRunGate(ctx context.Context,root string,auth agentengine.Authz,
  // partial in-process holds here does not authorize a replacement run.
  if e=validateExternalAttempts(state);e!=nil{return nil,e};if e=validateExternalMCPEffects(state);e!=nil{return nil,e}
  if e=validateExternalQueue(state);e!=nil{return nil,e}
+ for _,r:=range state.Records{if !r.Settled&&r.InactivityDetectedAt!=0{key,e:=externalRunKey(r.Ref,"");if e!=nil||state.PausedQueue[key]!=r.Ref{return nil,operation.ErrStorage}}}
  if state.Queue!=nil{g.queue=state.Queue};g.queueSequence=state.QueueSequence;if state.PausedQueue!=nil{g.pausedQueue=state.PausedQueue}
  g.records=state.Records;if state.Attempts!=nil{g.attempts=state.Attempts};if state.Effects!=nil{g.effects=state.Effects}
  for key,r:=range g.records{if r.Settled{continue};release,e:=acquireExternalPrimary(ctx,r.Ref.Scope.WorkspaceRoot);if e!=nil{for _,h:=range g.holds{h.release()};return nil,e};g.holds[key]=&externalRunHold{release:release,egressSeen:g.hasProviderAttempt(key)}}
@@ -214,7 +219,8 @@ func(g *ExternalRunGate) ActiveRun(ctx context.Context,ref agentengine.SessionRe
  var view *agentengine.PrimaryRunView
  for key,r:=range g.records{
   if r.Settled||r.Ref!=ref{continue};hold:=g.holds[key];if view!=nil||hold==nil{return nil,operation.ErrStorage}
-  view=&agentengine.PrimaryRunView{MessageID:r.MessageID,Certainty:r.Receipt.Certainty,Submitting:hold.inflight,UnresolvedProviderAttempts:g.orphanedProviderAttempts(key,hold)}
+  view=&agentengine.PrimaryRunView{MessageID:r.MessageID,Certainty:r.Receipt.Certainty,Submitting:hold.inflight,UnresolvedProviderAttempts:g.orphanedProviderAttempts(key,hold),InactivityDetectedAt:r.InactivityDetectedAt,InactivityTimeoutSeconds:int64(g.inactivityTimeout/time.Second),ProgressState:hold.watchdog.state}
+  if hold.inflight{view.ProgressState="submitting"}else if r.Receipt.Certainty!=agentengine.Accepted{view.ProgressState="outcome_unknown"}else if view.ProgressState==""{view.ProgressState="unobserved"}
  }
  return view,nil
 }
@@ -341,7 +347,7 @@ func(g *ExternalRunGate) BeginControl(ctx context.Context,engine agentengine.Eng
  // Even a lost or denied native control response must not unpause it.
  if action==agentengine.ActionInterrupt{if e:=g.setQueuePausedLocked(ref,true);e!=nil{return nil,e}}
  if active==nil||active.inflight||active.settling||active.control{return nil,errExternalRunBusy}
- active.control=true
+ active.control=true;active.progressEpoch++;active.watchdog=externalProgressWatch{}
  var once sync.Once
  return func(){once.Do(func(){g.mu.Lock();active.control=false;g.mu.Unlock()})},nil
 }

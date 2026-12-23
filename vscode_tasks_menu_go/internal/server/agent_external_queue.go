@@ -173,6 +173,7 @@ func(g *ExternalRunGate) MonitorQueue(ctx context.Context,registry *agentengine.
  for{
   if e:=g.ReconcileUnknownSubmissions(ctx,registry,bindings);e!=nil{return e}
   if e:=g.ReconcileTerminals(ctx);e!=nil{return e}
+  if e:=g.ObserveRunProgress(ctx,registry,bindings);e!=nil{return e}
   if e:=g.DispatchQueued(ctx,registry,bindings);e!=nil{return e}
   select{case <-ctx.Done():return ctx.Err();case <-tick.C:}
  }
@@ -192,7 +193,7 @@ func(g *ExternalRunGate) setQueuePausedLocked(ref agentengine.SessionRef,paused 
   if len(g.pausedQueue)>=maxExternalRunRecords{return operation.ErrStorage}
   g.pausedQueue[key]=ref
  }else{
-  for k,r:=range g.records{if !r.Settled&&r.Ref==ref{if h:=g.holds[k];h!=nil&&h.control{return errExternalRunBusy}}}
+  for k,r:=range g.records{if !r.Settled&&r.Ref==ref{if h:=g.holds[k];h!=nil&&(h.control||r.InactivityDetectedAt!=0){return errExternalRunBusy}}}
   delete(g.pausedQueue,key)
  }
  if e=g.persist();e!=nil{g.poisoned=true;return operation.ErrStorage};return nil

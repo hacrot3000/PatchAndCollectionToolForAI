@@ -26,6 +26,7 @@ type LocalExternalStartup struct{
  ProfilePath, ProfileSHA256, PrivateRoot, IdentityRoot, CgroupRoot string
  UIDFirst, UIDLast uint32
  Limits runtimehost.CgroupLimits
+ InactivitySeconds int64
  Dialect opencode.DialectAdmission
  Terminal opencode.TerminalPolicy
  Permissions opencode.PermissionPolicy
@@ -50,6 +51,7 @@ func localStartupOverlap(a,b string)bool{
 }
 func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbridge.API,func(context.Context)error,func(),error){
  if c==nil||s==nil||parent==nil||parent.Err()!=nil||os.Geteuid()!=0||s.Config.SharedServerEnabled||s.Config.RemoteAccessEnabled||s.Config.Restricted!=nil{return nil,nil,nil,agentengine.ErrDisabled}
+ timeout,e:=externalInactivityDuration(c.InactivitySeconds);if e!=nil{return nil,nil,nil,e}
  p,e:=readLocalExternalProfile(c.ProfilePath,c.ProfileSHA256);if e!=nil{return nil,nil,nil,e}
  dialect:=c.Dialect
  if dialect==nil{dialect,e=openPinnedExternalDialect(p,c.ProfileSHA256);if e!=nil{return nil,nil,nil,e}}
@@ -62,6 +64,7 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
  // Acquire all durable reservations BEFORE Native workers can start. The
  // proof adapter is installed before any monitor or API becomes visible.
  gate,e:=OpenExternalRunGate(parent,dirs["run-ledger"],authority,proof);if e!=nil{return nil,nil,nil,e}
+ gate.inactivityTimeout=timeout
  access.Runs=gate
  life,cancel:=context.WithCancel(parent)
  success:=false;defer func(){if !success{cancel();_ = gate.Close()}}()

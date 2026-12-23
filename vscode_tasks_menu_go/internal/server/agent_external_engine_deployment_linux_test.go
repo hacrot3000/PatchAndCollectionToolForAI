@@ -14,6 +14,8 @@ func TestLocalExternalDeploymentRestrictedOptIn(t *testing.T){
  d:=localExternalDeployment{Version:1,WorkspaceRoot:"/work/project",ProfilePath:"/etc/taskdeck/profile.json",ProfileSHA256:strings.Repeat("a",64),PrivateRoot:"/var/lib/taskdeck/runtime",IdentityRoot:"/var/lib/taskdeck/identity",CgroupRoot:"/sys/fs/cgroup/taskdeck",UIDFirst:12000,UIDLast:12001,Limits:runtimehost.CgroupLimits{MemoryBytes:128<<20,PIDs:64,CPUQuota:100000}}
  raw,e:=json.Marshal(d);if e!=nil{t.Fatal(e)}
  if _,e=decodeLocalExternalDeployment(raw,d.WorkspaceRoot);e!=nil{t.Fatal(e)}
+ d.InactivitySeconds=90;configured,_:=json.Marshal(d);if got,e:=decodeLocalExternalDeployment(configured,d.WorkspaceRoot);e!=nil||got.InactivitySeconds!=90{t.Fatal(got,e)}
+ d.InactivitySeconds=10;invalid,_:=json.Marshal(d);if _,e:=decodeLocalExternalDeployment(invalid,d.WorkspaceRoot);e==nil{t.Fatal("invalid watchdog interval")};d.InactivitySeconds=0
  if _,e=decodeLocalExternalDeployment(raw,"/work/other");e==nil{t.Fatal("cross-workspace deployment")}
  d.PrivateRoot="/work/project/private";raw,_=json.Marshal(d);if _,e=decodeLocalExternalDeployment(raw,d.WorkspaceRoot);e==nil{t.Fatal("workspace-controlled state")}
  cfg:=config.Default();if localExternalListenerPolicy(cfg){t.Fatal("unauthenticated deployment")}
