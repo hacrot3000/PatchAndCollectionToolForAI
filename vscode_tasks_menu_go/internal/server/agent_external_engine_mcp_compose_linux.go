@@ -75,9 +75,16 @@ func ComposeExternalMCP(c ExternalMCPComposition)(*ExternalMCPHost,error){
  caller:=&ExternalMCPCallerAdmission{Gate:c.Gate,Bindings:c.Bindings,Supervisor:c.Supervisor,Dialect:c.Dialect}
  return &ExternalMCPHost{Bridge:mcpbridge.Bridge{Policy:policy,Executor:executor,Journal:journal,Receipts:receipts,Reconciler:reconciler,Effects:c.Gate,Reviews:reviews},Reviews:reviews,Caller:caller},nil
 }
+// RecoverDurableEffects does not use the model-facing caller proof or expose
+// any result data. It may repair only already admitted, exactly bound effects.
+func(h *ExternalMCPHost)RecoverDurableEffects(ctx context.Context)(int,error){
+ if h==nil||h.Caller==nil||h.Caller.Gate==nil||h.Caller.Bindings==nil{return 0,agentengine.ErrDisabled}
+ return h.Caller.Gate.recoverDurableMCPEffects(ctx,h.Caller.Bindings,&h.Bridge)
+}
 // Listen requires an independently trusted attestor key, not a runtime
 // bearer token. No automatic invocation from LocalExternalStartup exists.
 func(h *ExternalMCPHost)Listen(ctx context.Context,ns netns.Ref,port uint16,key ed25519.PublicKey)(*mcpbridge.PrivateMCPListener,error){
  if h==nil||h.Caller==nil||h.Reviews==nil{return nil,agentengine.ErrDisabled}
+ if _,e:=h.RecoverDurableEffects(ctx);e!=nil{return nil,e}
  return mcpbridge.ListenPrivateMCP(ctx,ns,port,key,h.Caller,h.Bridge)
 }

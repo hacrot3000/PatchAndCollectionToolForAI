@@ -80,3 +80,16 @@ func(j *Journal) Lookup(scope agentengine.Scope,resource,id string)(Record,error
  k,e:=key(scope,resource);if e!=nil{return Record{},e};unlock,e:=lock(filepath.Join(j.root,k+".lock"));if e!=nil{return Record{},e};defer unlock()
  s,e:=j.read(filepath.Join(j.root,k+".json"),scope,resource);if e!=nil{return Record{},e};for _,r:=range s.Records{if r.ID==id{return r,nil}};return Record{},os.ErrNotExist
 }
+
+// LookupDigest locates an exact durable intent for host recovery when only
+// the backend request digest survived. No args or original input are stored.
+// Ambiguous matches, even with identical receipts, are rejected.
+func(j *Journal) LookupDigest(scope agentengine.Scope,resource,kind,digest string)(Record,error){
+ candidate:=Record{ID:"lookup",Kind:kind,Digest:digest,Receipt:agentengine.SubmitReceipt{Certainty:agentengine.Unknown}}
+ if j==nil||scope.Validate()!=nil||resource==""||len(resource)>256||!validRecord(candidate){return Record{},agentengine.ErrScope}
+ k,e:=key(scope,resource);if e!=nil{return Record{},e};unlock,e:=lock(filepath.Join(j.root,k+".lock"));if e!=nil{return Record{},e};defer unlock()
+ s,e:=j.read(filepath.Join(j.root,k+".json"),scope,resource);if e!=nil{return Record{},e}
+ var match Record
+ for _,record:=range s.Records{if record.Kind==kind&&record.Digest==digest{if match.ID!=""{return Record{},agentengine.ErrConflict};match=record}}
+ if match.ID==""{return Record{},os.ErrNotExist};return match,nil
+}

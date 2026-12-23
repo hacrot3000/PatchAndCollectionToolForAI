@@ -109,7 +109,7 @@ func TestExternalTerminalReservationOnlyDuringSettlement(t *testing.T){
 }
 
 func TestExternalRunTimingReflectsHostReservationOnly(t *testing.T){
- ctx:=context.Background();root:=t.TempDir();proof:=&gateProof{terminal:true};g,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)}
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)};proof:=&gateProof{terminal:true};g,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)}
  defer g.Close()
  engine:=&externalGateEngine{};ref:=gateRef(t.TempDir(),"timing");req:=agentengine.SubmitRequest{MessageID:"m",Text:"fresh"}
  key,e:=externalRunKey(ref,req.MessageID);if e!=nil{t.Fatal(e)}
