@@ -48,3 +48,20 @@ test('definitely rejected admission retains no unknown fence and never retries a
  assert.equal((await c.send('second explicit input')).certainty,'accepted');
  assert.equal(sends,2);
 });
+
+test('queue transport uses distinct explicit routes and fresh input only',async()=>{
+ const calls=[],c=createClient(async(p,o)=>{calls.push([p,o]);return {};});
+ await c.queue(id);await c.enqueue(id,'msg','fresh');await c.cancelQueued(id,'msg');
+ assert.deepEqual(calls.map(([p,o])=>[p.split('/').pop(),o.method]),[['queue','GET'],['queue','POST'],['queue-cancel','POST']]);
+ assert.deepEqual(JSON.parse(calls[1][1].body),{message_id:'msg',text:'fresh'});
+ assert.deepEqual(JSON.parse(calls[2][1].body),{message_id:'msg'});
+});
+test('lost queue acknowledgement requires exact durable entry, never resends',async()=>{
+ let writes=0,reads=0;const c=createController({
+  enqueue:async()=>{writes++;throw Error('lost');},
+  queue:async()=>({id,queue:[{message_id:++reads===1?'other':'msg',sequence:1,state:'queued'}]})
+ },()=> 'msg');
+ c.select(id);await assert.rejects(c.enqueue('fresh'));await assert.rejects(c.enqueue('fresh'));
+ assert.equal(c.uncertain().kind,'queue');await assert.rejects(c.reconcileQueue());assert.ok(c.uncertain());
+ const item=await c.reconcileQueue();assert.equal(item.message_id,'msg');assert.equal(c.uncertain(),null);assert.equal(writes,1);
+});

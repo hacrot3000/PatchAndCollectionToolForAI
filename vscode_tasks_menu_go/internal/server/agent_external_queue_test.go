@@ -8,7 +8,6 @@ import(
  "testing"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
- "bletonfc/vscode_tasks_menu/internal/agentengine/operation"
 )
 
 func TestExternalRunQueueDurableFIFOAndNoReplay(t *testing.T){
