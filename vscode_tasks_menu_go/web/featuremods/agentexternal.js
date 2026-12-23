@@ -27,6 +27,7 @@ function createClient(jsonFetch){
   sharedText:id=>{if(!/^share_[a-f0-9]{64}$/.test(id))throw Error('Invalid share ID');return call(prefix+'shares/'+id);},
   importShared:(id,engine,expected_revision,fingerprint)=>{if(!/^share_[a-f0-9]{64}$/.test(id))throw Error('Invalid share ID');return call(prefix+'shares/'+id+'/import','POST',{engine,expected_revision,fingerprint,confirm_import:true});},
   run:id=>call(route(id)+'/run'),
+  runHistory:id=>call(route(id)+'/run-history'),
   queue:id=>call(route(id)+'/queue'),
   enqueue:(id,message_id,text,attachments=[])=>call(route(id)+'/queue','POST',{message_id,text,...(attachments.length?{attachments}:{})}),
   retryRejected:(id,message_id,replacement_id)=>call(route(id)+'/queue-retry','POST',{message_id,replacement_id}),
@@ -52,6 +53,7 @@ function createClient(jsonFetch){
 const queueStates=new Set(['queued','paused','submitting','accepted','settled','not_accepted','outcome_unknown','cancelled']);
 const retiredControlNotice=kind=>['permission','form'].includes(kind)?' · Prior '+kind+' reply outcome unknown; native turn verified terminal, old reply cannot be resent.':'';
 const durationLabel=seconds=>Number.isSafeInteger(seconds)&&seconds>=0?seconds+'s':'unknown';
+const validRunHistory=h=>h&&['records','accepted','not_accepted','unknown','settled','active'].every(k=>Number.isSafeInteger(h[k])&&h[k]>=0)&&h.records===h.accepted+h.not_accepted+h.unknown&&h.records===h.settled+h.active&&typeof h.truncated==='boolean'&&Array.isArray(h.recent)&&h.recent.length<=20&&h.recent.length<=h.records&&h.recent.every(r=>typeof r?.message_id==='string'&&['accepted','not_accepted','unknown'].includes(r.certainty)&&typeof r.settled==='boolean'&&typeof r.queued==='boolean');
 const validQueueItem=(item,message)=>item?.message_id===message&&Number.isSafeInteger(item.sequence)&&item.sequence>0&&queueStates.has(item.state);
 const validHistory=h=>h?.coverage==='settled_root_text_only'&&/^[a-f0-9]{64}$/.test(h.fingerprint)&&Array.isArray(h.rows)&&h.rows.length>0&&h.rows.every(r=>['user','assistant'].includes(r.role)&&typeof r.text==='string');
 const validShared=v=>/^share_[a-f0-9]{64}$/.test(v?.id)&&Number.isSafeInteger(v.revision)&&v.revision>0&&v.read_only===true&&validHistory(v.history)&&v.fingerprint===v.history.fingerprint;
@@ -178,6 +180,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  const title=el('h3','Agent engines'),notice=el('p','Loading engine availability…'),selector=el('select'),catalog=el('select'),name=el('input'),transcript=el('div'),status=el('p'),prompt=el('textarea'),interactions=el('div');
  selector.setAttribute('aria-label','Engine for new conversation');catalog.setAttribute('aria-label','External conversation');name.placeholder='Conversation title';prompt.placeholder='New input only';prompt.rows=4;prompt.style.width='100%';transcript.style.cssText='max-height:36vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
  let closed=false,reading=false,choices=[],timer=null,runKnown=false,activeRun=null,attachmentTypes=[],attachmentPicking=false,queueKnown=false,queueItems=[],queuePaused=false,pauseSupported=false,retrySupported=false;
+ const runHistoryPanel=el('section');runHistoryPanel.hidden=true;let runHistoryScope='',runHistoryIdentity='',runHistoryReading=false;
  const queueList=el('div'),selectionPanel=row(),modelOptions=el('select'),agentOptions=el('select');
  modelOptions.setAttribute('aria-label','Allowed model and variant');agentOptions.setAttribute('aria-label','Allowed native agent');
  let allowedModels=[],allowedAgents=[],selectionUnresolved=false,selectionScope='',pendingSelectionOperation='',selectionReceiptSupported=false;selectionPanel.hidden=true;
@@ -359,6 +362,19 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
   modelOptions.value=models.some(m=>JSON.stringify(m)===prevModel)?prevModel:'';agentOptions.value=agents.includes(prevAgent)?prevAgent:'';
   selectionPanel.hidden=!models.length&&!agents.length&&!pendingSelectionOperation&&controller.uncertain()?.kind!=='selection';
  }
+ const runHistory=button('Run history',async()=>{
+  const id=controller.active(),identity=nativeImportScope();if(!id||runHistoryReading)throw Error('No conversation');runHistoryReading=true;update();
+  try{
+   const result=await client.runHistory(id);
+   if(closed||controller.active()!==id||nativeImportScope()!==identity||result?.id!==id||!validRunHistory(result.history))throw Error('Run history unavailable');
+   const h=result.history;runHistoryScope=id;runHistoryIdentity=identity;runHistoryPanel.replaceChildren();
+   runHistoryPanel.append(el('strong','Host reservation history'),el('p','Accepted admissions: '+h.accepted+' · Not accepted: '+h.not_accepted+' · Unknown: '+h.unknown+' · Settled reservations: '+h.settled+' · Active: '+h.active));
+   for(const item of h.recent)runHistoryPanel.append(el('p',item.message_id+' · '+item.certainty+' · '+(item.settled?'settled':'active')+' · Reservation: '+durationLabel(item.reservation_seconds)+(item.queued?' · Queue wait: '+durationLabel(item.wait_seconds):'')));
+   if(h.truncated)runHistoryPanel.append(el('p','Showing at most 20 recent records.'));
+   runHistoryPanel.append(button('Close run history',()=>{runHistoryScope='';runHistoryPanel.hidden=true;runHistoryPanel.replaceChildren();}));
+   runHistoryPanel.hidden=false;
+  }finally{runHistoryReading=false;update();}
+ });
  const close=button('Close',()=>dialog.close());
  function update(){
   if(closed)return;
@@ -385,6 +401,8 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
    attachmentList.append(line);
   }
   exportProjection.disabled=!controller.active()||controller.busy();
+  runHistory.disabled=!controller.active()||controller.busy()||runHistoryReading;
+  if(runHistoryScope&&(runHistoryScope!==controller.active()||runHistoryIdentity!==nativeImportScope())){runHistoryScope='';runHistoryIdentity='';runHistoryPanel.hidden=true;runHistoryPanel.replaceChildren();}
   const settledBlocked=selectionBlocked||historyReading||attachmentPicking;
   reviewHistory.disabled=settledBlocked;
   reviewNative.hidden=!nativeIdPattern.test(nativeSourceID||'');reviewNative.disabled=nativeHistoryReading||controller.busy()||!!controller.uncertain()||!choices.some(x=>x.id!==NATIVE&&x.enabled);
@@ -482,9 +500,9 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  }
  selector.onchange=update;catalog.onchange=update;
  const controls=row();controls.append(selector,save,name,create,native);
- const sessions=row();sessions.append(catalog,load,inspect,reconcileCreation,reconcile,reconcileQueue,exportProjection,reviewHistory,reviewNative,manageShare,openShared,close);
+ const sessions=row();sessions.append(catalog,load,inspect,reconcileCreation,reconcile,reconcileQueue,runHistory,exportProjection,reviewHistory,reviewNative,manageShare,openShared,close);
  const sendRow=row();sendRow.append(attach,send,queueSend,stop);
- dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,historyPreview,nativeHistoryPanel,ownerSharePanel,sharedPanel,interactions,queueList,prompt,attachmentList,sendRow);
+ dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,historyPreview,nativeHistoryPanel,ownerSharePanel,sharedPanel,interactions,queueList,runHistoryPanel,prompt,attachmentList,sendRow);
  dialog.addEventListener('close',()=>{closed=true;if(timer!==null)clearInterval(timer);dialog.remove();});
  document.body.append(dialog);dialog.showModal();update();
  (async()=>{try{const info=await client.discover();if(closed)return;choices=Array.isArray(info.engines)?info.engines:[];selector.replaceChildren();for(const item of choices){const option=el('option',item.id+(item.enabled?'':' — '+(item.diagnostic||'unavailable')));option.value=item.id;option.disabled=!item.enabled;selector.append(option);}

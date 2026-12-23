@@ -232,3 +232,9 @@ test('recipient Native import fails closed if shared ACL revoked or reviewed con
   assert.equal(creates,mode==='stale'?0:1);assert.equal(stages,0);assert.equal(c.busy(),false);
  }
 });
+
+test('run history is a scoped metadata-only read',async()=>{
+ const calls=[],c=createClient(async(p,o)=>{calls.push([p,o]);return {};});
+ await c.runHistory(id);assert.equal(calls.length,1);assert.equal(calls[0][0],'/api/agent/external/conversations/'+id+'/run-history');assert.equal(calls[0][1].method,'GET');assert.equal(calls[0][1].body,undefined);
+ assert.throws(()=>c.runHistory('../outside'));assert.equal(calls.length,1);
+});

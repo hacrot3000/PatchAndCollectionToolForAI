@@ -131,3 +131,33 @@ func TestExternalRunTimingReflectsHostReservationOnly(t *testing.T){
  rows,e=reopened.QueuedMessages(ctx,ref);if e!=nil||len(rows)!=1||rows[0].WaitSeconds!=nil||rows[0].ReservationSeconds!=nil{t.Fatal(rows,e)}
  if engine.calls!=1{t.Fatal("observation dispatched a message",engine.calls)}
 }
+
+func TestExternalRunHistoryScopedBoundedAndNoNativeReplay(t *testing.T){
+ ctx:=context.Background();root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ proof:=&gateProof{terminal:true};g,e:=OpenExternalRunGate(ctx,root,&externalCatalogAuth{},proof);if e!=nil{t.Fatal(e)}
+ defer g.Close()
+ ref:=gateRef(t.TempDir(),"history");engine:=&externalGateEngine{}
+ req:=agentengine.SubmitRequest{MessageID:"direct",Text:"fresh"}
+ if _,e=g.Submit(ctx,engine,ref,req);e!=nil{t.Fatal(e)}
+ if e=g.Settle(ctx,ref,req.MessageID);e!=nil{t.Fatal(e)}
+ q:=agentengine.SubmitRequest{MessageID:"queued",Text:"fresh"}
+ if _,e=g.Enqueue(ctx,engine,ref,q);e!=nil{t.Fatal(e)}
+ if _,e=g.submit(ctx,engine,ref,q,true);e!=nil{t.Fatal(e)}
+ defer g.Settle(ctx,ref,q.MessageID)
+ view,e:=g.RunHistory(ctx,ref);if e!=nil||view.Records!=2||view.Accepted!=2||view.Settled!=1||view.Active!=1||len(view.Recent)!=2||view.Truncated{t.Fatal(view,e)}
+ for _,item:=range view.Recent{
+  if item.ReservationSeconds==nil{t.Fatal("missing measured host duration")}
+  if item.MessageID=="direct"&&(item.Queued||!item.Settled||item.WaitSeconds!=nil){t.Fatal(item)}
+  if item.MessageID=="queued"&&(!item.Queued||item.Settled||item.WaitSeconds==nil){t.Fatal(item)}
+ }
+ if view,e=g.RunHistory(ctx,gateRef(ref.Scope.WorkspaceRoot,"other"));e!=nil||view.Records!=0||len(view.Recent)!=0{t.Fatal(view,e)}
+ if e=g.Settle(ctx,ref,q.MessageID);e!=nil{t.Fatal(e)}
+ // More than the bounded display limit of legacy, non-admitted fixture
+ // records; unknown historical timestamps stay nil, not fabricated zero.
+ g.mu.Lock()
+ for i:=0;i<25;i++{id:="legacy-"+string(rune('a'+i));key,_:=externalRunKey(ref,id);g.records[key]=externalRunRecord{Ref:ref,MessageID:id,Digest:strings.Repeat("a",64),Receipt:agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted},Settled:true}}
+ g.mu.Unlock()
+ view,e=g.RunHistory(ctx,ref);if e!=nil||view.Records!=27||view.NotAccepted!=25||view.Settled!=27||view.Active!=0||len(view.Recent)!=20||!view.Truncated{t.Fatal(view,e)}
+ for _,item:=range view.Recent{if strings.HasPrefix(item.MessageID,"legacy-")&&item.ReservationSeconds!=nil{t.Fatal("legacy time invented")}}
+ if engine.calls!=2{t.Fatal("history dispatched work",engine.calls)}
+}

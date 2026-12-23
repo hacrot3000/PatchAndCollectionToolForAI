@@ -78,3 +78,19 @@ func TestCreationReceiptRouteDoesNotCallCreate(t *testing.T){
  if w:=request(a,"POST",receipt,`{"engine":"third","title":"rejected"}`,"owner");w.Code!=409{t.Fatal(w.Code,w.Body)}
  if f.creates!=1||f.submits!=0||engine.checks!=3{t.Fatal(f.creates,f.submits,engine.checks)}
 }
+
+type runHistoryFixture struct{fixtureRunDispatch;reads int}
+func(f *runHistoryFixture)RunHistory(_ context.Context,ref agentengine.SessionRef)(agentengine.RunHistoryView,error){
+ f.reads++;if ref.ExternalID!="private-session"{return agentengine.RunHistoryView{},agentengine.ErrScope}
+ return agentengine.RunHistoryView{Records:1,Accepted:1,Settled:1,Recent:[]agentengine.RunTimingView{{MessageID:"known",Certainty:agentengine.Accepted,Settled:true}}},nil
+}
+func TestRunHistoryRouteScopedReadOnly(t *testing.T){
+ a,f:=fixture(t);path:=ExternalPrefix+"ext_1234567890123456"
+ if w:=request(a,"POST",path,`{"engine":"third"}`,"owner");w.Code!=201{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"GET",path+"/run-history","","owner");w.Code!=422{t.Fatal(w.Code,w.Body)}
+ runner:=&runHistoryFixture{};a.Runs=runner
+ if w:=request(a,"GET",path+"/run-history","","other");w.Code!=404{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"GET",path+"/run-history?owner=someone","","owner");w.Code!=400{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"GET",path+"/run-history","","owner");w.Code!=200||!strings.Contains(w.Body.String(),`"message_id":"known"`)||!strings.Contains(w.Body.String(),`"reservation_seconds":null`)||strings.Contains(w.Body.String(),"private"){t.Fatal(w.Code,w.Body)}
+ if runner.reads!=1||f.submits!=0||f.creates!=1{t.Fatal(runner.reads,f.submits,f.creates)}
+}

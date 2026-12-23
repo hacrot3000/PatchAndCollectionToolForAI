@@ -74,6 +74,31 @@ type PrimaryRunInspector interface {
  ActiveRun(context.Context,SessionRef)(*PrimaryRunView,error)
 }
 
+// RunHistory contains only TaskDeck's host-owned reservation metadata. It
+// intentionally does not report workflow outcomes, native compute/usage,
+// content, result evidence, credentials or external session identifiers.
+type RunTimingView struct {
+ MessageID string `json:"message_id"`
+ Certainty Certainty `json:"certainty"`
+ Settled bool `json:"settled"`
+ Queued bool `json:"queued"`
+ WaitSeconds *int64 `json:"wait_seconds"`
+ ReservationSeconds *int64 `json:"reservation_seconds"`
+}
+type RunHistoryView struct {
+ Records int `json:"records"`
+ Accepted int `json:"accepted"`
+ NotAccepted int `json:"not_accepted"`
+ Unknown int `json:"unknown"`
+ Settled int `json:"settled"`
+ Active int `json:"active"`
+ Truncated bool `json:"truncated"`
+ Recent []RunTimingView `json:"recent"`
+}
+type RunHistoryInspector interface {
+ RunHistory(context.Context,SessionRef)(RunHistoryView,error)
+}
+
 // RunControlAdmission fences native control operations against terminal proof.
 // Permission/form/interrupt must belong to the exact active reservation;
 // model/agent selection is a separate idle-only operation. The release
