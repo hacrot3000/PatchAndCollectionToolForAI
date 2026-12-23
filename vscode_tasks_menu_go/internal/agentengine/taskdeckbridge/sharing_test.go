@@ -1,0 +1,47 @@
+//go:build linux
+
+package taskdeckbridge
+
+import(
+ "context"
+ "encoding/json"
+ "net/http"
+ "os"
+ "strings"
+ "testing"
+
+ "bletonfc/vscode_tasks_menu/internal/agentengine"
+ "bletonfc/vscode_tasks_menu/internal/agentengine/operation"
+ "bletonfc/vscode_tasks_menu/internal/agentengine/sharing"
+)
+type shareAPIFixture struct{fixtureRunDispatch;history agentengine.SettledText;reads int}
+func(f *shareAPIFixture)ReadSettledHistory(context.Context,agentengine.Engine,agentengine.SessionRef)(agentengine.SettledText,error){f.reads++;return f.history,nil}
+func(f *shareAPIFixture)Principal(r *http.Request)(sharing.Principal,error){
+ owner:=r.Header.Get("X-Fixture-Auth");if owner!="owner"&&owner!="recipient"&&owner!="other"{return sharing.Principal{},agentengine.ErrScope}
+ return sharing.Principal{ProjectID:"p",NativeUUID:"n",OwnerID:"user:"+owner},nil
+}
+func(f *shareAPIFixture)ResolveRecipient(_ *http.Request,name string)(string,error){if name!="recipient"{return "",agentengine.ErrScope};return "user:recipient",nil}
+func(f *shareAPIFixture)Authorize(context.Context,sharing.Principal,bool)error{return nil}
+func(f *shareAPIFixture)Member(context.Context,sharing.Principal)error{return nil}
+func TestShareAPIExplicitReviewedSnapshotAndNoRuntimeAccess(t *testing.T){
+ a,f:=fixture(t);p:=ExternalPrefix+"ext_1234567890123456"
+ original:=a.Scope;a.Scope=func(r *http.Request,id string,action agentengine.Action)(agentengine.Scope,error){scope,e:=original(r,id,action);scope.OwnerID="user:owner";return scope,e}
+ if w:=request(a,"POST",p,`{"engine":"third"}`,"owner");w.Code!=201{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"GET",p+"/share","","owner");w.Code!=422{t.Fatal(w.Code,w.Body)}
+ rows:=[]agentengine.SettledTextRow{{Role:"user",Text:"reviewed text"}}
+ digest,e:=operation.Digest(rows);if e!=nil{t.Fatal(e)}
+ access:=&shareAPIFixture{history:agentengine.SettledText{Coverage:agentengine.SettledRootTextCoverage,Fingerprint:digest,Rows:rows}};a.Runs=access;a.ShareAccess=access
+ root:=t.TempDir();if e=os.Chmod(root,0700);e!=nil{t.Fatal(e)};a.Shares,e=sharing.Open(root,access);if e!=nil{t.Fatal(e)}
+ if w:=request(a,"POST",p+"/share",`{"action":"publish","public":true}`,"owner");w.Code!=400||access.reads!=0{t.Fatal(w.Code,w.Body)}
+ if w:=request(a,"POST",p+"/share",`{"action":"publish","public":true,"confirm_share":true,"fingerprint":"`+strings.Repeat("a",64)+`"}`,"owner");w.Code!=409{t.Fatal(w.Code,w.Body)}
+ w:=request(a,"POST",p+"/share",`{"action":"publish","usernames":["recipient"],"confirm_share":true,"fingerprint":"`+digest+`"}`,"owner")
+ var payload struct{Sharing sharing.OwnerView `json:"sharing"`}
+ if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&payload)!=nil||payload.Sharing.Revision!=1{t.Fatal(w.Code,w.Body)}
+ route:=ExternalPrefix+"shares/"+payload.Sharing.ID
+ if w=request(a,"GET",route,"","recipient");w.Code!=200||!strings.Contains(w.Body.String(),"reviewed text")||strings.Contains(w.Body.String(),"private-runtime"){t.Fatal(w.Code,w.Body)}
+ if w=request(a,"GET",route,"","other");w.Code!=404{t.Fatal(w.Code,w.Body)}
+ if w=request(a,"POST",p+"/messages",`{"message_id":"x","text":"fresh"}`,"recipient");w.Code!=404||f.submits!=0{t.Fatal(w.Code,w.Body)}
+ if w=request(a,"GET",ExternalPrefix+"shares","","recipient");w.Code!=200||strings.Contains(w.Body.String(),"reviewed text"){t.Fatal(w.Code,w.Body)}
+ if w=request(a,"POST",p+"/share",`{"action":"revoke","expected_revision":1}`,"owner");w.Code!=200{t.Fatal(w.Code,w.Body)}
+ if w=request(a,"GET",route,"","recipient");w.Code!=404{t.Fatal(w.Code,w.Body)}
+}
