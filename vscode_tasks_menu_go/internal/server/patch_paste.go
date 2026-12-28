@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -49,6 +50,39 @@ func unwrapPasteFence(input string) string {
 	return inner
 }
 
+// describePasteJSONError retains the validator's error and adds a location in
+// the JSON payload (after removing a fence or extracting a COLLECT literal).
+// Never include the entire source or the workspace's expected identity.
+func describePasteJSONError(prefix string, data []byte, err error) error {
+ var syntax *json.SyntaxError
+ var field *json.UnmarshalTypeError
+ var offset int64
+ var context string
+ switch {
+ case errors.As(err, &syntax):
+  offset = syntax.Offset
+  if strings.Contains(syntax.Error(), "unexpected end") {
+   offset = int64(len(data)) + 1
+  }
+ case errors.As(err, &field):
+  offset = field.Offset
+  if field.Field != "" {
+   context = fmt.Sprintf("; field %q expects %s", field.Field, field.Type)
+  }
+ default:
+  return fmt.Errorf("%s: %w", prefix, err)
+ }
+ // Go's JSON offsets are one-based byte positions. EOF is one byte past
+ // the input; type errors locate the vicinity of the value, not its start.
+ if offset < 1 || offset > int64(len(data))+1 {
+  return fmt.Errorf("%s: %w%s", prefix, err, context)
+ }
+ before := data[:int(offset)-1]
+ line := bytes.Count(before, []byte{'\n'}) + 1
+ column := utf8.RuneCount(before[bytes.LastIndexByte(before, '\n')+1:]) + 1
+ return fmt.Errorf("%s: %w%s (JSON payload near line %d, column %d, byte offset %d, one-based)", prefix, err, context, line, column, offset)
+}
+
 // Detect public manual paste formats. Explicit internal
 // callers keep their existing kind, including compiler-bound UCE packages.
 // Never fall back to executable Python when JSON or COLLECT is malformed.
@@ -56,17 +90,24 @@ func detectPatchPasteKind(input string) (string, error) {
  text := unwrapPasteFence(input)
  if strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
   var object map[string]json.RawMessage
-  if err := json.Unmarshal([]byte(text), &object); err != nil || object == nil {
+  if err := json.Unmarshal([]byte(text), &object); err != nil {
+   return "", describePasteJSONError("invalid paste JSON; expected one JSON object", []byte(text), err)
+  }
+  if object == nil {
    return "", fmt.Errorf("paste requires one valid JSON object")
   }
   if err := ucc.ValidateUniqueJSON(text); err != nil { return "", fmt.Errorf("invalid paste JSON: %w", err) }
-  kinds := map[string]string{"files":"patch-ops","actions":"collect","c":"collect-ucc","post_patch":"patch-manifest","e":"unsupported-uce"}
+  kinds := []struct{ field, kind string }{{"files","patch-ops"},{"actions","collect"},{"c","collect-ucc"},{"post_patch","patch-manifest"},{"e","unsupported-uce"}}
   kind := ""
-  for field, candidate := range kinds {
-   if _, exists := object[field]; exists {
-    if kind != "" { return "", fmt.Errorf("ambiguous paste: multiple payload formats") }
-    kind = candidate
+  var matches []string
+  for _, candidate := range kinds {
+   if _, exists := object[candidate.field]; exists {
+    kind = candidate.kind
+    matches = append(matches, candidate.field)
    }
+  }
+  if len(matches) > 1 {
+   return "", fmt.Errorf("ambiguous paste: multiple payload formats (%s); submit exactly one format", strings.Join(matches, ", "))
   }
   if kind == "unsupported-uce" { return "", fmt.Errorf("raw UCE requires conversation-scoped verified references; use project-bound Compact OPS from the external AI Pack") }
   var typ string
@@ -141,10 +182,28 @@ func ensurePastedIdentity(project json.RawMessage, identity patchtool.ProjectIde
 		return fmt.Errorf("missing project.key/project.id; copy both values from the current AI Pack")
 	}
 	if err := json.Unmarshal(project, &found); err != nil {
-		return fmt.Errorf("invalid project identity: %w", err)
+		return fmt.Errorf("invalid project identity (project.key and project.id must be strings): %w", err)
 	}
-	if found.Key == "" || found.ID == "" || found.Key != identity.Key || found.ID != identity.ID {
-		return fmt.Errorf("project identity does not match this TaskDeck workspace (both key and id must match)")
+	var missing, mismatched []string
+	if found.Key == "" {
+		missing = append(missing, "project.key")
+	} else if found.Key != identity.Key {
+		mismatched = append(mismatched, "project.key")
+	}
+	if found.ID == "" {
+		missing = append(missing, "project.id")
+	} else if found.ID != identity.ID {
+		mismatched = append(mismatched, "project.id")
+	}
+	if len(missing) > 0 || len(mismatched) > 0 {
+		var details []string
+		if len(missing) > 0 {
+			details = append(details, "missing "+strings.Join(missing, ", "))
+		}
+		if len(mismatched) > 0 {
+			details = append(details, "mismatched "+strings.Join(mismatched, ", "))
+		}
+		return fmt.Errorf("project identity does not match this TaskDeck workspace (%s); copy both values from the current AI Pack", strings.Join(details, "; "))
 	}
 	return nil
 }
@@ -162,7 +221,7 @@ func pastedUCCPackage(input string, identity patchtool.ProjectIdentity, name str
   C string `json:"c"`
   Limits map[string]any `json:"limits,omitempty"`
  }
- if err := dec.Decode(&req); err != nil { return nil, fmt.Errorf("invalid manual UCC: %w",err) }
+ if err := dec.Decode(&req); err != nil { return nil, describePasteJSONError("invalid manual UCC", []byte(text), err) }
  var extra any
  if dec.Decode(&extra) != io.EOF { return nil, fmt.Errorf("manual UCC requires one JSON object") }
  if err := ensurePastedIdentity(req.Project, identity); err != nil { return nil, err }
@@ -188,13 +247,13 @@ func pastedCollectionPackage(data []byte, identity patchtool.ProjectIdentity, na
 		Actions []json.RawMessage `json:"actions"`
 	}
 	if err := json.Unmarshal(data, &request); err != nil {
-		return nil, fmt.Errorf("invalid COLLECT JSON: %w", err)
+		return nil, describePasteJSONError("invalid COLLECT JSON", data, err)
 	}
 	if err := ensurePastedIdentity(request.Project, identity); err != nil {
 		return nil, err
 	}
 	if len(request.Actions) == 0 {
-		return nil, fmt.Errorf("COLLECT requires at least one action")
+		return nil, fmt.Errorf("COLLECT requires at least one action in the top-level actions array; use the action schema from the current AI Pack")
 	}
 	var packed bytes.Buffer
 	zw := zip.NewWriter(&packed)
