@@ -698,7 +698,10 @@ function installPatchPanel(){
   pasteDiagnosticReport.style.cssText='display:block;width:100%;box-sizing:border-box;resize:vertical;margin:8px 0;font:12px/1.5 monospace';
   const pasteCopyError=document.createElement('button');pasteCopyError.type='button';pasteCopyError.textContent='Copy error for AI';
   const pasteCopyStatus=document.createElement('span');pasteCopyStatus.setAttribute('role','status');pasteCopyStatus.style.marginLeft='8px';
-  pasteDiagnostic.append(pasteDiagnosticTitle,pasteDiagnosticReport,pasteCopyError,pasteCopyStatus);
+  const pasteCopyHelp=document.createElement('small');
+  pasteCopyHelp.style.cssText='display:block;margin-top:6px;opacity:.8';
+  pasteCopyHelp.textContent='The report may contain a short source excerpt or server error. Review it before sharing with an external AI.';
+  pasteDiagnostic.append(pasteDiagnosticTitle,pasteDiagnosticReport,pasteCopyError,pasteCopyStatus,pasteCopyHelp);
   const pasteButtons=document.createElement('div');pasteButtons.style.cssText='display:flex;gap:8px;justify-content:flex-end;margin-top:9px';
   const pasteCancel=document.createElement('button');pasteCancel.type='button';pasteCancel.textContent='Cancel';
   const pasteSubmit=document.createElement('button');pasteSubmit.type='button';pasteSubmit.textContent='Add to Queue';pasteSubmit.disabled=true;
@@ -771,13 +774,31 @@ function installPatchPanel(){
       const matches=Object.keys(kinds).filter(key=>Object.prototype.hasOwnProperty.call(obj,key));
       if(matches.length>1)return {kind:'',issue:pasteIssue('PASTE_AMBIGUOUS_FORMAT','Multiple payload formats found: '+matches.join(', ')+'.',
         'Return one supported payload format per submission; use the current AI Pack ZIP to choose the correct structure.')};
-      if(obj.type==='taskdeck_command_request'||Object.prototype.hasOwnProperty.call(obj,'blocks'))return {kind:'unsupported-cer',issue:pasteIssue('PASTE_REVIEWED_COMMAND','Reviewed shell scripts require Agent Chat review.',
-        'Use Agent Chat for reviewed shell scripts. Eligible commands can use project-bound UCC or a command-only manifest; do not bypass the review requirement.')};
       if(matches[0]==='e')return {kind:'unsupported-uce',issue:pasteIssue('PASTE_RAW_UCE','Raw UCE requires verified conversation references.',
         'Use project-bound Compact OPS from the current AI Pack ZIP instead, or use UCE in its verified Agent Chat conversation.')};
+      if(obj.type==='taskdeck_command_request'||Object.prototype.hasOwnProperty.call(obj,'blocks'))return {kind:'unsupported-cer',issue:pasteIssue('PASTE_REVIEWED_COMMAND','Reviewed shell scripts require Agent Chat review.',
+        'Use Agent Chat for reviewed shell scripts. Eligible commands can use project-bound UCC or a command-only manifest; do not bypass the review requirement.')};
       if(!matches.length)return {kind:'',issue:pasteIssue('PASTE_UNKNOWN_JSON_FORMAT','Valid JSON, but no recognized payload field.',
         'Use the current AI Pack ZIP. Expected a supported top-level field: files (Compact OPS), actions (COLLECT), c (UCC), or post_patch (command-only manifest). Preserve the active project identity.')};
       const kind=kinds[matches[0]];
+      // These are required by the server for manual COLLECT/UCC. Diagnose
+      // only guaranteed validation failures here; do not duplicate action
+      // schemas, path policy, command approvals, or identity matching.
+      if(kind==='collect'||kind==='collect-ucc'){
+        const project=obj.project;
+        const missing=['key','id'].filter(field=>!project||typeof project!=='object'||typeof project[field]!=='string'||!project[field]).map(field=>'project.'+field);
+        if(missing.length)return {kind,issue:pasteIssue('PASTE_PROJECT_FIELDS','Missing or invalid project identity field(s).',
+          'Copy the exact non-empty string values for project.key and project.id from the current workspace AI Pack ZIP. Do not guess the values.',
+          'Required fields: '+missing.join(', ')+'.')};
+      }
+      if(kind==='collect'&&(!Array.isArray(obj.actions)||!obj.actions.length))
+        return {kind,issue:pasteIssue('PASTE_COLLECT_ACTIONS','COLLECT requires a non-empty actions array.',
+          'Set the top-level actions field to a non-empty JSON array of supported action objects, using the current AI Pack ZIP. Preserve all requested actions.',
+          'Field: actions. Expected: non-empty array. Actual: '+(obj.actions===null?'null':Array.isArray(obj.actions)?'empty array':typeof obj.actions)+'.')};
+      if(kind==='collect-ucc'&&(typeof obj.c!=='string'||!obj.c.trim()))
+        return {kind,issue:pasteIssue('PASTE_UCC_PROGRAM','UCC requires a non-empty c string.',
+          'Place the complete UCC program in the top-level c string. Encode newlines and quotes as valid JSON escapes; follow the current AI Pack grammar.',
+          'Field: c. Expected: non-empty string.')};
       // JSON accepts \b as a backspace, not a regex word boundary. Warn
       // without altering valid JSON or changing server admission rules.
       if(kind==='collect'&&Array.isArray(obj.actions)){
@@ -797,24 +818,39 @@ function installPatchPanel(){
       'Return only the complete payload, without introductory prose. Use project-bound UCC, Compact OPS, COLLECT, a command-only manifest or manual Python with both TASKDECK_PROJECT_KEY and TASKDECK_PROJECT_ID headers, following the current AI Pack ZIP.')};
   }
   function describePasteServerFailure(status,reason){
-    const detail=(reason||'No error details returned.').slice(0,5000);
+    const rawDetail=String(reason||'No error details returned.');
+    const detail=rawDetail.slice(0,5000)+(rawDetail.length>5000?'\n[Server response truncated]':'');
     const message=!status?'Unable to confirm the paste request.':status>=500?'TaskDeck server error (HTTP '+status+'); queue outcome may be uncertain.':'TaskDeck rejected the paste (HTTP '+status+').';
     let fix='Use the current AI Pack ZIP and correct the reported fields or action structure. Preserve the intended operations and active project identity.';
-    if(/project.*(?:identity|key|id)|TASKDECK_PROJECT_(?:KEY|ID)/i.test(detail))
+    // Service and authorization errors are operator issues, not instructions
+    // to regenerate a payload or weaken its approval requirements.
+    if(!status||status>=500)fix='Check the queue and TaskDeck server status before retrying: the outcome may be uncertain. Do not automatically resubmit. If necessary, ask the operator to inspect server logs.';
+    else if(status===401||status===403)fix='Check the active workspace, session and permissions. Do not bypass approval or access restrictions. If approval is required, use the normal review flow.';
+    else if(status===409)fix='Check the active workspace, project identity availability and queue state. Resolve the reported conflict before retrying; do not alter the payload merely to bypass the conflict.';
+    else if(/project.*(?:identity|key|id)|TASKDECK_PROJECT_(?:KEY|ID)/i.test(detail))
       fix='Copy the exact project.key and project.id (or both manual Python project headers) from the current workspace AI Pack. Never guess or reuse another project identity.';
     else if(/duplicate|unique JSON|ambiguous/i.test(detail))
       fix='Return one JSON object with unique keys and only one supported payload format. Validate with a strict JSON parser.';
     else if(/conversation.*ref|raw UCE|reviewed shell/i.test(detail))
       fix='Use project-bound literal paths and the manual formats in the AI Pack ZIP. Conversation references and reviewed shell scripts require the appropriate Agent Chat flow.';
-    if(status===401||status===403)fix='Check the active workspace, session and permissions. Do not bypass approval or access restrictions. '+fix;
-    if(status===409)fix='Check the active workspace and queue state. '+fix;
-    if(!status||status>=500)fix='Check the queue and TaskDeck server status before retrying: the outcome may be uncertain. Do not automatically resubmit. '+fix;
+    else if(/COLLECT_REQUEST_JSON|triple.quote/i.test(detail))
+      fix='Prefer a single complete COLLECT JSON object. If using the legacy COLLECT_REQUEST_JSON literal, enclose only valid JSON in matching triple quotes; do not provide executable Python.';
+    else if(/invalid (?:COLLECT|paste) JSON|invalid character|unexpected end/i.test(detail))
+      fix='Correct the JSON syntax near the reported location. Escape inner quotes and regex backslashes, remove stray Markdown escaping and trailing commas, and validate the complete JSON object with a strict parser.';
+    else if(/at least one action|field "actions"|field .*actions/i.test(detail))
+      fix='Set the top-level actions field to a non-empty JSON array of supported COLLECT actions from the current AI Pack.';
+    else if(/manual UCC|UCC_[A-Z_]+/i.test(detail))
+      fix='Correct the UCC program in the c field using the reported line, error code and current AI Pack grammar. Use literal project paths and preserve command approval requirements.';
+    else if(/cannot unmarshal|unknown field|expects /i.test(detail))
+      fix='Correct the reported field name or JSON value type according to the current AI Pack schema. Preserve all intended actions.';
     return pasteIssue(status?'PASTE_SERVER_HTTP_'+status:'PASTE_REQUEST_UNCONFIRMED',message,fix,'Server response: '+detail,false);
   }
-  function formatPasteRepairReport(issue){
+  function formatPasteRepairReport(issue,kind){
     return ['TaskDeck — Paste PATCH / COLLECTION text',
       (issue.blocking?'Error':issue.code==='PASTE_REGEX_BACKSPACE'?'Warning':'Request error')+': '+issue.message,
-      'Code: '+issue.code,issue.detail,'How to fix: '+issue.fix,
+      'Code: '+issue.code,
+      'Stage: '+(issue.code.startsWith('PASTE_SERVER_HTTP_')||issue.code==='PASTE_REQUEST_UNCONFIRMED'?'Server / request':'Local validation')+(kind?'\nDetected format: '+(pasteFormatLabels[kind]||kind):''),
+      issue.detail,'How to fix: '+issue.fix,
       'AI: diagnose the reported issue and, if the payload needs correction, return the complete corrected payload in the supported format. Keep the original task intent, actions, project identity and approval requirements. Do not invent IDs or execute anything. For service/permission errors, explain the required operator action instead.'].filter(Boolean).join('\n\n');
   }
   const pasteFormatLabels={
@@ -826,9 +862,9 @@ function installPatchPanel(){
   };
   pasteHelp.textContent='Paste project-bound UCC, Compact OPS, COLLECT JSON / Python literal, command-only manifest, or manual Python. Format is detected automatically. Nothing runs until normal queue confirmation. External AI examples are in the AI Pack ZIP.';
   let pasteServerIssue=null;
-  function renderPasteDiagnostic(issue){
+  function renderPasteDiagnostic(issue,kind){
     pasteDiagnostic.hidden=!issue;
-    const report=issue?formatPasteRepairReport(issue):'';
+    const report=issue?formatPasteRepairReport(issue,kind):'';
     if(pasteDiagnosticReport.value!==report){
       pasteDiagnosticReport.value=report;
       pasteCopyStatus.textContent='';
@@ -844,7 +880,7 @@ function installPatchPanel(){
     const kind=result.kind;
     const issue=pasteServerIssue?.issue||result.issue;
     pasteKindStatus.textContent=issue&&issue.blocking?issue.message:!text.trim()?'Detected format: —':kind?'Detected format: '+pasteFormatLabels[kind]:'Unrecognized or incomplete input format.';
-    renderPasteDiagnostic(issue);
+    renderPasteDiagnostic(issue,kind);
     pasteSubmit.disabled=uploadBusy||!kind||Boolean(result.issue?.blocking);
   };
   pasteKindStatus.textContent='Detected format: —';
@@ -857,6 +893,7 @@ function installPatchPanel(){
     if(navigator.clipboard&&window.isSecureContext){
       try{await navigator.clipboard.writeText(report);copied=true;}catch{}
     }
+    if(!copied&&pasteDiagnosticReport.value!==report)return;
     if(!copied){
       pasteDiagnosticReport.focus();pasteDiagnosticReport.select();
       try{copied=document.execCommand('copy');}catch{}
