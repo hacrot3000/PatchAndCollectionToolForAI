@@ -689,38 +689,133 @@ function installPatchPanel(){
   const pasteSource=document.createElement('textarea');pasteSource.rows=18;pasteSource.spellcheck=false;
   pasteSource.setAttribute('aria-label','Paste clear-text PATCH/COLLECT source');
   pasteSource.style.cssText='width:100%;box-sizing:border-box;min-height:260px;resize:vertical;white-space:pre;font:12px/1.5 monospace';
+  const pasteDiagnostic=document.createElement('section');pasteDiagnostic.hidden=true;
+  pasteDiagnostic.style.cssText='border:1px solid #bd845e;border-radius:6px;padding:10px;margin:8px 0';
+  const pasteDiagnosticTitle=document.createElement('strong');
+  const pasteDiagnosticReport=document.createElement('textarea');
+  pasteDiagnosticReport.readOnly=true;pasteDiagnosticReport.rows=8;pasteDiagnosticReport.spellcheck=false;
+  pasteDiagnosticReport.setAttribute('aria-label','Paste error report and repair instructions for AI');
+  pasteDiagnosticReport.style.cssText='display:block;width:100%;box-sizing:border-box;resize:vertical;margin:8px 0;font:12px/1.5 monospace';
+  const pasteCopyError=document.createElement('button');pasteCopyError.type='button';pasteCopyError.textContent='Copy error for AI';
+  const pasteCopyStatus=document.createElement('span');pasteCopyStatus.setAttribute('role','status');pasteCopyStatus.style.marginLeft='8px';
+  pasteDiagnostic.append(pasteDiagnosticTitle,pasteDiagnosticReport,pasteCopyError,pasteCopyStatus);
   const pasteButtons=document.createElement('div');pasteButtons.style.cssText='display:flex;gap:8px;justify-content:flex-end;margin-top:9px';
   const pasteCancel=document.createElement('button');pasteCancel.type='button';pasteCancel.textContent='Cancel';
   const pasteSubmit=document.createElement('button');pasteSubmit.type='button';pasteSubmit.textContent='Add to Queue';pasteSubmit.disabled=true;
   pasteButtons.append(pasteCancel,pasteSubmit);
   for(const element of [pasteNameLabel,pasteName])element.style.display='block';
   pasteName.style.marginBottom='8px';
-  pasteDialog.append(pasteTitle,pasteNameLabel,pasteName,pasteHelp,pasteSource,pasteKindStatus,pasteButtons);
+  pasteDialog.append(pasteTitle,pasteNameLabel,pasteName,pasteHelp,pasteSource,pasteKindStatus,pasteDiagnostic,pasteButtons);
   document.body.append(pasteDialog);
   // Detection is a local preview only. The server independently detects
   // and validates the actual payload before publishing a queue package.
+  function pasteIssue(code,message,fix,detail='',blocking=true){
+    return {code,message,fix,detail,blocking};
+  }
+  function describePasteJSONError(raw,text,offset,error){
+    const reason=String(error?.message||error);
+    const pos=reason.match(/\bposition\s+(\d+)/i);
+    const coords=reason.match(/\bline\s+(\d+)[,\s]+column\s+(\d+)/i);
+    let index=null;
+    if(pos)index=Number(pos[1]);
+    else if(coords){
+      const lines=text.split('\n');
+      const line=Number(coords[1]),column=Number(coords[2]);
+      if(line>=1&&line<=lines.length&&column>=1&&column<=lines[line-1].length+1)
+        index=lines.slice(0,line-1).reduce((n,l)=>n+l.length+1,0)+column-1;
+    }else if(/unexpected end|end of (?:JSON|data|input)/i.test(reason))index=text.length;
+    let detail='Parser: '+reason.slice(0,1500);
+    if(index!==null&&index>=0&&index<=text.length){
+      const at=offset+index;
+      const prefix=raw.slice(0,at);
+      const line=prefix.split('\n').length;
+      const lineStart=prefix.lastIndexOf('\n')+1;
+      let lineEnd=raw.indexOf('\n',at);
+      if(lineEnd<0)lineEnd=raw.length;
+      const excerptStart=Math.max(lineStart,at-80),excerptEnd=Math.min(lineEnd,at+80);
+      const left=excerptStart>lineStart?'…':'';
+      const right=excerptEnd<lineEnd?'…':'';
+      const excerpt=raw.slice(excerptStart,excerptEnd).replace(/\t/g,' ').replace(/[\x00-\x1f]/g,' ');
+      detail+='\nLocation in pasted text: line '+line+', column '+(at-lineStart+1)+' (character offset '+at+', zero-based).';
+      detail+='\nNear error:\n'+left+excerpt+right+'\n'+' '.repeat(left.length+at-excerptStart)+'^';
+    }
+    return pasteIssue('PASTE_INVALID_JSON','Invalid JSON syntax.',
+      'Return exactly one complete JSON object. Escape quotes inside string values as \\" and regex backslashes as \\\\ (for example, "\\\\bword\\\\b"). Remove stray line-ending backslashes and trailing commas. Do not Markdown-escape glob asterisks inside JSON strings. Close all strings, arrays and objects. Validate with a strict JSON parser before returning.',detail);
+  }
   function detectPasteInputKind(input){
-    let text=String(input||'').replace(/^\uFEFF/,'').trim();
-    if(text.startsWith("```")&&text.endsWith("```")){
+    const raw=String(input||'');
+    let text=raw.replace(/^\uFEFF/,'').trim();
+    let offset=raw.indexOf(text);
+    const fence=String.fromCharCode(96).repeat(3);
+    if(!text)return {kind:''};
+    if(text.startsWith(fence)){
       const newline=text.indexOf('\n');
-      if(newline>=0){
-        const inner=text.slice(newline+1,-3).trim();
-        if(!inner.includes("```"))text=inner;
+      if(newline>=0&&text.endsWith(fence)){
+        const body=text.slice(newline+1,-3);
+        const inner=body.trim();
+        if(!inner.includes(fence)){
+          offset+=newline+1+body.indexOf(inner);
+          text=inner;
+        }
+      }else{
+        return {kind:'',issue:pasteIssue('PASTE_INCOMPLETE_FENCE','Incomplete Markdown code fence.',
+          'Paste only the complete payload, without Markdown fences or surrounding prose, or close the single code block.')};
       }
     }
     if(text.startsWith('{')||text.startsWith('[')){
       let obj;
-      try{obj=JSON.parse(text);}catch{return '';}
-      if(!obj||typeof obj!=='object'||Array.isArray(obj))return '';
+      try{obj=JSON.parse(text);}catch(error){return {kind:'',issue:describePasteJSONError(raw,text,offset,error)};}
+      if(!obj||typeof obj!=='object'||Array.isArray(obj))return {kind:'',issue:pasteIssue('PASTE_JSON_ROOT','JSON root must be an object, not an array.',
+        'Return a single project-bound JSON object using the correct payload structure from the current AI Pack ZIP.')};
       const kinds={files:'patch-ops',actions:'collect',c:'collect-ucc',post_patch:'patch-manifest',e:'unsupported-uce'};
       const matches=Object.keys(kinds).filter(key=>Object.prototype.hasOwnProperty.call(obj,key));
-      if(matches.length>1)return '';
-      if(obj.type==='taskdeck_command_request'||Object.prototype.hasOwnProperty.call(obj,'blocks'))return 'unsupported-cer';
-      return matches.length===1?kinds[matches[0]]:'';
+      if(matches.length>1)return {kind:'',issue:pasteIssue('PASTE_AMBIGUOUS_FORMAT','Multiple payload formats found: '+matches.join(', ')+'.',
+        'Return one supported payload format per submission; use the current AI Pack ZIP to choose the correct structure.')};
+      if(obj.type==='taskdeck_command_request'||Object.prototype.hasOwnProperty.call(obj,'blocks'))return {kind:'unsupported-cer',issue:pasteIssue('PASTE_REVIEWED_COMMAND','Reviewed shell scripts require Agent Chat review.',
+        'Use Agent Chat for reviewed shell scripts. Eligible commands can use project-bound UCC or a command-only manifest; do not bypass the review requirement.')};
+      if(matches[0]==='e')return {kind:'unsupported-uce',issue:pasteIssue('PASTE_RAW_UCE','Raw UCE requires verified conversation references.',
+        'Use project-bound Compact OPS from the current AI Pack ZIP instead, or use UCE in its verified Agent Chat conversation.')};
+      if(!matches.length)return {kind:'',issue:pasteIssue('PASTE_UNKNOWN_JSON_FORMAT','Valid JSON, but no recognized payload field.',
+        'Use the current AI Pack ZIP. Expected a supported top-level field: files (Compact OPS), actions (COLLECT), c (UCC), or post_patch (command-only manifest). Preserve the active project identity.')};
+      const kind=kinds[matches[0]];
+      // JSON accepts \b as a backspace, not a regex word boundary. Warn
+      // without altering valid JSON or changing server admission rules.
+      if(kind==='collect'&&Array.isArray(obj.actions)){
+        const affected=[];
+        obj.actions.forEach((action,i)=>{
+          if(action?.regex===true&&typeof action.query==='string'&&action.query.includes('\b')&&affected.length<5)affected.push('actions['+i+'].query');
+        });
+        if(affected.length)return {kind,issue:pasteIssue('PASTE_REGEX_BACKSPACE','Possible regex escaping error.',
+          'If these queries intend a word boundary, write "\\\\b" in JSON, not "\\b". Preserve intentional backspace characters. Check all regex backslashes before submitting.',
+          'Decoded backspace found in '+affected.join(', ')+'.',false)};
+      }
+      return {kind};
     }
-    if(/^\s*COLLECT_REQUEST_JSON\s*=/m.test(text))return 'collect';
-    if(/^\s*#\s*TASKDECK_PROJECT_KEY:\s*\S+\s*$/m.test(text)&&/^\s*#\s*TASKDECK_PROJECT_ID:\s*\S+\s*$/m.test(text))return 'patch-python';
-    return '';
+    if(/^\s*COLLECT_REQUEST_JSON\s*=/m.test(text))return {kind:'collect'};
+    if(/^\s*#\s*TASKDECK_PROJECT_KEY:\s*\S+\s*$/m.test(text)&&/^\s*#\s*TASKDECK_PROJECT_ID:\s*\S+\s*$/m.test(text))return {kind:'patch-python'};
+    return {kind:'',issue:pasteIssue('PASTE_UNRECOGNIZED_FORMAT','Unrecognized or incomplete input format.',
+      'Return only the complete payload, without introductory prose. Use project-bound UCC, Compact OPS, COLLECT, a command-only manifest or manual Python with both TASKDECK_PROJECT_KEY and TASKDECK_PROJECT_ID headers, following the current AI Pack ZIP.')};
+  }
+  function describePasteServerFailure(status,reason){
+    const detail=(reason||'No error details returned.').slice(0,5000);
+    const message=!status?'Unable to confirm the paste request.':status>=500?'TaskDeck server error (HTTP '+status+'); queue outcome may be uncertain.':'TaskDeck rejected the paste (HTTP '+status+').';
+    let fix='Use the current AI Pack ZIP and correct the reported fields or action structure. Preserve the intended operations and active project identity.';
+    if(/project.*(?:identity|key|id)|TASKDECK_PROJECT_(?:KEY|ID)/i.test(detail))
+      fix='Copy the exact project.key and project.id (or both manual Python project headers) from the current workspace AI Pack. Never guess or reuse another project identity.';
+    else if(/duplicate|unique JSON|ambiguous/i.test(detail))
+      fix='Return one JSON object with unique keys and only one supported payload format. Validate with a strict JSON parser.';
+    else if(/conversation.*ref|raw UCE|reviewed shell/i.test(detail))
+      fix='Use project-bound literal paths and the manual formats in the AI Pack ZIP. Conversation references and reviewed shell scripts require the appropriate Agent Chat flow.';
+    if(status===401||status===403)fix='Check the active workspace, session and permissions. Do not bypass approval or access restrictions. '+fix;
+    if(status===409)fix='Check the active workspace and queue state. '+fix;
+    if(!status||status>=500)fix='Check the queue and TaskDeck server status before retrying: the outcome may be uncertain. Do not automatically resubmit. '+fix;
+    return pasteIssue(status?'PASTE_SERVER_HTTP_'+status:'PASTE_REQUEST_UNCONFIRMED',message,fix,'Server response: '+detail,false);
+  }
+  function formatPasteRepairReport(issue){
+    return ['TaskDeck — Paste PATCH / COLLECTION text',
+      (issue.blocking?'Error':issue.code==='PASTE_REGEX_BACKSPACE'?'Warning':'Request error')+': '+issue.message,
+      'Code: '+issue.code,issue.detail,'How to fix: '+issue.fix,
+      'AI: diagnose the reported issue and, if the payload needs correction, return the complete corrected payload in the supported format. Keep the original task intent, actions, project identity and approval requirements. Do not invent IDs or execute anything. For service/permission errors, explain the required operator action instead.'].filter(Boolean).join('\n\n');
   }
   const pasteFormatLabels={
     'patch-ops':'PATCH · Compact OPS (recommended)',
@@ -730,16 +825,44 @@ function installPatchPanel(){
     'patch-python':'PATCH · Legacy manual Python'
   };
   pasteHelp.textContent='Paste project-bound UCC, Compact OPS, COLLECT JSON / Python literal, command-only manifest, or manual Python. Format is detected automatically. Nothing runs until normal queue confirmation. External AI examples are in the AI Pack ZIP.';
+  let pasteServerIssue=null;
+  function renderPasteDiagnostic(issue){
+    pasteDiagnostic.hidden=!issue;
+    const report=issue?formatPasteRepairReport(issue):'';
+    if(pasteDiagnosticReport.value!==report){
+      pasteDiagnosticReport.value=report;
+      pasteCopyStatus.textContent='';
+    }
+    pasteDiagnosticTitle.textContent=issue?(issue.code==='PASTE_REGEX_BACKSPACE'?'Warning — check before submitting':'Error details and repair instructions'):'';
+  }
   const updatePasteDetection=()=>{
     const text=pasteSource.value;
+    if(pasteServerIssue&&(pasteServerIssue.source!==text||pasteServerIssue.name!==pasteName.value))pasteServerIssue=null;
     const oversized=new TextEncoder().encode(text).length>8*1024*1024;
-    const kind=oversized?'':detectPasteInputKind(text);
-    const unsupported=kind==='unsupported-uce'?'Raw UCE requires verified conversation references. Use Compact OPS from the AI Pack ZIP.':kind==='unsupported-cer'?'Reviewed shell scripts require Agent Chat review. Eligible commands can use project-bound UCC or a command-only manifest.':'';
-    pasteKindStatus.textContent=oversized?'Input exceeds 8 MiB.':!text.trim()?'Detected format: —':unsupported|| (kind?'Detected format: '+pasteFormatLabels[kind]:'Unrecognized or incomplete input format.');
-    pasteSubmit.disabled=uploadBusy||!kind||Boolean(unsupported);
+    const result=oversized?{kind:'',issue:pasteIssue('PASTE_TOO_LARGE','Input exceeds 8 MiB.',
+      'Split the request into smaller independent supported payloads, each within 8 MiB and with the same active project identity.')}:detectPasteInputKind(text);
+    const kind=result.kind;
+    const issue=pasteServerIssue?.issue||result.issue;
+    pasteKindStatus.textContent=issue&&issue.blocking?issue.message:!text.trim()?'Detected format: —':kind?'Detected format: '+pasteFormatLabels[kind]:'Unrecognized or incomplete input format.';
+    renderPasteDiagnostic(issue);
+    pasteSubmit.disabled=uploadBusy||!kind||Boolean(result.issue?.blocking);
   };
   pasteKindStatus.textContent='Detected format: —';
   pasteSource.oninput=updatePasteDetection;
+  pasteName.oninput=updatePasteDetection;
+  pasteCopyError.onclick=async()=>{
+    const report=pasteDiagnosticReport.value;
+    if(!report)return;
+    let copied=false;
+    if(navigator.clipboard&&window.isSecureContext){
+      try{await navigator.clipboard.writeText(report);copied=true;}catch{}
+    }
+    if(!copied){
+      pasteDiagnosticReport.focus();pasteDiagnosticReport.select();
+      try{copied=document.execCommand('copy');}catch{}
+    }
+    if(pasteDiagnosticReport.value===report)pasteCopyStatus.textContent=copied?'Copied. Review the report before sharing with AI.':'Select the report and press Ctrl/Cmd+C to copy.';
+  };
   pasteCancel.onclick=()=>pasteDialog.close();
   let uploadButton=null;
   let uploadBusy=false;
@@ -954,13 +1077,27 @@ function installPatchPanel(){
   async function queuePastedText(){
     if(uploadBusy||!patchUploadAllowed()||runningMode)throw new Error('PATCH/COLLECT paste is not permitted while running');
     uploadBusy=true;pasteSubmit.disabled=true;
+    pasteSource.readOnly=true;pasteName.readOnly=true;
+    pasteServerIssue=null;
+    updatePasteDetection();
     try{
-      const response=await app.fetchWithLease('/api/patch/paste',{
-        method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
-        body:JSON.stringify({kind:'auto',name:pasteName.value,text:pasteSource.value})
-      });
-      if(!response.ok)throw new Error((await response.text()).trim()||response.statusText);
-      const result=await response.json();
+      const source=pasteSource.value,name=pasteName.value;
+      let response,result;
+      try{
+        response=await app.fetchWithLease('/api/patch/paste',{
+          method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
+          body:JSON.stringify({kind:'auto',name:pasteName.value,text:pasteSource.value})
+        });
+        if(!response.ok){
+          const reason=(await response.text()).trim()||response.statusText;
+          pasteServerIssue={source,name,issue:describePasteServerFailure(response.status,reason)};
+          return;
+        }
+        result=await response.json();
+      }catch(error){
+        pasteServerIssue={source,name,issue:describePasteServerFailure(0,String(error?.message||error))};
+        return;
+      }
       pasteDialog.close();
       pasteSource.value='';pasteName.value='';
       renderPatchUploadStatus('Pasted PATCH/COLLECT',result.queue_path||result.name,
@@ -969,6 +1106,7 @@ function installPatchPanel(){
       return result;
     }finally{
       uploadBusy=false;
+      pasteSource.readOnly=false;pasteName.readOnly=false;
       updatePasteDetection();
     }
   }
