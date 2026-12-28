@@ -6,6 +6,7 @@ import (
  "context"
  "crypto/ed25519"
  "os"
+ "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/mcpbridge"
@@ -86,5 +87,26 @@ func(h *ExternalMCPHost)RecoverDurableEffects(ctx context.Context)(int,error){
 func(h *ExternalMCPHost)Listen(ctx context.Context,ns netns.Ref,port uint16,key ed25519.PublicKey)(*mcpbridge.PrivateMCPListener,error){
  if h==nil||h.Caller==nil||h.Reviews==nil{return nil,agentengine.ErrDisabled}
  if _,e:=h.RecoverDurableEffects(ctx);e!=nil{return nil,e}
- return mcpbridge.ListenPrivateMCP(ctx,ns,port,key,h.Caller,h.Bridge)
+ listener,e:=mcpbridge.ListenPrivateMCP(ctx,ns,port,key,h.Caller,h.Bridge);if e!=nil{return nil,e}
+ go monitorDurableMCPRecovery(ctx,listener.Done(),2*time.Second,h.RecoverDurableEffects,listener.Close)
+ return listener,nil
+}
+
+// monitorDurableMCPRecovery only replays locally committed receipts. If
+// storage becomes unreliable the listener is closed; the durable lease and
+// unresolved effect remain fenced for explicit host recovery.
+func monitorDurableMCPRecovery(ctx context.Context,done <-chan struct{},interval time.Duration,recover func(context.Context)(int,error),closeListener func()){
+ if ctx==nil||done==nil||interval<=0||recover==nil||closeListener==nil{return}
+ ticker:=time.NewTicker(interval);defer ticker.Stop()
+ for{
+  select{
+  case <-ctx.Done():return
+  case <-done:return
+  case <-ticker.C:
+   if _,e:=recover(ctx);e!=nil{
+    if ctx.Err()==nil{select{case <-done:return;default:closeListener()}}
+    return
+   }
+  }
+ }
 }
