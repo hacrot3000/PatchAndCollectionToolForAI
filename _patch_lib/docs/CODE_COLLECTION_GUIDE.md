@@ -52,7 +52,7 @@ Read timeout is 1–120 seconds (default 30); local execution timeout is 1–180
 
 Python Patch Tool v6.19.3 ships a self-contained COLLECT runtime. The authoritative action/field list is `COLLECT_ACTION_SCHEMA.json`; this guide explains the intended semantics.
 
-This is an **AI/tool-facing technical document**. The public user workflow remains intentionally simple: AI provides one request ZIP (or one full plain-text JSON request for TaskDeck's Paste text mode); TaskDeck queues a canonical ZIP in `patchs/`, then the normal run workflow executes it.
+This is an **AI/tool-facing technical document**. The public user workflow remains intentionally simple: external AI provides one real downloadable request ZIP (or, if ZIP creation is unavailable but file creation is possible, a downloadable UTF-8 request `.json` file through Patch Tool → Upload). Paste text is reserved for the user-approved fallback when file creation is unavailable or explicitly requested; TaskDeck queues a canonical ZIP in `patchs/`, then the normal run workflow executes it.
 
 ## Public workflow — historical direct COLLECT CLI remains superseded
 
@@ -75,7 +75,7 @@ Then the user runs only:
 ./tools/run_python_patches.sh
 ```
 
-Raw request JSON is not a directly runnable file in `patchs/`. TaskDeck's **Paste text → COLLECT** is the supported exception: paste exactly one complete request JSON with `project.key`, `project.id` and nonempty `actions` according to `COLLECT_ACTION_SCHEMA.json`. The backend checks identity and puts that JSON in a canonical request ZIP; it never runs pasted Python. An optional Python response form is a single `COLLECT_REQUEST_JSON = r'''{...}'''` literal; only the JSON string is extracted. ZIP uploads continue to work unchanged.
+Raw request JSON is not a directly runnable file in `patchs/`. TaskDeck's **Upload** of a downloaded `.json` file opens the **Paste text → COLLECT** validation/Add to Queue dialog; it accepts exactly one complete request JSON with `project.key`, `project.id` and nonempty `actions` according to `COLLECT_ACTION_SCHEMA.json`. The backend checks identity and puts that JSON in a canonical request ZIP; it never runs pasted Python. Existing operator-supplied `COLLECT_REQUEST_JSON = r'''{...}'''` literals remain supported; only the JSON string is extracted. For new output, use real downloadable files, not Python literals, inline Markdown payloads or fabricated links. Validate the JSON and preserve escape characters. ZIP uploads and native Agent Chat tool calls continue to work unchanged.
 
 ## v6.18.5 `find` / `directory` glob semantics
 
