@@ -203,3 +203,37 @@ func TestPatchPasteManualUCCAndCommandManifest(t *testing.T){
  if err!=nil||len(entries)!=2{t.Fatal("unexpected queue writes",len(entries),err)}
  if _,err=os.Stat(filepath.Join(root,"src"));!os.IsNotExist(err){t.Fatal("paste modified project source")}
 }
+
+
+func TestPatchPasteRepairDiagnostics(t *testing.T) {
+ root:=t.TempDir()
+ s:=&Server{Workspace:root}
+ id,err:=patchtool.EnsureProjectIdentity(root)
+ if err!=nil{t.Fatal(err)}
+ project,err:=json.Marshal(id)
+ if err!=nil{t.Fatal(err)}
+ malformed:="{\n  \"actions\": [{\"query\":\"qirihaoli|\"1801\"|signIn\"}]\n}"
+ for _,tc:=range []struct{name,kind,source string; wants []string}{
+  {"malformed JSON","auto",malformed,[]string{"invalid paste JSON","JSON payload near line 2","column","byte offset"}},
+  {"malformed fenced JSON","auto","```json\n"+malformed+"\n```",[]string{"invalid paste JSON","JSON payload near line 2"}},
+  {"malformed literal","collect","COLLECT_REQUEST_JSON = r'''"+malformed+"'''",[]string{"invalid COLLECT JSON","JSON payload near line 2"}},
+  {"ambiguous format","auto",`{"actions":[],"files":[]}`,[]string{"ambiguous paste","files, actions"}},
+  {"wrong field type","collect",fmt.Sprintf(`{"project":%s,"actions":"pack"}`,project),[]string{"invalid COLLECT JSON","field","actions","JSON payload near line"}},
+  {"empty actions","collect",fmt.Sprintf(`{"project":%s,"actions":[]}`,project),[]string{"at least one action","actions array"}},
+  {"wrong project","collect",fmt.Sprintf(`{"project":{"key":%q,"id":"foreign"},"actions":[{"type":"pack","paths":["a"]}]}`,id.Key),[]string{"mismatched project.id","current AI Pack"}},
+  {"missing project key","collect",fmt.Sprintf(`{"project":{"id":%q},"actions":[{"type":"pack","paths":["a"]}]}`,id.ID),[]string{"missing project.key","current AI Pack"}},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   res:=postPatchPaste(t,s,tc.kind,"repair",tc.source)
+   if res.Code!=http.StatusBadRequest{t.Fatalf("status=%d body=%s",res.Code,res.Body.String())}
+   body:=res.Body.String()
+   for _,want:=range tc.wants{
+    if !strings.Contains(body,want){t.Errorf("missing %q in response %q",want,body)}
+   }
+   if strings.Contains(body,id.ID){t.Errorf("diagnostic exposed workspace identity: %s",body)}
+  })
+ }
+ entries,err:=os.ReadDir(filepath.Join(root,"patchs"))
+ if err!=nil&&!os.IsNotExist(err){t.Fatal(err)}
+ if len(entries)!=0{t.Fatalf("invalid input reached queue: %+v",entries)}
+}
