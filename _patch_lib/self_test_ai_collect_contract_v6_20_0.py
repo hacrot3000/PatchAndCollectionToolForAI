@@ -33,9 +33,16 @@ for lang in ('vi','en','ru'):
     prompt=prompts[lang]
     assert 'COLLECT FIRST' in prompt and 'nim gateway' in prompt.lower() and 'OPS' in prompt,lang
     assert 'execution=run' in prompt and 'tail_lines' in prompt and 'grep' in prompt,lang
+    for marker in ('FILE FIRST','Gemini','.json','Upload','Paste text','Agent Chat'):
+        assert marker in prompt,(lang,marker)
+    assert 'ví dụ Gemini' not in prompt,lang
+    fallback={'vi':'hỏi người dùng có chấp nhận Paste text','en':'ask whether Paste text is acceptable','ru':'спросите разрешение на Paste text'}
+    assert fallback[lang] in prompt,lang
     ssh=next(line for line in prompt.splitlines() if line.startswith(('SSH REMOTE','REMOTE SSH')))
     assert 'COLLECT' in ssh and 'profile_name' in ssh and 'argv' in ssh,lang
     assert 'remote_ssh:{' not in ssh and 'remote_ssh {' not in ssh,lang
+for doc in (ai,guide,(docs/'PATCH_PACKAGE_GUIDE.md').read_text(encoding='utf-8')):
+    assert 'downloadable' in doc and 'Upload' in doc and 'Paste text' in doc
 for name in ('AI_USAGE_CONTRACT.md','CODE_COLLECTION_GUIDE.md','PATCH_PACKAGE_GUIDE.md','UCE_AI_CONTRACT.md','AI_TOOL_SYNC_CONTRACT.md'):
     assert 'COLLECT FIRST' in (docs/name).read_text(encoding='utf-8'),name
 sync=(HERE/'python_patch_ai_sync.py').read_text(encoding='utf-8')
