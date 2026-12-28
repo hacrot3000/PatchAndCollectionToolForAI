@@ -133,6 +133,12 @@ func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 	if !strings.HasPrefix(first.Prompt, aiPackSourceMutationPolicy) || !strings.Contains(first.TextContent, aiPackSourceMutationPolicy) || !strings.Contains(first.ProviderTextContent, aiPackSourceMutationPolicy) {
 		t.Fatal("current data-only output policy missing from old-runtime AI Pack fixture")
 	}
+	if !strings.Contains(first.Prompt, aiPackExternalFileDeliveryPolicy) || !strings.Contains(first.TextContent, aiPackExternalFileDeliveryPolicy) {
+		t.Fatal("external exports must include the file-first policy even for older runtime prompts")
+	}
+	if strings.Contains(first.ProviderTextContent, aiPackExternalFileDeliveryPolicy) {
+		t.Fatal("generated external-only file delivery policy leaked into native provider pack")
+	}
 	if first.Path != "artifacts/patch_tool/ai_pack/"+aiPackZipName {
 		t.Fatalf("unexpected AI Pack path: %q", first.Path)
 	}
@@ -154,7 +160,7 @@ func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 			r, err := file.Open(); if err != nil { t.Fatal(err) }
 			var b strings.Builder
 			_, err = io.Copy(&b, r); r.Close()
-			if err != nil || !strings.Contains(b.String(), aiPackSourceMutationPolicy) { t.Fatal("ZIP missing current output policy", err) }
+			if err != nil || !strings.Contains(b.String(), aiPackSourceMutationPolicy) || !strings.Contains(b.String(), aiPackExternalFileDeliveryPolicy) { t.Fatal("ZIP missing current output or file-first policy", err) }
 		}
 	}
 	for _, want := range aiPackRequiredDocs {
@@ -188,7 +194,7 @@ func TestBuildAIPackContainsOnlyEssentialContractDocs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !second.Cached || second.Fingerprint != first.Fingerprint || second.GeneratedAt != first.GeneratedAt {
+	if !second.Cached || second.Fingerprint != first.Fingerprint || second.GeneratedAt != first.GeneratedAt || !strings.Contains(second.Prompt, aiPackExternalFileDeliveryPolicy) {
         t.Fatalf("matching essential docs should reuse cache: first=%+v second=%+v", first, second)
     }
     // ZIP cache hit must also repair a missing text companion.
@@ -360,7 +366,7 @@ func TestExternalManualPasteGuideIsZIPOnly(t *testing.T) {
   b,err:=io.ReadAll(r);r.Close();if err!=nil{t.Fatal(err)}
   guide=string(b)
  }
- if !strings.Contains(guide,pack.ProjectIdentity.ID)||!strings.Contains(guide,"cmd execution=run")||!strings.Contains(guide,"Compact OPS")||!strings.Contains(guide,"legacy_strict"){t.Fatal("ZIP guide incomplete")}
+ if !strings.Contains(guide,pack.ProjectIdentity.ID)||!strings.Contains(guide,"cmd execution=run")||!strings.Contains(guide,"Compact OPS")||!strings.Contains(guide,"legacy_strict")||!strings.Contains(guide,"real downloadable file")||!strings.Contains(guide,"downloadable .json file"){t.Fatal("ZIP guide incomplete")}
  for _,v:=range []string{pack.Prompt,pack.TextContent,pack.ProviderTextContent}{
   if strings.Contains(v,manualPasteZIPDocName)||strings.Contains(v,"# External AI — manual TaskDeck Paste"){t.Fatal("ZIP-only guidance leaked into text prompt")}
  }
