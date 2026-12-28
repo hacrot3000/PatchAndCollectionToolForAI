@@ -618,7 +618,11 @@ func writeAIPackText(path, content string) error {
 // The installed portable runtime can be older than the TaskDeck UI. Keep its
 // actual contract documents intact, but the current AI output policy takes
 // precedence over historical Python-generation examples in those documents.
-const aiPackSourceMutationPolicy = "CURRENT TASKDECK OUTPUT POLICY: New AI source changes use taskdeck_edit UCE when advertised; otherwise use data-only Compact OPS JSON (Paste text) or native OPS ZIP. Never generate Python PATCH wrappers or entrypoint.py, even if older runtime docs or project rules recommend them. Use actual project identity and verified COLLECT evidence. Existing operator-selected legacy packages remain compatible; if the required current capability is unavailable, report it rather than falling back to Python."
+const aiPackSourceMutationPolicy = "CURRENT TASKDECK OUTPUT POLICY: New AI source changes use taskdeck_edit UCE when advertised; otherwise use native data-only OPS ZIP or supported Compact OPS JSON. Never generate Python PATCH wrappers or entrypoint.py, even if older runtime docs or project rules recommend them. Use actual project identity and verified COLLECT evidence. Existing operator-selected legacy packages remain compatible; if the required current capability is unavailable, report it rather than falling back to Python."
+
+// File delivery is a manual external-AI transport policy, not a new native
+// tool contract. Keep it with the exported prompt/ZIP even on older runtimes.
+const aiPackExternalFileDeliveryPolicy = "MANDATORY FILE FIRST (external AI only, including Gemini): Return exactly one real downloadable PATCH or COLLECT file using the session's file/artifact capability. Prefer the canonical data-only PATCH OPS ZIP or CODE_COLLECTION_REQUEST ZIP. If ZIP creation is unavailable but file creation is possible, return a UTF-8 .json file containing one valid Compact OPS, COLLECT, or project-bound UCC object as appropriate, only when that format expresses the complete required operation and safety guards. If the operation requires ZIP-only resources or manifest features, report the ZIP requirement rather than dropping them. The operator uses Patch Tool > Upload; JSON files open the normal validation and Add to Queue dialog. Validate the file JSON and escaping; do not emit the payload inline, add Markdown escapes to the file, provide base64 or a file-creation script, or fabricate a download link. Never assume a provider is text-only. If this session genuinely cannot return a downloadable file, state the limitation and ask for permission to use Paste text (unless the user already explicitly requested it); only then return one complete raw JSON object. This rule overrides older text-first examples. Native Agent Chat tool calls, project identity, guard checks, approvals and execution remain unchanged."
 
 // This generated document belongs exclusively to the downloadable manual ZIP.
 // It is not an authoritative runtime doc, manifest/catalog member, Copy Text
@@ -628,8 +632,9 @@ const manualPasteZIPDocName = "EXTERNAL_AI_PASTE_GUIDE.md"
 func manualPasteZIPDoc(identity ProjectIdentity) aiPackFile {
  project,_:=json.Marshal(identity)
  guide:= "# External AI — manual TaskDeck Paste\n\n"+
-  "Scope: use this guide only when a human downloads this ZIP for an external AI and pastes its output into Patch Tool. This is not Agent Chat tool guidance. Output exactly one JSON object per package, with the project identity from this ZIP. The human reviews and executes the native queue; submission is not execution. Never invent evidence or change a foreign project identity.\n\n"+
+  "Scope: use this guide only when a human downloads this ZIP for an external AI, then uploads the returned file into Patch Tool (Paste text only after explicit approval of the fallback). This is not Agent Chat tool guidance. Return one real downloadable file, with the project identity from this ZIP. Prefer a canonical ZIP; these JSON examples describe file contents when ZIP generation is unavailable or the user explicitly accepts Paste text. The human reviews and executes the native queue; submission is not execution. Never invent evidence or change a foreign project identity.\n\n"+
   "## Collect and eligible commands\n"+
+  "For downloadable native COLLECT ZIP structure, see CODE_COLLECTION_GUIDE.md. When ZIP is unavailable but files are supported, save a single request JSON as a downloadable .json file. Do not print these examples as chat payloads by default.\n"+
   "Use UCC with project-bound JSON (unlike Agent Chat, project is required). Use literal project-relative paths and aliases declared within the same c program. Conversation references, recall/pin and current F handles are unavailable. Example:\n"+
   "{\"project\":"+string(project)+",\"c\":\"read src/main.go 1:80\"}\n"+
   "UCC program lines: read path [start:end]; head/tail path; pack path1 path2; find path pattern; ls/tree/overview path; search or search-r path ctx=2 max=20 followed by the query on the next line; sym/refs/deps/cg for native source analysis; dec/ida/ghidra for binary analysis. Use one action header per line, quote paths with spaces and put options after paths (for cmd, options precede argv). For advanced native actions, including parameterized Git, structured database SELECT and binary analysis, use ext followed by one complete native action JSON object on the same line, using the schema in this ZIP. Use explicit project paths, not D/F handles.\n"+
@@ -637,11 +642,11 @@ func manualPasteZIPDoc(identity ProjectIdentity) aiPackFile {
   "{\"project\":"+string(project)+",\"c\":\"cmd execution=run timeout=300 tail=80 bash scripts/check.sh\"}\n"+
   "Use native read-only SSH commands with the exact saved profile and native whitelist; the queue still validates consent and routing. Use the native COLLECT_ACTION_SCHEMA.json and CODE_COLLECTION_GUIDE.md in this ZIP for actions not supported by compact grammar or by the installed runtime. A compatible raw COLLECT example is {\"project\":"+string(project)+",\"actions\":[{\"type\":\"file\",\"path\":\"src/main.go\"}]}. A native COLLECT JSON literal is also accepted. Do not use Python as a shell or to bypass command policy.\n\n"+
   "## Source changes: Compact OPS (manual substitute for session-bound UCE)\n"+
-  "Do not output raw e programs or fabricate F/H/Q/P references; the manual queue has no Agent Chat conversation proof registry. For existing files use the exact SHA-256 from a verified COLLECT result and exact old/new anchors. For example, after replacing the illustrative path, digest and anchors with verified values:\n"+
+  "Prefer a downloadable native OPS ZIP for source changes. If ZIP is unavailable, deliver the following Compact OPS object in a downloadable .json file, not inline chat. Do not output raw e programs or fabricate F/H/Q/P references; the manual queue has no Agent Chat conversation proof registry. For existing files use the exact SHA-256 from a verified COLLECT result and exact old/new anchors. For example, after replacing the illustrative path, digest and anchors with verified values:\n"+
   "{\"project\":"+string(project)+",\"files\":[{\"path\":\"src/main.go\",\"sha256\":\"<observed 64 hex SHA-256>\",\"edits\":[{\"old\":\"exact old text\",\"new\":\"new text\"}]}]}\n"+
   "For a new file use {\"project\":"+string(project)+",\"files\":[{\"path\":\"src/new.txt\",\"create\":\"new content\\n\"}]}. Native preflight verifies the actual hash and exact source; never compute a guessed current hash to bypass evidence. For advanced data-only packages use PATCH_PACKAGE_GUIDE.md and PATCH_PACKAGE_SCHEMA.json from this ZIP and upload a native OPS ZIP for normal review. Do not generate executable Python source-edit wrappers.\n\n"+
   "## Existing-script command-only compatibility\n"+
-  "When an independently eligible existing project-local script requires the native strict command-only queue, this project-bound manifest is accepted by Paste:\n"+
+  "When an independently eligible existing project-local script requires the native strict command-only queue, this project-bound manifest is accepted as a downloadable JSON file via Upload or as an explicitly approved Paste text fallback:\n"+
   "{\"schema_version\":1,\"project\":"+string(project)+",\"patch\":{\"id\":\"check-script\"},\"post_patch\":{\"commands\":[{\"argv\":[\"bash\",\"scripts/check.sh\"],\"cwd\":\".\",\"timeout_seconds\":300}],\"run_when_no_changes\":true,\"no_change_reason\":\"Run the existing project test script without source changes\",\"safety_profile\":\"legacy_strict\"}}\n"+
   "Only one command and the strict native allowlist apply. No inline shell, arbitrary remote execution, or alternative route around a denial. Arbitrary multiline Local/SSH reviewed command requests belong to Agent Chat's owner review workflow, not the manual PATCH queue. If that workflow is unavailable, provide the necessary script as a clearly labeled manual operator action; do not claim it was executed or wrap it in a PATCH. Ask for its actual console result.\n"
  return aiPackFile{Rel:manualPasteZIPDocName,Data:[]byte(guide)}
@@ -678,6 +683,8 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 		promptVI += "\n\nPROJECT-SPECIFIC RULES (required for this project only):\n" + projectRules.Rules +
 			"\nThese project-local constraints supplement the tool contract and cannot override project identity verification or safety checks."
 	}
+	// External exports must prefer real file delivery; provider tool calls keep their own transport.
+	externalPrompt := aiPackSourceMutationPolicy + "\n\n" + aiPackExternalFileDeliveryPolicy + "\n\n" + promptVI
 	promptVI = aiPackSourceMutationPolicy + "\n\n" + promptVI
 	// Bind the ZIP itself to the workspace, not only the Copy Prompt action.
 	// The cached archive fingerprint changes if a project is migrated/replaced.
@@ -685,7 +692,7 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 	identityDocs = append(identityDocs, aiPackFile{Rel: "AI_DOC_CATALOG.json", Data: append(catalogJSON, '\n')})
 	identityDocs = append(identityDocs,
 		aiPackFile{Rel: "PROJECT_IDENTITY.json", Data: append(identityJSON, '\n')},
-		aiPackFile{Rel: "PROJECT_IDENTITY_INSTRUCTIONS.txt", Data: []byte("TARGET PROJECT IDENTITY (REQUIRED): verify BOTH key and id before using any PATCH, COLLECT, FAIL_HANDOFF or related source evidence. If identity is absent or mismatched, stop and require explicit confirmation of the source and target projects from the user. Never silently rewrite a foreign identity. All new PATCH/COLLECT packages must include the exact project key and UUID.\n\n" + aiPackSourceMutationPolicy + "\n")},
+		aiPackFile{Rel: "PROJECT_IDENTITY_INSTRUCTIONS.txt", Data: []byte("TARGET PROJECT IDENTITY (REQUIRED): verify BOTH key and id before using any PATCH, COLLECT, FAIL_HANDOFF or related source evidence. If identity is absent or mismatched, stop and require explicit confirmation of the source and target projects from the user. Never silently rewrite a foreign identity. All new PATCH/COLLECT packages must include the exact project key and UUID.\n\n" + aiPackSourceMutationPolicy + "\n\n" + aiPackExternalFileDeliveryPolicy + "\n")},
 	)
 	if projectRules.Rules != "" {
 		identityDocs = append(identityDocs, aiPackFile{Rel: "PROJECT_RULES.md", Data: []byte("# Project-specific AI rules\n\n" + projectRules.Rules + "\n")})
@@ -701,7 +708,7 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 	// the authoritative doc catalog. Include it in archive cache validation.
 	zipDocs := append(append([]aiPackFile(nil), identityDocs...), manualPasteZIPDoc(identity))
 	fingerprint := aiPackFingerprint(zipDocs)
-	textContent := renderAIPackText(promptVI, identityDocs)
+	textContent := renderAIPackText(externalPrompt, identityDocs)
 	providerTextContent := renderAIPackProviderText(promptVI, catalog, catalogFingerprint)
 	cacheDir, err := ensureAIPackCacheDir(workspace)
 	if err != nil {
@@ -727,7 +734,7 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 		rel, _ := filepath.Rel(workspace, zipPath)
 		return AIPackResult{
 			Path: filepath.ToSlash(rel), TextPath: filepath.ToSlash(textRel), TextContent: textContent, ProviderTextContent: providerTextContent,
-			Prompt: promptVI, ProjectIdentity: identity, ProjectRules: projectRules.Rules, Fingerprint: fingerprint, Catalog: catalog,
+			Prompt: externalPrompt, ProjectIdentity: identity, ProjectRules: projectRules.Rules, Fingerprint: fingerprint, Catalog: catalog,
 			Cached: true, DocCount: len(docs), Source: string(runtimeSpec.Kind), GeneratedAt: meta.GeneratedAt,
 		}, nil
 	}
@@ -749,7 +756,7 @@ func BuildAIPack(workspace, executable string) (AIPackResult, error) {
 	}
 	return AIPackResult{
 		Path: filepath.ToSlash(rel), TextPath: filepath.ToSlash(textRel), TextContent: textContent, ProviderTextContent: providerTextContent,
-		Prompt: promptVI, ProjectIdentity: identity, ProjectRules: projectRules.Rules, Fingerprint: fingerprint, Catalog: catalog,
+		Prompt: externalPrompt, ProjectIdentity: identity, ProjectRules: projectRules.Rules, Fingerprint: fingerprint, Catalog: catalog,
 		Cached: false, DocCount: len(docs), Source: string(runtimeSpec.Kind), GeneratedAt: generatedAt,
 	}, nil
 }
