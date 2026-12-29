@@ -7,6 +7,7 @@ import (
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/mcpbridge"
  "bletonfc/vscode_tasks_menu/internal/agentengine/operation"
+ "bletonfc/vscode_tasks_menu/internal/commandrequest"
 )
 
 // externalSSHHostRecovery closes the crash window between the already
@@ -20,6 +21,7 @@ type externalSSHHostRecovery struct{
  other mcpbridge.HostRecovery
 }
 var _ mcpbridge.HostRecovery=(*externalSSHHostRecovery)(nil)
+var _ mcpbridge.HostSSHNoStartRecovery=(*externalSSHHostRecovery)(nil)
 
 func(h *externalSSHHostRecovery) LookupSettled(ctx context.Context,ref agentengine.SessionRef,tool,id string)(agentengine.MCPReceipt,error){
  unknown:=agentengine.MCPReceipt{OperationID:id,Certainty:agentengine.Unknown}
@@ -29,25 +31,44 @@ func(h *externalSSHHostRecovery) LookupSettled(ctx context.Context,ref agentengi
   if h.other!=nil{return h.other.LookupSettled(ctx,ref,tool,id)}
   return unknown,operation.ErrUnknown
  }
- if h.backend==nil||h.reviews==nil||h.policy==nil||h.reviews.SSHSettlement==nil||!validExternalEffectID(id){return unknown,operation.ErrUnknown}
+ entry,e:=h.lookupCER(ctx,ref,id);if e!=nil{return unknown,e}
+ return externalSSHResult(ctx,id,entry.Block,entry.Status,entry.ExitCode,entry.Archive,entry.Console)
+}
+// lookupCER only reads the exact durable settled CER under current scope
+// and policy. It does not derive a settlement from the executor exit code.
+func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.SessionRef,id string)(commandrequest.Entry,error){
+ if ctx==nil||ctx.Err()!=nil{return commandrequest.Entry{},operation.ErrUnknown}
+ if _,present:=mcpbridge.VerifiedCallerFromContext(ctx);present{return commandrequest.Entry{},agentengine.ErrScope}
+ if h==nil||h.backend==nil||h.reviews==nil||h.policy==nil||h.reviews.SSHSettlement==nil||!validExternalEffectID(id){return commandrequest.Entry{},operation.ErrUnknown}
  // read validates the exact reviewed request, CER approval digest, target
  // fingerprint and private record shape. The profile and workspace are
  // resolved again below; this does not open an SSH connection.
  r,e:=h.reviews.read(id)
- if e!=nil||r.Ref!=ref||r.Request.Tool!=tool||r.State!="consumed"||!r.SSHSettled||r.CER==nil||len(r.CER.Entries)!=1{return unknown,operation.ErrUnknown}
+ if e!=nil||r.Ref!=ref||r.Request.Tool!="ssh_execute"||r.State!="consumed"||!r.SSHSettled||r.CER==nil||len(r.CER.Entries)!=1{return commandrequest.Entry{},operation.ErrUnknown}
  entry:=r.CER.Entries[0]
  if entry.StartedAt.IsZero()||entry.EndedAt.IsZero()||entry.EndedAt.Before(entry.StartedAt)||
-  entry.ResultOmitted||entry.ResultRedacted||entry.ReviewedCapture!=nil||len(entry.Redactions)!=0{return unknown,operation.ErrUnknown}
- profile,script,e:=externalMCPSSHArguments(r.Request.Arguments);if e!=nil{return unknown,operation.ErrUnknown}
- block,e:=externalSSHBlock(id,profile,script);if e!=nil{return unknown,operation.ErrUnknown}
+  entry.ResultOmitted||entry.ResultRedacted||entry.ReviewedCapture!=nil||len(entry.Redactions)!=0{return commandrequest.Entry{},operation.ErrUnknown}
+ profile,script,e:=externalMCPSSHArguments(r.Request.Arguments);if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
+ block,e:=externalSSHBlock(id,profile,script);if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
  binding,e:=h.backend.resolveSSH(ctx,ref,id,block)
- if e!=nil||binding.Scope!=entry.Scope||binding.Block!=entry.Block||binding.ApprovalDigest!=entry.ApprovalDigest{return unknown,operation.ErrUnknown}
+ if e!=nil||binding.Scope!=entry.Scope||binding.Block!=entry.Block||binding.ApprovalDigest!=entry.ApprovalDigest{return commandrequest.Entry{},operation.ErrUnknown}
  // Live authoritative grant and exact current unknown primary effect;
  // also retains the existing result-review expiry. No result egress after
  // grant or review expiry, profile changes or a different reservation.
- if e=h.policy.AuthorizeCatalog(ctx,ref,tool,profile);e!=nil{return unknown,e}
- if e=h.reviews.AuthorizeSSHResult(ctx,ref,binding);e!=nil{return unknown,operation.ErrUnknown}
- return externalSSHResult(ctx,id,block,entry.Status,entry.ExitCode,entry.Archive,entry.Console)
+ if e=h.policy.AuthorizeCatalog(ctx,ref,"ssh_execute",profile);e!=nil{return commandrequest.Entry{},e}
+ if e=h.reviews.AuthorizeSSHResult(ctx,ref,binding);e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
+ return entry,nil
+}
+// VerifySSHNotStarted proves the narrow positive no-launch classification
+// already persisted by FinishApprovedSSH. Missing/expired/mismatched or
+// genuinely ambiguous execution can never be treated as not accepted.
+func(h *externalSSHHostRecovery) VerifySSHNotStarted(ctx context.Context,ref agentengine.SessionRef,id string)error{
+ entry,e:=h.lookupCER(ctx,ref,id);if e!=nil{return e}
+ if entry.Status!=commandrequest.NotStarted||entry.ExitCode!=nil||entry.Archive==nil||entry.Console==nil{return operation.ErrUnknown}
+ if e=entry.Archive.Validate();e!=nil{return operation.ErrUnknown}
+ projection,e:=entry.Archive.Project(entry.Block.Capture)
+ if e!=nil||projection!=*entry.Console{return operation.ErrUnknown}
+ return nil
 }
 func(h *externalSSHHostRecovery) ProjectSettled(ctx context.Context,ref agentengine.SessionRef,tool string,raw []byte)([]byte,error){
  if h==nil||ctx==nil||ctx.Err()!=nil{return nil,agentengine.ErrScope}

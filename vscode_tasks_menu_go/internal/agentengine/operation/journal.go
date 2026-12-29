@@ -122,3 +122,28 @@ func(j *Journal) RetireTerminalInteraction(ctx context.Context,scope agentengine
  if currentTurn!=turn{return agentengine.ErrConflict}
  if ctx.Err()!=nil{return ctx.Err()};s.Records[len(s.Records)-1]=retired;return j.write(path,s)
 }
+
+// ReconcileMCPSSHNotStarted is deliberately restricted to the exact durable
+// SSH MCP intent and a trusted host proof of a previously committed CER
+// NotStarted receipt. It is not a generic rejection reconciliation method.
+// The callback must not launch work, infer non-admission from absence, or
+// return success if an accepted result file exists. Duplicate operation IDs
+// continue to return their existing durable receipt without re-execution.
+func(j *Journal) ReconcileMCPSSHNotStarted(ctx context.Context,scope agentengine.Scope,resource string,expected Record,proof func()error)(agentengine.SubmitReceipt,error){
+ unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown}
+ rejected:=agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted}
+ if j==nil||ctx==nil||ctx.Err()!=nil||scope.Validate()!=nil||!strings.HasPrefix(resource,"mcp:")||len(resource)>256||
+ expected.Kind!="mcp:ssh_execute"||!validRecord(expected)||expected.Receipt!=unknown||retiredInteraction(expected)||proof==nil{return unknown,agentengine.ErrScope}
+ k,e:=key(scope,resource);if e!=nil{return unknown,e}
+ unlock,e:=lock(filepath.Join(j.root,k+".lock"));if e!=nil{return unknown,e};defer unlock()
+ path:=filepath.Join(j.root,k+".json")
+ s,e:=j.read(path,scope,resource);if e!=nil{return unknown,e}
+ if len(s.Records)==0{return unknown,ErrUnknown}
+ last:=s.Records[len(s.Records)-1]
+ if last!=expected{return unknown,agentengine.ErrConflict}
+ if e=proof();e!=nil{return unknown,e}
+ if e=ctx.Err();e!=nil{return unknown,e}
+ last.Receipt=rejected;s.Records[len(s.Records)-1]=last
+ if e=j.write(path,s);e!=nil{return unknown,e}
+ return rejected,nil
+}

@@ -9,6 +9,13 @@ import (
  "bletonfc/vscode_tasks_menu/internal/agentengine/operation"
 )
 
+// HostSSHNoStartRecovery is an optional narrow host-only evidence port.
+// Success means an exact fsynced CER receipt positively proves that SSH
+// never launched. It is never an inference from a missing result.
+type HostSSHNoStartRecovery interface{
+ VerifySSHNotStarted(context.Context,agentengine.SessionRef,string)error
+}
+
 // RecoverDurableEffect is exclusively a trusted host-side reconciliation
 // seam, not an MCP method. The exact request digest comes from the already
 // persisted run effect ledger. The optional host recovery implementation may
@@ -48,6 +55,16 @@ func(b *Bridge) RecoverDurableEffect(ctx context.Context,ref agentengine.Session
    hash,e:=b.Receipts.Put(ref,record.ID,name,safe);if e!=nil{return unknown,e}
    return agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:hash,Correlation:backend},nil
   })
+  if errors.Is(e,operation.ErrUnknown)&&name=="ssh_execute"{
+   if verifier,ok:=b.HostRecovery.(HostSSHNoStartRecovery);ok{
+    receipt,e=b.Journal.ReconcileMCPSSHNotStarted(ctx,ref.Scope,resourceID,record,func()error{
+     // This check is under the same operation journal lock used by the
+     // accepted-receipt writer. A contradictory result is never ignored.
+     if _,err:=os.Lstat(path);!errors.Is(err,os.ErrNotExist){return operation.ErrUnknown}
+     return verifier.VerifySSHNotStarted(ctx,ref,backend)
+    })
+   }
+  }
   if e!=nil{return unknown,e}
  }
  switch receipt.Certainty{
