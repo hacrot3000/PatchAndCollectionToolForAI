@@ -145,7 +145,10 @@ func(a *LocalExternalAuthority) current(ctx context.Context)(LocalExternalProfil
 }
 func(a *LocalExternalAuthority) Authorize(ctx context.Context,scope agentengine.Scope,action agentengine.Action,id string)error{
  if id==""||len(id)>256{return agentengine.ErrScope}
- switch action{case agentengine.ActionCreate,agentengine.ActionSubmit,agentengine.ActionObserve,agentengine.ActionInterrupt,agentengine.ActionPreference,agentengine.ActionSelection,agentengine.ActionPermission,agentengine.ActionForm:default:return agentengine.ErrUnsupported}
+ // ActionMCP establishes only the local scope check; signed caller,
+ // reservation, explicit capability grants and review remain enforced by
+ // the separate MCP policy and bridge before any tool can run.
+ switch action{case agentengine.ActionCreate,agentengine.ActionSubmit,agentengine.ActionObserve,agentengine.ActionInterrupt,agentengine.ActionPreference,agentengine.ActionSelection,agentengine.ActionPermission,agentengine.ActionForm,agentengine.ActionMCP:default:return agentengine.ErrUnsupported}
  p,_,_,e:=a.current(ctx);if e!=nil||scope!=p.scope(a.digest){return agentengine.ErrScope};return nil
 }
 // Scope is only for the existing authenticated local HTTP server. Shared
