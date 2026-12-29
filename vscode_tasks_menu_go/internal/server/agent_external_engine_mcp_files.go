@@ -109,10 +109,19 @@ func(x *ExternalMCPFileExecutor)Execute(ctx context.Context,ref agentengine.Sess
   result=map[string]any{"path":binding.RemotePath,"size":len(data),"sha256":hex.EncodeToString(sum[:]),"text":string(data)}
  }else{
   proof,e:=x.Service.UploadFile(ctx,ref,binding,raw);if e!=nil||!validAttemptHex(proof,32){return unknown,operation.ErrUnknown}
-  result=map[string]any{"destination":binding.RemotePath,"size":len(raw),"sha256":binding.SourceSHA256,"status":"verified"}
+  // The trusted service has completed its independent remote settlement
+  // check. Persist only this bound evidence before result publication.
+  if e=x.recordTransferSettlement(ctx,ref,req,binding,raw,proof);e!=nil{return unknown,operation.ErrUnknown}
+  result=externalTransferProjection(binding,len(raw))
  }
  fresh,_,_,e:=x.resolve(ctx,ref,req)
  if e!=nil||fresh!=binding||x.authorize(ctx,ref,binding)!=nil{return unknown,operation.ErrUnknown}
- encoded,e:=json.Marshal(result);if e!=nil||inspectExternalJSON(ctx,encoded)!=nil{return unknown,operation.ErrUnknown}
- return agentengine.MCPReceipt{OperationID:req.OperationID,Certainty:agentengine.Accepted,Result:encoded},nil
+ return externalMCPFileResult(ctx,req.OperationID,result)
+}
+func externalMCPFileResult(ctx context.Context,id string,result any)(agentengine.MCPReceipt,error){
+ unknown:=agentengine.MCPReceipt{OperationID:id,Certainty:agentengine.Unknown}
+ if ctx==nil||ctx.Err()!=nil{return unknown,operation.ErrUnknown}
+ encoded,e:=json.Marshal(result)
+ if e!=nil||len(encoded)>256<<10||inspectExternalJSON(ctx,encoded)!=nil{return unknown,operation.ErrUnknown}
+ return agentengine.MCPReceipt{OperationID:id,Certainty:agentengine.Accepted,Result:encoded},nil
 }

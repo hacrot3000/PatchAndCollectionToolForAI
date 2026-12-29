@@ -73,6 +73,7 @@ func ComposeExternalMCP(c ExternalMCPComposition)(*ExternalMCPHost,error){
  reconciler:=c.Reconciler
  var hostRecovery mcpbridge.HostRecovery
  if c.TaskService!=nil{executor.Tasks=&ExternalMCPTaskExecutor{Reads:reads,Reviews:reviews,Service:c.TaskService};reconciler=&externalTaskReconciler{tasks:executor.Tasks,other:c.Reconciler};hostRecovery=&externalTaskHostRecovery{tasks:executor.Tasks,policy:policy}}
+ if files!=nil&&files.Transfers{hostRecovery=&externalTransferHostRecovery{executor:files,policy:policy,other:hostRecovery}}
  if writes!=nil{hostRecovery=&externalDatabaseHostRecovery{executor:writes,policy:policy,other:hostRecovery}}
  if c.SSHSettlement!=nil{
   executor.SSH=reviews

@@ -32,6 +32,7 @@ type externalMCPReviewRecord struct{
  SSHSettled bool `json:",omitempty"`
  Task *externalTaskExecution `json:",omitempty"`
  DatabaseCommit *externalDatabaseCommitEvidence `json:",omitempty"`
+ TransferSettlement *externalTransferSettlementEvidence `json:",omitempty"`
 }
 const externalMCPReviewTTL=5*time.Minute
 const externalMCPReviewMax=4096
@@ -72,6 +73,7 @@ func validMCPReview(r externalMCPReviewRecord)bool{
  }else if r.SSHSettled{return false}
  if r.Task!=nil&&!validExternalTaskExecution(r){return false}
  if r.DatabaseCommit!=nil&&!validExternalDatabaseCommit(r){return false}
+ if r.TransferSettlement!=nil&&!validExternalTransferSettlement(r){return false}
  d,e:=reviewFingerprint(r);return e==nil&&d==r.Fingerprint
 }
 func(s *ExternalMCPReviewStore) path(id string)(string,error){if !validExternalEffectID(id){return "",agentengine.ErrScope};return filepath.Join(s.root,id+".json"),nil}
