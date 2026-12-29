@@ -131,13 +131,21 @@ func(b *ExternalMCPExecutionBackend) Execute(ctx context.Context,ref agentengine
  settled,e:=b.SSH.FinishApprovedSSH(ctx,ref,binding,entry,receipt)
  if e!=nil||!settled{return unknown,operation.ErrUnknown}
  if receipt.Status==commandrequest.NotStarted&&receipt.ExitCode==nil{return rejected,nil}
- if receipt.ExitCode==nil||
-  !(receipt.Status==commandrequest.Success&&*receipt.ExitCode==0||receipt.Status==commandrequest.Failed&&*receipt.ExitCode!=0){return unknown,operation.ErrUnknown}
  if e=b.Reads.validate(ctx,ref,"ssh_execute");e!=nil{return unknown,operation.ErrUnknown}
  if e=b.SSH.AuthorizeSSHResult(ctx,ref,binding);e!=nil{return unknown,operation.ErrUnknown}
- projection,e:=receipt.Archive.Project(block.Capture);if e!=nil||projection!=receipt.Console{return unknown,operation.ErrUnknown}
- // Never forward the private archive, script, host profile or raw errors.
- result:=struct{Status commandrequest.Status `json:"status"`;ExitCode int `json:"exit_code"`;Console commandrequest.ConsoleResult `json:"capture"`}{receipt.Status,*receipt.ExitCode,projection}
+ return externalSSHResult(ctx,req.OperationID,block,receipt.Status,receipt.ExitCode,&receipt.Archive,&receipt.Console)
+}
+
+// Use the same bounded, inspected projection for live execution and trusted
+// recovery of its already committed CER receipt. No private archive or scope
+// metadata is returned.
+func externalSSHResult(ctx context.Context,id string,block commandrequest.Block,status commandrequest.Status,exit *int,archive *commandrequest.ConsoleArchive,console *commandrequest.ConsoleResult)(agentengine.MCPReceipt,error){
+ unknown:=agentengine.MCPReceipt{OperationID:id,Certainty:agentengine.Unknown}
+ if ctx==nil||ctx.Err()!=nil||archive==nil||console==nil||exit==nil||
+  !(status==commandrequest.Success&&*exit==0||status==commandrequest.Failed&&*exit!=0){return unknown,operation.ErrUnknown}
+ if e:=archive.Validate();e!=nil{return unknown,operation.ErrUnknown}
+ projection,e:=archive.Project(block.Capture);if e!=nil||projection!=*console{return unknown,operation.ErrUnknown}
+ result:=struct{Status commandrequest.Status `json:"status"`;ExitCode int `json:"exit_code"`;Console commandrequest.ConsoleResult `json:"capture"`}{status,*exit,projection}
  raw,e:=json.Marshal(result);if e!=nil||len(raw)>256<<10||inspectExternalJSON(ctx,raw)!=nil{return unknown,operation.ErrUnknown}
- return agentengine.MCPReceipt{OperationID:req.OperationID,Certainty:agentengine.Accepted,Result:raw},nil
+ return agentengine.MCPReceipt{OperationID:id,Certainty:agentengine.Accepted,Result:raw},nil
 }
