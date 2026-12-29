@@ -136,7 +136,7 @@ func(s *ExternalMCPReviewStore) FinishApprovedSSH(ctx context.Context,ref agente
   if finish{
    if validateExternalSSHEntry(binding,saved)!=nil{return operation.ErrUnknown}
    if e=r.CER.FinishReceipt(binding.Block.ID,binding.Scope,r.CER.Revision,receipt);e!=nil{return e}
-   if receipt.Status==commandrequest.Success||receipt.Status==commandrequest.Failed{v:=receipt;r.SSHReceipt=&v}
+   if receipt.Status==commandrequest.Success||receipt.Status==commandrequest.Failed{started:=receipt.StartedAt;r.SSHReceiptStartedAt=&started}
   }else if saved.Status!=receipt.Status||saved.EndedAt.IsZero()||!saved.EndedAt.Equal(receipt.EndedAt){return operation.ErrUnknown}
   r.SSHSettled=settled
   if e=s.write(r);e!=nil{g.poisoned=true;return operation.ErrStorage};return nil

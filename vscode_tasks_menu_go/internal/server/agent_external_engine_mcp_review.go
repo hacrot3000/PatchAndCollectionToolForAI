@@ -30,7 +30,8 @@ type externalMCPReviewRecord struct{
  ExpiresAt int64
  CER *commandrequest.Ledger `json:",omitempty"`
  SSHSettled bool `json:",omitempty"`
- SSHReceipt *commandrequest.ExecutionReceipt `json:",omitempty"`
+ SSHReceipt *commandrequest.ExecutionReceipt `json:",omitempty"` // compatibility with batch 120
+ SSHReceiptStartedAt *time.Time `json:",omitempty"`
  Task *externalTaskExecution `json:",omitempty"`
  DatabaseCommit *externalDatabaseCommitEvidence `json:",omitempty"`
  TransferSettlement *externalTransferSettlementEvidence `json:",omitempty"`
@@ -71,13 +72,14 @@ func validMCPReview(r externalMCPReviewRecord)bool{
   if e!=nil||pin!=r.Target.Fingerprint{return false}
   switch entry.Status{case commandrequest.Running,commandrequest.Unknown,commandrequest.Cancelled,commandrequest.NotStarted,commandrequest.Success,commandrequest.Failed:default:return false}
   if r.SSHSettled&&entry.Status!=commandrequest.NotStarted&&entry.Status!=commandrequest.Success&&entry.Status!=commandrequest.Failed{return false}
+  if r.SSHReceiptStartedAt!=nil&&(r.SSHReceipt!=nil||entry.Status!=commandrequest.Success&&entry.Status!=commandrequest.Failed||entry.Archive==nil||entry.Console==nil){return false}
   if r.SSHReceipt!=nil{
    v:=r.SSHReceipt
    if entry.Status!=v.Status||entry.ExitCode==nil||v.ExitCode==nil||*entry.ExitCode!=*v.ExitCode||entry.Archive==nil||entry.Console==nil||!entry.EndedAt.Equal(v.EndedAt){return false}
    if entry.Status!=commandrequest.Success&&entry.Status!=commandrequest.Failed{return false}
    left,e:=operation.Digest(entry.Archive);if e!=nil{return false};right,e:=operation.Digest(v.Archive);if e!=nil||left!=right||*entry.Console!=v.Console{return false}
   }
- }else if r.SSHSettled||r.SSHReceipt!=nil{return false}
+ }else if r.SSHSettled||r.SSHReceipt!=nil||r.SSHReceiptStartedAt!=nil{return false}
  if r.Task!=nil&&!validExternalTaskExecution(r){return false}
  if r.DatabaseCommit!=nil&&!validExternalDatabaseCommit(r){return false}
  if r.TransferSettlement!=nil&&!validExternalTransferSettlement(r){return false}

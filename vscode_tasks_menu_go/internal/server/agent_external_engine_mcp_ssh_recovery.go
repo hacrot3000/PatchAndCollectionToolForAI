@@ -36,6 +36,19 @@ func(h *externalSSHHostRecovery) LookupSettled(ctx context.Context,ref agentengi
 }
 // lookupCER only reads the exact durable settled CER under current scope
 // and policy. It does not derive a settlement from the executor exit code.
+// sshSettlementReceipt reconstructs the executor receipt from the private
+// CER and its saved start timestamp. The CER already owns the bounded archive,
+// console, exit status, end time and diagnostic. Legacy batch-120 records
+// retain their original full receipt; older records cannot be reconstructed.
+func sshSettlementReceipt(r externalMCPReviewRecord)(*commandrequest.ExecutionReceipt,error){
+ if r.SSHReceipt!=nil{return r.SSHReceipt,nil}
+ if r.SSHReceiptStartedAt==nil||r.CER==nil||len(r.CER.Entries)!=1{return nil,operation.ErrUnknown}
+ e:=r.CER.Entries[0]
+ if e.Archive==nil||e.Console==nil||e.ExitCode==nil{return nil,operation.ErrUnknown}
+ out:=&commandrequest.ExecutionReceipt{Status:e.Status,ExitCode:e.ExitCode,Console:*e.Console,Archive:*e.Archive,StartedAt:*r.SSHReceiptStartedAt,EndedAt:e.EndedAt,Diagnostic:e.Diagnostic}
+ return out,nil
+}
+
 func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.SessionRef,id string)(commandrequest.Entry,error){
  if ctx==nil||ctx.Err()!=nil{return commandrequest.Entry{},operation.ErrUnknown}
  if _,present:=mcpbridge.VerifiedCallerFromContext(ctx);present{return commandrequest.Entry{},agentengine.ErrScope}
@@ -57,19 +70,22 @@ func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.S
  // grant or review expiry, profile changes or a different reservation.
  if e=h.policy.AuthorizeCatalog(ctx,ref,"ssh_execute",profile);e!=nil{return commandrequest.Entry{},e}
  if !r.SSHSettled{
-  if r.SSHReceipt==nil{return commandrequest.Entry{},operation.ErrUnknown}
+  receipt,e:=sshSettlementReceipt(r);if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
   // Observe remote settlement using the exact saved executor receipt.
   // Verification is independent of exit status and must be read-only.
   observer,ok:=h.reviews.SSHSettlement.(ExternalSSHReadOnlySettlementVerifier);if !ok{return commandrequest.Entry{},operation.ErrUnknown}
-  if e=observer.VerifySSHSettlementReadOnly(ctx,ref,binding,*r.SSHReceipt);e!=nil||ctx.Err()!=nil{return commandrequest.Entry{},operation.ErrUnknown}
+  if e=observer.VerifySSHSettlementReadOnly(ctx,ref,binding,*receipt);e!=nil||ctx.Err()!=nil{return commandrequest.Entry{},operation.ErrUnknown}
   fresh,e:=h.backend.resolveSSH(ctx,ref,id,block);if e!=nil||fresh!=binding{return commandrequest.Entry{},operation.ErrUnknown}
   if e=h.policy.AuthorizeCatalog(ctx,ref,"ssh_execute",profile);e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
   pin,e:=sshReviewTargetPin(binding);if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
   g:=h.reviews.gate;g.mu.Lock()
   current,e:=h.reviews.consumedLocked(ctx,ref,id,"ssh_execute",pin)
   if e==nil{
-   before,err:=operation.Digest(r.SSHReceipt);after,err2:=operation.Digest(current.SSHReceipt)
-   if err!=nil||err2!=nil||current.SSHReceipt==nil||before!=after||current.Fingerprint!=r.Fingerprint{e=operation.ErrUnknown}
+   latest,err:=sshSettlementReceipt(current)
+   if err!=nil{e=operation.ErrUnknown}else{
+    before,err:=operation.Digest(receipt);after,err2:=operation.Digest(latest)
+    if err!=nil||err2!=nil||before!=after||current.Fingerprint!=r.Fingerprint{e=operation.ErrUnknown}
+   }
   }
   if e==nil&&!current.SSHSettled{current.SSHSettled=true;if err:=h.reviews.write(current);err!=nil{g.poisoned=true;e=operation.ErrStorage}}
   g.mu.Unlock()
