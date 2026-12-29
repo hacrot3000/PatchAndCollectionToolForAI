@@ -3,6 +3,7 @@ package server
 import (
  "context"
  "encoding/json"
+ "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/mcpbridge"
@@ -70,6 +71,15 @@ func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.S
  // grant or review expiry, profile changes or a different reservation.
  if e=h.policy.AuthorizeCatalog(ctx,ref,"ssh_execute",profile);e!=nil{return commandrequest.Entry{},e}
  if !r.SSHSettled{
+  // The independent observer may access remote settlement evidence. Check
+  // the exact still-active effect and unexpired reviewed decision before
+  // invoking it, then repeat the checks when committing the observation.
+  pin,e:=sshReviewTargetPin(binding);if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
+  g:=h.reviews.gate;g.mu.Lock()
+  current,e:=h.reviews.consumedLocked(ctx,ref,id,"ssh_execute",pin)
+  if e==nil&&(current.Fingerprint!=r.Fingerprint||current.ExpiresAt<=time.Now().Unix()){e=operation.ErrUnknown}
+  g.mu.Unlock()
+  if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
   receipt,e:=sshSettlementReceipt(r);if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
   // Observe remote settlement using the exact saved executor receipt.
   // Verification is independent of exit status and must be read-only.
@@ -77,9 +87,9 @@ func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.S
   if e=observer.VerifySSHSettlementReadOnly(ctx,ref,binding,*receipt);e!=nil||ctx.Err()!=nil{return commandrequest.Entry{},operation.ErrUnknown}
   fresh,e:=h.backend.resolveSSH(ctx,ref,id,block);if e!=nil||fresh!=binding{return commandrequest.Entry{},operation.ErrUnknown}
   if e=h.policy.AuthorizeCatalog(ctx,ref,"ssh_execute",profile);e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
-  pin,e:=sshReviewTargetPin(binding);if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
-  g:=h.reviews.gate;g.mu.Lock()
-  current,e:=h.reviews.consumedLocked(ctx,ref,id,"ssh_execute",pin)
+  g.mu.Lock()
+  current,e=h.reviews.consumedLocked(ctx,ref,id,"ssh_execute",pin)
+  if e==nil&&current.ExpiresAt<=time.Now().Unix(){e=operation.ErrUnknown}
   if e==nil{
    latest,err:=sshSettlementReceipt(current)
    if err!=nil{e=operation.ErrUnknown}else{
