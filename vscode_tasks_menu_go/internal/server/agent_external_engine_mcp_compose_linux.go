@@ -71,10 +71,11 @@ func ComposeExternalMCP(c ExternalMCPComposition)(*ExternalMCPHost,error){
  if collector!=nil{collector.Reviews=reviews}
  executor:=&ExternalMCPExecutionBackend{Reads:reads,Files:files,DatabaseWrites:writes,Collector:collector}
  reconciler:=c.Reconciler
- if c.TaskService!=nil{executor.Tasks=&ExternalMCPTaskExecutor{Reads:reads,Reviews:reviews,Service:c.TaskService};reconciler=&externalTaskReconciler{tasks:executor.Tasks,other:c.Reconciler}}
+ var hostRecovery mcpbridge.HostRecovery
+ if c.TaskService!=nil{executor.Tasks=&ExternalMCPTaskExecutor{Reads:reads,Reviews:reviews,Service:c.TaskService};reconciler=&externalTaskReconciler{tasks:executor.Tasks,other:c.Reconciler};hostRecovery=&externalTaskHostRecovery{tasks:executor.Tasks,policy:policy}}
  if c.SSHSettlement!=nil{executor.SSH=reviews}
  caller:=&ExternalMCPCallerAdmission{Gate:c.Gate,Bindings:c.Bindings,Supervisor:c.Supervisor,Dialect:c.Dialect}
- return &ExternalMCPHost{Bridge:mcpbridge.Bridge{Policy:policy,Executor:executor,Journal:journal,Receipts:receipts,Reconciler:reconciler,Effects:c.Gate,Reviews:reviews},Reviews:reviews,Caller:caller},nil
+ return &ExternalMCPHost{Bridge:mcpbridge.Bridge{HostRecovery:hostRecovery,Policy:policy,Executor:executor,Journal:journal,Receipts:receipts,Reconciler:reconciler,Effects:c.Gate,Reviews:reviews},Reviews:reviews,Caller:caller},nil
 }
 // RecoverDurableEffects does not use the model-facing caller proof or expose
 // any result data. It may repair only already admitted, exactly bound effects.
@@ -92,7 +93,7 @@ func(h *ExternalMCPHost)Listen(ctx context.Context,ns netns.Ref,port uint16,key 
  return listener,nil
 }
 
-// monitorDurableMCPRecovery only replays locally committed receipts. If
+// monitorDurableMCPRecovery observes bound work and committed receipts. If
 // storage becomes unreliable the listener is closed; the durable lease and
 // unresolved effect remain fenced for explicit host recovery.
 func monitorDurableMCPRecovery(ctx context.Context,done <-chan struct{},interval time.Duration,recover func(context.Context)(int,error),closeListener func()){

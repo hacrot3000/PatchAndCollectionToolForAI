@@ -141,3 +141,24 @@ func(x *externalTaskReconciler)LookupOperation(ctx context.Context,ref agentengi
  if x.other!=nil{return x.other.LookupOperation(ctx,ref,id)}
  return agentengine.MCPReceipt{OperationID:id,Certainty:agentengine.Unknown},operation.ErrUnknown
 }
+
+// externalTaskHostRecovery only observes the already bound contained task.
+// It cannot create a launch or act on a request supplied by the model.
+type externalTaskHostRecovery struct{
+ tasks *ExternalMCPTaskExecutor
+ policy *ExternalMCPPolicy
+}
+func(x *externalTaskHostRecovery)LookupSettled(ctx context.Context,ref agentengine.SessionRef,tool,id string)(agentengine.MCPReceipt,error){
+ unknown:=agentengine.MCPReceipt{OperationID:id,Certainty:agentengine.Unknown}
+ if x==nil||x.tasks==nil||x.policy==nil||tool!="run_task"||!validExternalEffectID(id){return unknown,operation.ErrUnknown}
+ if _,present:=mcpbridge.VerifiedCallerFromContext(ctx);present{return unknown,agentengine.ErrScope}
+ if e:=x.policy.AuthorizeCatalog(ctx,ref,tool,"");e!=nil{return unknown,e}
+ return x.tasks.lookup(ctx,ref,id)
+}
+func(x *externalTaskHostRecovery)ProjectSettled(ctx context.Context,ref agentengine.SessionRef,tool string,raw []byte)([]byte,error){
+ if x==nil||x.policy==nil||tool!="run_task"{return nil,agentengine.ErrScope}
+ if _,present:=mcpbridge.VerifiedCallerFromContext(ctx);present{return nil,agentengine.ErrScope}
+ if e:=x.policy.AuthorizeCatalog(ctx,ref,tool,"");e!=nil{return nil,e}
+ if len(raw)==0||len(raw)>256<<10||!json.Valid(raw)||inspectExternalJSON(ctx,raw)!=nil{return nil,agentengine.ErrScope}
+ return append([]byte(nil),raw...),nil
+}

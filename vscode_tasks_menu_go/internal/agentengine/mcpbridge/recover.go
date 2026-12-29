@@ -11,9 +11,9 @@ import (
 
 // RecoverDurableEffect is exclusively a trusted host-side reconciliation
 // seam, not an MCP method. The exact request digest comes from the already
-// persisted run effect ledger. No service, native API, policy projection,
-// prompt, or externally supplied receipt is invoked. Only private exact
-// operation journal/result evidence can classify an existing effect.
+// persisted run effect ledger. The optional host recovery implementation may
+// only observe a previously dispatched operation; it must not start work.
+// Host policy projects results before storing them as private receipts.
 // Callers must verify current binding and reservation before using its result.
 func(b *Bridge) RecoverDurableEffect(ctx context.Context,ref agentengine.SessionRef,backend,name,digest string)(agentengine.SubmitReceipt,error){
  unknown:=agentengine.SubmitReceipt{Certainty:agentengine.Unknown}
@@ -31,9 +31,21 @@ func(b *Bridge) RecoverDurableEffect(ctx context.Context,ref agentengine.Session
   // can be recovered from that exact file. Re-sync the file and directory
   // first. Missing/corrupt files remain unknown; never infer a rejection.
   path,e:=b.Receipts.path(ref,record.ID);if e!=nil{return unknown,e}
-  if _,e=os.Lstat(path);errors.Is(e,os.ErrNotExist){return unknown,operation.ErrUnknown}else if e!=nil{return unknown,operation.ErrStorage}
+  if _,e=os.Lstat(path);e!=nil&&!errors.Is(e,os.ErrNotExist){return unknown,operation.ErrStorage}
   receipt,e=b.Journal.ReconcileAccepted(ctx,ref.Scope,resourceID,record.ID,record.Kind,func()(agentengine.SubmitReceipt,error){
-   _,hash,e:=b.Receipts.read(ref,record.ID,name,true);if e!=nil{return unknown,e}
+   if _,e:=os.Lstat(path);e==nil{
+    _,hash,e:=b.Receipts.read(ref,record.ID,name,true);if e!=nil{return unknown,e}
+    return agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:hash,Correlation:backend},nil
+   }else if !errors.Is(e,os.ErrNotExist){return unknown,operation.ErrStorage}
+   // Only a host-wired, read-only backend verifier can recover absent
+   // result files. No absence, running state or timeout implies rejection.
+   if b.HostRecovery==nil{return unknown,operation.ErrUnknown}
+   result,e:=b.HostRecovery.LookupSettled(ctx,ref,name,backend)
+   if e!=nil||result.OperationID!=backend||result.Certainty!=agentengine.Accepted{return unknown,operation.ErrUnknown}
+   if len(result.Result)==0||len(result.Result)>maxResult{return unknown,operation.ErrUnknown}
+   safe,e:=b.HostRecovery.ProjectSettled(ctx,ref,name,result.Result)
+   if e!=nil||len(safe)>maxResult||!validJSON(safe){return unknown,operation.ErrUnknown}
+   hash,e:=b.Receipts.Put(ref,record.ID,name,safe);if e!=nil{return unknown,e}
    return agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:hash,Correlation:backend},nil
   })
   if e!=nil{return unknown,e}

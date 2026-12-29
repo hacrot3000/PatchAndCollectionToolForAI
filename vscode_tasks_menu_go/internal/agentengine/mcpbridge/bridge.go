@@ -51,7 +51,14 @@ type ReviewAdmission interface{
 func requiresReview(name string)bool{
  switch name{case "ssh_execute","ssh_read_file","ssh_transfer","database_query","database_execute","run_task","collect_specialized":return true};return false
 }
+// HostRecovery is explicitly configured by the trusted host and may observe
+// previously dispatched work only. It must never dispatch a service request.
+type HostRecovery interface{
+ LookupSettled(context.Context,agentengine.SessionRef,string,string)(agentengine.MCPReceipt,error)
+ ProjectSettled(context.Context,agentengine.SessionRef,string,[]byte)([]byte,error)
+}
 type Bridge struct{
+ HostRecovery HostRecovery
  Auth Authenticator;Policy Policy;Executor agentengine.MCPExecutor;Journal *operation.Journal;Receipts *ReceiptStore
  Reconciler Reconciler
  Effects EffectAdmission
