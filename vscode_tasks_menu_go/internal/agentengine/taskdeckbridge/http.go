@@ -33,6 +33,7 @@ type AttachmentStager interface{
 }
 type API struct {
  NativeHistory NativeHistoryReader
+ Storage StorageObserver
  Enabled bool // host-admin startup admission, not a project/browser setting
  DrainOnly bool // keep existing engine routing available; block new admission at host/adapter
  Registry *agentengine.Registry
@@ -95,7 +96,10 @@ func(a *API) ServeHTTP(w http.ResponseWriter,r *http.Request){
   write(w,200,map[string]any{"id":id,"run":view});return
  case "run-history":
   if r.URL.RawQuery!=""{fail(w,400,"invalid_request");return};inspector,ok:=a.Runs.(agentengine.RunHistoryInspector);if !ok{engineFailure(w,agentengine.ErrUnsupported);return}
-  view,e:=inspector.RunHistory(r.Context(),binding.Ref);if e!=nil{engineFailure(w,e);return};if !a.liveObservation(w,r,id,scope,binding){return};write(w,200,map[string]any{"id":id,"history":view});return
+  view,e:=inspector.RunHistory(r.Context(),binding.Ref);if e!=nil{engineFailure(w,e);return}
+  result:=map[string]any{"id":id,"history":view}
+  if a.Storage!=nil{storage,e:=a.Storage.ObserveStorage(r.Context(),binding.Ref);if e==nil{result["storage"]=storage}}
+  if !a.liveObservation(w,r,id,scope,binding){return};write(w,200,result);return
  case "mcp-review":
   if a.Reviews==nil{engineFailure(w,agentengine.ErrUnsupported);return}
   reviews,e:=a.Reviews.ListReviews(r.Context(),binding.Ref);if e!=nil{engineFailure(w,e);return}

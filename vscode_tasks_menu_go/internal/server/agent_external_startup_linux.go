@@ -106,6 +106,7 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
  host,e:=opencode.Compose(opencode.HostComposition{Enabled:true,DrainOnly:c.DrainOnly,PrivateRoot:dirs["engine"],Binary:p.Binary,Version:p.NativeVersion,SHA256:p.BinarySHA256,WorkspaceRoots:[]string{scope.WorkspaceRoot},Scope:authority.Scope,Runs:gate,Authz:authority,Workspaces:authority,RuntimePolicy:authority,Credentials:authority,Boundary:boundary,Cgroups:groups,Identities:identities,Dialect:dialect,Terminal:terminal,Permissions:permissions,Forms:forms,Children:children,Selection:selection,Attachments:attachmentPolicy});if e!=nil{return nil,nil,nil,e}
  if localTerminal!=nil{localTerminal.supervisor=host.Supervisor}
  if localAttachments!=nil{localAttachments.supervisor=host.Supervisor;host.API.Attachments=localAttachments;host.API.NativeHistory=&externalNativeHistory{server:s,auth:authority}}
+ host.API.Storage=&localExternalStorage{authority:authority,runtimeRoot:host.Supervisor.Root,attachments:localAttachments}
  proof.adapter=host.Adapter
  // Restore a ready runtime only. A pending launch is never silently replaced.
  record,e:=host.Supervisor.Journal.Lookup(scope)

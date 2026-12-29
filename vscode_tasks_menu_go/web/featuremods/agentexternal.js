@@ -389,6 +389,12 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
    runHistoryPanel.append(el('strong','Host reservation history'),el('p','Accepted admissions: '+h.accepted+' · Not accepted: '+h.not_accepted+' · Unknown: '+h.unknown+' · Settled reservations: '+h.settled+' · Active: '+h.active));
    for(const item of h.recent)runHistoryPanel.append(el('p',item.message_id+' · '+item.certainty+' · '+(item.settled?'settled':'active')+' · Reservation: '+durationLabel(item.reservation_seconds)+(item.queued?' · Queue wait: '+durationLabel(item.wait_seconds):'')));
    if(h.truncated)runHistoryPanel.append(el('p','Showing at most 20 recent records.'));
+   const storage=result.storage;
+   if(storage&&typeof storage==='object'){
+    const bytes=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString()+' bytes':'unknown';
+    const count=Number.isSafeInteger(storage.session_attachment_count)&&storage.session_attachment_count>=0?String(storage.session_attachment_count):'unknown';
+    runHistoryPanel.append(el('strong','Storage observation'),el('p','Runtime scope (all its conversations), regular file logical bytes: '+bytes(storage.runtime_file_bytes)),el('p','This conversation, published attachment payload: '+bytes(storage.session_attachment_bytes)+' · Attachments: '+count));
+   }
    runHistoryPanel.append(button('Close run history',()=>{runHistoryScope='';runHistoryPanel.hidden=true;runHistoryPanel.replaceChildren();}));
    runHistoryPanel.hidden=false;
   }finally{runHistoryReading=false;update();}
