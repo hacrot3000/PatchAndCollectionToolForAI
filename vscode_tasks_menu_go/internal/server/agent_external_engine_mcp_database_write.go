@@ -94,9 +94,11 @@ func(x *ExternalMCPDatabaseExecutor)Execute(ctx context.Context,ref agentengine.
  if json.Unmarshal(response.Payload,&result)!=nil{return unknown,operation.ErrUnknown}
  count,e:=externalMutationReceipt(write,result);if e!=nil{return unknown,e}
  if e=manager.CloseSession(meta.ID);e!=nil{return unknown,operation.ErrUnknown}
+ // Retain positive native COMMIT evidence before egress checks and the
+ // outer MCP receipt write. A lost worker response or failed CloseSession
+ // must not create a commit record. This does not perform a second query.
+ if e=x.recordCommit(opCtx,ref,req,b,result);e!=nil{return unknown,operation.ErrUnknown}
  _,_,_,fresh,freshBinding,e=x.resolve(opCtx,ref,req);fresh.Secret=""
  if e!=nil||freshBinding!=b||x.authorize(opCtx,ref,b)!=nil{return unknown,operation.ErrUnknown}
- raw,e:=json.Marshal(map[string]any{"status":"committed","database":write.Database,"affected_rows":count})
- if e!=nil||inspectExternalJSON(opCtx,raw)!=nil{return unknown,operation.ErrUnknown}
- return agentengine.MCPReceipt{OperationID:req.OperationID,Certainty:agentengine.Accepted,Result:raw},nil
+ return externalDBCommittedResult(opCtx,req.OperationID,write.Database,count)
 }

@@ -31,6 +31,7 @@ type externalMCPReviewRecord struct{
  CER *commandrequest.Ledger `json:",omitempty"`
  SSHSettled bool `json:",omitempty"`
  Task *externalTaskExecution `json:",omitempty"`
+ DatabaseCommit *externalDatabaseCommitEvidence `json:",omitempty"`
 }
 const externalMCPReviewTTL=5*time.Minute
 const externalMCPReviewMax=4096
@@ -70,6 +71,7 @@ func validMCPReview(r externalMCPReviewRecord)bool{
   if r.SSHSettled&&entry.Status!=commandrequest.NotStarted&&entry.Status!=commandrequest.Success&&entry.Status!=commandrequest.Failed{return false}
  }else if r.SSHSettled{return false}
  if r.Task!=nil&&!validExternalTaskExecution(r){return false}
+ if r.DatabaseCommit!=nil&&!validExternalDatabaseCommit(r){return false}
  d,e:=reviewFingerprint(r);return e==nil&&d==r.Fingerprint
 }
 func(s *ExternalMCPReviewStore) path(id string)(string,error){if !validExternalEffectID(id){return "",agentengine.ErrScope};return filepath.Join(s.root,id+".json"),nil}
