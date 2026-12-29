@@ -34,6 +34,7 @@ type AttachmentStager interface{
 type API struct {
  NativeHistory NativeHistoryReader
  Enabled bool // host-admin startup admission, not a project/browser setting
+ DrainOnly bool // keep existing engine routing available; block new admission at host/adapter
  Registry *agentengine.Registry
  Bindings *agentengine.BindingStore
  Preferences *agentengine.PreferenceStore
@@ -44,12 +45,12 @@ type API struct {
  Shares *sharing.Store
  ShareAccess ShareAccess
 }
-type EngineOption struct { ID agentengine.EngineID `json:"id"`; Enabled bool `json:"enabled"`; Diagnostic string `json:"diagnostic,omitempty"` }
+type EngineOption struct { ID agentengine.EngineID `json:"id"`; Enabled bool `json:"enabled"`; Diagnostic string `json:"diagnostic,omitempty"`; DrainOnly bool `json:"drain_only,omitempty"` }
 func(a *API) available()bool{return a!=nil&&a.Enabled&&a.Registry!=nil&&a.Bindings!=nil&&a.Scope!=nil&&a.Runs!=nil}
 // Discovery is safe even when the binary is absent. It performs no probe.
 func(a *API) Discovery(blocked bool)[]EngineOption{
  out:=[]EngineOption{{ID:agentengine.NativeEngine,Enabled:true}};seenOpenCode:=false
- if a!=nil&&a.Registry!=nil{for _,r:=range a.Registry.Registrations(){if r.ID==agentengine.NativeEngine{continue};if r.ID==agentengine.OpenCodeEngine{seenOpenCode=true};item:=EngineOption{ID:r.ID,Enabled:r.Enabled&&a.available()&&!blocked};if !item.Enabled{item.Diagnostic="external engine unavailable or disabled by host policy"};out=append(out,item)}}
+ if a!=nil&&a.Registry!=nil{for _,r:=range a.Registry.Registrations(){if r.ID==agentengine.NativeEngine{continue};if r.ID==agentengine.OpenCodeEngine{seenOpenCode=true};item:=EngineOption{ID:r.ID,Enabled:r.Enabled&&a.available()&&!blocked};if !item.Enabled{item.Diagnostic="external engine unavailable or disabled by host policy"}else if a.DrainOnly{item.DrainOnly=true;item.Diagnostic="host drain-only: existing conversations and controls remain available"};out=append(out,item)}}
  if !seenOpenCode{out=append(out,EngineOption{ID:agentengine.OpenCodeEngine,Diagnostic:"OpenCode runtime integration not enabled"})};return out
 }
 func write(w http.ResponseWriter,status int,v any){w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(v)}

@@ -111,6 +111,7 @@ func(g *ExternalRunGate) Enqueue(ctx context.Context,engine agentengine.Engine,r
  g.mu.Lock();defer g.mu.Unlock()
  if g.closed||g.poisoned{return zero,operation.ErrStorage}
  if old,ok:=g.queue[key];ok{if old.Ref!=ref||old.Digest!=digest{return zero,agentengine.ErrConflict};return g.queueViewLocked(key,old),nil}
+ if g.drainOnly{return zero,agentengine.ErrDisabled}
  if _,ok:=g.records[key];ok{return zero,agentengine.ErrConflict}
  pending:=g.pendingQueueLocked()
  if g.retainedQueueLocked()>=maxExternalQueuePending||len(g.queue)>=maxExternalRunRecords||len(g.records)+pending>=maxExternalRunRecords||g.queueSequence==^uint64(0){return zero,agentengine.ErrConflict}
@@ -155,6 +156,9 @@ func(g *ExternalRunGate) DispatchQueued(ctx context.Context,registry *agentengin
  if g==nil||ctx==nil||ctx.Err()!=nil||registry==nil||bindings==nil{return agentengine.ErrScope}
  g.mu.Lock()
  if g.closed||g.poisoned{g.mu.Unlock();return operation.ErrStorage}
+ // MonitorQueue still runs terminal/recovery observation during drain.
+ // Do not even probe queued sessions for a new admission.
+ if g.drainOnly{g.mu.Unlock();return nil}
  candidates:=[]externalQueuedMessage{}
  occupied:=map[string]bool{}
  for _,r:=range g.records{if !r.Settled{occupied[r.Ref.Scope.WorkspaceRoot]=true}}
@@ -217,6 +221,7 @@ func(g *ExternalRunGate) QueuePaused(ctx context.Context,ref agentengine.Session
 func(g *ExternalRunGate) SetQueuePaused(ctx context.Context,ref agentengine.SessionRef,paused bool)error{
  if e:=g.authorizeQueue(ctx,ref,agentengine.ActionSubmit);e!=nil{return e}
  g.mu.Lock();defer g.mu.Unlock();if g.closed||g.poisoned{return operation.ErrStorage}
+ if g.drainOnly&&!paused{return agentengine.ErrDisabled}
  return g.setQueuePausedLocked(ref,paused)
 }
 
@@ -257,6 +262,7 @@ func(g *ExternalRunGate) RetryRejected(ctx context.Context,engine agentengine.En
  q,ok:=g.queue[oldKey];if !ok||q.Ref!=ref{return zero,agentengine.ErrScope}
  r,ok:=g.records[oldKey];if !ok||!r.Settled||r.Receipt.Certainty!=agentengine.NotAccepted||q.State!=externalQueueDispatched{return zero,agentengine.ErrConflict}
  if q.RetriedAs!=""{if q.RetriedAs!=newID{return zero,agentengine.ErrConflict};n,ok:=g.queue[newKey];if !ok||n.Ref!=ref{return zero,operation.ErrStorage};return g.queueViewLocked(newKey,n),nil}
+ if g.drainOnly{return zero,agentengine.ErrDisabled}
  if q.Request==nil{return zero,agentengine.ErrConflict}
  if _,ok=g.queue[newKey];ok{return zero,agentengine.ErrConflict};if _,ok=g.records[newKey];ok{return zero,agentengine.ErrConflict}
  if len(g.queue)>=maxExternalRunRecords||len(g.records)+g.pendingQueueLocked()>=maxExternalRunRecords||g.queueSequence==^uint64(0){return zero,agentengine.ErrConflict}

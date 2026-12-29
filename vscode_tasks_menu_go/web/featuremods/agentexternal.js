@@ -210,6 +210,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  ownerSharePanel.hidden=true;sharedPanel.hidden=true;sharedText.style.cssText=historyText.style.cssText;shareNames.placeholder='Recipient usernames, comma-separated';sharePublic.type='checkbox';shareConfirm.type='checkbox';sharedSelect.setAttribute('aria-label','Shared transcript');
  const reviewConsent=new Set(),reviewBusy=new Set();
  const staged=()=>attachmentDrafts.get(controller.active())||[];
+ const hostDraining=()=>choices.some(x=>x.id!==NATIVE&&x.enabled&&x.drain_only===true);
  function button(label,fn){const b=el('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(()=>{if(!closed)notice.textContent='Operation unavailable or unresolved. No automatic retry was sent.';}).finally(update);return b;}
  const native=button('New Native session',async()=>{dialog.close();await nativeCreate();});
  const save=button('Save default',async()=>{const result=await client.savePreference(selector.value);notice.textContent=result.available?'Default engine saved for new conversations.':'Saved engine unavailable.';});
@@ -395,15 +396,15 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  const close=button('Close',()=>dialog.close());
  function update(){
   if(closed)return;
-  const available=choices.some(x=>x.id===selector.value&&x.enabled);
+  const available=choices.some(x=>x.id===selector.value&&x.enabled&&!x.drain_only);
   create.disabled=!available||selector.value===NATIVE||controller.busy()||!!controller.uncertain();
   save.disabled=!available||!choices.some(x=>x.id!==NATIVE&&x.enabled);
   load.disabled=!catalog.value||controller.busy()||!!controller.uncertain();
   send.disabled=!controller.active()||!runKnown||!!activeRun||controller.busy()||!!controller.uncertain()||['running','submitting','waiting_permission','waiting_user','outcome_unknown','retrying_native'].includes(status.dataset.state);
   attach.disabled=!controller.active()||!attachmentTypes.length||attachmentPicking||controller.busy()||!!controller.uncertain()||staged().length>=4;
   queueSend.disabled=!controller.active()||!queueKnown||controller.busy()||!!controller.uncertain()||attachmentPicking;
-  if(queuePaused||selectionUnresolved||queueItems.some(x=>x.state==='queued'))send.disabled=true;
-  if(selectionUnresolved)queueSend.disabled=true;
+  if(hostDraining()||queuePaused||selectionUnresolved||queueItems.some(x=>x.state==='queued'))send.disabled=true;
+  if(hostDraining()||selectionUnresolved)queueSend.disabled=true;
   reconcileCreation.hidden=controller.uncertain()?.kind!=='create';reconcileCreation.disabled=controller.busy()||controller.uncertain()?.kind!=='create'||String(app.taskData?.workspace||'')!==creationWorkspace||JSON.stringify(recoveryScope())!==creationScope;
   reconcileQueue.disabled=controller.busy()||!['queue','queue_retry'].includes(controller.uncertain()?.kind);
   prompt.disabled=controller.busy()||!!controller.uncertain();
@@ -422,7 +423,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
   if(runHistoryScope&&(runHistoryScope!==controller.active()||runHistoryIdentity!==nativeImportScope())){runHistoryScope='';runHistoryIdentity='';runHistoryPanel.hidden=true;runHistoryPanel.replaceChildren();}
   const settledBlocked=selectionBlocked||historyReading||attachmentPicking;
   reviewHistory.disabled=settledBlocked;
-  reviewNative.hidden=!nativeIdPattern.test(nativeSourceID||'');reviewNative.disabled=nativeHistoryReading||controller.busy()||!!controller.uncertain()||!choices.some(x=>x.id!==NATIVE&&x.enabled);
+  reviewNative.hidden=!nativeIdPattern.test(nativeSourceID||'');reviewNative.disabled=nativeHistoryReading||controller.busy()||!!controller.uncertain()||!choices.some(x=>x.id!==NATIVE&&x.enabled&&!x.drain_only);
   nativeHistoryPanel.hidden=!reviewedNative;importNative.disabled=nativeHistoryReading||!reviewedNative||!available||selector.value===NATIVE||controller.busy()||!!controller.uncertain()||attachmentPicking||!!prompt.value.trim()||staged().length>0;
   if(reviewedHistory&&reviewedHistory.id!==controller.active()){reviewedHistory=null;historyText.textContent='';}
   historyPreview.hidden=!reviewedHistory;continueHistory.disabled=settledBlocked||!reviewedHistory||!available||(selector.value===NATIVE?typeof nativeImport!=='function':!attachmentTypes.includes('application/json'))||!!prompt.value.trim()||staged().length>0;
@@ -438,8 +439,8 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  function renderQueue(){
   queueList.replaceChildren();if(!queueKnown)return;
   const id=controller.active(),waiting=queueItems.filter(x=>['queued','paused'].includes(x.state)),rejected=queueItems.filter(x=>x.retry_available===true&&x.state==='not_accepted'),recent=queueItems.filter(x=>!['queued','paused'].includes(x.state)&&!rejected.includes(x)).slice(-10);
-  queueList.append(el('strong','TaskDeck queue · '+waiting.length+' waiting'+(queuePaused?' · paused':'')));
-  if(pauseSupported){const control=button(queuePaused?'Resume queue':'Pause queue',async()=>{if(controller.active()!==id||queueControlBusy.has(id)||(queuePaused&&!!activeRun?.inactivity_detected_at))throw Error('Queue target changed or awaiting settlement');const next=!queuePaused;queueControlBusy.add(id);control.disabled=true;try{const r=await client.pauseQueue(id,next);if(r?.id!==id||r.paused!==next)throw Error('Queue control unresolved');}finally{queueControlBusy.delete(id);await refresh();}});control.disabled=queueControlBusy.has(id)||(queuePaused&&!!activeRun?.inactivity_detected_at);queueList.append(control);}
+  queueList.append(el('strong','TaskDeck queue · '+waiting.length+' waiting'+(queuePaused?' · paused':'')+(hostDraining()?' · host drain, dispatch suspended':'')));
+  if(pauseSupported){const control=button(queuePaused?'Resume queue':'Pause queue',async()=>{if(controller.active()!==id||queueControlBusy.has(id)||(queuePaused&&(hostDraining()||!!activeRun?.inactivity_detected_at)))throw Error('Queue target changed or awaiting settlement');const next=!queuePaused;queueControlBusy.add(id);control.disabled=true;try{const r=await client.pauseQueue(id,next);if(r?.id!==id||r.paused!==next)throw Error('Queue control unresolved');}finally{queueControlBusy.delete(id);await refresh();}});control.disabled=queueControlBusy.has(id)||(queuePaused&&(hostDraining()||!!activeRun?.inactivity_detected_at));queueList.append(control);}
   for(const item of [...waiting,...rejected,...recent].sort((a,b)=>a.sequence-b.sequence)){
    const line=row(),key=id+':'+item.message_id;
    line.append(el('span','#'+item.sequence+' · '+item.message_id+' · '+item.state+' · Queue wait: '+durationLabel(item.wait_seconds)+(['queued','paused','cancelled'].includes(item.state)?'':' · Reservation: '+durationLabel(item.reservation_seconds))));
@@ -453,9 +454,9 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
    }
    if(retrySupported&&item.state==='not_accepted'&&item.retry_available===true){
     const stillRetryable=()=>controller.active()===id&&!selectionUnresolved&&!controller.busy()&&!controller.uncertain()&&!queueCancelBusy.has(key)&&queueItems.some(x=>x.message_id===item.message_id&&x.retry_available===true&&x.state==='not_accepted');
-    const retry=button('Retry as new queued message',async()=>{if(!stillRetryable())throw Error('Retry target changed');const pending=controller.retryRejected(item);update();try{const next=await pending;notice.textContent='Explicit retry queued as '+next.message_id+' · '+next.state;}finally{await refresh();}});
+    const retry=button('Retry as new queued message',async()=>{if(hostDraining()||!stillRetryable())throw Error('Retry target changed or host draining');const pending=controller.retryRejected(item);update();try{const next=await pending;notice.textContent='Explicit retry queued as '+next.message_id+' · '+next.state;}finally{await refresh();}});
     const discard=button('Discard rejected input',async()=>{if(!stillRetryable())throw Error('Discard target changed');queueCancelBusy.add(key);try{const r=await client.discardRejected(id,item.message_id);if(r?.id!==id||!validQueueItem(r.item,item.message_id)||r.item.state!=='not_accepted'||r.item.retry_available===true)throw Error('Discard unresolved');}finally{queueCancelBusy.delete(key);await refresh();}});
-    retry.disabled=discard.disabled=!stillRetryable();line.append(retry,discard);
+    discard.disabled=!stillRetryable();retry.disabled=hostDraining()||discard.disabled;line.append(retry,discard);
    }
    if(item.retried_as)line.append(el('span','Retried as '+item.retried_as));
    queueList.append(line);
@@ -463,7 +464,7 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  }
  function render(result,reviews=[]){
   if(closed||!result?.snapshot)return;const snap=result.snapshot;
-  status.dataset.state=String(snap.Status||'unknown');status.textContent='Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+retiredControlNotice(snap.RetiredControl)+(activeRun?' · Primary run '+activeRun.certainty+' (slot held; wall-clock reservation: '+durationLabel(activeRun.reservation_seconds)+')':'')+(activeRun?.unresolved_provider_attempts>0?' · Provider outcome unknown ('+activeRun.unresolved_provider_attempts+'); reconciliation required, do not resend':'')+(activeRun?.progress_state?' · Observation: '+activeRun.progress_state:'')+(activeRun?.inactivity_detected_at?' · No observable progress for the configured '+activeRun.inactivity_timeout_seconds+'s interval. Queue paused; native execution may still be active. Inspect or request interrupt; do not resend.':'');
+  status.dataset.state=String(snap.Status||'unknown');status.textContent=(hostDraining()?'Host drain-only · ':'')+'Native state: '+status.dataset.state+(snap.Status==='idle'?' — not workflow completion':'')+retiredControlNotice(snap.RetiredControl)+(activeRun?' · Primary run '+activeRun.certainty+' (slot held; wall-clock reservation: '+durationLabel(activeRun.reservation_seconds)+')':'')+(activeRun?.unresolved_provider_attempts>0?' · Provider outcome unknown ('+activeRun.unresolved_provider_attempts+'); reconciliation required, do not resend':'')+(activeRun?.progress_state?' · Observation: '+activeRun.progress_state:'')+(activeRun?.inactivity_detected_at?' · No observable progress for the configured '+activeRun.inactivity_timeout_seconds+'s interval. Queue paused; native execution may still be active. Inspect or request interrupt; do not resend.':'');
   transcript.replaceChildren();for(const message of (Array.isArray(snap.Messages)?snap.Messages:[])){const line=el('p',String(message.Role||'')+' · '+String(message.Kind||'')+'\n'+String(message.Text||''));transcript.append(line);}
   const nativeChildren=Array.isArray(snap.Children)?snap.Children:[];
   if(nativeChildren.length){
@@ -522,8 +523,8 @@ function open({app,nativeCreate,nativeImport,nativeSource}){
  dialog.append(title,notice,controls,sessions,status,selectionPanel,transcript,historyPreview,nativeHistoryPanel,ownerSharePanel,sharedPanel,interactions,queueList,runHistoryPanel,prompt,attachmentList,sendRow);
  dialog.addEventListener('close',()=>{closed=true;if(timer!==null)clearInterval(timer);dialog.remove();});
  document.body.append(dialog);dialog.showModal();update();
- (async()=>{try{const info=await client.discover();if(closed)return;choices=Array.isArray(info.engines)?info.engines:[];selector.replaceChildren();for(const item of choices){const option=el('option',item.id+(item.enabled?'':' — '+(item.diagnostic||'unavailable')));option.value=item.id;option.disabled=!item.enabled;selector.append(option);}
- selector.value=NATIVE;notice.textContent=controller.uncertain()?.kind==='create'?'A previous creation is unresolved. Use Verify creation receipt; no request was resent.':'Choose an engine explicitly. Existing Native conversations remain unchanged.';
+ (async()=>{try{const info=await client.discover();if(closed)return;choices=Array.isArray(info.engines)?info.engines:[];selector.replaceChildren();for(const item of choices){const option=el('option',item.id+(item.drain_only?' — drain only':item.enabled?'':' — '+(item.diagnostic||'unavailable')));option.value=item.id;option.disabled=!item.enabled;selector.append(option);}
+ selector.value=NATIVE;notice.textContent=controller.uncertain()?.kind==='create'?'A previous creation is unresolved. Use Verify creation receipt; no request was resent.':hostDraining()?'OpenCode host is draining. New external sessions and messages are suspended; existing conversations can be inspected or interrupted.':'Choose an engine explicitly. Existing Native conversations remain unchanged.';
  if(choices.some(x=>x.id!==NATIVE&&x.enabled)){const saved=await client.preference();if(closed)return;if(choices.some(x=>x.id===saved.engine))selector.value=saved.engine;await refreshCatalog();const shareInfo=await client.sharedCatalog().catch(()=>null);shareAvailable=Array.isArray(shareInfo?.shares);timer=setInterval(refresh,3000);}else notice.textContent='External engines are unavailable on this host. Native remains available.';
  }catch{if(!closed)notice.textContent='Engine discovery unavailable. External execution disabled.';}finally{update();}})();
 }

@@ -21,6 +21,7 @@ import (
 // OS isolation, egress and live grants. This constructor cannot create them.
 type HostComposition struct {
  Enabled bool
+ DrainOnly bool
  PrivateRoot, Binary, Version, SHA256 string
  WorkspaceRoots []string
  StartupTimeout time.Duration
@@ -78,7 +79,7 @@ func Compose(c HostComposition)(*ComposedHost,error){
  driverState,e:=runtimehost.NewLaunchJournal(roots["driver"]);if e!=nil{return nil,e}
  driver:=&runtimehost.LinuxDriver{Binary:c.Binary,Private:driverState,Boundary:c.Boundary,Cgroups:c.Cgroups,Identities:c.Identities}
  supervisor:=&runtimehost.Supervisor{Journal:launches,Root:roots["runtime"],Binary:c.Binary,Version:c.Version,Digest:digest,Policy:c.RuntimePolicy,Workspaces:c.Workspaces,Credentials:c.Credentials,Driver:driver,StartupTimeout:c.StartupTimeout}
- adapter:=&Adapter{Runtimes:supervisor,Dialect:c.Dialect,Authz:c.Authz,Bindings:bindings,Operations:operations,Permissions:c.Permissions,Forms:c.Forms,ChildrenPolicy:c.Children,Selection:c.Selection,Attachments:c.Attachments,Terminal:c.Terminal}
+ adapter:=&Adapter{DrainOnly:c.DrainOnly,Runtimes:supervisor,Dialect:c.Dialect,Authz:c.Authz,Bindings:bindings,Operations:operations,Permissions:c.Permissions,Forms:c.Forms,ChildrenPolicy:c.Children,Selection:c.Selection,Attachments:c.Attachments,Terminal:c.Terminal}
  registry:=agentengine.NewRegistry();if e=registry.Register(adapter);e!=nil{return nil,e};if e=registry.Enable(adapter.ID(),true);e!=nil{return nil,e}
  // Restrict HTTP scope to the provisioned workspace roots as a second check.
  // The scope resolver remains responsible for authoritative user/project/ACL.
@@ -88,5 +89,5 @@ func Compose(c HostComposition)(*ComposedHost,error){
   for _,root:=range rootsAllowed{if scope.WorkspaceRoot==root{return scope,nil}}
   return agentengine.Scope{},agentengine.ErrScope
  }
- return &ComposedHost{API:&taskdeckbridge.API{Enabled:true,Registry:registry,Bindings:bindings,Preferences:prefs,Runs:c.Runs,Scope:resolver},Supervisor:supervisor,Adapter:adapter},nil
+ return &ComposedHost{API:&taskdeckbridge.API{Enabled:true,DrainOnly:c.DrainOnly,Registry:registry,Bindings:bindings,Preferences:prefs,Runs:c.Runs,Scope:resolver},Supervisor:supervisor,Adapter:adapter},nil
 }

@@ -63,6 +63,7 @@ type ExternalRunGate struct{
  closed bool
  idleControls int
  inactivityTimeout time.Duration
+ drainOnly bool // immutable host startup setting; does not alter durable queue state
  unlockLedger func()
 }
 var _ agentengine.RunDispatcher=(*ExternalRunGate)(nil)
@@ -138,6 +139,9 @@ func(g *ExternalRunGate) submit(ctx context.Context,engine agentengine.Engine,re
  g.mu.Lock()
  if g.poisoned||g.closed{g.mu.Unlock();return unknown,operation.ErrStorage}
  if old,ok:=g.records[key];ok{g.mu.Unlock();if old.Ref!=ref||old.Digest!=digest{return rejected,agentengine.ErrConflict};if old.Receipt.Certainty==agentengine.Unknown{return unknown,operation.ErrUnknown};return old.Receipt,nil}
+ // The original receipt is still inspectable, but drain-only admission
+ // cannot reserve a new turn or consume a waiting queue payload.
+ if g.drainOnly{g.mu.Unlock();return rejected,agentengine.ErrDisabled}
  if g.queuePausedLocked(ref){g.mu.Unlock();return rejected,errExternalRunBusy}
  q,exists:=g.queue[key]
  if queued{

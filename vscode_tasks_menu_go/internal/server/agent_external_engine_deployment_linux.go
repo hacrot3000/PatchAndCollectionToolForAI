@@ -28,6 +28,7 @@ type localExternalDeployment struct{
  UIDFirst,UIDLast uint32
  Limits runtimehost.CgroupLimits
  InactivitySeconds int64 `json:",omitempty"`
+ DrainOnly bool `json:",omitempty"`
 }
 func localExternalDeploymentPath(root,workspace string)string{
  return filepath.Join(root,localProfileDigest([]byte(workspace))+".json")
@@ -72,5 +73,5 @@ func LoadLocalExternalStartup(workspace string,cfg config.Config)(ExternalAgentS
  p,e:=readLocalExternalProfile(d.ProfilePath,d.ProfileSHA256);if e!=nil||p.WorkspaceRoot!=root{return nil,agentengine.ErrScope}
  dialect,e:=openPinnedExternalDialect(p,d.ProfileSHA256);if e!=nil{return nil,e}
  if e=dialect.terminalEvidence();e!=nil{return nil,e}
- return &LocalExternalStartup{ProfilePath:d.ProfilePath,ProfileSHA256:d.ProfileSHA256,PrivateRoot:d.PrivateRoot,IdentityRoot:d.IdentityRoot,CgroupRoot:d.CgroupRoot,UIDFirst:d.UIDFirst,UIDLast:d.UIDLast,Limits:d.Limits,InactivitySeconds:d.InactivitySeconds,Dialect:dialect},nil
+ return &LocalExternalStartup{ProfilePath:d.ProfilePath,ProfileSHA256:d.ProfileSHA256,PrivateRoot:d.PrivateRoot,IdentityRoot:d.IdentityRoot,CgroupRoot:d.CgroupRoot,UIDFirst:d.UIDFirst,UIDLast:d.UIDLast,Limits:d.Limits,InactivitySeconds:d.InactivitySeconds,DrainOnly:d.DrainOnly,Dialect:dialect},nil
 }

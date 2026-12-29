@@ -28,6 +28,7 @@ type DialectAdmission interface {
 }
 
 type Adapter struct {
+ DrainOnly bool // trusted immutable host setting; observations remain available
  Runtimes RuntimeAccess
  Dialect DialectAdmission
  Authz agentengine.Authz
@@ -52,6 +53,9 @@ func(a *Adapter)Capabilities(ctx context.Context,s agentengine.Scope)(agentengin
 func(a *Adapter)CreateSession(ctx context.Context,spec agentengine.SessionSpec)(agentengine.SessionRef,error){
  s:=spec.Scope;id:=spec.ConversationID;if e:=a.authorize(ctx,s,agentengine.ActionCreate,id);e!=nil{return agentengine.SessionRef{},e};if (spec.Model!=(agentengine.ModelRef{})||spec.Agent!="")&&a.Selection==nil{return agentengine.SessionRef{},agentengine.ErrUnsupported}
  if old,e:=a.Bindings.Get(s,id);e==nil{if _,_,_,e=a.resolve(ctx,old.Ref,agentengine.ActionObserve);e!=nil{return agentengine.SessionRef{},e};return old.Ref,nil}else if !errors.Is(e,os.ErrNotExist){return agentengine.SessionRef{},e}
+ // Existing bindings and explicit creation-receipt reconciliation do not
+ // need a new native session. Drain blocks before Ensure/dispatch.
+ if a.DrainOnly{return agentengine.SessionRef{},agentengine.ErrDisabled}
  r,e:=a.Runtimes.Ensure(ctx,s);if e!=nil{return agentengine.SessionRef{},e};loc,_,e:=a.verified(ctx,s,r);if e!=nil{return agentengine.SessionRef{},e};if e=a.authorizeSelection(ctx,s,id,r,spec.Model,spec.Agent);e!=nil{return agentengine.SessionRef{},e};nativeID,e:=operation.Digest([]string{r.Intent.Key,id});if e!=nil{return agentengine.SessionRef{},e};nativeID="ses_"+nativeID
  ref:=agentengine.SessionRef{Engine:agentengine.OpenCodeEngine,ExternalID:nativeID,RuntimeID:r.Intent.RuntimeID,RuntimeGeneration:r.Intent.Generation,Scope:s,ConversationID:id};digest,e:=operation.Digest(struct{Spec agentengine.SessionSpec; Ref agentengine.SessionRef}{spec,ref});if e!=nil{return agentengine.SessionRef{},e}
  receipt,e:=a.Operations.Do(ctx,s,id,"create","session.create",digest,func()(agentengine.SubmitReceipt,error){if e:=a.authorize(ctx,s,agentengine.ActionCreate,id);e!=nil{return agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted},e};if e:=a.authorizeSelection(ctx,s,id,r,spec.Model,spec.Agent);e!=nil{return agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted},e};created,e:=r.Client.CreateSelectedSession(ctx,nativeID,spec.Title,spec.Model,spec.Agent);if e!=nil{return agentengine.SubmitReceipt{Certainty:agentengine.Unknown},e};if e=r.Client.VerifySelection(ctx,created,loc,spec.Model,spec.Agent);e!=nil{return agentengine.SubmitReceipt{Certainty:agentengine.Unknown},e};return agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:created},nil});
@@ -65,7 +69,7 @@ func(a *Adapter)resolve(ctx context.Context,ref agentengine.SessionRef,action ag
  if ref.Validate(ref.Scope,agentengine.OpenCodeEngine)!=nil{return runtimehost.Runtime{},v2.SessionLocation{},false,agentengine.ErrScope};if e:=a.authorize(ctx,ref.Scope,action,ref.ConversationID);e!=nil{return runtimehost.Runtime{},v2.SessionLocation{},false,e};b,e:=a.Bindings.Get(ref.Scope,ref.ConversationID);if e!=nil||b.Ref!=ref{return runtimehost.Runtime{},v2.SessionLocation{},false,agentengine.ErrScope};r,e:=a.Runtimes.Lookup(ctx,ref.Scope);if e!=nil{return runtimehost.Runtime{},v2.SessionLocation{},false,e};if r.Intent.RuntimeID!=ref.RuntimeID||r.Intent.Generation!=ref.RuntimeGeneration{return runtimehost.Runtime{},v2.SessionLocation{},false,agentengine.ErrScope};loc,stream,e:=a.verified(ctx,ref.Scope,r);if e!=nil{return runtimehost.Runtime{},v2.SessionLocation{},false,e};if e=r.Client.CheckRootSession(ctx,ref.ExternalID,loc);e!=nil{return runtimehost.Runtime{},v2.SessionLocation{},false,e};return r,loc,stream,nil
 }
 func(a *Adapter)Submit(ctx context.Context,ref agentengine.SessionRef,req agentengine.SubmitRequest)(agentengine.SubmitReceipt,error){
- rejected:=agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted};if req.Model!=(agentengine.ModelRef{})||req.Agent!=""{return rejected,agentengine.ErrUnsupported};if req.MessageID==""||len(req.MessageID)>200||(strings.TrimSpace(req.Text)==""&&len(req.Attachments)==0)||len(req.Text)>4<<20{return rejected,agentengine.ErrScope};r,_,_,e:=a.resolve(ctx,ref,agentengine.ActionSubmit);if e!=nil{return rejected,e};mid,e:=operation.Digest([]string{ref.ExternalID,req.MessageID});if e!=nil{return rejected,e};mid="msg_"+mid;items,e:=a.prepareAttachments(ctx,ref.Scope,r,req.Attachments,ref);if e!=nil{return rejected,e}
+ rejected:=agentengine.SubmitReceipt{Certainty:agentengine.NotAccepted};if a==nil||a.DrainOnly{return rejected,agentengine.ErrDisabled};if req.Model!=(agentengine.ModelRef{})||req.Agent!=""{return rejected,agentengine.ErrUnsupported};if req.MessageID==""||len(req.MessageID)>200||(strings.TrimSpace(req.Text)==""&&len(req.Attachments)==0)||len(req.Text)>4<<20{return rejected,agentengine.ErrScope};r,_,_,e:=a.resolve(ctx,ref,agentengine.ActionSubmit);if e!=nil{return rejected,e};mid,e:=operation.Digest([]string{ref.ExternalID,req.MessageID});if e!=nil{return rejected,e};mid="msg_"+mid;items,e:=a.prepareAttachments(ctx,ref.Scope,r,req.Attachments,ref);if e!=nil{return rejected,e}
  // Preserve the old text-only digest format for already journaled operations.
  digest,e:=operation.Digest(req);if len(items)>0{digest,e=operation.Digest(struct{Request agentengine.SubmitRequest;Files []preparedFile}{req,items})};if e!=nil{return rejected,e}
  return a.Operations.Do(ctx,ref.Scope,ref.ConversationID,"message:"+req.MessageID,"session.submit",digest,func()(agentengine.SubmitReceipt,error){if e:=a.authorize(ctx,ref.Scope,agentengine.ActionSubmit,ref.ConversationID);e!=nil{return rejected,e};if len(items)>0{current,e:=a.prepareAttachments(ctx,ref.Scope,r,req.Attachments,ref);if e!=nil{return rejected,e};now,e:=operation.Digest(struct{Request agentengine.SubmitRequest;Files []preparedFile}{req,current});if e!=nil||now!=digest{return rejected,agentengine.ErrConflict};return r.Client.SubmitFiles(ctx,ref.ExternalID,mid,req.Text,wireFiles(current))};return r.Client.Submit(ctx,ref.ExternalID,mid,req.Text)})
@@ -96,6 +100,7 @@ var _ agentengine.FreshMessageReadiness=(*Adapter)(nil)
 // a waiting fresh input into an unknown admission intent. No provider call,
 // prompt, session creation, retry or journal write occurs here.
 func(a *Adapter) CheckFreshMessage(ctx context.Context,ref agentengine.SessionRef)error{
+ if a==nil||a.DrainOnly{return agentengine.ErrDisabled}
  if _,_,_,e:=a.resolve(ctx,ref,agentengine.ActionSubmit);e!=nil{return e}
  _,pending,e:=a.Operations.Pending(ref.Scope,ref.ConversationID);if e!=nil{return e};if pending{return operation.ErrUnknown};return nil
 }

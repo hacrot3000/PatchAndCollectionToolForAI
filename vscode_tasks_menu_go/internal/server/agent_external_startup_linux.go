@@ -27,6 +27,9 @@ type LocalExternalStartup struct{
  UIDFirst, UIDLast uint32
  Limits runtimehost.CgroupLimits
  InactivitySeconds int64
+ // DrainOnly is a root-owned deployment switch applied on server startup.
+ // Keep scope identity unchanged so existing reservations can reconcile.
+ DrainOnly bool
  Dialect opencode.DialectAdmission
  Terminal opencode.TerminalPolicy
  Permissions opencode.PermissionPolicy
@@ -65,6 +68,7 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
  // proof adapter is installed before any monitor or API becomes visible.
  gate,e:=OpenExternalRunGate(parent,dirs["run-ledger"],authority,proof);if e!=nil{return nil,nil,nil,e}
  gate.inactivityTimeout=timeout
+ gate.drainOnly=c.DrainOnly
  access.Runs=gate
  life,cancel:=context.WithCancel(parent)
  success:=false;defer func(){if !success{cancel();_ = gate.Close()}}()
@@ -99,7 +103,7 @@ func(c *LocalExternalStartup)Start(parent context.Context,s *Server)(*taskdeckbr
   localTerminal=&localExternalTerminal{dialect:pinned,gate:gate,children:childPolicy}
   terminal=localTerminal
  }
- host,e:=opencode.Compose(opencode.HostComposition{Enabled:true,PrivateRoot:dirs["engine"],Binary:p.Binary,Version:p.NativeVersion,SHA256:p.BinarySHA256,WorkspaceRoots:[]string{scope.WorkspaceRoot},Scope:authority.Scope,Runs:gate,Authz:authority,Workspaces:authority,RuntimePolicy:authority,Credentials:authority,Boundary:boundary,Cgroups:groups,Identities:identities,Dialect:dialect,Terminal:terminal,Permissions:permissions,Forms:forms,Children:children,Selection:selection,Attachments:attachmentPolicy});if e!=nil{return nil,nil,nil,e}
+ host,e:=opencode.Compose(opencode.HostComposition{Enabled:true,DrainOnly:c.DrainOnly,PrivateRoot:dirs["engine"],Binary:p.Binary,Version:p.NativeVersion,SHA256:p.BinarySHA256,WorkspaceRoots:[]string{scope.WorkspaceRoot},Scope:authority.Scope,Runs:gate,Authz:authority,Workspaces:authority,RuntimePolicy:authority,Credentials:authority,Boundary:boundary,Cgroups:groups,Identities:identities,Dialect:dialect,Terminal:terminal,Permissions:permissions,Forms:forms,Children:children,Selection:selection,Attachments:attachmentPolicy});if e!=nil{return nil,nil,nil,e}
  if localTerminal!=nil{localTerminal.supervisor=host.Supervisor}
  if localAttachments!=nil{localAttachments.supervisor=host.Supervisor;host.API.Attachments=localAttachments;host.API.NativeHistory=&externalNativeHistory{server:s,auth:authority}}
  proof.adapter=host.Adapter
