@@ -44,7 +44,7 @@ func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.S
  // fingerprint and private record shape. The profile and workspace are
  // resolved again below; this does not open an SSH connection.
  r,e:=h.reviews.read(id)
- if e!=nil||r.Ref!=ref||r.Request.Tool!="ssh_execute"||r.State!="consumed"||!r.SSHSettled||r.CER==nil||len(r.CER.Entries)!=1{return commandrequest.Entry{},operation.ErrUnknown}
+ if e!=nil||r.Ref!=ref||r.Request.Tool!="ssh_execute"||r.State!="consumed"||r.CER==nil||len(r.CER.Entries)!=1{return commandrequest.Entry{},operation.ErrUnknown}
  entry:=r.CER.Entries[0]
  if entry.StartedAt.IsZero()||entry.EndedAt.IsZero()||entry.EndedAt.Before(entry.StartedAt)||
   entry.ResultOmitted||entry.ResultRedacted||entry.ReviewedCapture!=nil||len(entry.Redactions)!=0{return commandrequest.Entry{},operation.ErrUnknown}
@@ -56,6 +56,25 @@ func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.S
  // also retains the existing result-review expiry. No result egress after
  // grant or review expiry, profile changes or a different reservation.
  if e=h.policy.AuthorizeCatalog(ctx,ref,"ssh_execute",profile);e!=nil{return commandrequest.Entry{},e}
+ if !r.SSHSettled{
+  if r.SSHReceipt==nil{return commandrequest.Entry{},operation.ErrUnknown}
+  // Observe remote settlement using the exact saved executor receipt.
+  // Verification is independent of exit status and must be read-only.
+  observer,ok:=h.reviews.SSHSettlement.(ExternalSSHReadOnlySettlementVerifier);if !ok{return commandrequest.Entry{},operation.ErrUnknown}
+  if e=observer.VerifySSHSettlementReadOnly(ctx,ref,binding,*r.SSHReceipt);e!=nil||ctx.Err()!=nil{return commandrequest.Entry{},operation.ErrUnknown}
+  fresh,e:=h.backend.resolveSSH(ctx,ref,id,block);if e!=nil||fresh!=binding{return commandrequest.Entry{},operation.ErrUnknown}
+  if e=h.policy.AuthorizeCatalog(ctx,ref,"ssh_execute",profile);e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
+  pin,e:=sshReviewTargetPin(binding);if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
+  g:=h.reviews.gate;g.mu.Lock()
+  current,e:=h.reviews.consumedLocked(ctx,ref,id,"ssh_execute",pin)
+  if e==nil{
+   before,err:=operation.Digest(r.SSHReceipt);after,err2:=operation.Digest(current.SSHReceipt)
+   if err!=nil||err2!=nil||current.SSHReceipt==nil||before!=after||current.Fingerprint!=r.Fingerprint{e=operation.ErrUnknown}
+  }
+  if e==nil&&!current.SSHSettled{current.SSHSettled=true;if err:=h.reviews.write(current);err!=nil{g.poisoned=true;e=operation.ErrStorage}}
+  g.mu.Unlock()
+  if e!=nil{return commandrequest.Entry{},e}
+ }
  if e=h.reviews.AuthorizeSSHResult(ctx,ref,binding);e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
  return entry,nil
 }

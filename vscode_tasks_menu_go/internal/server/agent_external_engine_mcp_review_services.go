@@ -69,6 +69,13 @@ type ExternalSSHSettlementVerifier interface{
  VerifySSHSettlement(context.Context,agentengine.SessionRef,ExternalSSHReviewBinding,commandrequest.ExecutionReceipt)error
 }
 
+// Optional host-only verifier for restart recovery. Implementations must
+// only observe authoritative evidence for the exact completed execution;
+// repeated calls cannot execute commands or mutate the remote system.
+type ExternalSSHReadOnlySettlementVerifier interface{
+ VerifySSHSettlementReadOnly(context.Context,agentengine.SessionRef,ExternalSSHReviewBinding,commandrequest.ExecutionReceipt)error
+}
+
 // Caller holds the gate mutex; consume was possible only after the
 // operation journal and run-effect intent were durably written.
 func(s *ExternalMCPReviewStore) consumedLocked(ctx context.Context,ref agentengine.SessionRef,id,tool,pin string)(externalMCPReviewRecord,error){
@@ -129,6 +136,7 @@ func(s *ExternalMCPReviewStore) FinishApprovedSSH(ctx context.Context,ref agente
   if finish{
    if validateExternalSSHEntry(binding,saved)!=nil{return operation.ErrUnknown}
    if e=r.CER.FinishReceipt(binding.Block.ID,binding.Scope,r.CER.Revision,receipt);e!=nil{return e}
+   if receipt.Status==commandrequest.Success||receipt.Status==commandrequest.Failed{v:=receipt;r.SSHReceipt=&v}
   }else if saved.Status!=receipt.Status||saved.EndedAt.IsZero()||!saved.EndedAt.Equal(receipt.EndedAt){return operation.ErrUnknown}
   r.SSHSettled=settled
   if e=s.write(r);e!=nil{g.poisoned=true;return operation.ErrStorage};return nil
