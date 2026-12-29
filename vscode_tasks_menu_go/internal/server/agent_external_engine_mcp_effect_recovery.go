@@ -3,6 +3,7 @@ package server
 import (
  "context"
  "errors"
+ "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/mcpbridge"
@@ -10,8 +11,8 @@ import (
 )
 
 // recoverDurableMCPEffects repairs the journal/result -> primary-ledger
-// crash window. It does not query or dispatch remote jobs, and never clears
-// unknown effects without private durable evidence. The primary lease is
+// crash window. Optional trusted observers may read authoritative remote
+// settlement evidence, but never dispatch work or infer absent results. The primary lease is
 // released only by the normal, independent terminal proof later.
 func(g *ExternalRunGate) recoverDurableMCPEffects(ctx context.Context,bindings *agentengine.BindingStore,bridge *mcpbridge.Bridge)(int,error){
  if g==nil||bindings==nil||bridge==nil||ctx==nil||ctx.Err()!=nil{return 0,agentengine.ErrScope}
@@ -34,7 +35,14 @@ func(g *ExternalRunGate) recoverDurableMCPEffects(ctx context.Context,bindings *
   if g.authorizeEffect(ctx,c.ref)!=nil{continue}
   binding,e:=bindings.Get(c.ref.Scope,c.ref.ConversationID)
   if e!=nil||binding.Ref!=c.ref{continue}
-  receipt,e:=bridge.RecoverDurableEffect(ctx,c.ref,c.id,c.effect.Tool,c.effect.Digest)
+  // Individual evidence providers must honor cancellation. Bound one
+  // remote observation so it cannot monopolize the recovery pass. Timeout
+  // is never proof of acceptance or rejection, and causes no replay.
+  probe,cancel:=context.WithTimeout(ctx,5*time.Second)
+  receipt,e:=bridge.RecoverDurableEffect(probe,c.ref,c.id,c.effect.Tool,c.effect.Digest)
+  probeErr:=probe.Err();cancel()
+  if ctx.Err()!=nil{return resolved,ctx.Err()}
+  if probeErr!=nil&&(e==nil||errors.Is(e,context.DeadlineExceeded)||errors.Is(e,context.Canceled)||errors.Is(e,operation.ErrUnknown)){continue}
   if errors.Is(e,operation.ErrUnknown)||errors.Is(e,operation.ErrBusy)||errors.Is(e,agentengine.ErrScope)||errors.Is(e,agentengine.ErrConflict){continue}
   if e!=nil{return resolved,e}
   binding,e=bindings.Get(c.ref.Scope,c.ref.ConversationID);if e!=nil||binding.Ref!=c.ref{continue}
