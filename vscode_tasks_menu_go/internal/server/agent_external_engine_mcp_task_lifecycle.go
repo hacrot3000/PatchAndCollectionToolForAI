@@ -3,6 +3,7 @@ package server
 import (
  "context"
  "encoding/json"
+ "errors"
  "strings"
  "time"
 
@@ -126,7 +127,8 @@ func(x *ExternalMCPTaskExecutor)Execute(ctx context.Context,ref agentengine.Sess
  fresh,e:=x.Reads.prepareTaskLaunch(ctx,ref,req)
  if e!=nil||matchExternalTaskPlan(plan,fresh)!=nil||x.Service.VerifyTaskAdmission(ctx,fresh)!=nil{return unknown,operation.ErrUnknown}
  observed,e:=x.Service.StartTask(ctx,fresh,binding)
- if e!=nil||x.record(ctx,binding,observed)!=nil{return unknown,operation.ErrUnknown}
+ if e!=nil{return unknown,operation.ErrUnknown}
+ if e=x.record(ctx,binding,observed);e!=nil{if errors.Is(e,operation.ErrStorage){return unknown,e};return unknown,operation.ErrUnknown}
  // Start receipt is not completion evidence. Observe independently.
  return x.lookup(ctx,ref,req.OperationID)
 }
@@ -135,7 +137,7 @@ func(x *ExternalMCPTaskExecutor) lookup(ctx context.Context,ref agentengine.Sess
  if x==nil||x.Service==nil||x.Reviews==nil||x.Reads==nil||x.Reads.validate(ctx,ref,"run_task")!=nil{return unknown,operation.ErrUnknown}
  g:=x.Reviews.gate;g.mu.Lock()
  r,e:=x.Reviews.read(id)
- if e!=nil||r.Ref!=ref||r.Task==nil{g.mu.Unlock();return unknown,operation.ErrUnknown}
+ if e!=nil||r.Ref!=ref||r.Task==nil{g.mu.Unlock();if errors.Is(e,operation.ErrStorage){return unknown,e};return unknown,operation.ErrUnknown}
  binding:=r.Task.Binding
  _,e=x.Reviews.consumedLocked(ctx,ref,id,"run_task",binding.ExecutionPin)
  // A previously independently observed terminal result is already durable.
@@ -148,7 +150,8 @@ func(x *ExternalMCPTaskExecutor) lookup(ctx context.Context,ref agentengine.Sess
  // Catalog edits after dispatch must not cause a second launch. Recover
  // the original bound operation from authoritative service evidence.
  observed,e:=x.Service.ObserveTask(ctx,binding)
- if e!=nil||x.recordObserved(ctx,binding,observed,true)!=nil{return unknown,operation.ErrUnknown}
+ if e!=nil{return unknown,operation.ErrUnknown}
+ if e=x.recordObserved(ctx,binding,observed,true);e!=nil{if errors.Is(e,operation.ErrStorage){return unknown,e};return unknown,operation.ErrUnknown}
  return x.result(ctx,binding,observed)
 }
 type externalTaskReconciler struct{tasks *ExternalMCPTaskExecutor;other mcpbridge.Reconciler}

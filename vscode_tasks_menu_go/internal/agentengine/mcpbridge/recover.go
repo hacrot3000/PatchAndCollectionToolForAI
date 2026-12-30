@@ -48,9 +48,11 @@ func(b *Bridge) RecoverDurableEffect(ctx context.Context,ref agentengine.Session
    // result files. No absence, running state or timeout implies rejection.
    if b.HostRecovery==nil{return unknown,operation.ErrUnknown}
    result,e:=b.HostRecovery.LookupSettled(ctx,ref,name,backend)
+   if errors.Is(e,operation.ErrStorage){return unknown,e}
    if e!=nil||result.OperationID!=backend||result.Certainty!=agentengine.Accepted{return unknown,operation.ErrUnknown}
    if len(result.Result)==0||len(result.Result)>maxResult{return unknown,operation.ErrUnknown}
    safe,e:=b.HostRecovery.ProjectSettled(ctx,ref,name,result.Result)
+   if errors.Is(e,operation.ErrStorage){return unknown,e}
    if e!=nil||len(safe)>maxResult||!validJSON(safe){return unknown,operation.ErrUnknown}
    hash,e:=b.Receipts.Put(ref,record.ID,name,safe);if e!=nil{return unknown,e}
    return agentengine.SubmitReceipt{Certainty:agentengine.Accepted,ExternalMessageID:hash,Correlation:backend},nil
@@ -60,7 +62,7 @@ func(b *Bridge) RecoverDurableEffect(ctx context.Context,ref agentengine.Session
     receipt,e=b.Journal.ReconcileMCPSSHNotStarted(ctx,ref.Scope,resourceID,record,func()error{
      // This check is under the same operation journal lock used by the
      // accepted-receipt writer. A contradictory result is never ignored.
-     if _,err:=os.Lstat(path);!errors.Is(err,os.ErrNotExist){return operation.ErrUnknown}
+     if _,err:=os.Lstat(path);err==nil{return operation.ErrUnknown}else if !errors.Is(err,os.ErrNotExist){return operation.ErrStorage}
      return verifier.VerifySSHNotStarted(ctx,ref,backend)
     })
    }
