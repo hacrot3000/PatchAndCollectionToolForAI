@@ -42,6 +42,8 @@ type externalTaskExecution struct{
  Binding ExternalTaskBinding
  StartedAt int64
  Evidence *ExternalTaskEvidence
+ // True only when this exact terminal evidence came from ObserveTask.
+ TerminalObserved bool `json:",omitempty"`
 }
 func taskBinding(p ExternalTaskLaunchPlan)ExternalTaskBinding{
  return ExternalTaskBinding{p.Ref,p.OperationID,p.ExecutionPin,p.CatalogSHA256,p.Spec.TaskID}
@@ -61,7 +63,8 @@ func validExternalTaskExecution(r externalMCPReviewRecord)bool{
  id,e:=externalMCPTaskID(r.Request.Arguments)
  b:=x.Binding
  return e==nil&&b.Ref==r.Ref&&b.OperationID==r.Request.OperationID&&b.TaskID==id&&b.ExecutionPin==r.Target.Fingerprint&&
-  validAttemptHex(b.ExecutionPin,32)&&validAttemptHex(b.CatalogSHA256,32)&&(x.Evidence==nil||validExternalTaskEvidence(b,*x.Evidence))
+  validAttemptHex(b.ExecutionPin,32)&&validAttemptHex(b.CatalogSHA256,32)&&(x.Evidence==nil||validExternalTaskEvidence(b,*x.Evidence))&&
+  (!x.TerminalObserved||x.Evidence!=nil&&x.Evidence.State!="running")
 }
 type ExternalMCPTaskExecutor struct{
  Reads *ExternalMCPReadBackend
@@ -77,7 +80,11 @@ func(x *ExternalMCPTaskExecutor) begin(ctx context.Context,p ExternalTaskLaunchP
  r.Task=&externalTaskExecution{Binding:b,StartedAt:time.Now().Unix()}
  if e=x.Reviews.write(r);e!=nil{g.poisoned=true;return b,operation.ErrStorage};return b,nil
 }
+// record retains the original initial-receipt API; it never claims an independent observation.
 func(x *ExternalMCPTaskExecutor) record(ctx context.Context,b ExternalTaskBinding,evidence ExternalTaskEvidence)error{
+ return x.recordObserved(ctx,b,evidence,false)
+}
+func(x *ExternalMCPTaskExecutor) recordObserved(ctx context.Context,b ExternalTaskBinding,evidence ExternalTaskEvidence,observed bool)error{
  if !validExternalTaskEvidence(b,evidence){return operation.ErrUnknown}
  g:=x.Reviews.gate;g.mu.Lock();defer g.mu.Unlock()
  r,e:=x.Reviews.consumedLocked(ctx,b.Ref,b.OperationID,"run_task",b.ExecutionPin);if e!=nil{return e}
@@ -87,10 +94,15 @@ func(x *ExternalMCPTaskExecutor) record(ctx context.Context,b ExternalTaskBindin
   if old.State!="running"{
    previous,err:=operation.Digest(old);next,nextErr:=operation.Digest(evidence)
    if err!=nil||nextErr!=nil||previous!=next{return operation.ErrUnknown}
+   if observed&&!r.Task.TerminalObserved{
+    r.Task.TerminalObserved=true
+    if e=x.Reviews.write(r);e!=nil{g.poisoned=true;return operation.ErrStorage}
+   }
    return nil
   }
  }
  r.Task.Evidence=&evidence
+ r.Task.TerminalObserved=observed&&evidence.State!="running"
  if e=x.Reviews.write(r);e!=nil{g.poisoned=true;return operation.ErrStorage};return nil
 }
 func(x *ExternalMCPTaskExecutor) result(ctx context.Context,b ExternalTaskBinding,e ExternalTaskEvidence)(agentengine.MCPReceipt,error){
@@ -126,12 +138,17 @@ func(x *ExternalMCPTaskExecutor) lookup(ctx context.Context,ref agentengine.Sess
  if e!=nil||r.Ref!=ref||r.Task==nil{g.mu.Unlock();return unknown,operation.ErrUnknown}
  binding:=r.Task.Binding
  _,e=x.Reviews.consumedLocked(ctx,ref,id,"run_task",binding.ExecutionPin)
+ // A previously independently observed terminal result is already durable.
+ // StartTask receipts alone and old records are never sufficient.
+ var saved *ExternalTaskEvidence
+ if e==nil&&r.Task.TerminalObserved&&r.Task.Evidence!=nil{copy:=*r.Task.Evidence;saved=&copy}
  g.mu.Unlock()
  if e!=nil{return unknown,operation.ErrUnknown}
+ if saved!=nil{return x.result(ctx,binding,*saved)}
  // Catalog edits after dispatch must not cause a second launch. Recover
  // the original bound operation from authoritative service evidence.
  observed,e:=x.Service.ObserveTask(ctx,binding)
- if e!=nil||x.record(ctx,binding,observed)!=nil{return unknown,operation.ErrUnknown}
+ if e!=nil||x.recordObserved(ctx,binding,observed,true)!=nil{return unknown,operation.ErrUnknown}
  return x.result(ctx,binding,observed)
 }
 type externalTaskReconciler struct{tasks *ExternalMCPTaskExecutor;other mcpbridge.Reconciler}
