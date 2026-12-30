@@ -5,6 +5,8 @@ import (
  "crypto/sha256"
  "encoding/hex"
  "encoding/json"
+ "errors"
+ "os"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/mcpbridge"
@@ -90,12 +92,14 @@ func(h *externalDatabaseHostRecovery) LookupSettled(ctx context.Context,ref agen
  }
  if h.executor==nil||h.executor.Reviews==nil||h.policy==nil||!validExternalEffectID(id){return unknown,operation.ErrUnknown}
  r,e:=h.executor.Reviews.read(id)
+ if e!=nil&&!errors.Is(e,os.ErrNotExist){return unknown,operation.ErrStorage}
  if e!=nil||r.Ref!=ref||!validExternalDatabaseCommit(r){return unknown,operation.ErrUnknown}
  // Same lock/order as the reviewed database executor. Resolving a saved
  // profile here only reads local config/credential fingerprint metadata.
  agentDatabaseProfileMu.RLock();defer agentDatabaseProfileMu.RUnlock()
  write,_,_,c,b,e:=h.executor.resolve(ctx,ref,r.Request);c.Secret=""
- if e!=nil||b!=r.DatabaseCommit.Binding||h.executor.authorize(ctx,ref,b)!=nil{return unknown,operation.ErrUnknown}
+ if e!=nil||b!=r.DatabaseCommit.Binding{return unknown,operation.ErrUnknown}
+ if e=h.executor.authorize(ctx,ref,b);e!=nil{if errors.Is(e,operation.ErrStorage){return unknown,e};return unknown,operation.ErrUnknown}
  return externalDBCommittedResult(ctx,id,write.Database,r.DatabaseCommit.AffectedRows)
 }
 func(h *externalDatabaseHostRecovery) ProjectSettled(ctx context.Context,ref agentengine.SessionRef,tool string,raw []byte)([]byte,error){

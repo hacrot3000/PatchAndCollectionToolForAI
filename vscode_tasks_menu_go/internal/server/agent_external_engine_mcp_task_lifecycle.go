@@ -145,6 +145,7 @@ func(x *ExternalMCPTaskExecutor) lookup(ctx context.Context,ref agentengine.Sess
  var saved *ExternalTaskEvidence
  if e==nil&&r.Task.TerminalObserved&&r.Task.Evidence!=nil{copy:=*r.Task.Evidence;saved=&copy}
  g.mu.Unlock()
+ if errors.Is(e,operation.ErrStorage){return unknown,e}
  if e!=nil{return unknown,operation.ErrUnknown}
  if saved!=nil{return x.result(ctx,binding,*saved)}
  // Catalog edits after dispatch must not cause a second launch. Recover

@@ -3,6 +3,8 @@ package server
 import (
  "context"
  "encoding/json"
+ "errors"
+ "os"
  "time"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
@@ -58,6 +60,7 @@ func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.S
  // fingerprint and private record shape. The profile and workspace are
  // resolved again below; this does not open an SSH connection.
  r,e:=h.reviews.read(id)
+ if e!=nil&&!errors.Is(e,os.ErrNotExist){return commandrequest.Entry{},operation.ErrStorage}
  if e!=nil||r.Ref!=ref||r.Request.Tool!="ssh_execute"||r.State!="consumed"||r.CER==nil||len(r.CER.Entries)!=1{return commandrequest.Entry{},operation.ErrUnknown}
  entry:=r.CER.Entries[0]
  if entry.StartedAt.IsZero()||entry.EndedAt.IsZero()||entry.EndedAt.Before(entry.StartedAt)||
@@ -79,6 +82,7 @@ func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.S
   current,e:=h.reviews.consumedLocked(ctx,ref,id,"ssh_execute",pin)
   if e==nil&&(current.Fingerprint!=r.Fingerprint||current.ExpiresAt<=time.Now().Unix()){e=operation.ErrUnknown}
   g.mu.Unlock()
+  if errors.Is(e,operation.ErrStorage){return commandrequest.Entry{},e}
   if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
   receipt,e:=sshSettlementReceipt(r);if e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
   // Observe remote settlement using the exact saved executor receipt.
@@ -101,7 +105,7 @@ func(h *externalSSHHostRecovery) lookupCER(ctx context.Context,ref agentengine.S
   g.mu.Unlock()
   if e!=nil{return commandrequest.Entry{},e}
  }
- if e=h.reviews.AuthorizeSSHResult(ctx,ref,binding);e!=nil{return commandrequest.Entry{},operation.ErrUnknown}
+ if e=h.reviews.AuthorizeSSHResult(ctx,ref,binding);e!=nil{if errors.Is(e,operation.ErrStorage){return commandrequest.Entry{},e};return commandrequest.Entry{},operation.ErrUnknown}
  return entry,nil
 }
 // VerifySSHNotStarted proves the narrow positive no-launch classification

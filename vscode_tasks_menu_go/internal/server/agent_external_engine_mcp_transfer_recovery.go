@@ -5,6 +5,8 @@ import (
  "crypto/sha256"
  "encoding/hex"
  "encoding/json"
+ "errors"
+ "os"
 
  "bletonfc/vscode_tasks_menu/internal/agentengine"
  "bletonfc/vscode_tasks_menu/internal/agentengine/mcpbridge"
@@ -72,9 +74,11 @@ func(h *externalTransferHostRecovery) LookupSettled(ctx context.Context,ref agen
  }
  if h.executor==nil||h.executor.Reviews==nil||h.policy==nil||!validExternalEffectID(id){return unknown,operation.ErrUnknown}
  r,e:=h.executor.Reviews.read(id)
+ if e!=nil&&!errors.Is(e,os.ErrNotExist){return unknown,operation.ErrStorage}
  if e!=nil||r.Ref!=ref||!validExternalTransferSettlement(r){return unknown,operation.ErrUnknown}
  b,_,raw,e:=h.executor.resolve(ctx,ref,r.Request)
- if e!=nil||b!=r.TransferSettlement.Binding||len(raw)!=r.TransferSettlement.Size||h.executor.authorize(ctx,ref,b)!=nil{return unknown,operation.ErrUnknown}
+ if e!=nil||b!=r.TransferSettlement.Binding||len(raw)!=r.TransferSettlement.Size{return unknown,operation.ErrUnknown}
+ if e=h.executor.authorize(ctx,ref,b);e!=nil{if errors.Is(e,operation.ErrStorage){return unknown,e};return unknown,operation.ErrUnknown}
  return externalMCPFileResult(ctx,id,externalTransferProjection(b,r.TransferSettlement.Size))
 }
 func(h *externalTransferHostRecovery) ProjectSettled(ctx context.Context,ref agentengine.SessionRef,tool string,raw []byte)([]byte,error){

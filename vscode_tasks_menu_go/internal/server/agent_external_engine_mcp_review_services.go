@@ -2,6 +2,8 @@ package server
 
 import (
  "context"
+ "errors"
+ "os"
  "fmt"
  "time"
 
@@ -81,7 +83,10 @@ type ExternalSSHReadOnlySettlementVerifier interface{
 func(s *ExternalMCPReviewStore) consumedLocked(ctx context.Context,ref agentengine.SessionRef,id,tool,pin string)(externalMCPReviewRecord,error){
  var none externalMCPReviewRecord
  key,e:=s.activeLocked(ctx,ref);if e!=nil{return none,e}
- r,e:=s.read(id);if e!=nil||r.Ref!=ref||r.RunKey!=key||r.Request.Tool!=tool||
+ r,e:=s.read(id)
+ if errors.Is(e,os.ErrNotExist){return none,agentengine.ErrScope}
+ if e!=nil{return none,operation.ErrStorage}
+ if r.Ref!=ref||r.RunKey!=key||r.Request.Tool!=tool||
   r.Target.Fingerprint!=pin||r.State!="consumed"{return none,agentengine.ErrScope}
  effect,ok:=s.gate.effects[id];digest,e:=operation.Digest(r.Request)
  if e!=nil||!ok||effect.RunKey!=key||effect.Tool!=tool||effect.Digest!=digest||effect.Receipt.Certainty!=agentengine.Unknown{return none,operation.ErrUnknown}
