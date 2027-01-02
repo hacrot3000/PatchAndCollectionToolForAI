@@ -164,16 +164,58 @@ func parseStandaloneStatusCheckResponse(text string)(declaredTurnProgress,bool){
  return declaredTurnProgress{},false
 }
 
+// A provider may finish an explanatory report with an ordinary JSON fence
+// rather than the advertised taskdeck-progress label. Accept only the strict
+// two-key BLOCKED object at the end: this can pause scheduling, but cannot
+// complete a task, authorize tools or promote arbitrary JSON to progress.
+// Track outer Markdown fences so embedded code examples are not directives.
+var terminalProgressFence=regexp.MustCompile("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)$")
+var blockerExampleLead=regexp.MustCompile(`(?i)^(?:[-*# \t]*)(?:example|for example|sample|ví dụ|mẫu|e\.g\.)(?:[ :：]|$)`)
+
+func parseTerminalBlockedProgress(text string)(declaredTurnProgress,bool){
+ raw:=strings.TrimSpace(text)
+ if d,ok:=parseStandaloneStatusCheckResponse(raw);ok&&d.Status==TurnBlocked{return d,true}
+ lines:=strings.Split(raw,"\n")
+ start:=-1
+ marker:=""
+ for i,line:=range lines{
+  m:=terminalProgressFence.FindStringSubmatch(strings.TrimRight(line,"\r"))
+  if m==nil{continue}
+  if marker==""{
+   marker=m[1];start=i
+   continue
+  }
+  if m[1][0]!=marker[0]||len(m[1])<len(marker)||strings.TrimSpace(m[2])!=""{continue}
+  if i==len(lines)-1&&marker=="```"{
+   for j:=start-1;j>=0;j--{
+    lead:=strings.TrimSpace(lines[j])
+    if lead==""{continue}
+    if blockerExampleLead.MatchString(lead){return declaredTurnProgress{},false}
+    break
+   }
+   d,ok:=parseStandaloneStatusCheckResponse(strings.Join(lines[start:i+1],"\n"))
+   if ok&&d.Status==TurnBlocked{return d,true}
+  }
+  marker="";start=-1
+ }
+ return declaredTurnProgress{},false
+}
+
 func ValidStandaloneStatusCheckResponse(text string)bool{
  _,ok:=parseStandaloneStatusCheckResponse(text);return ok
 }
 
-// Preserve exact canonical text/digest and the server counters. Never
-// interpret a plain JSON code sample on an ordinary task turn as a status.
+// Preserve exact canonical text/digest and the server counters. A mixed
+// explanatory reply may only use the terminal BLOCKED compatibility path.
 func RecordStandaloneStatusCheckDisposition(x *Session,text string)bool{
  d,ok:=parseStandaloneStatusCheckResponse(text)
+ reason:="model_progress_metadata_unverified"
+ if !ok{
+  d,ok=parseTerminalBlockedProgress(text)
+  reason="model_terminal_blocker_unverified"
+ }
  if x==nil||!ok{return false}
- next:=&TurnContinuation{Disposition:d.Status,NextAction:d.NextAction,Reason:"model_progress_metadata_unverified",ResponseDigest:turnHash(text)}
+ next:=&TurnContinuation{Disposition:d.Status,NextAction:d.NextAction,Reason:reason,ResponseDigest:turnHash(text)}
  next.ProgressSignature=turnHash(next.Disposition+"\n"+normalizedTurnAction(next.NextAction))
  recordTurnContinuation(x,next)
  return true
@@ -480,6 +522,10 @@ func AnalyzeTurnText(text string)*TurnContinuation{
   c.CheckpointPath=metadata.CheckpointPath
   c.EvidenceRefs=append([]string(nil),metadata.EvidenceRefs...)
   c.Reason="model_progress_metadata_unverified"
+ }else if metadata,ok:=parseTerminalBlockedProgress(text);ok{
+  c.Disposition=TurnBlocked
+  c.NextAction=metadata.NextAction
+  c.Reason="model_terminal_blocker_unverified"
  }else{
   // Conservative bilingual fallback: explicit incomplete work takes
   // precedence over a closing claim inside a progress report.
@@ -561,9 +607,19 @@ func EffectiveTurnContinuation(x Session)*TurnContinuation{
  if old==nil||x.Status!="completed"||len(x.History)==0{return old}
  unknown:=old.Disposition==TurnUnknown&&old.Reason=="unknown_model_turn"
  scoped:=old.Disposition==TurnBlocked&&old.Reason=="model_blocker_unverified"
- if !unknown&&!scoped{return old}
  last:=x.History[len(x.History)-1]
  if last.Type!="assistant"||last.OriginRunID!=""||turnHash(last.Content)!=old.ResponseDigest{return old}
+ // Repair older sessions whose exact completed ordinary JSON blocker was
+ // classified as unfinished. Do not reinterpret a stale or in-flight turn.
+ if old.Disposition!=TurnBlocked&&x.ProviderRun!=nil&&x.ProviderRun.Phase=="completed"{
+  corrected:=AnalyzeTurnText(last.Content)
+  if corrected.Reason=="model_terminal_blocker_unverified"{
+   recordTurnContinuation(&x,corrected)
+   x.Continuation.RepeatedTurns=old.RepeatedTurns
+   return x.Continuation
+  }
+ }
+ if !unknown&&!scoped{return old}
  _,declared:=parseDeclaredTurnProgress(last.Content)
  if unknown&&!declared{
   // Recover only the exact canonical latest report with an explicit
@@ -833,6 +889,7 @@ func StatusCheckCollectionRecovery(x Session)bool{
  // as recoverable. Only an explicit tool-availability claim in the
  // server-authored tool-free check qualifies for a fresh normal turn.
  claim:=strings.ToLower(c.NextAction)
+ if strings.Contains(claim,"invalid ucp tool binding")||strings.Contains(claim,"collection_binding_failed")||strings.Contains(claim,"native_collection_failed"){return false}
  if !strings.Contains(claim,"taskdeck_collect_workspace")&&!strings.Contains(claim,"collect"){return false}
  unavailable:=false
  for _,term:=range []string{"unavailable","not available","not accessible","not exposed","missing tool","restore","không khả dụng","không có tool","không có quyền gọi tool","khôi phục","mất tool"}{
@@ -866,7 +923,19 @@ func StatusCheckCollectionRecovery(x Session)bool{
    case "collect_observed":if observed!=0{return false};observed=event.Seq
    }
   }
-  if native>0&&observed>native&&checked>observed{return true}
+  // The latest COLLECT pair must itself have an observed native result.
+  // Never skip a failed latest binding/dispatch to find an older success.
+  var receipt struct{
+   Error struct{Code string `json:"code"`;RetryAllowed *bool `json:"retry_allowed"`} `json:"error"`
+   Reason string `json:"r"`
+   RetryAllowed *bool `json:"a"`
+  }
+  if json.Unmarshal([]byte(out.Content),&receipt)==nil{
+   if receipt.Error.Code=="NATIVE_COLLECTION_FAILED"||receipt.Error.Code=="COLLECTION_BINDING_FAILED"||
+    receipt.Reason=="NATIVE_COLLECTION_FAILED"||receipt.Reason=="COLLECTION_BINDING_FAILED"||
+    receipt.Error.RetryAllowed!=nil&&!*receipt.Error.RetryAllowed||receipt.RetryAllowed!=nil&&!*receipt.RetryAllowed{return false}
+  }
+  return native>0&&observed>native&&checked>observed
  }
  return false
 }
@@ -1002,4 +1071,4 @@ func RecordUnconfirmedStatusCheck(x *Session,text string){
 
 // Keep this fixed instruction shared by every automatic task prompt. The
 // compact UCE grammar budget remains unchanged.
-const AutoContinueCompletionPolicy = " AUTOMATIC TASK CONTINUATION: UNKNOWN is unfinished; a completed provider reply or local blocker does not complete the original task. Continue independent permitted work. End explanatory replies with one terminal fenced taskdeck-progress JSON object: IN_PROGRESS or NEEDS_CONTINUATION and concrete next_action while work remains, CLAIMED_COMPLETE only when the original goal is fully satisfied. BLOCKED only when no permitted work remains and a precise owner prerequisite is required; WAITING_TOOL only for actual outstanding work. Never invent permission, replay an executed/uncertain operation, or claim native acceptance."
+const AutoContinueCompletionPolicy = " AUTOMATIC TASK CONTINUATION: UNKNOWN is unfinished; a completed provider reply or local blocker does not complete the original task. Continue independent permitted work. End explanatory replies with one terminal fenced taskdeck-progress JSON object: IN_PROGRESS or NEEDS_CONTINUATION and concrete next_action while work remains, CLAIMED_COMPLETE only when the original goal is fully satisfied. BLOCKED only when no permitted work remains and a precise owner prerequisite is required; then stop and wait for actual owner input, without repeating failed tools or requesting another automatic turn. A terminal ordinary JSON object with exactly status=BLOCKED and nonempty next_action also pauses scheduling. WAITING_TOOL only for actual outstanding work. Never invent permission, replay an executed/uncertain operation, or claim native acceptance."

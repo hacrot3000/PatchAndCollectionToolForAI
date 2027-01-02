@@ -405,6 +405,9 @@ func (s *Server) agentChatSessionItemAPI(w http.ResponseWriter, r *http.Request)
 	queue,queueErr:=store.GetMessageQueue(id,item.Owner)
 	var queueView any
 	if queueErr==nil{queueView=agentQueueView(queue)}
+	// Project the same exact canonical disposition used by the scheduler,
+	// including a legacy terminal JSON blocker, without rewriting history.
+	item.Continuation=agentchat.EffectiveTurnContinuation(item)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"session": item, "execution_enabled": false,
 		"message_queue":queueView,"message_queue_error":queueErr!=nil,

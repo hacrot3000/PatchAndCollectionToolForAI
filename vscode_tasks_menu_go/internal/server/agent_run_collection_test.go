@@ -825,3 +825,20 @@ func TestAgentRunExactCommandConsentPinnedAndLive(t *testing.T){
  if _,e=store.UpdateAutomation(id,"local",x.Workspace,x.Revision,"collect_execute",false,"");e!=nil{t.Fatal(e)}
  if s.agentRunCollectScriptAllowed("local",spec,inputs,exact){t.Fatal("live revocation ignored")}
 }
+
+func TestAgentRunContinuationStopsOnComposerJSONBlocker(t *testing.T){
+ s,_,_,spec:=providerToolRunFixture(t,"run-composer-blocker")
+ spec,history:=enableRunAutomationFixture(t,s,spec,false,true)
+ var requests atomic.Int32
+ s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
+  requests.Add(1)
+  return agentchat.ResponsesResult{ResponseID:"composer-blocked",Text:composerBindingBlockedReport},nil
+ }
+ manager,err:=s.agentRunManager("local")
+ if err!=nil{t.Fatal(err)}
+ defer manager.Close()
+ if _,err=manager.Submit(spec,history);err!=nil{t.Fatal(err)}
+ waitForAgentRunStatus(t,manager,spec.RunID,agentrun.Completed)
+ record,_:=manager.Get(spec.RunID)
+ if requests.Load()!=1||record.Attempt!=1||record.Continuation==nil||record.Continuation.Disposition!=agentchat.TurnBlocked{t.Fatalf("managed run continued despite BLOCKED: calls=%d continuation=%+v",requests.Load(),record.Continuation)}
+}

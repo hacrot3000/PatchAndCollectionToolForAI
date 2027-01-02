@@ -505,3 +505,38 @@ func TestAgentFailedInferenceFreshResumeIgnoresErrorClass(t *testing.T){
   }
  }
 }
+
+const composerBindingBlockedReport="Receipt: SSH và DB SELECT đều NATIVE_COLLECTION_FAILED.\nBlocker duy nhất: invalid UCP tool binding.\nBước độc lập duy nhất còn phía owner: sửa COLLECT binding.\n\n"+
+ "\x60\x60\x60json\n{\"status\":\"BLOCKED\",\"next_action\":\"taskdeck_collect_workspace SSH và db đều NATIVE_COLLECTION_FAILED invalid UCP tool binding; owner cần sửa COLLECT binding.\"}\n\x60\x60\x60"
+
+func TestAgentStandaloneComposerJSONBlockerStops(t *testing.T){
+ for _,statusOnly:=range []bool{false,true}{
+  t.Run(fmt.Sprintf("statusOnly=%t",statusOnly),func(t *testing.T){
+   s,store,id:=newStandaloneAutoContinueFixture(t)
+   x,err:=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+   x.AutoContinueText=true
+   x,err=store.Save(x,x.Revision);if err!=nil{t.Fatal(err)}
+   calls:=0
+   s.AgentChatCall=func(_ context.Context,_ agentchat.ProviderConfig,_ string,_ []byte)(agentchat.ResponsesResult,error){
+    calls++
+    return agentchat.ResponsesResult{ResponseID:"composer-blocked",Text:composerBindingBlockedReport},nil
+   }
+   if statusOnly{
+    w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodPost,"/api/agent/sessions/"+id+"/messages",map[string]any{"message":agentchat.UnknownCollectionStatusCheckMessage,"confirm_external":true,"expected_revision":x.Revision})
+    if w.Code!=200{t.Fatalf("status check: %d %s",w.Code,w.Body)}
+   }else{s.autoContinueConversationOne(context.Background(),store,id)}
+   for i:=0;i<3;i++{s.autoContinueConversationOne(context.Background(),store,id)}
+   x,err=store.Get(id,"local");if err!=nil{t.Fatal(err)}
+   if calls!=1||!x.AutoContinueText||x.Continuation==nil||x.Continuation.Disposition!=agentchat.TurnBlocked||agentchat.StandaloneAutoContinueCandidate(x){t.Fatalf("blocker repeated: calls=%d continuation=%+v",calls,x.Continuation)}
+   // A previously persisted misclassification must not send a new request.
+   x.Continuation.Disposition=agentchat.TurnUnknown
+   x.Continuation.Reason="ambiguous_blocker_report"
+   if _,err=store.Save(x,x.Revision);err!=nil{t.Fatal(err)}
+   s.autoContinueConversationOne(context.Background(),store,id)
+   if calls!=1{t.Fatalf("legacy blocker repeated: calls=%d",calls)}
+   w:=invokeAI(t,s.agentChatSessionItemAPI,http.MethodGet,"/api/agent/sessions/"+id,nil)
+   var response struct{Session agentchat.Session `json:"session"`;AutoContinueMonitor bool `json:"auto_continue_monitor"`}
+   if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&response)!=nil||response.Session.Continuation==nil||response.Session.Continuation.Disposition!=agentchat.TurnBlocked||response.AutoContinueMonitor{t.Fatalf("legacy blocker UI projection: %d %+v",w.Code,response.Session.Continuation)}
+  })
+ }
+}

@@ -722,6 +722,12 @@ func TestStatusCheckCollectionRecoveryOneShot(t *testing.T){
   {"collection disabled",func(y *Session){off:=false;y.AutoCollection=&off}},
   {"not status check",func(y *Session){y.History[4].Content="ordinary message"}},
   {"missing native evidence",func(y *Session){y.Events=y.Events[1:]}},
+  {"latest binding failure after success",func(y *Session){
+   items:=[]HistoryItem{{Type:"function_call",Name:"taskdeck_collect_workspace",CallID:"failed"},{Type:"function_call_output",CallID:"failed",Content:`{"error":{"code":"NATIVE_COLLECTION_FAILED","message":"invalid UCP tool binding","retry_allowed":false}}`}}
+   y.History=append(append(append([]HistoryItem{},y.History[:3]...),items...),y.History[3:]...)
+  }},
+  {"compact nonretryable receipt",func(y *Session){y.History[2].Content=`{"s":"REJECTED","r":"COLLECTION_BINDING_FAILED","a":false}`}},
+
   {"unresolved egress",func(y *Session){y.ProviderRun.Phase="unknown"}},
   {"other blocker",func(y *Session){y.History[5].Content="\x60\x60\x60taskdeck-progress\n{\"status\":\"BLOCKED\",\"next_action\":\"Need owner approval\"}\n\x60\x60\x60";RecordTurnDisposition(y,y.History[5].Content)}},
   {"new normal turn",func(y *Session){y.History=append(y.History,HistoryItem{Type:"user",Content:"Fresh continuation"},HistoryItem{Type:"assistant",Content:report});RecordTurnDisposition(y,report)}},
@@ -829,4 +835,50 @@ func TestUnconfirmedTurnContinuationAllCanonicalKinds(t *testing.T){
   })
  }
  if ExplicitTurnCompletion("\x60\x60\x60taskdeck-progress\n{\"status\":\"UNKNOWN\",\"status\":\"CLAIMED_COMPLETE\"}\n\x60\x60\x60",false){t.Fatal("duplicate status accepted as completion")}
+}
+
+func TestTerminalJSONBlockedStopsContinuation(t *testing.T){
+ const action="taskdeck_collect_workspace (SSH và db) đều NATIVE_COLLECTION_FAILED invalid UCP tool binding; owner cần sửa COLLECT binding."
+ block:="\x60\x60\x60json\n"+`{"status":"BLOCKED","next_action":"`+action+`"}`+"\n\x60\x60\x60"
+ report:="Receipt: SSH và DB SELECT đều NATIVE_COLLECTION_FAILED.\nChưa có kết quả native.\nBước độc lập duy nhất còn phía owner: sửa binding.\n\n"+block
+ for _,text:=range []string{report,block,`{"status":"BLOCKED","next_action":"`+action+`"}`,strings.ReplaceAll(report,"\n","\r\n")}{
+  x:=Session{Owner:"local",Status:"completed",AutoContinueText:true,
+   ProviderRun:&ProviderRun{Kind:"message",Phase:"completed"},
+   History:[]HistoryItem{{Type:"user",Content:"Investigate order"},{Type:"assistant",Content:text}}}
+  RecordTurnDisposition(&x,text)
+  if x.Continuation.Disposition!=TurnBlocked||x.Continuation.NextAction!=action||x.Continuation.ResponseDigest!=turnHash(text)||StandaloneAutoContinueCandidate(x)||!x.AutoContinueText{t.Fatalf("terminal blocker did not pause: %+v",x.Continuation)}
+  x.TaskPlan=&TaskPlan{State:"active",AutoContinue:true,Steps:[]TaskPlanStep{{ID:"verify",Status:"active"}}}
+  if TaskPlanAutoContinueCandidate(x){t.Fatal("plan continued after explicit blocker")}
+  x.TaskPlan=nil
+  for _,oldStatus:=range []string{TurnUnknown,TurnInProgress,TurnNeedsContinuation}{
+   x.Continuation.Disposition=oldStatus
+   x.Continuation.Reason="ambiguous_blocker_report"
+   x.Continuation.NoProgressTurns=9
+   x.Continuation.RepeatedTurns=4
+   corrected:=EffectiveTurnContinuation(x)
+   if corrected.Disposition!=TurnBlocked||corrected.NoProgressTurns!=9||corrected.RepeatedTurns!=4||StandaloneAutoContinueCandidate(x){t.Fatalf("legacy session not paused: %+v",corrected)}
+  }
+  x.ProviderRun.Phase="unknown"
+  if EffectiveTurnContinuation(x).Disposition==TurnBlocked{t.Fatal("reclassified unknown provider outcome")}
+  x.ProviderRun.Phase="completed"
+  x.Continuation.ResponseDigest=turnHash("older response")
+  if EffectiveTurnContinuation(x).Disposition==TurnBlocked{t.Fatal("reclassified stale response")}
+ }
+ var advisory Session
+ if !RecordStandaloneStatusCheckDisposition(&advisory,report)||advisory.Continuation.Disposition!=TurnBlocked{t.Fatal("mixed status-only blocker not recognized")}
+ if ValidStandaloneStatusCheckResponse(report){t.Fatal("strict status-only contract unexpectedly broadened")}
+ for _,bad:=range []string{
+  "Example:\n"+block,
+  "Ví dụ:\n"+block,
+  block+"\nContinue independent work.",
+  "\x60\x60\x60\x60markdown\n"+block+"\n\x60\x60\x60\x60",
+  strings.Replace(block,action,"",1),
+  strings.Replace(block,`"status":"BLOCKED"`,`"status":"BLOCKED","status":"BLOCKED"`,1),
+  strings.Replace(block,`"status":"BLOCKED"`,`"status":"BLOCKED","evidence":[]`,1),
+  strings.Replace(block,"BLOCKED","CLAIMED_COMPLETE",1),
+  strings.Replace(block,"BLOCKED","IN_PROGRESS",1),
+ }{
+  if _,ok:=parseTerminalBlockedProgress(bad);ok{t.Fatalf("nonterminal or malformed JSON became blocker: %q",bad)}
+  if got:=AnalyzeTurnText(bad);got.Reason=="model_terminal_blocker_unverified"{t.Fatalf("ordinary JSON sample promoted: %+v",got)}
+ }
 }
