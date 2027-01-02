@@ -65,7 +65,7 @@ func TestCERStandingLocalFirstAndFutureRequests(t *testing.T){
   case 1:return agentchat.ResponsesResult{ResponseID:"standing-first",Calls:[]agentchat.FunctionCall{{Name:commandrequest.ToolName,CallID:"standing-first-call",Arguments:string(raw)}}},nil
   case 2:
    if !strings.Contains(string(payload),"standing-execution-fixture")||!strings.Contains(string(payload),"first note"){t.Fatal("first receipt or note missing")}
-   return agentchat.ResponsesResult{ResponseID:"standing-second",Calls:[]agentchat.FunctionCall{{Name:commandrequest.ToolName,CallID:"standing-second-call",Arguments:string(raw)}}},nil
+   return agentchat.ResponsesResult{ResponseID:"standing-second",Calls:[]agentchat.FunctionCall{{Name:commandrequest.ToolName,CallID:composerMultilineCallID,Arguments:string(raw)}}},nil
   case 3:
    if !strings.Contains(string(payload),"standing-execution-fixture"){t.Fatal("future receipt missing")}
    return agentchat.ResponsesResult{ResponseID:"standing-done",Text:"Done"},nil

@@ -120,7 +120,7 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
   if e!=nil{http.Error(w,"no exact known receipt; inspect database state; do not replay",409);return}
   history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
   snapshots,e:=s.agentContextSnapshotStore(owner);if e!=nil{http.Error(w,"snapshot store unavailable",503);return}
-  sources:=append(append([]string(nil),inputs.Snapshot.SourceRefs...),"native-tool-result:"+callID)
+  sources:=append(append([]string(nil),inputs.Snapshot.SourceRefs...),agentNativeToolResultSourceRef(callID))
   snapshot,e:=snapshots.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,sources,inputs.Snapshot.Policy)
   if e!=nil{http.Error(w,"receipt snapshot could not be saved",409);return}
   if r.Context().Err()!=nil{return}
@@ -192,7 +192,7 @@ func(s *Server) agentRunDatabasePermissionAPI(w http.ResponseWriter,r *http.Requ
  history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
  snapshots,err:=s.agentContextSnapshotStore(owner)
  if err!=nil{http.Error(w,"snapshot store unavailable",503);return}
- sources:=append(append([]string(nil),inputs.Snapshot.SourceRefs...),"native-tool-result:"+callID)
+ sources:=append(append([]string(nil),inputs.Snapshot.SourceRefs...),agentNativeToolResultSourceRef(callID))
  snapshot,err:=snapshots.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,sources,inputs.Snapshot.Policy)
  if err!=nil{http.Error(w,"database permission continuation snapshot could not be saved",409);return}
  if r.Context().Err()!=nil{return}

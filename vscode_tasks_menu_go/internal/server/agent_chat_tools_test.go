@@ -19,6 +19,11 @@ import (
 
 func agentPendingCallFixture(t *testing.T, valid bool) (*Server, string, string) {
 	t.Helper()
+	return agentPendingCallIDFixture(t,valid,"call_agent_001")
+}
+
+func agentPendingCallIDFixture(t *testing.T, valid bool, callID string) (*Server, string, string) {
+	t.Helper()
 	historicalAgentModeFixture(t,"legacy")
 	s, id := newAgentConversationFixture(t, "stateless")
 	identity, err := patchtool.EnsureProjectIdentity(s.Workspace)
@@ -39,7 +44,7 @@ func agentPendingCallFixture(t *testing.T, valid bool) (*Server, string, string)
 			t.Fatal("tool schema was not advertised")
 		}
 		return agentchat.ResponsesResult{ResponseID: "resp_pending", Calls: []agentchat.FunctionCall{{
-			CallID: "call_agent_001", Name: "taskdeck_submit_patch", Arguments: string(args),
+			CallID: callID, Name: "taskdeck_submit_patch", Arguments: string(args),
 		}}}, nil
 	}
 	first := invokeAI(t, s.agentChatSessionItemAPI, "POST", "/api/agent/sessions/"+id+"/messages",

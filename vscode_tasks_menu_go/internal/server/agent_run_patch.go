@@ -84,7 +84,7 @@ func (s *Server) agentRunToolDecisionAPI(w http.ResponseWriter, r *http.Request,
 		bodyObject["confirm_execution"] = true
 	}
 	body, _ := json.Marshal(bodyObject)
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "/api/agent/sessions/"+session.ID+"/tools/"+callID+"/decision", bytes.NewReader(body))
+	request, err := newAgentInternalToolRequest(r.Context(), http.MethodPost, "sessions", session.ID, callID, "decision", bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, "cannot create tool decision", 500)
 		return
@@ -243,7 +243,7 @@ func (s *Server) continueAgentRunFromNativeResults(ctx context.Context, owner, r
 	}
 	sources := append([]string(nil), inputs.Snapshot.SourceRefs...)
 	for _, result := range results {
-		sources = append(sources, "native-tool-result:"+result.CallID)
+		sources = append(sources, agentNativeToolResultSourceRef(result.CallID))
 	}
 	if inputs.Snapshot.Policy == nil { return errors.New("run prompt policy missing") }
 	policy := *inputs.Snapshot.Policy

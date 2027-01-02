@@ -110,7 +110,7 @@ func(e ownerBoundAgentRunExecutor) resolveRunDatabaseTool(ctx context.Context,ru
  history:=append(append([]agentchat.HistoryItem(nil),run.History...),result)
  snapshots,err:=s.agentContextSnapshotStore(e.owner)
  if err!=nil{return fail(err)}
- sources:=append(append([]string(nil),inputs.Snapshot.SourceRefs...),"native-tool-result:"+call.CallID)
+ sources:=append(append([]string(nil),inputs.Snapshot.SourceRefs...),agentNativeToolResultSourceRef(call.CallID))
  snapshot,err:=snapshots.CreateWithPolicy(run.Spec.OwnerWorkspaceID,run.Spec.ConversationID,inputs.ProjectID,history,sources,inputs.Snapshot.Policy)
  if err!=nil{return fail(err)}
  if unknown{return true,[]agentchat.HistoryItem{result},snapshot.ID,agentrun.ErrDatabaseWriteReview}

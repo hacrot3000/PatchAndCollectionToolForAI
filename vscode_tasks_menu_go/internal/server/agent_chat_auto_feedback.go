@@ -578,9 +578,11 @@ func (s *Server) autoPatchOne(ctx context.Context, store *agentchat.Store, id st
 		"confirm_execution":true,"expected_revision":x.Revision,
 	})
 	if err!=nil {return}
-	req:=httptest.NewRequest(http.MethodPost,
-		"/api/agent/sessions/"+id+"/tools/"+callID+"/decision",
-		bytes.NewReader(body)).WithContext(ctx)
+	req,err:=newAgentInternalToolRequest(ctx,http.MethodPost,"sessions",id,callID,"decision",bytes.NewReader(body))
+	if err!=nil{
+		s.notePendingAutoPatchBlock(store,id,callID,"invalid_internal_tool_request")
+		return
+	}
 	req.Header.Set("Content-Type","application/json")
 	w:=httptest.NewRecorder()
 	s.agentChatToolDecisionAPI(w,req,id,callID)

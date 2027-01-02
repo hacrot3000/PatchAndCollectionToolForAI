@@ -132,12 +132,14 @@ func(s *Server) cerStandingWorker(ctx context.Context,store *agentchat.Store,id 
   if lane=="run"{key=s.cerAutoKey(x.Owner,lane,runID,call)}
   cerStanding.Lock();attempted:=cerStanding.attempts[key];cerStanding.Unlock()
   if attempted{return false}
-  path:="/api/agent/sessions/"+id+"/tools/"+call+"/command-request"
-  if lane=="run"{path="/api/agent/runs/"+runID+"/tools/"+call+"/command-request"}
+  scope,targetID:="sessions",id
+  if lane=="run"{scope,targetID="runs",runID}
   handler:=func(w http.ResponseWriter,r *http.Request){
    if lane=="run"{s.agentRunCommandRequestAPI(w,r,x.Owner,runID,call,false)}else{s.agentCommandRequestAPI(w,r,id,call)}
   }
-  w:=httptest.NewRecorder();handler(w,httptest.NewRequest(http.MethodGet,path,nil).WithContext(ctx))
+  readReq,err:=newAgentInternalToolRequest(ctx,http.MethodGet,scope,targetID,call,"command-request",nil)
+  if err!=nil{return false}
+  w:=httptest.NewRecorder();handler(w,readReq)
   if w.Code!=200{return false}
   var v struct{
    Revision uint64 `json:"revision"`
@@ -149,7 +151,8 @@ func(s *Server) cerStandingWorker(ctx context.Context,store *agentchat.Store,id 
   a:=commandRequestAction{Action:"execute_all_send",Automatic:true,Revision:v.Revision,ArgumentsSHA256:v.ArgumentsSHA256,ConfirmExecution:true,ConfirmExternal:true,BatchID:"standing-"+agentchat.BodyDigest([]byte(call+time.Now().UTC().String()))[:32],ReviewDigests:map[string]string{}}
   for _,b:=range v.Blocks{if !b.CanExecute||b.Status!=commandrequest.Pending{return false};a.ReviewDigests[b.Block.ID]=b.ReviewDigest}
   raw,err:=json.Marshal(a);if err!=nil{return false}
-  req:=httptest.NewRequest(http.MethodPost,path,bytes.NewReader(raw)).WithContext(ctx)
+  req,err:=newAgentInternalToolRequest(ctx,http.MethodPost,scope,targetID,call,"command-request",bytes.NewReader(raw))
+  if err!=nil{return false}
   req.Header.Set("Content-Type","application/json")
   w=httptest.NewRecorder();handler(w,req)
   return true

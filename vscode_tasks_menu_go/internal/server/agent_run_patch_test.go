@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,22 +23,25 @@ import (
 type patchRunExecutor struct {
 	calls       atomic.Int32
 	patchPython string
+	callID      string
 }
 
 func (e *patchRunExecutor) Execute(ctx context.Context, _ agentchat.RunSpec, history []agentchat.HistoryItem, sink agentchat.EventSink) error {
+	callID := e.callID
+	if callID == "" {callID = "run-patch-call"}
 	if e.calls.Add(1) == 1 {
 		arguments, err := json.Marshal(map[string]string{"name": "run patch", "patch_python": e.patchPython})
 		if err != nil {
 			return err
 		}
-		call := agentchat.FunctionCall{CallID: "run-patch-call", Name: "taskdeck_submit_patch", Arguments: string(arguments)}
+		call := agentchat.FunctionCall{CallID: callID, Name: "taskdeck_submit_patch", Arguments: string(arguments)}
 		payload, err := json.Marshal(call)
 		if err != nil {
 			return err
 		}
 		return sink.Publish(ctx, agentchat.RunEvent{Type: agentchat.RunEventToolCall, Payload: payload})
 	}
-	if len(history) == 0 || history[len(history)-1].Type != "function_call_output" || history[len(history)-1].CallID != "run-patch-call" {
+	if len(history) == 0 || history[len(history)-1].Type != "function_call_output" || history[len(history)-1].CallID != callID {
 		return context.Canceled
 	}
 	return sink.Publish(ctx, agentchat.RunEvent{Type: agentchat.RunEventTextDelta, Payload: []byte("Patch result reviewed")})
@@ -251,7 +255,7 @@ func TestAgentRunPatchRejectContinuesWithoutNativeQueueSideEffect(t *testing.T) 
 		t.Fatal(err)
 	}
 	patchSource := fmt.Sprintf("# TASKDECK_PROJECT_KEY: %s\n# TASKDECK_PROJECT_ID: %s\n# rejected\n", project.Key, project.ID)
-	executor := &patchRunExecutor{patchPython: patchSource}
+	executor := &patchRunExecutor{patchPython: patchSource,callID:composerMultilineCallID}
 	s.AgentRunExecutor = executor
 	ownerID, err := agentrun.WorkspaceID(s.Workspace)
 	if err != nil {
@@ -289,15 +293,15 @@ func TestAgentRunPatchRejectContinuesWithoutNativeQueueSideEffect(t *testing.T) 
 	}
 	waitForAgentRunStatus(t, manager, spec.RunID, agentrun.WaitingTool)
 	response := invokeAI(t, func(w http.ResponseWriter, r *http.Request) {
-		s.agentRunToolDecisionAPI(w, r, "local", spec.RunID, "run-patch-call")
+		s.agentRunToolDecisionAPI(w, r, "local", spec.RunID, composerMultilineCallID)
 	}, http.MethodPost,
-		"/api/agent/runs/"+spec.RunID+"/tools/run-patch-call/decision", map[string]any{"action": "reject"})
+		"/api/agent/runs/"+spec.RunID+"/tools/"+url.PathEscape(composerMultilineCallID)+"/decision", map[string]any{"action": "reject"})
 	if response.Code != http.StatusOK {
 		t.Fatalf("tool rejection: %d %s", response.Code, response.Body)
 	}
 	waitForAgentRunStatus(t, manager, spec.RunID, agentrun.Completed)
 	record, _ := manager.Get(spec.RunID)
-	if executor.calls.Load() != 2 || record.History[len(record.History)-1].Type != "function_call_output" || !strings.Contains(record.History[len(record.History)-1].Content, "rejected") {
+	if executor.calls.Load() != 2 || record.History[len(record.History)-1].Type != "function_call_output" || record.History[len(record.History)-1].CallID != composerMultilineCallID || !strings.Contains(record.History[len(record.History)-1].Content, "rejected") {
 		t.Fatalf("rejection was not returned to the run: calls=%d history=%+v", executor.calls.Load(), record.History)
 	}
 	if _, err := os.Stat(filepath.Join(s.Workspace, "patchs")); !os.IsNotExist(err) {

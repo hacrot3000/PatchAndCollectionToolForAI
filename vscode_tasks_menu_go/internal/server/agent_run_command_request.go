@@ -275,7 +275,7 @@ func(s *Server) agentRunCommandRequestAPI(w http.ResponseWriter,r *http.Request,
     history:=append(append([]agentchat.HistoryItem(nil),c.run.History...),result)
     snapshots,e:=s.agentContextSnapshotStore(owner)
     if e!=nil{err=e}else{
-     refs:=append(append([]string(nil),c.inputs.Snapshot.SourceRefs...),"native-tool-result:"+callID)
+     refs:=append(append([]string(nil),c.inputs.Snapshot.SourceRefs...),agentNativeToolResultSourceRef(callID))
      snapshot,e:=snapshots.CreateWithPolicy(c.run.Spec.OwnerWorkspaceID,c.session.ID,c.inputs.ProjectID,history,refs,c.inputs.Snapshot.Policy)
      if e!=nil{err=e}else{
       updated,e:=c.manager.ContinueWithCommandRequestResult(c.binding,a.SubmissionDigest,snapshot.ID,admission)
