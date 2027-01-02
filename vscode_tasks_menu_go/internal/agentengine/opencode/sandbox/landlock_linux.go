@@ -74,6 +74,16 @@ func Encode(p Policy)(string,error){
 func Decode(token string)(Policy,error){
  var p Policy;if len(token)>44000{return p,ErrSandbox};raw,e:=base64.RawURLEncoding.DecodeString(token);if e!=nil||len(raw)>32768||json.Unmarshal(raw,&p)!=nil{return p,ErrSandbox};return p,Validate(p)
 }
+// struct landlock_path_beneath_attr is packed: u64 + s32 (12 bytes).
+// Linux amd64 and arm64 (the only targets of this file) are little-endian.
+// Use LittleEndian rather than NativeEndian to support the module's Go 1.20
+// minimum, while preserving the exact native kernel ABI without padding.
+func pathBeneathAttr(access uint64,parentFD int)[12]byte{
+ var arg [12]byte
+ binary.LittleEndian.PutUint64(arg[:8],access)
+ binary.LittleEndian.PutUint32(arg[8:],uint32(parentFD))
+ return arg
+}
 func pathRule(fd int,path string,access uint64,device bool)error{
  real,e:=filepath.EvalSymlinks(path);if e!=nil||real!=path{return ErrSandbox}
  p,e:=syscall.Open(path,oPath|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if e!=nil{return ErrSandbox};defer syscall.Close(p)
@@ -84,11 +94,7 @@ func pathRule(fd int,path string,access uint64,device bool)error{
  case syscall.S_IFCHR:if !device{return ErrSandbox};access &= readFile|writeFile
  default:return ErrSandbox
  }
- // struct landlock_path_beneath_attr is packed: u64 + s32 (12 bytes).
- // A naturally aligned Go struct would have padding; kernel reads 12 bytes.
- var arg [12]byte
- binary.NativeEndian.PutUint64(arg[:8],access)
- binary.NativeEndian.PutUint32(arg[8:],uint32(p))
+ arg:=pathBeneathAttr(access,p)
  _,_,errno:=syscall.Syscall6(sysAdd,uintptr(fd),rulePath,uintptr(unsafe.Pointer(&arg[0])),0,0,0)
  runtime.KeepAlive(&arg);if errno!=0{return ErrSandbox};return nil
 }

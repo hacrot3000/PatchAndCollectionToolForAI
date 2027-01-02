@@ -13,6 +13,13 @@ import (
  "testing"
 )
 
+func TestPathBeneathAttrPackedLittleEndian(t *testing.T){
+ // Distinct bytes verify both offsets, the byte order and the 12-byte
+ // packed ABI; no kernel Landlock support is required for this test.
+ got:=pathBeneathAttr(0x0807060504030201,0x0c0b0a09)
+ want:=[12]byte{1,2,3,4,5,6,7,8,9,10,11,12}
+ if got!=want{t.Fatalf("unexpected landlock_path_beneath_attr: %x, want %x",got,want)}
+}
 func TestPolicyRejectsBroadAndSpecialPaths(t *testing.T){
  p:=Policy{ReadOnly:[]string{"/usr/bin"},Writable:[]string{"/workspace"},BindPort:18000}
  encoded,e:=Encode(p);if e!=nil{t.Fatal(e)};if _,e=Decode(encoded);e!=nil{t.Fatal(e)}
