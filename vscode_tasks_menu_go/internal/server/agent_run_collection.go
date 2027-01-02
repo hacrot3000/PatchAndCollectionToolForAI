@@ -436,6 +436,20 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 	if len(pending) > 1 {
 		code = "MULTIPLE_TOOL_CALLS"
 	}
+	batchCorrection := ""
+	if len(pending) > 1 && agentUCPCompactCollectEnabled() && scopeIncludes(inputs.Binding.PermissionScope, "files.read") {
+		var calls []agentchat.FunctionCall
+		for _, call := range run.History {
+			if call.Type != "function_call" { continue }
+			if _, ok := pending[call.CallID]; !ok { continue }
+			if call.OriginRunID != run.Spec.RunID || call.ProviderID != run.Spec.ProviderID ||
+				call.ModelID != run.Spec.ModelID || call.ParentTurnID != run.Spec.ParentTurnID {
+				return nil, "", errors.New("unsupported tool call is not bound to the active run")
+			}
+			calls = append(calls, agentchat.FunctionCall{CallID: call.CallID, Name: call.Name, Arguments: call.Arguments})
+		}
+		batchCorrection = agentReadBatchCorrection(calls)
+	}
 	results := make([]agentchat.HistoryItem, 0, len(pending))
 	for _, call := range run.History {
 		if call.Type != "function_call" {
@@ -449,6 +463,10 @@ func (e ownerBoundAgentRunExecutor) resolveRunDeniedTools(ctx context.Context, r
 			return nil, "", errors.New("unsupported tool call is not bound to the active run")
 		}
 		feedback := agentRejectedUnsupportedToolFeedback(call.Name, code)
+		if batchCorrection != "" {
+			feedback = batchCorrection
+			batchCorrection = ""
+		}
 		if len(pending)==1 && call.Name=="taskdeck_submit_patch" && !agentLegacyPatchToolEnabled(){
 			feedback=agentLegacyPatchDisabledFeedback(scopeIncludes(inputs.Binding.PermissionScope,"patch.propose")&&scopeIncludes(inputs.Binding.PermissionScope,"patch.execute.approval_required"))
 		}

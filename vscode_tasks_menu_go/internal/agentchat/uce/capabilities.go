@@ -33,8 +33,13 @@ func DefaultCapabilities() Capabilities {
 	}
 }
 
+// ArgumentShapeGuidance is shared by the active tool schema and repair receipts.
+const EditEnvelopeExample = `{"e":"@F7\ns 124 \"old\" \"new\""}`
+
+const ArgumentShapeGuidance = `Send one JSON object with exactly one lowercase e string (no path, patch, actions or other keys). Example: ` + EditEnvelopeExample + `; JSON \n separates program lines, so @F7 and s are on separate lines. Another valid shape: {"e":"r F7:124:125\n+new line\n+  indented line"}. F7 and rows are examples only; substitute delivered refs and covered original rows. No Markdown fences.`
+
 // BasicEditGuidance uses parser-valid examples, not executable references or grants.
-const BasicEditGuidance = `Arguments {"e":"@F7\ns 124 \"old\" \"new\""} or {"e":"r F7:124:125\n+new line\n+  indented line"}. Use delivered refs only, original 1-based inclusive rows, unindented headers, + at column 1 for every literal row (bare + = blank row); d for deletion. No Markdown fences. s old/new are JSON-quoted literals; sr/srx Q12 "replacement" use the existing complete Q search (srx: RE2 capture expansion, e.g. $1); never supply a new pattern. run X1 is a separate proposal. Repair syntax in e without recollecting already verified rows.`
+const BasicEditGuidance = ArgumentShapeGuidance + ` Use original 1-based inclusive rows, unindented headers, + at column 1 for every literal row (bare + = blank row); d for deletion. s old/new are JSON-quoted literals; sr/srx Q12 "replacement" use the existing complete Q search (srx: RE2 capture expansion, e.g. $1); never supply a new pattern. run X1 is a separate proposal. Repair syntax in e without recollecting already verified rows.`
 
 // BlockGuidance is shared by provider policy. Preserve fail-closed physical coverage.
 const BlockGuidance = "Block: r/d/i/a F1:42:block at verified Go/root ATX Markdown opener; body F1:42:block replaces existing whole-line Go body (+ rows). cp/mv/cut/use F:line:block; cp/mv/paste F:after:line:block or F:before:line:block. Unseen/ambiguous/shared/single-line/unsupported (incl. Nim): explicit numeric F ranges, no guessed relocation."

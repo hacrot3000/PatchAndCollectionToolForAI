@@ -245,3 +245,15 @@ func TestAgentSourceProofLimitAdviceSurvivesWire(t *testing.T){
   if !ok||json.Unmarshal([]byte(compact),&wire)!=nil||wire["g"]!=want||wire["h"]!=agentUCEMissingProofAdvice{t.Fatal(compact)}
  }
 }
+
+func TestAgentUCEProofRedactionMetadataIsNotSyntaxError(t *testing.T) {
+ raw := `{"source":"native_patch_tool_collect","status":"PASS","evidence_verified":true,"text_excerpt":"no visible placeholder","source_masking":"ON"}`
+ rejected := &agentUCEProofRejection{}
+ rejected.add(1,"SOURCE_REDACTED (worker masking=ON)")
+ result := agentUCECollectWithoutCatalog(raw,rejected)
+ var obj map[string]any
+ if json.Unmarshal([]byte(result),&obj)!=nil||obj["uce_coverage_status"]!="SOURCE_REDACTED"||
+  !strings.Contains(result,"Do not copy, reconstruct, or edit masked rows")||obj["uce_catalog"]!=nil {
+  t.Fatal(result)
+ }
+}

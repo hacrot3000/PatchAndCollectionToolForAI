@@ -63,6 +63,9 @@ func agentUCERejectionFeedback(err error) string {
 			return agentUCENoChangeFeedback(ue, false)
 		}
 		message := uce.RepairDiagnostic(ue)
+		if ue.Code == uce.CodeSyntax || ue.Code == uce.CodeUnknownOp {
+			message += " " + uce.ArgumentShapeGuidance
+		}
 		if advice := uce.UnsupportedAdvice(ue); advice != "" && !strings.Contains(message, advice) {
 			message += " " + advice
 		}
@@ -83,7 +86,7 @@ func agentUCERejectionFeedback(err error) string {
 		repair="UCE_ENVELOPE_STRING: e is null or not a string. Encode the compact program as one JSON string with escaped newlines."
 	}
 	if repair!=""{
-		return agentRejectedPatchFeedback("UCE_INVALID",repair+" Correct only the envelope and reuse existing verified evidence. No new COLLECT needed for this error.",true)
+		return agentRejectedPatchFeedback("UCE_INVALID",repair+" Example: "+uce.EditEnvelopeExample+" (substitute actual delivered ref and rows). Correct only the envelope and reuse existing verified evidence. No new COLLECT needed for this error.",true)
 	}
 	return agentRejectedPatchFeedback("UCE_INVALID", "UCE proposal rejected before queueing; exact validation cause unavailable. No file was changed. Inspect current UCE contract once and verify the failed operation/ref; do not blindly repeat the call or COLLECT the entire workspace. If a corrected call still fails, report the precise blocker.", true)
 }

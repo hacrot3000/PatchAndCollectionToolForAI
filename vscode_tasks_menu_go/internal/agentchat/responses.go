@@ -280,8 +280,14 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		}
 	}
 	c.Instructions = strings.Join(kept, "\n")
-	if c.EnableCollectionTool || c.EnableCommandRequestTool {
+	if c.EnableCollectionTool || c.EnableCommandRequestTool || c.EnableEditTool {
 		c.Instructions += "\n" + toolPolicyPrefix + " Call at most ONE advertised function per response; wait for its result before the next. A multi-call batch is rejected in full. The current tools array overrides all examples/history; do not call absent tools."
+		if c.EnableCompactCollectionTool && c.EnableCollectionTool {
+			c.Instructions += ` Combine independent reads in ONE taskdeck_collect_workspace call with one c string, e.g. {"c":"read src/a.go 1:40\nread src/b.go 1:40"} (example paths only). Do not issue two calls, even for distinct files. After MULTIPLE_TOOL_CALLS none ran; submit only the corrected single call.`
+		}
+		if c.EnableEditTool {
+			c.Instructions += " " + uce.ArgumentShapeGuidance + " For syntax or envelope denials correct e, not the evidence; do not recollect already verified rows. SOURCE_REDACTED or unavailable source proof is not a syntax error: do not guess refs or edit hidden rows."
+		}
 		if c.EnableCommandRequestTool {
 			c.Instructions += " For a necessary command outside eligible native COLLECT, use the advertised reviewed command request; each exact script needs separate owner approval, then owner Send and actual result. No automatic execution or inferred grant."
 		} else {
@@ -415,7 +421,7 @@ func BuildResponsesRequest(c RequestConfig) ([]byte, error) {
 		// limit and exact project identity before any source inspection.
 		// Never reintroduce a second hard-coded Go Collection action parser.
 		tools, _ := req["tools"].([]any)
-		collectionDescription := "Native COLLECT (UCC)."
+		collectionDescription := `Native COLLECT (UCC). ONE call per response; combine independent reads as newline-separated actions in c, e.g. {"c":"read src/a.go 1:40\nread src/b.go 1:40"} (example paths only).`
 		if !c.EnableCompactCollectionTool {
 			collectionDescription = "Run native COLLECT using the current COLLECT_ACTION_SCHEMA.json. COLLECT FIRST: dedicated actions before command; execution=run for approved standalone local commands; tail_lines=N and grep=literal. Native consent and identity checks apply."
 		}

@@ -151,7 +151,12 @@ func agentUCECollectWithoutCatalog(observed string,projectionErr error)string{
   advice=agentUCEMissingProofAdvice
  }
  if rejected,ok:=projectionErr.(*agentUCEProofRejection);ok&&len(rejected.reasons)>0{
-  if status=="CATALOG_UNAVAILABLE"{status="SOURCE_PROOF_UNAVAILABLE"}
+  // Native proof metadata can identify masking even when the excerpt
+  // contains no redaction placeholder (e.g. a clipped report).
+  if strings.Contains(rejected.Error(),"SOURCE_REDACTED") {
+   status="SOURCE_REDACTED"
+   advice=agentUCEHiddenSourceAdvice
+  }else if status=="CATALOG_UNAVAILABLE"{status="SOURCE_PROOF_UNAVAILABLE"}
   advice+=" Verification: "+strings.Join(rejected.reasons,"; ")+"."
   switch{
   case strings.Contains(rejected.Error(),"REPORT_NOT_DELIVERED")||strings.Contains(rejected.Error(),"PACK_SOURCE_NOT_DELIVERED"):

@@ -79,3 +79,18 @@ func TestCurrentNativeFunctionPolicyReflectsAdvertisedTools(t *testing.T) {
 		}
 	}
 }
+
+func TestCurrentEditPolicyIncludesExactEnvelopeAndReadBatchExamples(t *testing.T) {
+ c := RequestConfig{Model:"fixture", Mode:Stateless, Instructions:UCEModeInstructions()+" scoped owner policy",
+  EnableCollectionTool:true, EnableCompactCollectionTool:true, EnableEditTool:true,
+  Next:[]HistoryItem{{Type:"user", Content:"edit"}}}
+ body,err:=BuildResponsesRequest(c)
+ if err!=nil {t.Fatal(err)}
+ var req struct{ Instructions string; Parallel bool `json:"parallel_tool_calls"` }
+ if json.Unmarshal(body,&req)!=nil||req.Parallel||!strings.Contains(req.Instructions,"scoped owner policy")||
+  !strings.Contains(req.Instructions,`{"e":"@F7\ns 124 \"old\" \"new\""}`)||
+  !strings.Contains(req.Instructions,`{"c":"read src/a.go 1:40\nread src/b.go 1:40"}`)||
+  !strings.Contains(req.Instructions,"do not recollect already verified rows"){
+  t.Fatal(req.Instructions)
+ }
+}

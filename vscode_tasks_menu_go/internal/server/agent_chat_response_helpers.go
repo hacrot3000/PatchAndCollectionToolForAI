@@ -229,7 +229,7 @@ func agentRejectedPatchFeedback(code, message string, retryable bool) string {
 func agentRejectedUnsupportedToolFeedback(name, code string, textFallback ...bool) string {
 	message := fmt.Sprintf("Tool %q was rejected by TaskDeck. It was NOT executed. Use only tools in the current request schema. If available, taskdeck_ai_manifest provides grammar help; COLLECT FIRST for evidence and authorized execution=run. Do not assume legacy PATCH, UCE or ask-user is enabled. No shell bypass. Choose an allowed action or report the precise limitation; continue the original task.", name)
 	if code == "MULTIPLE_TOOL_CALLS" {
-		message = "TaskDeck rejected every function call in this batch. No tool was executed. Request ONE supported tool at a time and continue the original task."
+		message = `TaskDeck rejected every function call in this batch. No tool was executed. Submit exactly ONE advertised function and wait for its result. For independent UCC reads, combine their original actions in one c string (example: {"c":"read src/a.go 1:40\nread src/b.go 1:40"}; use actual intended paths). Do not combine mutation, permission or command calls. If the batch cannot be combined, submit one original request at a time.`
 	}
 	if len(textFallback)==1&&textFallback[0]{
 		message += " If typed tools are unavailable, use the existing project-bound text JSON fallback described in the current local Agent Chat instructions: COLLECT for evidence, or a standalone review-only mutation proposal when allowed. Never use a mutation proposal to substitute for COLLECT; approval remains required. Do not call an unadvertised tool."
@@ -349,6 +349,10 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 				reason = "patch_proposal_not_registered"
 			}
 		}
+		batchCorrection := ""
+		if len(result.Calls) > 1 && toolAvailable && agentUCPCompactCollectEnabled() {
+			batchCorrection = agentReadBatchCorrection(result.Calls)
+		}
 		for _, call := range result.Calls {
 			x.AppendEvent("tool_proposal_rejected", "tool_rejected", call.CallID, reason)
 			if call.CallID == "" || len(call.CallID) > 256 || call.Name == "" || len(call.Name) > 128 {
@@ -385,7 +389,12 @@ func appendAgentProviderResult(x *agentchat.Session, result agentchat.ResponsesR
 				}
 			}
 			if feedback == "" {
-				feedback = agentRejectedUnsupportedToolFeedback(call.Name, code, !toolAvailable && x.Owner=="local")
+				if batchCorrection != "" {
+					feedback = batchCorrection
+					batchCorrection = "" // one correction is sufficient for the whole batch
+				} else {
+					feedback = agentRejectedUnsupportedToolFeedback(call.Name, code, !toolAvailable && x.Owner=="local")
+				}
 			}
 			feedback = agentEscalateRepairReceipt(x.History,call.CallID,feedback,x.ProviderID,x.ModelID)
 			x.ToolCalls = append(x.ToolCalls, agentchat.ToolCallRecord{

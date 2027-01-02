@@ -257,6 +257,8 @@ func agentEscalateRepairReceipt(history []agentchat.HistoryItem,callID,raw,provi
  }
  advice:=" Repair escalation: change the failed construction, not just the call ID. Follow the specific action above. Reuse verified evidence; request targeted COLLECT only if required ref/coverage is actually missing. Do not repeat manifest help or the rejected operation. If no permitted correction remains, state the precise blocker."
  switch agentReliabilityReason(raw){
+ case "MULTIPLE_TOOL_CALLS":
+  advice=" Repair escalation: do not return another batch. Emit exactly one function call; combine independent reads in one c program if compatible, otherwise send only the first needed operation. Wait for its receipt; do not repeat the rejected batch."
  case "UCE_SYNTAX","UCE_ENVELOPE_SIZE","UCE_ENVELOPE_OBJECT","UCE_ENVELOPE_FIELD","UCE_ENVELOPE_STRING","UCE_UNKNOWN_OP":
   advice=" Repair escalation: isolate one smallest valid operation; correct only the indicated envelope or program grammar. Syntax-only errors do not require new source reads. Do not repeat the same malformed operation or manifest help."
  case "UCE_SYNTAX_REGRESSION":
