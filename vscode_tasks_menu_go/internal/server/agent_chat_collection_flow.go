@@ -328,17 +328,20 @@ func (s *Server) agentChatRunCollection(
 					Stage: "persist_native_collect_start", Round: round + 1, Cause: saveErr}
 			}
 			*x = saved
-			var nativeErr error
-			nativeRequest, nativeErr = agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, Owner: x.Owner, OwnerWorkspace: ownerJournal, ExecWorkspace: ownerJournal})
-			if nativeErr == nil {
+			var bindErr, nativeErr error
+			nativeRequest, bindErr = agentInjectUCPBinding(nativeRequest, identity, ucpCollectBind{ConversationID: x.ID, CallID: callID, Owner: x.Owner, OwnerWorkspace: ownerJournal, ExecWorkspace: ownerJournal})
+			if bindErr == nil {
 				fresh, grantErr := store.Get(x.ID, x.Owner)
 				granted := grantErr == nil && fresh.ProjectID == identity.ID && fresh.CollectCommandRequestAllowed(nativeRequest)
 				observed, nativeErr = s.agentRunNativeCollection(agentCollectScriptContext(agentNativeWaitContext(ctx, s.agentOwnerJournalRuntimeNamespace(), x.Owner, x.ID), granted), x.Owner, nativeRequest, identity, x.ID)
 			}
-			nativeRead = nativeErr == nil
-			if nativeErr != nil {
+			nativeRead = bindErr == nil && nativeErr == nil
+			if bindErr != nil {
+				x.AppendEvent("collect_native_failed", "requesting_ai", callID, scrubAIContext(bindErr.Error(), 450))
+				observed = agentUCPBindingFailureDiagnostic()
+			} else if nativeErr != nil {
 				code := "NATIVE_COLLECTION_FAILED"
-				message := "A native COLLECT did not provide verified evidence. Do not claim inspection succeeded. Inspect the native session; never automatically replay an ambiguous run."
+				message := "A native COLLECT did not provide verified evidence. Do not claim inspection succeeded. Inspect the existing native session if available; do not retry or substitute another tool until the native outcome is reconciled."
 				retryAllowed := false
 				var schemaErr *agentNativeCollectValidationError
 				if errors.As(nativeErr, &schemaErr) {

@@ -2,6 +2,7 @@ package agentchat
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -26,5 +27,55 @@ func TestCompactCollectionToolSchemaRequiresC(t *testing.T) {
 	var probe map[string]any
 	if err := json.Unmarshal(body, &probe); err != nil || probe["c"] == nil {
 		t.Fatalf("invalid wire args: %s", body)
+	}
+}
+
+func TestCurrentNativeFunctionPolicyReflectsAdvertisedTools(t *testing.T) {
+	for _, compact := range []bool{true, false} {
+		c := RequestConfig{
+			Model: "fixture", Mode: Stateless, Instructions: "fixture",
+			EnableCollectionTool: true, EnableCompactCollectionTool: compact,
+			EnableCommandRequestTool: true,
+			Next: []HistoryItem{{Type: "user", Content: "inspect"}},
+		}
+		var previous string
+		for _, enabled := range []bool{true, false, true} {
+			c.EnableCommandRequestTool = enabled
+			body, err := BuildResponsesRequest(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var canonical struct {
+				Instructions string
+				Tools []struct{ Name string }
+				Parallel bool `json:"parallel_tool_calls"`
+			}
+			if err := json.Unmarshal(body, &canonical); err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, tool := range canonical.Tools {
+				if tool.Name == "taskdeck_request_command_execution" {
+					found = true
+				}
+			}
+			policy := canonical.Instructions
+			if found != enabled || canonical.Parallel ||
+				strings.Count(policy, "CURRENT TASKDECK FUNCTION POLICY:") != 1 ||
+				!strings.Contains(policy, "at most ONE advertised function per response") ||
+				strings.Contains(policy, "CER) is NOT advertised") == enabled {
+				t.Fatalf("policy does not match actual tool availability: %s", policy)
+			}
+			if compact && (!strings.Contains(policy, "cmd execution=run timeout=300 tail=80 go test ./...") || !strings.Contains(policy, "A bare filename")) {
+				t.Fatal("compact caller missing executable guidance")
+			}
+			chat, err := BuildChatCompletionsRequest(body)
+			if err != nil || !strings.Contains(string(chat), "at most ONE advertised function per response") {
+				t.Fatalf("Chat Completions lost function policy: %v", err)
+			}
+			// Model/provider switches rebuild from the previous serialized prompt.
+			previous = policy
+			c.Instructions = previous
+		}
 	}
 }

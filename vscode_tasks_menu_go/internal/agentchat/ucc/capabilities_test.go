@@ -189,3 +189,18 @@ func TestUCCArgvQuoteBoundary(t *testing.T){
  for _,raw:=range []string{`cmd grep -F -- grep="hello world" file.log`,`cmd grep -F -- grep="literal" file.log`}{if _,err:=CompileRequest(raw);err==nil{t.Fatal("ambiguous argv accepted",raw)}}
  if _,err:=CompileRequest(`cmd execution=run grep="test failed" go test ./...`);err!=nil{t.Fatal(err)}
 }
+
+func TestAdvertisedCommandExamplesCompile(t *testing.T) {
+	for _, example := range []string{CommandReadExample, CommandRunExample} {
+		if !strings.Contains(CompactCatalog(), example) {
+			t.Fatal("command example missing from manifest")
+		}
+		p, err := Parse(example)
+		if err != nil || len(p.Actions) != 1 || p.Actions[0]["type"] != "command" {
+			t.Fatalf("invalid advertised command: %s: %v", example, err)
+		}
+		if _, err := CompileRequest(example); err != nil {
+			t.Fatalf("advertised command rejected: %s: %v", example, err)
+		}
+	}
+}

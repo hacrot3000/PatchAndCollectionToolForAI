@@ -2,9 +2,11 @@ package server
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"bletonfc/vscode_tasks_menu/internal/agentchat/ucp"
 	"bletonfc/vscode_tasks_menu/internal/patchtool"
@@ -37,7 +39,7 @@ func agentInjectUCPBinding(request []byte, identity patchtool.ProjectIdentity, b
 		Version:        ucp.BindingVersion,
 		ConversationID: bind.ConversationID,
 		InvocationID:   invocation,
-		CallID:         bind.CallID,
+		CallID:         agentUCPBindingCallID(bind.CallID),
 		RunID:          bind.RunID,
 		AttemptID:      bind.AttemptID,
 		Project:        identity,
@@ -65,4 +67,26 @@ func agentInjectUCPBinding(request []byte, identity patchtool.ProjectIdentity, b
 		return nil, err
 	}
 	return ucp.MergeAIContext(request, binding)
+}
+
+// Provider call IDs are opaque protocol identifiers and must stay byte-exact
+// in the canonical conversation and provider tool-output pairing. Composer
+// can return IDs containing CR/LF; only the internal UCP binding needs a safe
+// single-line identifier. Hash such IDs, including the reserved prefix itself,
+// rather than stripping whitespace (which could alias distinct calls).
+func agentUCPBindingCallID(id string) string {
+	const prefix = "provider-call-sha256:"
+	if len(id) > 256 || strings.ContainsRune(id, 0) {
+		return id // retain existing binding validation for invalid length/NUL
+	}
+	if strings.ContainsAny(id, "\r\n") || strings.HasPrefix(id, prefix) {
+		sum := sha256.Sum256([]byte(id))
+		return prefix + hex.EncodeToString(sum[:])
+	}
+	return id
+}
+
+// Binding failures are local pre-dispatch failures, not model schema errors.
+func agentUCPBindingFailureDiagnostic() string {
+	return runCollectionDiagnostic("COLLECTION_BINDING_FAILED", "TaskDeck could not bind the validated COLLECT request to its local invocation. No native action ran. This is a local runtime/binding failure, not UCC grammar or an approval problem. Do not change verbs, retry, request grammar, or switch tools to work around it; report the error to the owner and continue only unrelated feasible work.", false)
 }

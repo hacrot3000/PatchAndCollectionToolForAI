@@ -303,9 +303,8 @@ func (o serverAgentRunPromptOptions) Options(spec agentchat.RunSpec, provider ag
 	if support.DatabaseTools {
 		instructions += " " + agentdb.Instructions
 	}
-	if support.CommandRequestTool{
-		instructions+=" CURRENT RUN COMMAND CAPABILITY: use taskdeck_request_command_execution only for a necessary script outside the permitted native execution lane, one reviewed request at a time. The owner must approve each exact script and separately Send the result. No automatic execution or inferred grant."
-	}
+	// The final request builder emits CER guidance from the actual advertised
+	// tool flags, including status-only runs and provider selection changes.
 	if support.CommandRequestText{
 		var targets []commandrequest.TargetDescription
 		if o.server.Config.SharedServerEnabled{targets=o.server.sharedCERCatalog(session,inputs.ExecutionWorkspacePath)}else{targets=o.server.commandRequestCatalog()}

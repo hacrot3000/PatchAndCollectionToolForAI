@@ -16,6 +16,11 @@ const DatabaseSelectExample = `db {"profile":"known-profile","select":[{"expr":{
 
 const DatabaseSelectGuidance = "SELECT: put db + one complete inline JSON AST on one LF-free line in c; use JSON double quotes, no SQL, no enclosing quotes/fences, no db key=value shorthand, no actions wrapper. Replace example names/values with verified ones. profile=exact saved name/ID (Unicode letters, digits, combining marks, internal spaces, _.-:; <=128 UTF-8 bytes; use ID for other punctuation); select=[{expr:{column:alias.column}}]; from={table:database.table,alias}; where={compare:{left:{column:...},op:\"=\",right:{value:...}}} or {and:[conditions]}. For advanced AST request taskdeck_ai_manifest name=DATABASE_SELECT_ACTIVE_BUILDER.md (exact part only if missing); DATABASE describes writes, not SELECT. Reuse a known valid AST from history by compacting it to one line, not guessing a new dialect. Example: " + DatabaseSelectExample
 
+// Exact command shapes for the compact provider prompt and on-demand help.
+const CommandReadExample = "cmd execution=read pwd"
+const CommandRunExample = "cmd execution=run timeout=300 tail=80 go test ./..."
+const CommandGuidance = "Command: " + CommandReadExample + " for allowlisted reads; " + CommandRunExample + " for eligible local argv with current execution consent. Replace illustrative argv with the actual verified command. Options precede the executable; quote whole spaced argv tokens with JSON double quotes, or use ext + one inline native action JSON object. No shell syntax, pipes, redirects, inline interpreter scripts or raw Git argv."
+
 // Use ext for exact literal SSH profile names (including whitespace) and argv.
 // The saved profile is a placeholder, not an available connection or grant.
 const SSHReadExample = `ext {"type":"command","transport":"ssh","profile_name":"known saved SSH profile","execution":"read","argv":["grep","-nF","--","known literal","logs/app.log"],"timeout_seconds":30,"max_output_bytes":32768}`
@@ -64,7 +69,7 @@ func CompactCatalog() string {
 	for _, e := range entries {
 		parts = append(parts, e.NativeType+"="+strings.Join(e.Verbs, ","))
 	}
-	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + GitGuidance + " PACK block: one path per line; JSON-quote paths when needed; end closes block. " + SearchGuidance + " " + DecompileGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
+	return "UCC " + ContractVersion + " " + strings.Join(parts, "; ") + ". COLLECT FIRST: dedicated actions before cmd; never substitute PATCH/UCE for supported reads. " + RangeReadGuidance + " " + CommandGuidance + " " + GitGuidance + " PACK block: one path per line; JSON-quote paths when needed; end closes block. " + SearchGuidance + " " + DecompileGuidance + " " + DatabaseSelectGuidance + " " + SSHReadGuidance
 }
 
 const GitReadExample = "ext {\"type\":\"git\",\"operations\":[{\"op\":\"show\",\"ref\":\"HEAD\"},{\"op\":\"diff_refs\",\"from\":\"main\",\"to\":\"known-feature\"}]}"

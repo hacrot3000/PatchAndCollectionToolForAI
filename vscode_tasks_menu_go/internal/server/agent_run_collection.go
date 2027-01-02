@@ -227,12 +227,11 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 		request = []byte(call.Arguments)
 		validationErr = recallParseErr
 	}
-	if !isRecall {
-		boundRequest, bindErr := agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: run.Spec.ConversationID, CallID: call.CallID, RunID: run.Spec.RunID, AttemptID: run.Spec.AttemptID, Owner: e.owner, OwnerWorkspace: run.Spec.OwnerWorkspaceID, ExecWorkspace: inputs.ExecutionWorkspacePath, Generation: 1})
+	var bindErr error
+	if !isRecall && validationErr == nil {
+		var boundRequest []byte
+		boundRequest, bindErr = agentInjectUCPBinding(request, identity, ucpCollectBind{ConversationID: run.Spec.ConversationID, CallID: call.CallID, RunID: run.Spec.RunID, AttemptID: run.Spec.AttemptID, Owner: e.owner, OwnerWorkspace: run.Spec.OwnerWorkspaceID, ExecWorkspace: inputs.ExecutionWorkspacePath, Generation: 1})
 		request = boundRequest
-		if bindErr != nil {
-			validationErr = bindErr
-		}
 	}
 	if !s.agentRunCollectionAllowed(e.owner, run.Spec, inputs) {
 		observed = runCollectionDiagnostic("COLLECTION_NOT_AUTHORIZED", "Native Collection is disabled or outside the approved run scope; no files were read.", false)
@@ -243,6 +242,8 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 			code = "COLLECTION_IDENTITY_REJECTED"
 		}
 		observed = runCollectionDiagnostic(code, reason, true)
+	} else if bindErr != nil {
+		observed = agentUCPBindingFailureDiagnostic()
 	} else if agentCollectHasScript(request) && !s.agentRunCollectScriptAllowed(e.owner, run.Spec, inputs, request) {
 		observed = runCollectionDiagnostic("COLLECT_EXECUTION_NOT_AUTHORIZED", "COLLECT command execution requires independent pinned and current all-command or exact argv/cwd consent and collection.execute.approval_required scope. No command ran. Ask the owner to enable that setting and start a fresh authorized run if the snapshot or scope is missing. Manual COLLECT approval remains available. Do not enable Auto apply Patch or bypass policy.", false)
 	} else if isRecall && compactRecall.RefKind==agentJournalRecallKind {
@@ -289,7 +290,11 @@ func (e ownerBoundAgentRunExecutor) ResolveWaitingTool(ctx context.Context, run 
 				if repairable {
 					code = "COLLECT_SCHEMA_INVALID"
 				}
-				observed = runCollectionDiagnostic(code, scrubAIContext(err.Error(), 700), repairable)
+				message := scrubAIContext(err.Error(), 700)
+				if !repairable {
+					message += "; no verified native evidence. Do not retry or substitute another tool until the native outcome is reconciled."
+				}
+				observed = runCollectionDiagnostic(code, message, repairable)
 			}
 		}
 		if nativeRead && agentUCPCompactCollectEnabled() {
